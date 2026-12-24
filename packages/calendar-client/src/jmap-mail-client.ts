@@ -9,12 +9,14 @@ import {
   isCustomMailbox,
   isJmapServerUnavailable,
   reportReachability,
+  confirmMailFiltersSet,
   assertSuccessfulJmapResponses,
   assertVacationResponseSet,
   buildBearerAuthHeader,
   buildEmailDestroyMethodCall,
   buildEmailKeywordMethodCall,
   buildEmailMoveMethodCall,
+  buildMailFiltersGetCalls,
   buildUnreadMailboxQueryMethodCall,
   buildVacationResponseGetCall,
   buildVacationResponseSetCall,
@@ -30,9 +32,17 @@ import {
   getSubmissionAccountId,
   jmapMethodCallsHaveDependencies,
   listScheduledJmapSends,
+  MAIL_FILTERS_CHANGED_MEANWHILE,
+  MAIL_FILTERS_OTHER_SCRIPT,
+  MAIL_FILTERS_USING,
+  MailFilterError,
   moveCanceledJmapCopyToDrafts,
+  onlyInMailFilterState,
+  remainingMailFilterCalls,
   openMailboxNames,
   orderByIds,
+  parseMailFilterFolders,
+  parseMailFilters,
   parseVacationResponseGet,
   resolveMailboxSearchPageSize,
   resolveMailServerPolicy,
@@ -57,6 +67,8 @@ import {
   type JmapPgpMimeCiphertext,
   type JmapSession,
   type MailboxNameCipher,
+  type MailFilterChange,
+  type MailFilters,
   type MailboxNameInventory,
   type MailStartUse,
   type MailServerPolicy,
@@ -757,6 +769,52 @@ export abstract class JmapMailClient {
     assertVacationResponseSet(
       this.getMethodResult<unknown>(envelope, "VacationResponse/set"),
     );
+  }
+
+  /** Sender lists and rules in the order the server applies them. */
+  async getMailFilters(session: JmapSession): Promise<MailFilters> {
+    const { read } = await this.sendMailFilterCalls(session, this.requirePrimaryAccountId(session), []);
+    return read();
+  }
+
+  /** Reads the filters after `calls`; the caller opens that part itself, because a save can be confirmed without it. */
+  private async sendMailFilterCalls(session: JmapSession, accountId: string, calls: JmapMethodCallLike[]) {
+    const cipher = await this.getMailboxNameCipher().catch(() => null);
+    const { methodResponses: responses = [] } = await this.call(session, MAIL_FILTERS_USING, [...calls, ...buildMailFiltersGetCalls(accountId)]);
+    const read = async (): Promise<MailFilters> => {
+      const { list, state } = parseMailFilterFolders(responses);
+      return parseMailFilters(responses, await this.readMailboxes(session, list, state, cipher));
+    };
+    return { responses, read };
+  }
+
+  /** Applies one change to what the server holds now, not to what a screen loaded earlier; null once it is saved but can't be read back. */
+  async changeMailFilters(session: JmapSession, change: MailFilterChange): Promise<MailFilters | null> {
+    const accountId = this.requirePrimaryAccountId(session);
+    const isRule = change.type !== "sender" && change.type !== "removeSender";
+    let stored = await this.getMailFilters(session);
+    let ruleSaved = false;
+    let conflicts = 0;
+    for (let requests = 0; ; requests += 1) {
+      if (stored.otherScript) throw new MailFilterError(MAIL_FILTERS_OTHER_SCRIPT);
+      const [calls, ...later] = remainingMailFilterCalls(accountId, stored, change, ruleSaved);
+      // Moving a sender takes two requests; the others make up for what another device saved in between.
+      const isLast = requests === 4 || conflicts > 1;
+      if (!calls || (isLast && ruleSaved)) return stored;
+      if (isLast) throw new MailFilterError(MAIL_FILTERS_CHANGED_MEANWHILE);
+      const { responses, read } = await this.sendMailFilterCalls(session, accountId, onlyInMailFilterState(accountId, stored.state, calls));
+      const saved = confirmMailFiltersSet(calls, responses);
+      if (!saved) conflicts += 1;
+      ruleSaved ||= saved && isRule;
+      const next = await read()
+        .catch(() => this.getMailFilters(session))
+        .catch((error: unknown) => {
+          if (saved && later.length === 0) return null;
+          throw error;
+        });
+      if (!next) return null;
+      stored = next;
+    }
   }
 
   private emailQuery(

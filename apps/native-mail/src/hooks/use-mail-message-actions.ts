@@ -5,6 +5,8 @@ import { useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import {
   canArchiveFromMailboxRole,
+  isInSpam,
+  listableSender,
   getMailUnsubscribePage,
   resolveAttachmentPreviewKind,
   resolveMailAutoAdvanceTarget,
@@ -43,7 +45,7 @@ import {
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import type { JmapAttachment, JmapEmailMessage } from "@/lib/mail/types";
 
-export type MessageSheetView = "menu" | "move" | "label" | "html" | null;
+export type MessageSheetView = "menu" | "move" | "label" | "sender" | "html" | null;
 
 export type MailAttachmentPreview = {
   attachment: JmapAttachment;
@@ -168,6 +170,12 @@ export function useMailMessageActions({
             canMoveToMailboxRole(mailbox.role),
         )
       : [];
+  /** The sender the lists can hold; null for the user's own mail. */
+  const senderAddress = listableSender(message?.from, [
+    runtime?.session?.username,
+    ...(runtime?.identities ?? []).map((identity) => identity.email),
+  ]);
+  const inSpam = message !== null && isInSpam(message, runtime?.mailboxes ?? []);
   const isActionBusy = markAsUnread.isPending || leavingId === messageId;
 
   const scope = captureSessionDataScope();
@@ -461,6 +469,8 @@ export function useMailMessageActions({
     canArchive,
     spamMailboxId,
     moveTargets,
+    senderAddress,
+    inSpam,
     handleOpenAttachment,
     handleReply: () => openCompose("reply"),
     handleReplyAll: () => openCompose("reply-all"),

@@ -19,6 +19,7 @@ import {
 } from "./message-list/message-list-state";
 import type {
   MessageListRowInteraction,
+  MessageListRowMailboxActions,
   MessageListRowPresentation,
 } from "./message-list/message-list-types";
 import {
@@ -104,6 +105,7 @@ export interface MessageListProps {
   onBulkMarkAsRead?: (ids: string[]) => void;
   onToggleFlagged?: (id: string) => void;
   onReportSpam?: (id: string) => void;
+  senderListActionFor?: MessageListRowMailboxActions["senderListActionFor"];
   onNotSpam?: (id: string) => void;
   onBulkReportSpam?: (ids: string[]) => void;
   onSetLabel?: (messageId: string, labelId: string, assigned: boolean) => void;
@@ -144,6 +146,7 @@ export function MessageList({
   onBulkMarkAsRead,
   onToggleFlagged,
   onReportSpam,
+  senderListActionFor,
   onNotSpam,
   onBulkReportSpam,
   onSetLabel,
@@ -257,6 +260,7 @@ export function MessageList({
       onBulkMarkAsRead,
       onToggleFlagged,
       onReportSpam,
+      senderListActionFor,
       onNotSpam,
       onSetLabel,
     },

@@ -284,6 +284,8 @@ export type PaletteView =
   | "mail-templates"
   | "mail-reading"
   | "mail-trusted-senders"
+  | "mail-senders"
+  | "mail-rules"
   | "mail-auto-reply"
   | "lists"
   | "lists-sharing";

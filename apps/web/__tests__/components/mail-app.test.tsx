@@ -222,6 +222,10 @@ jest.mock("@/hooks/use-mail-realtime", () => ({
   useMailRealtime: jest.fn(),
 }));
 
+jest.mock("@/lib/mail/mailbox-name-cipher", () => ({
+  getMailboxNameCipher: async () => ({ open: async () => "Receipts", seal: async () => "enc1.sealed" }),
+}));
+
 jest.mock("@/hooks/use-compose-draft-autosave", () => ({
   useComposeDraftAutosave: jest.fn(),
 }));
@@ -433,6 +437,7 @@ jest.mock("@/components/mail/message-list", () => ({
     onMarkAsRead,
     onMarkAsUnread,
     onDelete,
+    senderListActionFor,
   }: {
     messages: {
       id: string;
@@ -440,6 +445,7 @@ jest.mock("@/components/mail/message-list", () => ({
       keywords?: Record<string, boolean>;
     }[];
     decryptedFileIds?: ReadonlySet<string>;
+    senderListActionFor?: (message: { id: string }) => (() => void) | undefined;
     onSelect?: (id: string) => void;
     onToggleFlagged?: (id: string) => void;
     onMarkAsRead?: (id: string) => void;
@@ -481,10 +487,17 @@ jest.mock("@/components/mail/message-list", () => ({
               aria-label={`Trash ${m.id}`}
               onClick={() => onDelete?.(m.id)}
             />
+            {senderListActionFor?.(m) ? (
+              <button type="button" aria-label={`Block or allow ${m.id}`} onClick={senderListActionFor(m)} />
+            ) : null}
           </li>
         ))}
       </ul>
     ),
+}));
+
+jest.mock("@/components/mail/sender-list-dialog", () => ({
+  SenderListDialog: ({ request }: { request: unknown }) => <output data-sender-request={JSON.stringify(request)} />,
 }));
 
 jest.mock("@/components/mail/message-reader", () => ({
@@ -3107,12 +3120,13 @@ describe("MailApp", () => {
         id === "mail-1" ? "2026-05-06T21:10:00.000Z" : "2026-05-06T20:10:00.000Z",
       preview: "Hello Alice",
       keywords,
-      mailboxIds: { "inbox-1": true },
+      mailboxIds: { "inbox-1": true } as Record<string, boolean>,
     });
 
     const snapshot = (
       records: ReturnType<typeof row>[],
       destroyed: string[] = [],
+      folders: { id: string; name: string }[] = [],
     ) => ({
       accountId: "b",
       initialized: true,
@@ -3129,22 +3143,28 @@ describe("MailApp", () => {
         destroyed,
         records,
       },
-      mailbox: { oldState: "m", newState: "m", created: [], updated: [], destroyed: [], records: [] },
+      mailbox: { oldState: "m", newState: "m", created: [], updated: [], destroyed: [], records: folders },
       thread: { oldState: "t", newState: "t", created: [], updated: [], destroyed: [], records: [] },
     });
 
     /** Delivers a snapshot the way the realtime hook does, for an API sync response and an embedded SSE payload alike. */
-    async function deliverSync(
-      records: ReturnType<typeof row>[],
-      destroyed: string[] = [],
-    ) {
+    function latestRealtimeInput() {
       const { useMailRealtime } = jest.requireMock<
         typeof import("@/hooks/use-mail-realtime")
       >("@/hooks/use-mail-realtime");
       const input = jest.mocked(useMailRealtime).mock.calls.at(-1)?.[0];
       if (!input) throw new Error("The realtime hook was not mounted");
+      return input;
+    }
+
+    async function deliverSync(
+      records: ReturnType<typeof row>[],
+      destroyed: string[] = [],
+      folders: { id: string; name: string }[] = [],
+    ) {
+      const { onSync } = latestRealtimeInput();
       await act(async () => {
-        await input.onSync(snapshot(records, destroyed));
+        await onSync(snapshot(records, destroyed, folders));
       });
     }
 
@@ -3206,6 +3226,42 @@ describe("MailApp", () => {
         expect(listRow("mail-1")).not.toBeNull(),
       );
     }
+
+    it("offers to block or allow others, never the owner, and says whether the mail is in Spam", async () => {
+      await openInbox([
+        row("mail-1"),
+        { ...row("mail-2"), from: [{ email: "eve@shop.test", name: "Eve" }], mailboxIds: { "junk-1": true } },
+        { ...row("mail-3"), from: [{ email: "Alice@solace.onl", name: "Alice" }] },
+      ]);
+      const request = () =>
+        JSON.parse(container.querySelector<HTMLElement>("[data-sender-request]")?.dataset.senderRequest ?? "null") as unknown;
+      await press("Block or allow mail-1");
+      await waitForExpectation(() => expect(request()).toEqual({ email: "bob@solace.onl", inSpam: false }));
+      await press("Block or allow mail-2");
+      expect(request()).toEqual({ email: "eve@shop.test", inSpam: true });
+      expect(container.querySelector('[aria-label="Block or allow mail-3"]')).toBeNull();
+    });
+
+    it("opens the sealed name of a folder that arrives with a sync", async () => {
+      await openInbox([row("mail-1")]);
+      await deliverSync([], [], [{ id: "receipts", name: "enc1.sealed" }]);
+      const folders = Array.from(container.querySelectorAll("nav button"), (button) => button.textContent);
+      expect(folders).toContain("Receipts");
+      expect(folders.join(" ")).not.toContain("enc1.");
+    });
+
+    it("applies syncs in the order they arrived while a folder's name is still being opened", async () => {
+      await openInbox([row("mail-1")]);
+      await act(async () => {
+        const { onSync } = latestRealtimeInput();
+        await Promise.all([
+          onSync(snapshot([row("mail-2")], [], [{ id: "receipts", name: "enc1.sealed" }])),
+          onSync(snapshot([], ["mail-2"])),
+        ]);
+      });
+      expect(listRow("mail-1")).not.toBeNull();
+      expect(listRow("mail-2")).toBeNull();
+    });
 
     it("returns the oldest message to the end of the inbox on Undo", async () => {
       await openInbox([row("mail-1"), row("mail-2")]);

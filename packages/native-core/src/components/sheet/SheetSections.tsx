@@ -143,6 +143,8 @@ export interface SheetItemProps {
   label: string;
   detail?: string;
   detailTone?: "muted" | "destructive";
+  /** Shows long text in full instead of cutting it off after one line and two. */
+  wrap?: boolean;
   /** Current value shown right-aligned before the trailing slot, e.g. a picker's selection. */
   value?: string;
   icon?: FeatherName;
@@ -175,6 +177,7 @@ export function SheetItem({
   label,
   detail,
   detailTone = "muted",
+  wrap = false,
   value,
   icon,
   swatch,
@@ -205,7 +208,7 @@ export function SheetItem({
     <>
       <SheetItemLeading leading={leading} swatch={swatch} icon={icon} color={iconColor} />
       <View style={styles.rowCopy}>
-        <Text style={[styles.rowLabel, { color: toneColor }]} numberOfLines={1}>
+        <Text style={[styles.rowLabel, { color: toneColor }]} numberOfLines={wrap ? undefined : 1}>
           {label}
         </Text>
         {detail ? (
@@ -214,7 +217,7 @@ export function SheetItem({
               styles.rowDetail,
               detailTone === "destructive" && styles.rowDetailDestructive,
             ]}
-            numberOfLines={2}
+            numberOfLines={wrap ? undefined : 2}
           >
             {detail}
           </Text>

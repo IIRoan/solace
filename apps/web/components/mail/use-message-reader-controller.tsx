@@ -31,6 +31,7 @@ import {
   extractReminderLeadMinutes,
   getCalendarEventLinkSource,
   isSolaceEventReminderEmail,
+  isUnwantedMail,
 } from "@workspace/calendar-core";
 import { useQuery } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
@@ -225,6 +226,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
     message,
     plaintext,
     attachments,
+    unwanted: message ? isUnwantedMail(message, mailboxes) : false,
   });
   const {
     hasCalendarInvitationHint,

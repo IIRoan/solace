@@ -35,6 +35,8 @@ export type MessageListRowMailboxActions = {
   onBulkMarkAsRead?: (ids: string[]) => void;
   onToggleFlagged?: (id: string) => void;
   onReportSpam?: (id: string) => void;
+  /** Opens blocking or allowing for a message's sender; undefined for the user's own mail. */
+  senderListActionFor?: (message: JmapEmailMessage) => (() => void) | undefined;
   onNotSpam?: (id: string) => void;
   onSetLabel?: (messageId: string, labelId: string, assigned: boolean) => void;
 };
