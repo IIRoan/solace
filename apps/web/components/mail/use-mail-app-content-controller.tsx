@@ -3,7 +3,9 @@
 import { useMailboxSearch } from "@/hooks/use-mailbox-search";
 import {
   hasMailSearchConditions,
+  isInSpam,
   liftMailSearchOperators,
+  listableSender,
   mergeMailSearchFilters,
   parseMailSearchQuery,
   privateSearchCoverageText,
@@ -187,6 +189,7 @@ export function useMailAppContentController(
     advancedFilters,
     filterPanelExpanded,
     emptyFolderOpen,
+    senderListRequest,
     recentSearches,
     listViewFilter,
     activeLabelId,
@@ -425,6 +428,16 @@ export function useMailAppContentController(
     reportSpam(messageId, advanceAfter());
   const handleNotSpam = (messageId?: string) =>
     markNotSpam(messageId, advanceAfter());
+  const senderListActionFor = (message: JmapEmailMessage) => {
+    const email = listableSender(message.from, [
+      accountEmail,
+      activeMailbox?.email,
+      ...(activeMailbox?.pickerIdentities ?? []).map((identity) => identity.email),
+    ]);
+    if (!email) return undefined;
+    const inSpam = isInSpam(message, activeMailbox?.mailboxes ?? []);
+    return () => patchListChrome({ senderListRequest: { email, inSpam } });
+  };
   const handleBulkDelete = (messageIds: string[]) =>
     bulkDelete(messageIds, advanceAfter(messageIds));
   const handleBulkMove = (messageIds: string[], targetMailboxId: string) =>
@@ -706,6 +719,7 @@ export function useMailAppContentController(
     advancedFilters,
     filterPanelExpanded,
     emptyFolderOpen,
+    senderListRequest,
     recentSearches,
     listViewFilter,
     activeLabelId,
@@ -765,6 +779,7 @@ export function useMailAppContentController(
     handleDownloadAttachment,
     handleUntrash,
     handleReportSpam,
+    senderListActionFor,
     handleNotSpam,
     handleBulkDelete,
     handleBulkMove,

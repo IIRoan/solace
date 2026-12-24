@@ -44,6 +44,7 @@ export const QUERY_KEYS = {
   hiddenMailboxIds: mailKeys.hiddenMailboxIds,
   mailSyncedSettings: mailKeys.syncedSettings,
   mailVacationResponse: mailKeys.vacationResponse,
+  mailFilters: mailKeys.filters,
   mailScheduledSends: mailKeys.scheduledSends,
   mailSearchMessages: (mailboxId: string | null, revision: number) =>
     ["mail", "messages", mailboxId, "search", revision] as const,

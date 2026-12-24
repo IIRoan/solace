@@ -43,6 +43,8 @@ describe("settings navigation catalog", () => {
         "signatures",
         "mail-display",
         "mail-list",
+        "mail-senders",
+        "mail-rules",
         "auto-reply",
       ]),
     );
@@ -55,6 +57,8 @@ describe("settings navigation catalog", () => {
       "signatures",
       "mail-display",
       "mail-list",
+      "mail-senders",
+      "mail-rules",
       "auto-reply",
     ]);
   });

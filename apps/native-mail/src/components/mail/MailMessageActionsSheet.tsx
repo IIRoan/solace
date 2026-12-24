@@ -16,6 +16,7 @@ import { SheetRow } from "@workspace/native-core/components/sheet/SheetRow";
 import { sheetBottomPadding } from "@workspace/native-core/components/sheet/sheet-padding";
 import { MailSheetList } from "./MailSheetList";
 import { MailLabelsSheet } from "./MailLabelsSheet";
+import { MailSenderListView } from "./MailSenderListView";
 import { mailSpacing } from "@workspace/native-core/components/mail/mail-ui";
 import {
   getMailboxDisplayName,
@@ -32,6 +33,7 @@ const SHEET_TITLES: Record<Exclude<MessageSheetView, null>, string> = {
   menu: "Actions",
   move: "Move to",
   label: "Labels",
+  sender: "Block or allow sender",
   html: "HTML source",
 };
 
@@ -39,6 +41,7 @@ const SHEET_SNAP_POINTS: Record<Exclude<MessageSheetView, null>, number[]> = {
   menu: [0.7],
   move: [0.55],
   label: [0.7],
+  sender: [0.85],
   html: [0.92],
 };
 
@@ -148,6 +151,13 @@ export function MailMessageActionsSheet({
             }}
           />
         </BottomSheetScrollView>
+      ) : activeSheetView === "sender" && actions.senderAddress ? (
+        <MailSenderListView
+          address={actions.senderAddress}
+          inSpam={actions.inSpam}
+          onBack={showMenu}
+          onClose={() => setActiveSheetView(null)}
+        />
       ) : activeSheetView === "html" ? (
         <BottomSheetScrollView
           contentContainerStyle={{
@@ -258,6 +268,16 @@ function MessageMenuContent({
               icon="alert-octagon"
               label="Report spam"
               onPress={actions.handleReportSpam}
+              showDivider
+            />
+          ) : null}
+          {actions.senderAddress ? (
+            <SheetRow
+              variant="mail"
+              icon="slash"
+              label="Block or allow sender…"
+              accessory="chevron-right"
+              onPress={() => actions.setActiveSheetView("sender")}
               showDivider
             />
           ) : null}

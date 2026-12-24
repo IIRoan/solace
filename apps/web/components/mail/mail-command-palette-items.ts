@@ -1,7 +1,9 @@
 import {
+  Ban,
   Bell,
   Inbox,
   List,
+  ListFilter,
   Mail,
   Palette,
   PenLine,
@@ -71,6 +73,20 @@ export function buildMailPaletteSections(input: {
       icon: Mail,
       description: "Remote images, trusted senders, density, and shortcuts",
       keywords: ["reading", "display", "images", "trusted", "tracking", "density", "shortcuts", "mark as read"],
+    },
+    {
+      id: "mail-senders",
+      label: "Blocked and allowed",
+      icon: Ban,
+      description: "Senders and domains for Spam or your Inbox",
+      keywords: ["block", "blocked", "allow", "allowed", "trust", "safe", "sender", "domain", "spam", "junk"],
+    },
+    {
+      id: "mail-rules",
+      label: "Rules",
+      icon: ListFilter,
+      description: "Sort new mail while your devices are off",
+      keywords: ["rules", "filter", "filters", "sort", "move", "folder", "mailing list", "sieve"],
     },
     {
       id: "auto-reply",

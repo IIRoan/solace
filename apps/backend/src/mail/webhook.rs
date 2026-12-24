@@ -322,11 +322,13 @@ pub async fn handle_payload(
             .iter()
             .filter(|id| {
                 let found = &headers[*id];
-                !is_solace_reminder_mail(
-                    found.from_email.as_deref(),
-                    found.message_ids.iter().map(String::as_str),
-                    &state.config.noreply_email,
-                )
+                !found.is_junk
+                    && !found.is_read
+                    && !is_solace_reminder_mail(
+                        found.from_email.as_deref(),
+                        found.message_ids.iter().map(String::as_str),
+                        &state.config.noreply_email,
+                    )
             })
             .cloned()
             .collect();
@@ -755,8 +757,8 @@ mod tests {
         assert_eq!(
             reads,
             [
-                json!({"accountId": "d", "ids": ["eaaaaab", "eaaaaac", "eaaaaad", "eaaaaae"], "properties": ["id", "from", "messageId"]}),
-                json!({"accountId": "e", "ids": ["faaaaab"], "properties": ["id", "from", "messageId"]}),
+                json!({"accountId": "d", "ids": ["eaaaaab", "eaaaaac", "eaaaaad", "eaaaaae"], "properties": ["id", "from", "messageId", "keywords"]}),
+                json!({"accountId": "e", "ids": ["faaaaab"], "properties": ["id", "from", "messageId", "keywords"]}),
             ],
             "one exact read per mailbox, none for the unlinked account"
         );
@@ -783,6 +785,86 @@ mod tests {
         .await;
         assert!(result.is_err());
         assert!(jobs(&state).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn blocked_mail_and_mail_a_rule_marked_as_read_are_not_pushed() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|_, id| {
+            let keywords = match id {
+                "eaaaaab" => json!({"$junk": true}),
+                "eaaaaac" => json!({"$seen": true}),
+                _ => json!({"$notjunk": true}),
+            };
+            let mut email = regular(id);
+            if let Some(Some(email)) = &mut email {
+                email["keywords"] = keywords;
+            }
+            email
+        })
+        .await;
+        let mut state = two_mailboxes(&database, &fake).await;
+        std::sync::Arc::make_mut(&mut state.config).mail_receipt_polling = true;
+        let result = handle_payload(
+            &state,
+            payload(json!([
+                ingest(delivered(json!(3), "eaaaaab", &[])),
+                ingest(delivered(json!(3), "eaaaaac", &[])),
+                ingest(delivered(json!(3), "eaaaaad", &[])),
+            ])),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.enqueued_count, 1);
+        let pushed: Vec<Value> = jobs(&state)
+            .await
+            .into_iter()
+            .map(|(_, payload)| payload["emailId"].clone())
+            .collect();
+        assert_eq!(pushed, ["eaaaaad"]);
+        assert!(
+            filed(&fake, &["eaaaaab", "eaaaaac", "eaaaaad"]).await,
+            "all of them are still looked at for invitations"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_open_app_hears_about_blocked_mail_that_is_not_pushed() {
+        let database = ScratchDatabase::create().await;
+        let fake = sync::tests::stalwart(|method, _| match method {
+            "Email/changes" => (
+                method.into(),
+                json!({"oldState": "email-state-1", "newState": "email-state-2", "hasMoreChanges": false, "created": ["eaaaaab"], "updated": [], "destroyed": []}),
+            ),
+            "Email/get" => (
+                method.into(),
+                json!({"state": "email-state-2", "notFound": [], "list": [
+                    {"id": "eaaaaab", "mailboxIds": {"spam": true}, "keywords": {"$junk": true}},
+                ]}),
+            ),
+            _ => sync::tests::unchanged(method),
+        })
+        .await;
+        let state = sync::tests::ready_account(&database, &fake, "d", true).await;
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let owner = sync::Owner {
+            user_id: OWNER.into(),
+            email: "alice@solace.test".into(),
+        };
+        let _open_app = realtime::subscribe(&state, "app".into(), vec!["d".into()], &owner, sender);
+        let result = handle_payload(
+            &state,
+            payload(json!([ingest(delivered(json!(3), "eaaaaab", &[]))])),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.enqueued_count, 0);
+        let heard = tokio::time::timeout(std::time::Duration::from_secs(30), events.recv())
+            .await
+            .expect("a live update")
+            .unwrap();
+        realtime::stop(&state);
+        assert_eq!(heard.sync.unwrap().email.created, ["eaaaaab"]);
     }
 
     #[tokio::test]

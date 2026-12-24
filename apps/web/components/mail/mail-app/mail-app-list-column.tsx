@@ -278,6 +278,7 @@ export function MailAppListColumn({
     handleBulkMarkAsRead,
     handleToggleFlagged,
     handleReportSpam,
+    senderListActionFor,
     handleNotSpam,
     handleBulkReportSpam,
     handleSetMessageLabel,
@@ -445,6 +446,7 @@ export function MailAppListColumn({
                     log.error("Failed to report spam", error),
                   )
                 }
+                senderListActionFor={senderListActionFor}
                 onNotSpam={(id) =>
                   void handleNotSpam(id).catch((error) =>
                     log.error("Failed to move out of spam", error),

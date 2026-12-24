@@ -378,6 +378,8 @@ export function UnifiedSettingsWorkspace({
     if (
       view === "mail-writing" ||
       view === "mail-signatures" ||
+      view === "mail-senders" ||
+      view === "mail-rules" ||
       view === "mail-auto-reply"
     ) {
       return (

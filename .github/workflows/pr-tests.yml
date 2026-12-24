@@ -261,6 +261,9 @@ jobs:
       - name: Verify what Stalwart's own PostgreSQL TLS accepts
         run: bun apps/stalwart/tests/probe-direct-postgres-tls.mts
 
+      - name: Verify sender lists and mail rules on delivery
+        run: bun apps/stalwart/tests/probe-mail-filters.mts
+
       - name: Verify the Stalwart plan applies with its own key
         run: bun apps/stalwart/tests/probe-stalwart-plan.mts
 

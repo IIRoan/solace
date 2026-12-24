@@ -194,6 +194,8 @@ describe("buildMailPaletteSections", () => {
     expect(sections[1]?.items.map((item) => item.id)).toEqual([
       "mail-writing",
       "mail-reading",
+      "mail-senders",
+      "mail-rules",
       "auto-reply",
       "mailboxes",
       "labels",
