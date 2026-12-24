@@ -36,6 +36,7 @@ pub struct Model {
     pub updated_at: TimeDateTime,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub user_id: Option<String>,
+    pub masked_checked_at: Option<TimeDateTime>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

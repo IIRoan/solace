@@ -2521,6 +2521,125 @@
         }
       }
     },
+    "/api/mail/masked-addresses": {
+      "get": {
+        "tags": [
+          "Mail"
+        ],
+        "summary": "The caller's masked addresses, newest first.",
+        "operationId": "listMailMaskedAddresses",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailMaskedAddressList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Mail"
+        ],
+        "summary": "Makes a random address that delivers to the caller's mailbox; at most 100 per account and 30 an hour.",
+        "operationId": "createMailMaskedAddress",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMailMaskedAddressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailMaskedAddress"
+                }
+              }
+            }
+          },
+          "409": {}
+        }
+      }
+    },
+    "/api/mail/masked-addresses/{id}": {
+      "put": {
+        "tags": [
+          "Mail"
+        ],
+        "summary": "Turns one of the caller's addresses on or off, or replaces its sealed label and note.",
+        "operationId": "updateMailMaskedAddress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMailMaskedAddressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailMaskedAddress"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "Mail"
+        ],
+        "summary": "Deletes one of the caller's addresses, which nobody is given again.",
+        "operationId": "deleteMailMaskedAddress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessMessage"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      }
+    },
     "/api/mail/oauth/access-token": {
       "get": {
         "tags": [
@@ -4522,6 +4641,31 @@
         },
         "additionalProperties": false
       },
+      "CreateMailMaskedAddressRequest": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "encryptedDetails": {
+            "type": "string",
+            "maxLength": 4096,
+            "pattern": "^enc1\\.[A-Za-z0-9_-]{16}\\.[A-Za-z0-9_-]+$"
+          },
+          "expiresInDays": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 365,
+            "minimum": 1
+          },
+          "id": {
+            "type": "string",
+            "description": "Proposed by the client, so repeating a request whose answer was lost makes no second address.",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateSubscriptionRequest": {
         "type": "object",
         "description": "New feeds keep their name and URL sealed; the readable URL is used only for the initial fetch.",
@@ -5386,6 +5530,7 @@
           "ACCOUNT_NOT_FOUND",
           "DUPLICATE_REMINDERS",
           "CONFLICT",
+          "MASKED_ADDRESS_LIMIT",
           "RATE_LIMITED",
           "UPSTREAM_SERVICE",
           "SERVICE_UNAVAILABLE",
@@ -7787,6 +7932,59 @@
         "enum": [
           "verified"
         ]
+      },
+      "MailMaskedAddress": {
+        "type": "object",
+        "description": "An extra address of the caller's mailbox, whose label and note only their devices can read.",
+        "required": [
+          "id",
+          "email",
+          "enabled",
+          "encryptedDetails",
+          "expiresAt"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "encryptedDetails": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "MailMaskedAddressList": {
+        "type": "object",
+        "description": "`GET /api/mail/masked-addresses`, newest first.",
+        "required": [
+          "addresses"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MailMaskedAddress"
+            }
+          }
+        }
       },
       "MailNotificationPreview": {
         "type": "object",
@@ -10826,6 +11024,20 @@
               "null"
             ],
             "description": "The sealed sections the change was made over; null when there were none. A mismatch answers 409."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateMailMaskedAddressRequest": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "encryptedDetails": {
+            "type": "string",
+            "maxLength": 4096,
+            "pattern": "^enc1\\.[A-Za-z0-9_-]{16}\\.[A-Za-z0-9_-]+$"
           }
         },
         "additionalProperties": false

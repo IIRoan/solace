@@ -53,6 +53,8 @@ pub enum Relation {
     ListShareMember,
     #[sea_orm(has_one = "super::mail_directory_entry::Entity")]
     MailDirectoryEntry,
+    #[sea_orm(has_many = "super::mail_masked_address::Entity")]
+    MailMaskedAddress,
     #[sea_orm(has_many = "super::notification_job::Entity")]
     NotificationJob,
     #[sea_orm(has_many = "super::notification_log::Entity")]
@@ -160,6 +162,12 @@ impl Related<super::list_share_member::Entity> for Entity {
 impl Related<super::mail_directory_entry::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::MailDirectoryEntry.def()
+    }
+}
+
+impl Related<super::mail_masked_address::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::MailMaskedAddress.def()
     }
 }
 

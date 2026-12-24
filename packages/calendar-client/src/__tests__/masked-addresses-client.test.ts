@@ -1,22 +1,10 @@
 import { describe, expect, it } from "@jest/globals";
-import {
-  MASKED_ADDRESS_LABELS,
-  maskedAddressErrorMessage,
-  type JmapEnvelope,
-  type JmapMethodCallLike,
-  type JmapSession,
-  type MailboxNameCipher,
-} from "@workspace/calendar-core";
-import { createLogger } from "@workspace/logger";
-import { JmapMailClient } from "../jmap-mail-client";
-
-const SESSION = {
-  apiUrl: "https://mail.solace.test/jmap",
-  primaryAccounts: { "urn:ietf:params:jmap:mail": "a1" },
-  accounts: { a1: { name: "alex@solace.test" } },
-} as unknown as JmapSession; // Only the fields that name the account are read.
+import type { Schema } from "@workspace/api-contracts";
+import { MASKED_ADDRESS_LABELS, maskedAddressErrorMessage, type MailboxNameCipher } from "@workspace/calendar-core";
+import { MaskedAddressesClient } from "../masked-addresses-client";
 
 let seals = 0;
+let signedIn = true;
 /** Marks what it sealed and for which purpose, never the same twice, so a test can tell sealed text from readable text. */
 const cipherFor = (aad: string): MailboxNameCipher => ({
   seal: async (name) => `enc1.${aad}.${Buffer.from(name).toString("base64url")}.${seals++}`,
@@ -25,140 +13,128 @@ const cipherFor = (aad: string): MailboxNameCipher => ({
     name.startsWith(`enc1.${aad}.`)
       ? { kind: "current", name: Buffer.from(name.split(".")[2] ?? "", "base64url").toString() }
       : { kind: "unreadable" },
-  isCurrent: () => true,
+  isCurrent: () => signedIn,
   withAad: cipherFor,
 });
 
-type Stored = { id: string; email: string; enable: boolean; description?: string; createdAt: string };
+const missing = { error: "Not Found", message: "Masked address not found.", statusCode: 404, code: "NOT_FOUND" as const };
+const offline = { error: "Unknown Error", message: "Offline", statusCode: 0 };
 
-class TestClient extends JmapMailClient {
-  readonly stored = new Map<string, Stored>();
-  readonly sent: JmapMethodCallLike[] = [];
-  /** What goes wrong with the next create: its answer, or the request before it arrives. */
-  lost: "answer" | "request" | null = null;
-  protected readonly emailViews = { row: { properties: [] }, index: { properties: [] }, search: { properties: [] }, detail: { properties: [] } };
+/** The API, which keeps what it was sent. */
+class TestApi {
+  readonly stored = new Map<string, Schema<"MailMaskedAddress">>();
+  readonly sent: unknown[] = [];
+  /** Whether the answer to a create gets lost. */
+  lost = false;
 
-  constructor(cipher: MailboxNameCipher | null = cipherFor("mailbox")) {
-    super(
-      {
-        baseUrl: "https://mail.solace.test",
-        accessToken: "synthetic",
-        fetcher: async () => new Response(null, { status: 500 }),
-        subscribeSession: () => () => undefined,
-        getMailboxNameCipher: async () => cipher,
-      },
-      createLogger("test"),
-    );
-  }
-
-  protected async executeCall(_session: JmapSession, _using: string[], calls: JmapMethodCallLike[]): Promise<JmapEnvelope> {
-    this.sent.push(...calls);
-    const lost = calls.some(([, args]) => "create" in args) ? this.lost : null;
-    if (lost === "request") throw new TypeError("Failed to fetch");
-    const envelope = { methodResponses: calls.map(([method, args, id]) => [method, this.answer(method, args), id]) } as JmapEnvelope;
-    if (lost) throw new TypeError("Failed to fetch");
-    return envelope;
-  }
-
-  private answer(method: string, args: Record<string, unknown>) {
-    if (method === "x:MaskedEmail/get") return { list: [...this.stored.values()] };
-    const { create, update, destroy } = args as {
-      create?: { new: { description?: string } };
-      update?: Record<string, Partial<Stored>>;
-      destroy?: string[];
-    };
-    if (create) {
-      const id = `m${this.stored.size + 1}`;
-      this.stored.set(id, { id, email: `${id}@solace.test`, enable: true, createdAt: "2026-12-01T00:00:00Z", ...create.new });
-      return { created: { new: { id } } };
-    }
-    const missing = [...Object.keys(update ?? {}), ...(destroy ?? [])].filter((id) => !this.stored.has(id));
-    if (missing.length > 0) return { [update ? "notUpdated" : "notDestroyed"]: Object.fromEntries(missing.map((id) => [id, { type: "notFound" }])) };
-    for (const [id, patch] of Object.entries(update ?? {})) this.stored.set(id, { ...this.stored.get(id)!, ...patch }); // Checked just above.
-    for (const id of destroy ?? []) this.stored.delete(id);
-    return { updated: update ?? {}, destroyed: destroy ?? [] };
-  }
-
-  discoverSession = async () => SESSION;
-  protected getDefaultMailboxPageSize = () => 50;
-  protected uploadMessageWire = async (): Promise<never> => Promise.reject(new Error("unused"));
-  protected callMailboxNameMigration = async (): Promise<never> => Promise.reject(new Error("unused"));
-  protected disableAppendEncryptionOnServer = async () => undefined;
+  getMaskedAddresses = async () => [...this.stored.values()].reverse();
+  createMaskedAddress = async (request: Schema<"CreateMailMaskedAddressRequest">, isCurrent?: () => boolean) => {
+    if (isCurrent && !isCurrent()) throw new Error("Account session changed.");
+    this.sent.push(request);
+    const { id, encryptedDetails = null } = request;
+    const known = this.stored.get(id);
+    if (known) return known;
+    const made = { id, email: `k7q${this.stored.size + 2}.maple@solace.test`, enabled: true, encryptedDetails, expiresAt: null };
+    this.stored.set(id, made);
+    if (this.lost) throw offline;
+    return made;
+  };
+  updateMaskedAddress = async (id: string, change: Schema<"UpdateMailMaskedAddressRequest">, isCurrent?: () => boolean) => {
+    if (isCurrent && !isCurrent()) throw new Error("Account session changed.");
+    this.sent.push(change);
+    const stored = this.stored.get(id);
+    if (!stored) throw missing;
+    this.stored.set(id, { ...stored, ...change });
+  };
+  deleteMaskedAddress = async (id: string) => {
+    if (!this.stored.delete(id)) throw missing;
+  };
 }
 
-const bookshop = { label: "Bookshop", note: "Orders", expiry: "never" } as const;
+const bookshop = { id: "a".repeat(32), label: "Bookshop", note: "Orders", expiry: "never" } as const;
+const another = { ...bookshop, id: "b".repeat(32) };
 
 /** What the settings pages say when a change is refused. */
 const refusal = (change: Promise<unknown>) =>
   change.then(() => "Saved", (error: unknown) => maskedAddressErrorMessage(error, "No reason given"));
 
-async function withAddress() {
-  const client = new TestClient();
-  await client.createMaskedAddress(SESSION, bookshop);
-  const [address] = await client.getMaskedAddresses(SESSION);
-  if (!address) throw new Error("The address was not listed.");
-  return { client, address };
+function connect(cipher: MailboxNameCipher | null = cipherFor("mailbox")) {
+  const api = new TestApi();
+  return { api, client: new MaskedAddressesClient(api, async () => cipher) };
 }
 
-describe("masked addresses through the shared mail client", () => {
-  it("creates, lists, turns off and deletes an address without sending readable text", async () => {
-    const { client, address } = await withAddress();
-    expect(address).toMatchObject({ email: "m1@solace.test", enabled: true, details: { label: "Bookshop", note: "Orders" } });
+async function withAddress() {
+  const { api, client } = connect();
+  await client.create(bookshop);
+  const [address] = await client.list();
+  if (!address) throw new Error("The address was not listed.");
+  return { api, client, address };
+}
 
-    await client.setMaskedAddressEnabled(SESSION, address.id, false);
-    expect((await client.getMaskedAddresses(SESSION))[0]).toMatchObject({ enabled: false, details: { label: "Bookshop" } });
+describe("masked addresses at the API", () => {
+  it("are made, listed, turned off and deleted without sending readable text", async () => {
+    const { api, client, address } = await withAddress();
+    expect(address).toMatchObject({ email: "k7q2.maple@solace.test", enabled: true, details: { label: "Bookshop", note: "Orders" } });
 
-    await client.deleteMaskedAddress(SESSION, address.id);
-    expect(await client.getMaskedAddresses(SESSION)).toEqual([]);
-    expect(JSON.stringify(client.sent)).not.toMatch(/Bookshop|Orders/);
-    expect(client.sent.map(([method]) => method).filter((method) => !method.startsWith("x:MaskedEmail/"))).toEqual([]);
+    await client.setEnabled(address.id, false);
+    expect((await client.list())[0]).toMatchObject({ enabled: false, details: { label: "Bookshop" } });
+
+    await client.remove(address.id);
+    expect(await client.list()).toEqual([]);
+    expect(JSON.stringify(api.sent)).not.toMatch(/Bookshop|Orders/);
   });
 
-  it("counts an address as made when only the answer was lost, so trying again never makes a second one", async () => {
-    const { client } = await withAddress();
-    client.lost = "answer";
-    await expect(client.createMaskedAddress(SESSION, bookshop)).resolves.toBe("m2");
-    await expect(client.createMaskedAddress(SESSION, { label: "", note: " ", expiry: "never" })).resolves.toBe("m3");
-    expect((await client.getMaskedAddresses(SESSION)).at(-1)?.details).toEqual({ label: "", note: "" });
-    client.lost = "request";
-    await expect(client.createMaskedAddress(SESSION, bookshop)).rejects.toThrow("Failed to fetch");
-    expect(client.stored.size).toBe(3);
+  it("carry an expiry in days and nothing else when they have no label", async () => {
+    const { api, client } = connect(null);
+    const id = await client.create({ ...bookshop, label: "", note: " ", expiry: "week" });
+    expect(api.sent).toEqual([{ id, expiresInDays: 7 }]);
   });
 
-  it("keeps a note and unknown keys another device stored while a label was being edited", async () => {
-    const { client, address } = await withAddress();
-    const description = await cipherFor("mail-masked-address:v1").seal(
+  it("are made once when the form is sent again after a lost answer", async () => {
+    const { api, client } = await withAddress();
+    api.lost = true;
+    await expect(client.create(another)).rejects.toBe(offline);
+    api.lost = false;
+    await expect(client.create(another)).resolves.toBe(another.id);
+    expect(api.stored.size).toBe(2);
+  });
+
+  it("keep a note and unknown keys another device stored while a label was being edited", async () => {
+    const { api, client, address } = await withAddress();
+    const encryptedDetails = await cipherFor("mail-masked-address:v1").seal(
       JSON.stringify({ label: "Bookshop", note: "Changed on the phone", colour: "green" }),
     );
-    client.stored.set(address.id, { ...client.stored.get(address.id)!, description }); // Listed a moment ago.
+    await api.updateMaskedAddress(address.id, { encryptedDetails });
 
-    await client.updateMaskedAddressDetails(SESSION, address, { label: "Books", note: "Orders" });
+    await client.updateDetails(address, { label: "Books", note: "Orders" });
 
-    const [updated] = await client.getMaskedAddresses(SESSION);
+    const [updated] = await client.list();
     expect(updated?.details).toEqual({ label: "Books", note: "Changed on the phone", colour: "green" });
   });
 
-  it("refuses to label an address while locked, and to replace a label it cannot open", async () => {
-    const locked = new TestClient(null);
-    await expect(refusal(locked.createMaskedAddress(SESSION, bookshop))).resolves.toBe(MASKED_ADDRESS_LABELS.locked);
-    expect(locked.sent).toEqual([]);
+  it("refuse a label while locked, after another account signed in, and over one that cannot be opened", async () => {
+    const locked = connect(null);
+    await expect(refusal(locked.client.create(bookshop))).resolves.toBe(MASKED_ADDRESS_LABELS.locked);
+    expect(locked.api.sent).toEqual([]);
 
-    const { client, address } = await withAddress();
-    client.stored.set(address.id, { ...client.stored.get(address.id)!, description: "readable text from the server" }); // Listed a moment ago.
-    const before = client.sent.length;
-    await expect(refusal(client.updateMaskedAddressDetails(SESSION, address, { label: "Books", note: "" }))).resolves.toBe(MASKED_ADDRESS_LABELS.changedElsewhere);
-    expect(client.sent.slice(before).map(([method]) => method)).toEqual(["x:MaskedEmail/get"]);
-    await expect(refusal(client.updateMaskedAddressDetails(SESSION, { ...address, details: null }, { label: "Books", note: "" }))).resolves.toBe(MASKED_ADDRESS_LABELS.unreadable);
+    const { api, client, address } = await withAddress();
+    signedIn = false;
+    await expect(client.create(another)).rejects.toThrow("Account session changed.");
+    await expect(client.updateDetails(address, { label: "Books", note: "" })).rejects.toThrow("Account session changed.");
+    signedIn = true;
+
+    await api.updateMaskedAddress(address.id, { encryptedDetails: "readable text from the server" });
+    const before = api.sent.length;
+    await expect(refusal(client.updateDetails(address, { label: "Books", note: "" }))).resolves.toBe(MASKED_ADDRESS_LABELS.changedElsewhere);
+    await expect(refusal(client.updateDetails({ ...address, details: null }, { label: "Books", note: "" }))).resolves.toBe(MASKED_ADDRESS_LABELS.unreadable);
+    expect(api.sent).toHaveLength(before);
   });
 
-  it("counts an address another device already deleted as deleted, and says why it can't be changed", async () => {
-    const { client, address } = await withAddress();
-    client.stored.clear();
-    await expect(client.deleteMaskedAddress(SESSION, address.id)).resolves.toBeUndefined();
-    for (const change of [
-      client.updateMaskedAddressDetails(SESSION, address, { label: "Books", note: "" }),
-      client.setMaskedAddressEnabled(SESSION, address.id, false),
-    ]) {
+  it("count as deleted when another device already did, and say why they can't be changed", async () => {
+    const { api, client, address } = await withAddress();
+    api.stored.clear();
+    await expect(client.remove(address.id)).resolves.toBeUndefined();
+    for (const change of [client.updateDetails(address, { label: "Books", note: "" }), client.setEnabled(address.id, false)]) {
       await expect(refusal(change)).resolves.toBe(MASKED_ADDRESS_LABELS.deletedElsewhere);
     }
   });

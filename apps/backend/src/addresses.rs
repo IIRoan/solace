@@ -112,9 +112,51 @@ pub fn is_reserved_system_email(value: &str, system_domain: Option<&str>) -> boo
     .contains(&base.as_str())
 }
 
+/// The local part of a masked address (`k7qd.maple`); every alias of this shape on the mail domain is Solace's to manage.
+pub fn is_masked_local_part(local_part: &str) -> bool {
+    static MASKED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^([a-hjkmnp-z2-9]{4})\.[a-z0-9_]+$")
+            .unwrap_or_else(|error| panic!("masked address pattern: {error}"))
+    });
+    // The digit keeps names such as mark.stone apart.
+    MASKED
+        .captures(local_part)
+        .is_some_and(|found| found[1].bytes().any(|c| c.is_ascii_digit()))
+}
+
+/// Addresses nobody may choose at sign-up: system ones, and the shape of masked addresses.
+pub fn is_reserved_at_sign_up(email: &str, system_domain: Option<&str>) -> bool {
+    let normalized = normalize(email);
+    let local_part = normalized.split(['@', '+']).next().unwrap_or_default();
+    is_masked_local_part(local_part) || is_reserved_system_email(email, system_domain)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn masked_addresses_cannot_be_chosen_at_sign_up() {
+        for email in [
+            "k7qd.maple@solace.onl",
+            " K7QD.Maple@solace.onl",
+            "k7qd.maple+x@solace.onl",
+            "2345.a_1@solace.test",
+            "admin@solace.onl",
+        ] {
+            assert!(is_reserved_at_sign_up(email, None), "{email}");
+        }
+        for email in [
+            "mark.stone@solace.onl",
+            "k7qd@solace.onl",
+            "k7qde.maple@solace.onl",
+            "k1qd.maple@solace.onl",
+            "k7qd.maple.x@solace.onl",
+            "avery@k7qd.maple",
+        ] {
+            assert!(!is_reserved_at_sign_up(email, None), "{email}");
+        }
+    }
 
     #[test]
     fn reserved_addresses_match_calendar_core() {

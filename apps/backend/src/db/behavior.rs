@@ -77,6 +77,7 @@ behavior! {
     list_share_member: created_at, updated_at;
     mail_directory_entry: id, created_at, updated_at;
     mail_jmap_sync_state: id, created_at, updated_at;
+    mail_masked_address: created_at, updated_at;
     mail_vault_backup: id, created_at, updated_at;
     notification_job: id, created_at, updated_at;
     notification_log: id, created_at;
@@ -97,6 +98,7 @@ impl ActiveModelBehavior for entities::passkey::ActiveModel {}
 
 impl ActiveModelBehavior for entities::rate_limit::ActiveModel {}
 
+impl ActiveModelBehavior for entities::mail_masked_address_name::ActiveModel {}
 impl ActiveModelBehavior for entities::mail_policy_monitor::ActiveModel {}
 
 impl ActiveModelBehavior for entities::user_mail_trust::ActiveModel {}

@@ -957,10 +957,14 @@ async fn app_routes_forward_every_renewal_cookie() {
 }
 
 #[tokio::test]
-async fn sign_up_refuses_reserved_system_addresses() {
+async fn sign_up_refuses_reserved_system_and_masked_addresses() {
     let app = TestApp::spawn().await;
     let mut agent = app.anonymous();
-    for email in ["admin@solace.onl", "postmaster@solace.onl"] {
+    for email in [
+        "admin@solace.onl",
+        "postmaster@solace.onl",
+        "k7qd.maple@solace.onl",
+    ] {
         let response = ok(agent
             .post(
                 "/api/auth/sign-up/email",

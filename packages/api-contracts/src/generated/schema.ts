@@ -1129,6 +1129,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/masked-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's masked addresses, newest first. */
+        get: operations["listMailMaskedAddresses"];
+        put?: never;
+        /** Makes a random address that delivers to the caller's mailbox; at most 100 per account and 30 an hour. */
+        post: operations["createMailMaskedAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/masked-addresses/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Turns one of the caller's addresses on or off, or replaces its sealed label and note. */
+        put: operations["updateMailMaskedAddress"];
+        post?: never;
+        /** Deletes one of the caller's addresses, which nobody is given again. */
+        delete: operations["deleteMailMaskedAddress"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mail/oauth/access-token": {
         parameters: {
             query?: never;
@@ -1847,6 +1883,13 @@ export interface components {
             /** @description The id the client proposes, which the sealed key is bound to. */
             id: string;
         };
+        CreateMailMaskedAddressRequest: {
+            encryptedDetails?: string;
+            /** Format: int32 */
+            expiresInDays?: number;
+            /** @description Proposed by the client, so repeating a request whose answer was lost makes no second address. */
+            id: string;
+        };
         /** @description New feeds keep their name and URL sealed; the readable URL is used only for the initial fetch. */
         CreateSubscriptionRequest: {
             color?: string;
@@ -2084,7 +2127,7 @@ export interface components {
          * @description What went wrong, for clients to branch on; `message` is only for people.
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "PARSE" | "UNAUTHORIZED" | "PASSKEY_STEP_UP_REQUIRED" | "FORBIDDEN" | "NOT_FOUND" | "EVENT_NOT_FOUND" | "ACCOUNT_NOT_FOUND" | "DUPLICATE_REMINDERS" | "CONFLICT" | "RATE_LIMITED" | "UPSTREAM_SERVICE" | "SERVICE_UNAVAILABLE" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "PARSE" | "UNAUTHORIZED" | "PASSKEY_STEP_UP_REQUIRED" | "FORBIDDEN" | "NOT_FOUND" | "EVENT_NOT_FOUND" | "ACCOUNT_NOT_FOUND" | "DUPLICATE_REMINDERS" | "CONFLICT" | "MASKED_ADDRESS_LIMIT" | "RATE_LIMITED" | "UPSTREAM_SERVICE" | "SERVICE_UNAVAILABLE" | "INTERNAL";
         /** @description Where a `VALIDATION` error lies: every schema issue, or the one field a service check refused. */
         ErrorDetails: {
             field?: string;
@@ -2737,6 +2780,18 @@ export interface components {
         MailKeySource: "internal";
         /** @enum {string} */
         MailKeyTrust: "verified";
+        /** @description An extra address of the caller's mailbox, whose label and note only their devices can read. */
+        MailMaskedAddress: {
+            email: string;
+            enabled: boolean;
+            encryptedDetails: string | null;
+            expiresAt: components["schemas"]["Timestamp"] | null;
+            id: string;
+        };
+        /** @description `GET /api/mail/masked-addresses`, newest first. */
+        MailMaskedAddressList: {
+            addresses: components["schemas"]["MailMaskedAddress"][];
+        };
         MailNotificationPreview: {
             preview: string | null;
             sender: string | null;
@@ -3594,6 +3649,10 @@ export interface components {
             encryptedSettings: string;
             /** @description The sealed sections the change was made over; null when there were none. A mismatch answers 409. */
             expectedEncryptedSettings?: string | null;
+        };
+        UpdateMailMaskedAddressRequest: {
+            enabled?: boolean;
+            encryptedDetails?: string;
         };
         UpdateSettingsRequest: {
             browserNotifications?: boolean;
@@ -5642,6 +5701,112 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MailDirectoryKey"];
                 };
+            };
+        };
+    };
+    listMailMaskedAddresses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailMaskedAddressList"];
+                };
+            };
+        };
+    };
+    createMailMaskedAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMailMaskedAddressRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailMaskedAddress"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    updateMailMaskedAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMailMaskedAddressRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailMaskedAddress"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deleteMailMaskedAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessMessage"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

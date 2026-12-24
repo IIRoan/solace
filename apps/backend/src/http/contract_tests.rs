@@ -348,6 +348,8 @@ fn checked() -> Vec<(String, Vec<String>)> {
         check::<mail::MailKeyRotationRequest>(),
         check::<mail::PutMailTrustRequest>(),
         check::<mail::GetMailTrustRecordRequest>(),
+        check::<mail::CreateMailMaskedAddressRequest>(),
+        check::<mail::UpdateMailMaskedAddressRequest>(),
         check::<mail::MailSenderLogoRequest>(),
         check::<mail::MailSyncQuery>(),
         check::<mail::MailVaultBackupRequest>(),

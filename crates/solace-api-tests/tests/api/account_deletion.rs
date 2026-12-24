@@ -365,6 +365,10 @@ async fn fill_account(app: &TestApp, user: &mut TestUser) -> String {
         &[&format!("suitesync{}", hex(8)), &user.id],
     )
     .await;
+    ok(user
+        .post("/api/mail/masked-addresses", json!({"id": hex(16)}))
+        .await
+        .expect_status(200));
     upload_fixture(user, "avatar.png").await;
     // An abandoned passkey registration leaves its challenge behind.
     ok(user
@@ -746,6 +750,7 @@ async fn deleting_an_account_removes_every_row_mailbox_and_avatar_it_owns() {
         "list_item",
         "mail_directory_entry",
         "mail_jmap_sync_state",
+        "mail_masked_address",
         "mail_vault_backup",
         "notification_job",
         "notification_log",

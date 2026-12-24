@@ -926,6 +926,7 @@ async fn reconcile<C: sea_orm::ConnectionTrait>(
         remote.provisioned(address, provisioning),
     )
     .await?;
+    super::masked::queries::unsettle(db, &existing.id).await?;
     Ok(())
 }
 

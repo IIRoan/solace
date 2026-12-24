@@ -43,6 +43,7 @@ crate::text_enums!(
         AccountNotFound = "ACCOUNT_NOT_FOUND",
         DuplicateReminders = "DUPLICATE_REMINDERS",
         Conflict = "CONFLICT",
+        MaskedAddressLimit = "MASKED_ADDRESS_LIMIT",
         RateLimited = "RATE_LIMITED",
         UpstreamService = "UPSTREAM_SERVICE",
         ServiceUnavailable = "SERVICE_UNAVAILABLE",

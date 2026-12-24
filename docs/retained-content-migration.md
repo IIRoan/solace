@@ -22,7 +22,7 @@ Mail on web and iOS shows **Older encryption keys** under Privacy and security o
 
 The device compares its mail key with the account's published key before and after the check. When another device replaced that key, it shows no totals and asks to open Mail again; a key counts as replaced once the rotation reached the directory. The other items are read page by page: a reminder moved to or from the trash meanwhile is counted once, but run the check again when events were deleted or restored during it. What no key on the device opens is reported as "could not be checked", never as safe. The check sees the outer encryption of a message. A message that was already encrypted when Stalwart encrypted it again can hold an older inner layer, so an account with such mail keeps its earlier mail keys even at zero.
 
-Masked address labels and notes live in Stalwart as `enc1.` values with their own AAD. They were introduced under account root 2, so no generation-1 value exists and the startup sweep leaves them alone.
+Masked address labels and notes live in `mail_masked_address` as `enc1.` values with their own AAD. They were introduced under account root 2, so no generation-1 value exists and the startup sweep leaves them alone.
 
 ## Supported resealing
 

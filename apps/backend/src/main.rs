@@ -104,6 +104,7 @@ fn start_jobs(state: &AppState) -> Vec<JoinHandle<()>> {
             .calendar_sync
             .then(|| scheduler::start(state.clone())),
         solace_server::mail::maintenance::start(state.clone()),
+        Some(solace_server::mail::masked::start(state.clone())),
         Some(solace_server::account::service::start_deletions(
             state.clone(),
         )),

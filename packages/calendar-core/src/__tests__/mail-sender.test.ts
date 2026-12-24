@@ -146,7 +146,26 @@ describe("isMaskedMailAddress", () => {
     expect(isMaskedMailAddress(MASKED.replace("solace.test", "example.com"))).toBe(false);
   });
 
-  it.each(["john.smith@solace.test", "john.0@solace.test", "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9t@solace.test", "alex@solace.test", "", null])(
+  it.each(["k7qd.maple@solace.test", " K7QD.Maple+shop@SOLACE.TEST ", "2345.maple@solace.test", "k7qd.some_word9@solace.test"])("recognises the short address %p", (address) => {
+    expect(isMaskedMailAddress(address)).toBe(true);
+    expect(isMaskedMailAddress(address.replace(/solace/i, "example"))).toBe(false);
+  });
+
+  it.each([
+    "mark.stone@solace.test",
+    "k7qd.@solace.test",
+    "k7qd.maple.x@solace.test",
+    "k7qde.maple@solace.test",
+    "k1qd.maple@solace.test",
+    "maple.k7qd@solace.test",
+    "k7qd@solace.test",
+    "john.smith@solace.test",
+    "john.0@solace.test",
+    "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9t@solace.test",
+    "alex@solace.test",
+    "",
+    null,
+  ])(
     "leaves %p alone",
     (address) => {
       expect(isMaskedMailAddress(address)).toBe(false);
@@ -159,6 +178,19 @@ describe("getSenderNotice", () => {
     expect(getSenderNotice({ identities, recipients: [shop.email], fromEmail: "alex@solace.test", message: received({ to: [{ email: MASKED }] }) })).toBe(
       "You got this at a masked address, which can't send. The recipient will see alex@solace.test.",
     );
+  });
+
+  it("does the same for a short address, which only Delivered-To names when a list or a Bcc used it", () => {
+    const deliveredTo = (email: string) => ({ ...sentTo(null), "header:Delivered-To:asAddresses:all": [[{ email }]] });
+    const notice = (email: string) =>
+      getSenderNotice({
+        identities,
+        recipients: [shop.email],
+        fromEmail: "alex@solace.test",
+        message: received({ to: [{ email: "customers@shop.example" }], ...deliveredTo(email) }),
+      });
+    expect(notice("k7qd.maple@solace.test")).toContain("masked address");
+    expect(notice("work@solace.test")).toBeNull();
   });
 
   it("warns when a list or a Bcc used the masked address, which To never names", () => {
