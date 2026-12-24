@@ -24,7 +24,7 @@ All five are fixed, all 175 slices in the code were read again, and `just test-h
 - An answer without a body still names a content type.
 - Search accepts ISO 8601 dates and the forms the clients send. The reference's parser also takes RFC 2822 dates; no client sends them.
 - A download name that ends in a dot or a space is answered with 400, because the HTTP client package refuses to build that URL.
-- Two events that start at the same moment have no defined order in either backend. PostgreSQL's plan decides, so they can appear swapped.
+- Two events that start at the same moment have no defined order in either backend. PostgreSQL's plan decides, so they can appear swapped. The same goes for the events saved inside one trash entry, and for which copy a lookup by external id returns when two calendars hold one.
 
 ## Behaviour under load
 

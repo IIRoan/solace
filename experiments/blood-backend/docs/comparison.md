@@ -8,7 +8,7 @@ Both are release builds of the same product state: the Rust backend at commit `5
 
 | Question | Better | Why |
 | --- | --- | --- |
-| Same answers and same stored rows? | equal | 30,000 random requests in sequences and 4,211 chosen ones, no unexplained difference |
+| Same answers and same stored rows? | equal | 90,000 random requests in sequences and 4,222 chosen ones, no unexplained difference |
 | Many writers at once | equal | the same rules hold, the same three break |
 | Strictness on the wire | Blood, slightly | 86 of 87 cases as wanted against 84 |
 | Small requests per second | Blood, slightly | 1.1 to 1.3 times with the database, 10 to 30 percent less CPU time per request |
@@ -27,8 +27,8 @@ Both are release builds of the same product state: the Rust backend at commit `5
 
 | Check | Compared | Different |
 | --- | --- | --- |
-| Chosen scenarios (`just test-parity`) | 4,211 answers over 193 operations and 98 scenarios, and every table afterwards | none; two accepted differences are named in its output |
-| Random sequences (`just compare differential`) | 30,000 answers over 104 operations in 200 sequences, and 9,594 stored rows | none; 105 paths that Blood's HTTP package refuses itself are not counted |
+| Chosen scenarios (`just test-parity`) | 4,222 answers over 193 operations and 98 scenarios, and every table afterwards | none; two accepted differences are named in its output |
+| Random sequences (`just compare differential`) | 90,000 answers over 104 operations in 600 sequences, and 28,209 stored rows | none; 265 paths that Blood's HTTP package refuses itself are not counted |
 | Values (`just compare values`) | 9,015 dates, 855 time zone names, 9,000 recurrence rules, 9,093 calendar files, 9,066 JSON texts | 3 zone readings, all Cuba |
 | The repository's API suite | 585 tests in two modes; 19 more start their own Rust server and cannot judge another | one test, see [limitations.md](limitations.md#differences-from-the-reference-that-clients-can-see) |
 | Process tests (start, stop, lost database, live streams, relay, worker) | 37 tests against each | none |
@@ -37,9 +37,9 @@ Both are release builds of the same product state: the Rust backend at commit `5
 
 A random sequence is one account doing 150 things in a row: creating, moving, splitting and deleting events and series, categories, settings, trash, reminders, imports, subscriptions, lists and keys, almost half of them refused, on purpose. Both backends get the same steps, each on its own database. After every sequence all stored rows are compared, not only the answers.
 
-What had to be taken out before the comparison was fair, because the two servers never agree on it and neither do two runs of one: generated ids, the current time, and the order of rows that tie on every sort key.
+What had to be taken out before the comparison was fair, because the two servers never agree on it and neither do two runs of one: generated ids, the current time, the order of rows that tie on every sort key, and the order of the events saved inside one trash entry, which neither backend asks the database for.
 
-These sequences and values found what the chosen scenarios had missed. Fixed in Blood on the way: forms of dates with odd fractions and offsets, numbers in JSON beyond 2⁵³ and with exponents, and duplicate keys. One difference stays: the calendar history of Cuba differs between the operating system's time zone data, which Blood reads, and the copy inside the reference.
+These sequences and values found what the chosen scenarios had missed. Fixed in Blood on the way: forms of dates with odd fractions and offsets, numbers in JSON beyond 2⁵³ and with exponents, and duplicate keys. A later round with new seeds found three more: white space outside ASCII at the ends of a text, which Blood's `std.text.trim` leaves in place and Rust's `trim` removes, which copy an invitation lookup returns when the same file was imported into two calendars, and an import that ends in the last two hours of the year 9999, which Blood answered with 500 instead of 400. One difference stays: the calendar history of Cuba differs between the operating system's time zone data, which Blood reads, and the copy inside the reference.
 
 ## Many writers at once
 
@@ -222,7 +222,7 @@ The same behaviour, module by module, in lines without tests:
 
 ## What these tests changed in Blood
 
-All of this passed 604 suite tests and 4,211 compared answers first.
+All of this passed 604 suite tests and 4,222 compared answers first.
 
 | Found by | Problem | Now |
 | --- | --- | --- |

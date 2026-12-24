@@ -4,7 +4,7 @@ An independent report on a complete second implementation of `apps/backend` in B
 
 ## Answer
 
-**Keep Rust.** Blood can do the job: the whole backend exists, and clients cannot tell it from the reference on 4,211 of 4,211 compared answers. It is somewhat faster on small requests, needs less code and builds in a fraction of the time. But:
+**Keep Rust.** Blood can do the job: the whole backend exists, and clients cannot tell it from the reference on 4,222 of 4,222 compared answers. It is somewhat faster on small requests, needs less code and builds in a fraction of the time. But:
 
 - One malformed request can end the whole process, and no test or check rules that out for good.
 - 32 blocking threads carry all requests. When the database stops answering, everyone else waits too, where the reference keeps answering in milliseconds. The mail server had the same effect until mail got a limit of its own.
@@ -25,12 +25,12 @@ Everything ran on one machine against local containers with synthetic data.
 
 | Check | Result |
 | --- | --- |
-| Blood unit, property and database tests | 273 of 273 |
+| Blood unit, property and database tests | 274 of 274 |
 | Unit tests of the Rust library behind the FFI border | 17 of 17 |
 | The repository's black-box API suite, unchanged, development mode | 584 of the 585 tests that can judge an external server |
 | The same with production settings, still on this machine | 584 of 585 |
-| Chosen requests to both backends, answers and stored rows compared | 4,211 of 4,211 answers identical, 0 tables differ |
-| Random sequences of requests to both, compared in the same way | 30,000 of 30,000 answers identical, 0 tables differ |
+| Chosen requests to both backends, answers and stored rows compared | 4,222 of 4,222 answers identical, 0 tables differ |
+| Random sequences of requests to both, compared in the same way | 90,000 of 90,000 answers identical, 0 tables differ |
 | Readings of dates, zones, rules, calendar files and JSON | 37,026 of 37,029 equal, the other three are Cuba's time zone data |
 | 24 requests at the same moment, 18 races | the same rules hold on both, and the same three break |
 | Unusual HTTP over raw TCP | 86 of 87 cases as strict as wanted, Rust 84 |
