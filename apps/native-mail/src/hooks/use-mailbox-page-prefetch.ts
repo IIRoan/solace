@@ -1,32 +1,42 @@
 import { useEffect, useRef } from "react";
 import type { ListViewToken } from "react-native";
-import { getReachability, mailErrorMessage, onServiceRecovered } from "@workspace/calendar-core";
+import { isOnConnectionCard, mailErrorMessage, onServiceRecovered } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { shouldPrefetchNextMailboxPage } from "@/lib/mail/mail-pagination";
 import type { useMailboxMessages } from "@/lib/mail/use-mail";
 
 type NextPageQuery = Pick<
   ReturnType<typeof useMailboxMessages>,
-  "hasNextPage" | "isError" | "isFetching" | "isFetchingNextPage" | "isRefetchError" | "fetchNextPage" | "refetch"
+  "failureReason" | "hasNextPage" | "isError" | "isFetchNextPageError" | "isFetching" | "isFetchingNextPage" | "fetchNextPage" | "refetch"
 >;
+
+const startPaging = (listId: string | null) => ({
+  listId,
+  isRequested: false,
+  /** A page was wanted and not read, which a refresh and FlatList both forget. */
+  isOwed: false,
+  /** The user was told that the page failed. */
+  isTold: false,
+  isRefreshing: false,
+});
 
 /** Loads the next mailbox page while a page of rows is still below the viewport. */
 export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number, listId: string | null) {
-  const { hasNextPage, isError, isFetching, isFetchingNextPage, isRefetchError, fetchNextPage, refetch } = query;
+  const { failureReason, hasNextPage, isError, isFetchNextPageError, isFetching, isFetchingNextPage, fetchNextPage, refetch } = query;
   const isRefreshing = isFetching && !isFetchingNextPage;
+  // Starring a mail clears the error of a failed refresh, but not the reason why the last request failed.
+  const hasFailedRefresh = failureReason !== null && !isFetchNextPageError;
   const { toast } = useToast();
-  const requestedRef = useRef(false);
-  /** A page was wanted and not read, which a refresh and FlatList both forget. */
-  const owedRef = useRef(false);
-  const wasRefreshingRef = useRef(false);
-  /** The list whose next page was said to have failed. */
-  const toldListRef = useRef<string | null>(null);
+  /** Starts again for each list, so a late answer or an owed page of a list that was left never reaches the next one. */
+  const pagingRef = useRef(startPaging(listId));
   const loadAheadRef = useRef<(lastVisibleIndex: number) => Promise<void>>(async () => {});
 
   useEffect(() => {
+    if (pagingRef.current.listId !== listId) pagingRef.current = startPaging(listId);
+    const paging = pagingRef.current;
     loadAheadRef.current = async (lastVisibleIndex) => {
       // Query state lags one render behind a request, so guard against a second call cancelling the first.
-      if (requestedRef.current) return;
+      if (paging.isRequested) return;
       if (
         !shouldPrefetchNextMailboxPage({
           lastVisibleIndex,
@@ -37,42 +47,43 @@ export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number, l
       ) {
         return;
       }
-      requestedRef.current = true;
+      paging.isRequested = true;
       const readPage = async () => {
-        if (!isFetching && !isRefetchError) return fetchNextPage({ cancelRefetch: false });
+        if (!isFetching && !hasFailedRefresh) return fetchNextPage({ cancelRefetch: false });
         // Read behind rows that are not refreshed yet, the next page would skip mail that moved up since.
         const refreshed = await refetch({ cancelRefetch: false });
-        return refreshed.isError ? refreshed : fetchNextPage({ cancelRefetch: false });
+        return refreshed.isError || paging !== pagingRef.current ? refreshed : fetchNextPage({ cancelRefetch: false });
       };
       const readOn = async () => {
         const { isError: failed, error } = await readPage();
-        owedRef.current = failed;
-        if (!failed) toldListRef.current = null;
-        // While mail cannot be reached, the connection card says so already.
-        else if (toldListRef.current !== listId && !getReachability().unreachable.includes("mail")) {
-          toldListRef.current = listId;
+        if (paging !== pagingRef.current) return;
+        paging.isOwed = failed;
+        if (!failed) paging.isTold = false;
+        else if (!paging.isTold && !isOnConnectionCard("mail")) {
+          paging.isTold = true;
           toast(mailErrorMessage(error, "Could not load more messages. Pull down to try again."), "error");
         }
       };
       await readOn().finally(() => {
-        requestedRef.current = false;
+        paging.isRequested = false;
       });
     };
-  }, [fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isRefetchError, listId, refetch, rowCount, toast]);
+  }, [fetchNextPage, hasFailedRefresh, hasNextPage, isFetching, isFetchingNextPage, listId, refetch, rowCount, toast]);
 
   const readOwedPage = async () => {
-    if (owedRef.current) await loadAheadRef.current(Number.MAX_SAFE_INTEGER);
+    if (pagingRef.current.isOwed) await loadAheadRef.current(Number.MAX_SAFE_INTEGER);
   };
   useEffect(() => onServiceRecovered("mail", readOwedPage), []);
   useEffect(() => {
-    const hasRefreshed = wasRefreshingRef.current && !isRefreshing && !isError;
-    wasRefreshingRef.current = isRefreshing;
+    const paging = pagingRef.current;
+    const hasRefreshed = paging.isRefreshing && !isRefreshing && !isError;
+    paging.isRefreshing = isRefreshing;
     if (hasRefreshed) readOwedPage().catch(() => undefined);
-  }, [isError, isRefreshing]);
+  }, [isError, isRefreshing, listId]);
 
   // The loading row that goes away after a failure counts as a new end, so the page then waits for a scroll, a refresh or mail answering again.
   const onEndReached = () => {
-    if (isError) owedRef.current = true;
+    if (isError) pagingRef.current.isOwed = true;
     else loadAheadRef.current(Number.MAX_SAFE_INTEGER).catch(() => undefined);
   };
 

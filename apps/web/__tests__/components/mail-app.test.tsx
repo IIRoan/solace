@@ -3591,6 +3591,22 @@ describe("MailApp", () => {
         expect(listedIds()).toEqual(["mail-1", "mail-2"]);
       });
 
+      it("does not bring back mail that was moved here before and is gone after a refresh", async () => {
+        await openFirstPage([row("mail-1"), row("mail-2"), row("mail-3")]);
+        await press("Trash mail-3");
+        mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [row("mail-1"), row("mail-2")], total: 3, hasMore: true });
+        await refresh();
+        const late = deferred<Awaited<ReturnType<StalwartJmapClient["getMailboxMessagesAfter"]>>>();
+        mockJmapClient.getMailboxMessagesAfter.mockReturnValueOnce(late.promise);
+        await press("Load more");
+        mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [row("mail-1"), row("mail-2")], total: 2, hasMore: false });
+        await refresh();
+        // Another device had put it back in the inbox when the page was read, and deleted it since.
+        await act(async () => late.resolve({ messages: [row("mail-3")], total: 3, hasMore: false }));
+        expect(listedIds()).toEqual(["mail-1", "mail-2"]);
+        expect(pagesReadBehind()).toEqual(["mail-2"]);
+      });
+
       it("reads behind the last mail that was loaded, not behind other mail of the same second", async () => {
         await openFirstPage([row("mail-1"), row("mail-2")]);
         await deliverSync([row("mail-9")]);
@@ -3608,9 +3624,6 @@ describe("MailApp", () => {
           reportReachability("mail", false);
           reportReachability("mail", true);
         });
-        await answerAgain();
-        expect(pagesReadBehind()).toEqual([]);
-
         mockJmapClient.getMailboxMessagesAfter.mockRejectedValueOnce(new MailServerError("serverFail"));
         await press("Load more");
         expect(container.querySelector('[aria-label="Load more"]')?.getAttribute("data-failed")).toBe("true");
@@ -3621,6 +3634,18 @@ describe("MailApp", () => {
         expect(container.querySelector('[aria-label="Load more"]')?.getAttribute("data-failed")).toBe("false");
         await answerAgain();
         expect(pagesReadBehind()).toEqual(["mail-2", "mail-2"]);
+      });
+
+      it("leaves it to the connection card to say that a page failed while that is shown", async () => {
+        await openFirstPage([row("mail-1"), row("mail-2")]);
+        mockToastError.mockClear();
+        mockJmapClient.getMailboxMessagesAfter.mockRejectedValue(new MailServerError("serverFail"));
+        await act(async () => reportReachability("mail", false));
+        await press("Load more");
+        await act(async () => reportReachability("mail", true));
+        expect(pagesReadBehind()).toEqual(["mail-2", "mail-2"]);
+        expect(container.querySelector('[aria-label="Load more"]')?.getAttribute("data-failed")).toBe("true");
+        expect(mockToastError).not.toHaveBeenCalled();
       });
 
       it("loads ahead again once the list was refreshed after a failed page", async () => {
@@ -3646,6 +3671,20 @@ describe("MailApp", () => {
       expect(mockJmapClient.destroyMessagesIn.mock.calls).toEqual([[expect.anything(), ["mail-2"], folder]]);
       expect(mockToast.mock.calls.map(([title]) => title)).toEqual(said);
       expect(listedIds()).toEqual(said.length > 0 ? ["mail-1", "mail-2"] : ["mail-1"]);
+    });
+
+    it("takes a discarded draft that was found with a search out of the results", async () => {
+      await openInbox([row("mail-1")]);
+      let isDeleted = false;
+      mockJmapClient.searchMailboxMessages.mockImplementation(async () => ({ messages: isDeleted ? [] : [row("mail-2")], total: 0 }));
+      setInputValue(await openMailboxSearch(), "Second");
+      await waitForExpectation(() => expect(listedIds()).toEqual(["mail-2"]));
+      mockJmapClient.destroyMessagesIn.mockImplementationOnce(async () => {
+        isDeleted = true;
+        return [];
+      });
+      await act(async () => getComposeCloseActionsRef().current?.discardDraft?.("mail-2"));
+      await waitForExpectation(() => expect(listedIds()).toEqual([]));
     });
 
     it("asks before the tab closes while a move is still being written", async () => {

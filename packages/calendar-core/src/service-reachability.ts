@@ -102,6 +102,11 @@ export function getReachability(): ReachabilityState {
   return state;
 }
 
+/** The connection card speaks for this service: it cannot be reached, or answered again a moment ago. */
+export function isOnConnectionCard(service: ReachabilityService): boolean {
+  return state.unreachable.includes(service) || state.recovered.includes(service);
+}
+
 export function subscribeReachability(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

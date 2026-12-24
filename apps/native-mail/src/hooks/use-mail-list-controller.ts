@@ -91,6 +91,7 @@ export function useMailListController() {
     runtime,
     mailboxId: resolvedMailboxId,
     searchActive: search.fieldSearchActive,
+    searchRevision: search.searchRevision,
     searchMessages: search.searchMessages,
     searchQuery: search.fieldSearchQuery,
     listFilters: search.listFilters,

@@ -51,9 +51,8 @@ export function partitionCalendarsByKind(
 const NO_ANSWER =
   /^(fetch failed|failed to fetch|load failed|network request failed|networkerror when)/i;
 
-/** The end of a fallback that already asks for another try. */
 /** A closing "Try again." or "Refresh to try again.", which the advice about the connection replaces. */
-const TRY_AGAIN = / (?:[A-Z][^.]* t|T)ry again\.?$/;
+const TRY_AGAIN = /\. [^.]*\btry again\.?$/i;
 
 /** No answer came, because of the connection or a timeout; what the platform says about it is not for people. */
 export function isConnectionFailure(error: unknown): boolean {

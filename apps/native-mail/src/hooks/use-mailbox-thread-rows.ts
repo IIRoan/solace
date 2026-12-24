@@ -23,6 +23,7 @@ interface MailboxThreadRowsParams {
   runtime: MailRuntime | undefined;
   mailboxId: string | null;
   searchActive: boolean;
+  searchRevision: number;
   searchMessages: JmapEmailMessage[];
   searchQuery: ReturnType<typeof useMailboxMessages>;
   listFilters: MailListFilters;
@@ -49,6 +50,7 @@ export function useMailboxThreadRows({
   runtime,
   mailboxId,
   searchActive,
+  searchRevision,
   searchMessages,
   searchQuery,
   listFilters,
@@ -125,7 +127,7 @@ export function useMailboxThreadRows({
   const pagePrefetch = useMailboxPagePrefetch(
     activeMessagesQuery,
     threadRows.length,
-    searchActive ? "search" : mailboxId,
+    searchActive ? `search ${searchRevision}` : mailboxId,
   );
   const readerPrefetch = useMailReaderPrefetch(runtime);
   const pageViewableChanged = pagePrefetch.onViewableItemsChanged;

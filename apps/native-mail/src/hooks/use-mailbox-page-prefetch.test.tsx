@@ -3,7 +3,7 @@
 import React, { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ListViewToken } from "react-native";
-import { QueryClient, QueryClientProvider, useInfiniteQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
 import { MailServerError, reportReachability } from "@workspace/calendar-core";
 import { nextMailboxPosition, type MailboxMessagesPage } from "@/lib/mail/mail-message-cache";
 import { useMailboxPagePrefetch } from "./use-mailbox-page-prefetch";
@@ -46,7 +46,7 @@ function Inbox({ folderId = "inbox" }: { folderId?: string }) {
 
 const step = async (change: () => void) => {
   await act(async () => change());
-  await act(async () => new Promise((done) => setTimeout(done, 5)));
+  await act(async () => jest.advanceTimersByTimeAsync(5));
 };
 /** What FlatList does each time its content changes height, which the loading row at its end does too. */
 const contentChanged = () => step(() => list.onEndReached());
@@ -68,8 +68,19 @@ const pullDown = async () => {
   await step(() => arrive());
 };
 const mailAnswers = (isReachable: boolean) => step(() => reportReachability("mail", isReachable));
+const connectionCardGoes = () => act(async () => jest.advanceTimersByTimeAsync(3_000));
+/** What starring a mail does to the list, which also clears the error of its last request. */
+const starFirst = () =>
+  step(() => client.setQueryData<InfiniteData<MailboxMessagesPage>>(QUERY_KEY, (data) => data && {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      messages: page.messages.map((message, index) => (index === 0 ? { ...message, keywords: { $flagged: true } } : message)),
+    })),
+  }));
 
 beforeEach(async () => {
+  jest.useFakeTimers();
   folder = ["m1", "m2", "m3", "m4", "m5", "m6"];
   mockToast.mockClear();
   readPage.mockReset().mockImplementation(async (position) => answer(position));
@@ -83,6 +94,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
   reportReachability("mail", true);
+  jest.runOnlyPendingTimers();
+  jest.useRealTimers();
 });
 
 it("lets a refresh finish before it reads on, so mail that moved up is not skipped", async () => {
@@ -157,8 +170,10 @@ it("does not read on behind rows that could not be refreshed", async () => {
   await step(() => fail());
   expect(list.rows).toEqual(["m1", "m2"]);
   expect(readPage.mock.calls).toEqual([[0], [0]]);
+  await starFirst();
   await scrollTo(1);
   expect(list.rows).toEqual(["m2", "m3", "m4", "m5"]);
+  expect(readPage.mock.calls).toEqual([[0], [0], [0], [2]]);
 });
 
 it("says once per folder that a page failed, and nothing while the connection card says it", async () => {
@@ -171,6 +186,9 @@ it("says once per folder that a page failed, and nothing while the connection ca
   expect(mockToast).not.toHaveBeenCalled();
   await mailAnswers(true);
   await scrollTo(1);
+  expect(mockToast).not.toHaveBeenCalled();
+  await connectionCardGoes();
+  await scrollTo(1);
   expect(mockToast).toHaveBeenCalledTimes(1);
   await pullDown();
   expect(readPage.mock.calls.slice(-2)).toEqual([[0], [2]]);
@@ -178,4 +196,42 @@ it("says once per folder that a page failed, and nothing while the connection ca
   await show("archive");
   await scrollTo(1);
   expect(mockToast).toHaveBeenCalledTimes(2);
+});
+
+it("does not ask for the page another list is owed", async () => {
+  await show("search 1");
+  readPage.mockRejectedValueOnce(new MailServerError("serverFail"));
+  await scrollTo(1);
+  expect(mockToast).toHaveBeenCalledTimes(1);
+  await show();
+  readPage.mockClear();
+  await pullDown();
+  await mailAnswers(false);
+  await mailAnswers(true);
+  expect(readPage.mock.calls).toEqual([[0]]);
+});
+
+it("leaves the list that is open now alone when an answer for the last one comes late", async () => {
+  await show("search 1");
+  let fail = () => {};
+  readPage.mockImplementationOnce(() => new Promise((_, reject) => {
+    fail = () => reject(new MailServerError("serverFail"));
+  }));
+  await scrollTo(1);
+  await show();
+  await scrollTo(1);
+  expect(list.rows).toEqual(["m1", "m2", "m3", "m4"]);
+  await step(() => fail());
+  expect(mockToast).not.toHaveBeenCalled();
+
+  await show("search 2");
+  let arrive = () => {};
+  readPage.mockImplementationOnce((position) => new Promise((resolve) => {
+    arrive = () => resolve(answer(position));
+  }));
+  await step(() => list.pull());
+  await scrollTo(1);
+  await show();
+  await step(() => arrive());
+  expect(list.rows).toEqual(["m1", "m2", "m3", "m4"]);
 });

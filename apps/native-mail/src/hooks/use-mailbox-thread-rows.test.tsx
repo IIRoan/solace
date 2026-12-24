@@ -15,7 +15,8 @@ jest.mock("@/lib/mail/use-conversation-thread", () => ({ useConversationListExtr
 jest.mock("@/lib/mail/use-conversation-decrypted-previews", () => ({
   useConversationDecryptedPreviews: () => ({ previews: {} }),
 }));
-jest.mock("./use-mailbox-page-prefetch", () => ({ useMailboxPagePrefetch: () => ({}) }));
+const mockPagePrefetch = jest.fn((..._args: unknown[]) => ({}));
+jest.mock("./use-mailbox-page-prefetch", () => ({ useMailboxPagePrefetch: (...args: unknown[]) => mockPagePrefetch(...args) }));
 jest.mock("./use-mail-reader-prefetch", () => ({ useMailReaderPrefetch: () => ({}) }));
 
 it("keeps grouped rows stable until the day filter changes", async () => {
@@ -26,6 +27,7 @@ it("keeps grouped rows stable until the day filter changes", async () => {
     runtime: undefined,
     mailboxId: "inbox",
     searchActive: false,
+    searchRevision: 0,
     searchMessages: [],
     searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
     listFilters: { ...DEFAULT_MAIL_LIST_FILTERS, age: "today" },
@@ -60,6 +62,7 @@ it("calls a mailbox failed only while it has nothing to show", async () => {
       runtime: undefined,
       mailboxId: "inbox",
       searchActive: false,
+      searchRevision: 0,
       searchMessages: [],
       searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
       listFilters: DEFAULT_MAIL_LIST_FILTERS,
@@ -84,6 +87,37 @@ it("calls a mailbox failed only while it has nothing to show", async () => {
     expect(state?.threadRows).toHaveLength(1);
   } finally {
     mockPage = loadedPage;
+    await act(async () => root.unmount());
+  }
+});
+
+it("pages the folder and each search in it as lists of their own", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  function Rows({ searchRevision }: { searchRevision: number }) {
+    useMailboxThreadRows({
+      runtime: undefined,
+      mailboxId: "inbox",
+      searchActive: searchRevision > 0,
+      searchRevision,
+      searchMessages: [],
+      searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
+      listFilters: DEFAULT_MAIL_LIST_FILTERS,
+      listFilterActive: searchRevision > 0,
+      timezone: "UTC",
+      dayKey: "2026-03-28",
+      refetchRuntime: async () => undefined,
+    });
+    return null;
+  }
+  try {
+    const listIds = new Set<unknown>();
+    for (const searchRevision of [0, 1, 2]) {
+      await act(async () => root.render(<Rows searchRevision={searchRevision} />));
+      listIds.add(mockPagePrefetch.mock.lastCall?.[2]);
+    }
+    expect(listIds.size).toBe(3);
+  } finally {
     await act(async () => root.unmount());
   }
 });

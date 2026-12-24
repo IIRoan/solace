@@ -15,6 +15,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   describeMailDelete,
+  isOnConnectionCard,
   mailErrorMessage,
   onServiceRecovered,
   UntrustedMailDomainError,
@@ -1409,15 +1410,16 @@ export function useMailApp() {
     setIsLoadingMore(true);
     setLoadMoreFailed(false);
     const fetchNextPage = async () => {
-      const page = await mailMoves.readSettled(async () => {
+      let refreshes = listRefreshesRef.current;
+      const readNext = () => {
         const list = isOpen(activeMailboxRef.current) ? activeMailboxRef.current : activeMailbox;
-        const refreshes = listRefreshesRef.current;
-        const next = await client.getMailboxMessagesAfter(session, mailboxId, loadedRows(list), pageSize);
-        return { ...next, refreshes };
-      });
-      const current = activeMailboxRef.current;
+        refreshes = listRefreshesRef.current;
+        return client.getMailboxMessagesAfter(session, mailboxId, loadedRows(list), pageSize);
+      };
       // Behind a list that a refresh replaced meanwhile, this page could leave a gap or bring back mail that has left.
-      if (!page || !isOpen(current) || page.refreshes !== listRefreshesRef.current) return;
+      const page = await mailMoves.readSettled(readNext, () => refreshes === listRefreshesRef.current);
+      const current = activeMailboxRef.current;
+      if (!page || !isOpen(current)) return;
       const append = ({ messages, loadedTo }: MailMailboxMessagesCache): MailMailboxMessagesCache => ({
         messages: sortMessagesByReceivedAt([...messages, ...appendMailboxMessages(messages, page.messages)]),
         hasMore: page.hasMore,
@@ -1430,6 +1432,7 @@ export function useMailApp() {
       log.error("Failed to load more messages", error);
       if (!isOpen(activeMailboxRef.current)) return;
       setLoadMoreFailed(true);
+      if (isOnConnectionCard("mail")) return;
       toast.error(mailErrorMessage(error, "Could not load more messages. Refresh to try again."), { id: "mail-load-more" });
     }).finally(() => setIsLoadingMore(false));
   };
@@ -2345,6 +2348,7 @@ export function useMailApp() {
           ),
         };
       });
+      void queryClient.invalidateQueries({ queryKey: mailQueryKeys.inlineSearches() });
       setSelectedMessageId((current) => (current === draftId ? null : current));
     } catch (error) {
       log.error("Failed to discard draft", error);

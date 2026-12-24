@@ -906,6 +906,27 @@ describe("lists read around a move", () => {
     await expect(view.moves.readSettled(async () => ({ messages: [row("m1")] }))).resolves.toBeNull();
   });
 
+  it("takes nothing from a page that is no longer wanted, and does not read it again", async () => {
+    await move(["m1"]);
+    await flush();
+    let isWanted = true;
+    let answer: () => void = () => undefined;
+    const page = jest.fn(async () => {
+      if (page.mock.calls.length === 1) await new Promise<void>((resolve) => { answer = resolve; });
+      return { messages: [row("m1")] };
+    });
+    const read = view.moves.readSettled(page, () => isWanted);
+    await flush();
+    await move(["m2"]);
+    await flush();
+    isWanted = false;
+    await act(async () => { answer(); await read; });
+    await expect(read).resolves.toBeNull();
+    expect(page).toHaveBeenCalledTimes(1);
+    expect(view.rows).toEqual(["m3"]);
+    expect(view.moves.isInMailbox("m1", "inbox")).toBe(false);
+  });
+
   it("asks again about mail in dispute with the next snapshot when it could not be checked", async () => {
     await move(["m1"]);
     await flush();

@@ -2,6 +2,7 @@ import {
   REACHABILITY_RETRY_MS,
   getReachability,
   isJmapServerUnavailable,
+  isOnConnectionCard,
   isUnreachableError,
   onServiceRecovered,
   reachabilityNotice,
@@ -47,10 +48,13 @@ describe("service reachability", () => {
     reportReachability("mail", false);
     expect(getReachability()).toBe(snapshot);
     expect(snapshot.unreachable).toEqual(["mail"]);
+    expect(isOnConnectionCard("mail")).toBe(true);
     reportReachability("mail", true);
     expect(getReachability()).toMatchObject({ unreachable: [], recovered: ["mail"], retryAt: null });
+    expect([isOnConnectionCard("mail"), isOnConnectionCard("api")]).toEqual([true, false]);
     jest.advanceTimersByTime(3_000);
     expect(getReachability().recovered).toEqual([]);
+    expect(isOnConnectionCard("mail")).toBe(false);
     unsubscribe();
   });
 

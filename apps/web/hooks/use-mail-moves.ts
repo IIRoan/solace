@@ -201,9 +201,10 @@ export function useMailMoves(input: {
     );
   };
 
-  /** Reads mail while no move is under way, or leaves out what a slow one decides, so the answer says where it is now, also when another device moved it; null once the mailbox closed. */
+  /** Reads mail while no move is under way, or leaves out what a slow one decides, so the answer says where it is now, also when another device moved it; null once the mailbox closed or nobody wants the answer any more. */
   const readSettled = async <T extends { messages: JmapEmailMessage[] }>(
     read: () => Promise<T>,
+    isWanted: () => boolean = () => true,
   ): Promise<T | null> => {
     const state = activeState();
     while (state && isOpen(state)) {
@@ -214,7 +215,7 @@ export function useMailMoves(input: {
       const undecided = new Set(Array.from(state.messages).flatMap(([id, { settled }]) => (settled ? id : [])));
       const order = ++state.lastRead;
       const page = await read();
-      if (!isOpen(state)) break;
+      if (!isOpen(state) || !isWanted()) break;
       if (state.lastStep !== step) continue;
       const readFolders = new Map(page.messages.map(({ id, mailboxIds }) => [id, mailboxIds]));
       const known = page.messages.filter(({ id, mailboxIds }) => {
