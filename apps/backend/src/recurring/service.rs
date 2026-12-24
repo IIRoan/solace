@@ -302,7 +302,7 @@ fn series_update(
         row.reminder = Set(Some(reminder(minutes)?));
     }
     if let Some(recurrence) = &updates.recurrence {
-        row.recurrence = Set(Some(recurrence.clone()));
+        row.recurrence = Set(rule_or_none(recurrence));
     }
     if let Some(calendar_id) = &updates.calendar_id {
         row.calendar_id = Set(calendar_id.0.clone());
@@ -370,10 +370,10 @@ pub async fn edit(
         RecurrenceScope::ThisAndFuture => {
             let date = column(occurrence_date(occurrence, "this_and_future", "edit")?)?;
             let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
-            let recurrence = updates
-                .recurrence
-                .clone()
-                .or_else(|| current.row.recurrence.clone());
+            let recurrence = updates.recurrence.as_ref().map_or_else(
+                || current.row.recurrence.clone(),
+                |chosen| rule_or_none(chosen),
+            );
             let own = match &request.detached_event_id {
                 Some(own) => {
                     let own = detached(&transaction, &current.row, date, &own.0).await?;
@@ -586,6 +586,11 @@ async fn hand_over_exceptions<C: ConnectionTrait>(
     queries::replace_exceptions(db, &series.id, kept)
         .await
         .map_err(Into::into)
+}
+
+/// An empty rule ends the repeating; stored as text it would list the event nowhere.
+fn rule_or_none(chosen: &str) -> Option<String> {
+    (!chosen.is_empty()).then(|| chosen.to_owned())
 }
 
 fn stored_rule(row: &calendar_event::Model) -> Option<Rule> {

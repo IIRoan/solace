@@ -318,6 +318,12 @@ describe("persistRecurringEventEdit", () => {
       expect(api.editRecurringEvent.mock.calls[0]?.[1].updates.recurrence).toBeUndefined();
     });
 
+    it.each(["this_and_future", "all"] as const)("keeps the series repeating when a form without a rule changes the title for %s", async (scope) => {
+      api.getEvent.mockResolvedValue(series as never);
+      await persistRecurringEventEdit({ event: own, scope, updates: { title: "Sync", recurrence: "" }, newEventId: "half" });
+      expect(api.editRecurringEvent.mock.calls[0]?.[1].updates).not.toHaveProperty("recurrence", "");
+    });
+
     it("deletes it with those that follow its original date", async () => {
       api.getEvent.mockResolvedValue(series as never);
       api.deleteRecurringEvent.mockResolvedValue({ success: true } as never);

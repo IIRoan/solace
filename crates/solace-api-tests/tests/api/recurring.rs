@@ -2893,6 +2893,33 @@ fn on(day: &str, hour: &str) -> String {
 }
 
 #[tokio::test]
+async fn a_series_that_no_longer_repeats_stays_listed_once() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let calendar = calendar_id(&mut user, "Work").await;
+    let end_repeating = || RecurringUpdates {
+        recurrence: Some(String::new()),
+        ..RecurringUpdates::default()
+    };
+
+    let series = weekly_series(&mut user, &calendar).await.id.0;
+    let days = starts(&mut user).await;
+    let future = edit_request("this_and_future", Some(&days[2]), end_repeating());
+    let last = edit(&mut user, &series, &future).await.id.0;
+    assert_eq!(stored_rule(&app, &last).await, None);
+    assert_eq!(starts(&mut user).await, days[..3]);
+
+    edit(
+        &mut user,
+        &series,
+        &edit_request("all", None, end_repeating()),
+    )
+    .await;
+    assert_eq!(stored_rule(&app, &series).await, None);
+    assert_eq!(starts(&mut user).await, [days[0].clone(), days[2].clone()]);
+}
+
+#[tokio::test]
 async fn an_undo_leaves_a_dragged_occurrence_changed_since_alone() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;
