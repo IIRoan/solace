@@ -7,8 +7,8 @@ import {
   isDomainEntry,
   MAIL_FILTERS_LOAD_FAILED,
   MAIL_FILTERS_OTHER_SCRIPT,
+  SENDER_LISTS_ALLOW_NOTICE,
   SENDER_LISTS_SERVER_NOTICE,
-  SENDER_LISTS_TRUST_NOTICE,
   senderChangeAction,
   senderEntryList,
   senderEntryTargets,
@@ -177,7 +177,7 @@ function SenderChoice({
             {describeSenderChange(lists, entry, list)}
           </p>
           <p className="text-[13px] leading-[1.45] text-muted-foreground text-pretty">
-            {list === "allowed" ? `${SENDER_LISTS_TRUST_NOTICE} ` : null}
+            {list === "allowed" ? `${SENDER_LISTS_ALLOW_NOTICE} ` : null}
             {SENDER_LISTS_SERVER_NOTICE}
           </p>
         </>

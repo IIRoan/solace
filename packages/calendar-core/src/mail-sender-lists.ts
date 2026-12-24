@@ -14,8 +14,11 @@ export const SENDER_LISTS_SERVER_NOTICE =
   "Your mail server keeps these addresses and domains unencrypted, so it can sort new mail while your apps are closed.";
 export const SENDER_LISTS_TRUST_NOTICE =
   "Allowing a sender never changes signature checks or the encryption keys you saved.";
+const SIMPLELOGIN_NOTICE = "When SimpleLogin forwards mail, only the forward is verified, not who wrote it.";
+/** What a confirmation says once Allow is picked. */
+export const SENDER_LISTS_ALLOW_NOTICE = `${SIMPLELOGIN_NOTICE} ${SENDER_LISTS_TRUST_NOTICE}`;
 export const SENDER_LISTS_ORDER_NOTICE =
-  "An address goes before its domain, and allowed goes before blocked. Mail that only claims to come from an allowed sender doesn't count as allowed. When SimpleLogin forwards mail, only the forward is verified, not who wrote it.";
+  `An address goes before its domain, and allowed goes before blocked. Mail that only claims to come from an allowed sender doesn't count as allowed. ${SIMPLELOGIN_NOTICE}`;
 export const SENDER_LISTS_MAX_ENTRIES = 1024;
 
 const MAX_ENTRY_LENGTH = 255;

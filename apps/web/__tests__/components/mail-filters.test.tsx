@@ -7,6 +7,7 @@ import {
   FOREIGN_MAIL_RULE_TITLE,
   MAIL_FILTERS_OTHER_SCRIPT,
   MAIL_RULES_SERVER_NOTICE,
+  SENDER_LISTS_ALLOW_NOTICE,
   SENDER_LISTS_SERVER_NOTICE,
   SENDER_LISTS_TRUST_NOTICE,
   type MailFilterChange,
@@ -162,7 +163,10 @@ describe("block or allow from a message", () => {
   it("starts on Allow for mail in Spam and says what allowing leaves alone", async () => {
     showDialog({ email: "eve@shop.test", inSpam: true });
     expect(text()).toContain("stays out of Spam when the sender is verified");
-    expect(text()).toContain(SENDER_LISTS_TRUST_NOTICE);
+    expect(text()).toContain(SENDER_LISTS_ALLOW_NOTICE);
+    await click(button("Block"));
+    expect(text()).not.toContain("SimpleLogin");
+    await click(button("Allow"));
     await click(button("Allow address"));
     expect(mockSetSender).toHaveBeenCalledWith("eve@shop.test", "allowed");
   });
@@ -197,7 +201,7 @@ describe("rules", () => {
   const rules = [
     { id: "r1", enabled: true, position: 1, rule: RECEIPTS },
     { id: "r2", enabled: true, position: 2, rule: { ...RECEIPTS, moveTo: "gone" } },
-    { id: "r3", enabled: false, position: 3, rule: null },
+    { id: "r3", enabled: false, position: 3, rule: null, foreign: "as listed" },
   ];
 
   it("shows the order, what each rule does and which one never runs", async () => {
@@ -215,8 +219,11 @@ describe("rules", () => {
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain("Delete this rule?");
     expect(dialog?.contains(document.activeElement)).toBe(true);
+    // The list is read again while the question is open.
+    mockController.filters = { ...EMPTY, rules: [rules[0]!, rules[1]!, { ...rules[2]!, foreign: "changed since" }] };
+    showRules();
     await click(button("Delete rule"));
-    expect(mockSave).toHaveBeenLastCalledWith({ type: "deleteRule", id: "r3", opened: null });
+    expect(mockSave).toHaveBeenLastCalledWith({ type: "deleteRule", id: "r3", opened: "as listed" });
   });
 
   it("creates a rule from addresses and refuses one without an action", async () => {
@@ -255,6 +262,17 @@ describe("rules", () => {
     await click(button("Delete rule"));
     expect(mockSave).toHaveBeenCalledWith({ type: "deleteRule", id: "r1", opened: RECEIPTS });
     expect(document.querySelector("form")).toBeNull();
+  });
+
+  it("can't delete the open rule while its save is running", async () => {
+    mockController.filters = { ...EMPTY, rules: [rules[0]!] };
+    mockController.saving = true;
+    showRules();
+    await openRule(0);
+    expect((button("Delete") as HTMLButtonElement).disabled).toBe(true);
+    mockController.saving = false;
+    showRules();
+    expect((button("Delete") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("leaves another rule's form open when an earlier save is answered late", async () => {

@@ -6,6 +6,7 @@ import {
   MAIL_FILTERS_LOAD_FAILED,
   MAIL_FILTERS_OTHER_SCRIPT,
   MAIL_RULES_SERVER_NOTICE,
+  SENDER_LISTS_ALLOW_NOTICE,
   SENDER_LISTS_SERVER_NOTICE,
   SENDER_LISTS_TRUST_NOTICE,
   type MailFilterChange,
@@ -135,7 +136,7 @@ function type(label: string, value: string) {
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   jest.clearAllMocks();
-  Object.assign(mockController, { filters: EMPTY, loadFailed: false, provisioned: true });
+  Object.assign(mockController, { filters: EMPTY, loadFailed: false, provisioned: true, saving: false });
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -217,7 +218,10 @@ describe("block or allow from a message", () => {
 
   it("starts on Allow for mail in Spam and takes a listed sender off its list", async () => {
     show(view(true));
-    expect(text()).toContain(SENDER_LISTS_TRUST_NOTICE);
+    expect(text()).toContain(SENDER_LISTS_ALLOW_NOTICE);
+    await press("Block");
+    expect(text()).not.toContain("SimpleLogin");
+    await press("Allow");
     await press("Allow address");
     expect(mockSetSender).toHaveBeenLastCalledWith("eve@shop.test", "allowed");
 
@@ -237,7 +241,7 @@ describe("rules", () => {
       rules: [
         { id: "r1", enabled: true, position: 1, rule: RECEIPTS },
         { id: "r2", enabled: true, position: 2, rule: { ...RECEIPTS, moveTo: "a" } },
-        { id: "r3", enabled: true, position: 3, rule: null },
+        { id: "r3", enabled: true, position: 3, rule: null, foreign: "as listed" },
       ],
     };
     show(<MailRulesSettingsContent />);
@@ -252,7 +256,7 @@ describe("rules", () => {
     expect(mockSave).toHaveBeenCalledTimes(2);
     const buttons = mockAlert.mock.calls[0]?.[2] as { style: string; onPress?: () => void }[];
     act(() => buttons.find(({ style }) => style === "destructive")?.onPress?.());
-    expect(mockSave).toHaveBeenLastCalledWith({ type: "deleteRule", id: "r3", opened: null });
+    expect(mockSave).toHaveBeenLastCalledWith({ type: "deleteRule", id: "r3", opened: "as listed" });
     await press("New rule");
     expect(mockNavigate).toHaveBeenCalledWith("rule-new");
   });
@@ -295,6 +299,15 @@ describe("rules", () => {
       const buttons = mockAlert.mock.lastCall?.[2] as { style: string; onPress?: () => void }[];
       act(() => buttons.find(({ style }) => style === "destructive")?.onPress?.());
       expect(mockSave).toHaveBeenLastCalledWith({ type: "deleteRule", id: "r1", opened: RECEIPTS });
+    }
+  });
+
+  it("can't delete the rule while its save is running", () => {
+    mockController.filters = { ...EMPTY, rules: [{ id: "r1", enabled: true, position: 1, rule: RECEIPTS }] };
+    for (const saving of [true, false]) {
+      mockController.saving = saving;
+      show(<MailRulePage key={String(saving)} pageId="rule-edit:r1" />);
+      expect(find<HTMLButtonElement>("Delete rule").disabled).toBe(saving);
     }
   });
 

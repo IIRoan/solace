@@ -21,8 +21,8 @@ export type MailRule = {
   markRead: boolean;
 };
 
-/** `rule` is null for a rule Solace did not make: it can be turned off, moved or deleted, never rewritten. */
-export type MailRuleEntry = { id: string; enabled: boolean; position: number; rule: MailRule | null };
+/** `rule` is null for a rule Solace did not make: it can be turned off, moved or deleted, never rewritten; `foreign` then tells whether it changed. */
+export type MailRuleEntry = { id: string; enabled: boolean; position: number; rule: MailRule | null; foreign?: string };
 
 export type MailRuleGuard = { id: string; index: number; ready: boolean };
 
@@ -50,7 +50,7 @@ export const MAIL_RULES_DESCRIPTION = "Sort new mail on the mail server, also wh
 export const MAIL_RULES_SERVER_NOTICE =
   "Your mail server keeps these addresses and list names unencrypted so it can run your rules. It never sees the names of folders you made, and rules can't look at the text of a message.";
 export const MAIL_RULES_ORDER_NOTICE =
-  "Blocked and allowed senders go first, then your auto-reply, then these rules from top to bottom. The first rule that moves a message is the last one that runs. Suspected spam skips them all and goes to Spam, or stays in your Inbox when it answers a message you sent.";
+  "Blocked and allowed senders go first, then your auto-reply, then these rules from top to bottom. The first rule that moves a message is the last one that runs. Suspected spam gets no auto-reply. Unless it comes from a verified sender you allowed, it also skips these rules and goes to Spam, or to your Inbox when it answers a message you sent.";
 export const MAIL_RULE_FOLDER_GONE = "This folder no longer exists. Choose another one.";
 export const MAIL_RULES_MAX = 100;
 /** Stalwart's limit for one address condition, where a domain takes two values. */
@@ -133,14 +133,21 @@ function canonical(value: unknown): unknown {
   return Object.fromEntries(entries);
 }
 
-function sameRule(a: Pick<MailRuleWire, "conditions" | "actions">, b: { conditions: unknown; actions: unknown }): boolean {
-  const text = (rule: { conditions: unknown; actions: unknown }) =>
-    JSON.stringify([canonical(rule.conditions), canonical(rule.actions)]);
-  return text(a) === text(b);
+function ruleText(rule: { conditions: unknown; actions: unknown }): string {
+  return JSON.stringify([canonical(rule.conditions), canonical(rule.actions)]);
+}
+
+function sameRule(a: { conditions: unknown; actions: unknown }, b: { conditions: unknown; actions: unknown }): boolean {
+  return ruleText(a) === ruleText(b);
 }
 
 export function sameMailRule(a: MailRule, b: MailRule): boolean {
   return sameRule(encodeMailRule(a), encodeMailRule(b));
+}
+
+/** Whether a stored rule still does what it did when `opened` was read: Solace's own form of it, or `foreign`. */
+export function isStillRule({ rule, foreign }: MailRuleEntry, opened: MailRule | string | undefined): boolean {
+  return rule && typeof opened === "object" ? sameMailRule(rule, opened) : !rule && foreign === opened;
 }
 
 function members(value: unknown): Record<string, unknown>[] {
@@ -178,8 +185,12 @@ export function readMailRules(stored: MailRuleWire[]): { rules: MailRuleEntry[];
   const guards: MailRuleGuard[] = [];
   for (const wire of stored) {
     const index = wire.name === GUARD_NAME ? GUARDS.findIndex((guard) => sameRule(wire, guard)) : -1;
-    if (index >= 0) guards.push({ id: wire.id, index, ready: wire.isEnabled && wire.position === 0 });
-    else rules.push({ id: wire.id, enabled: wire.isEnabled, position: wire.position, rule: wire.name === RULE_NAME ? decodeMailRule(wire) : null });
+    if (index >= 0) {
+      guards.push({ id: wire.id, index, ready: wire.isEnabled && wire.position === 0 });
+      continue;
+    }
+    const rule = wire.name === RULE_NAME ? decodeMailRule(wire) : null;
+    rules.push({ id: wire.id, enabled: wire.isEnabled, position: wire.position, rule, ...(rule ? {} : { foreign: ruleText(wire) }) });
   }
   return { rules: rules.sort((a, b) => a.position - b.position), guards };
 }

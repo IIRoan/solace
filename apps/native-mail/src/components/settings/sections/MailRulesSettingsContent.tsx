@@ -120,7 +120,7 @@ function MailRuleRow({
 }) {
   const { theme } = useTheme();
   const styles = createStyles(theme);
-  const { id, enabled, rule } = entry;
+  const { id, enabled, rule, foreign } = entry;
   const title = rule ? mailRuleTitle(rule) : FOREIGN_MAIL_RULE_TITLE;
   const summary = rule ? mailRuleSummary(rule, filters.folders) : FOREIGN_MAIL_RULE_SUMMARY;
   const note = mailRuleNote(entry, filters);
@@ -143,7 +143,7 @@ function MailRuleRow({
           <IconButton
             name="trash-2"
             label={`Delete ${name}`}
-            onPress={() => confirmDelete(title, () => save({ type: "deleteRule", id, opened: rule }))}
+            onPress={() => confirmDelete(title, () => save({ type: "deleteRule", id, opened: foreign }))}
           />
         )}
         <IconButton name="chevron-up" disabled={index === 0} label={`Move ${name} up`} onPress={() => move(-1)} />
@@ -311,6 +311,7 @@ function MailRuleFormView({
         <SheetButton
           label="Delete rule"
           variant="destructive"
+          disabled={saving}
           onPress={() =>
             confirmDelete(mailRuleTitle(opened.rule), () => {
               back();

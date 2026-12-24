@@ -1,12 +1,13 @@
 import { describe, expect, it } from "@jest/globals";
 import {
   applyMailFilterChange,
-  assertMailFiltersSet,
   buildMailFiltersSetCalls,
+  confirmMailFiltersSet,
   MailFilterError,
   onlyInMailFilterState,
   parseMailFilterFolders,
   parseMailFilters,
+  remainingMailFilterCalls,
   withPendingMailFilterChanges,
   type MailFilterChange,
   type MailFilters,
@@ -20,10 +21,10 @@ const EMPTY: MailFilters = { blocked: [], allowed: [], rules: [], guards: [], fo
 
 function answers(scripts: object[] = []): JmapMethodCallLike[] {
   return [
-    ["x:BlockedSender/get", { list: [{ id: "1", address: "@spam.example" }] }, "g1"],
-    ["x:SafeSender/get", { list: [] }, "g2"],
-    ["x:MailRule/get", { list: [] }, "g3"],
-    ["SieveScript/get", { state: "s1", list: scripts }, "g4"],
+    ["SieveScript/get", { state: "s1", list: scripts }, "g1"],
+    ["x:BlockedSender/get", { list: [{ id: "1", address: "@spam.example" }] }, "g2"],
+    ["x:SafeSender/get", { list: [] }, "g3"],
+    ["x:MailRule/get", { list: [] }, "g4"],
     ["Mailbox/get", { state: "s1", list: FOLDERS }, "g5"],
   ];
 }
@@ -40,7 +41,9 @@ describe("parseMailFilters", () => {
   it("refuses an answer it cannot read instead of showing empty lists", () => {
     const unreadable: JmapMethodCallLike[][] = [
       [["error", { type: "unknownMethod" }, "g1"]],
-      [...answers().slice(0, 2), ["x:MailRule/get", { list: [{ id: "a" }] }, "g3"]],
+      [["x:MailRule/get", { list: [{ id: "a" }] }, "g4"], ...answers()],
+      // What a save looked up is no list of what is stored.
+      [["x:MailRule/get", { list: [] }, "r-ids"], ...answers().filter(([, , id]) => id !== "g4"), ["error", { type: "serverFail" }, "g4"]],
       answers([{ name: "phone" }]),
       answers([{ name: "phone", isActive: "yes" }]),
     ];
@@ -69,12 +72,16 @@ describe("applyMailFilterChange", () => {
   });
 
   it("deletes a rule only as it was when its owner chose to", () => {
-    const remove = (filters: MailFilters, id: string, opened: MailRule | null) => () => applyMailFilterChange(filters, { type: "deleteRule", id, opened });
-    expect(remove(two, "r0", { ...RULE, markRead: true })).toThrow("wasn't deleted");
-    expect(remove(two, "r0", null)).toThrow("wasn't deleted");
-    const foreign = { ...EMPTY, rules: [{ id: "f", enabled: true, position: 1, rule: null }] };
-    expect(ids(remove(foreign, "f", null)())).toEqual([]);
-    expect(remove(foreign, "f", RULE)).toThrow("wasn't deleted");
+    const remove = (filters: MailFilters, id: string, opened?: MailRule | string) => () => applyMailFilterChange(filters, { type: "deleteRule", id, opened });
+    expect(remove(two, "r0", { ...RULE, markRead: true })).toThrow("wasn't deleted. Open it again");
+    expect(remove(two, "r0", "theirs")).toThrow("wasn't deleted");
+    const foreign = (header: string) => parseMailFilters([...answers().filter(([, , id]) => id !== "g4"), ["x:MailRule/get", {
+      list: [{ id: "f", name: "theirs", isEnabled: true, position: 1, conditions: { matchAll: { 0: { "@type": "HeaderExists", header } } }, actions: { stopProcessing: true } }],
+    }, "g4"]], FOLDERS);
+    const opened = foreign("x-one").rules[0]?.foreign;
+    expect(ids(remove(foreign("x-one"), "f", opened)())).toEqual([]);
+    expect(remove(foreign("x-two"), "f", opened)).toThrow("wasn't deleted. Check it in the app that made it");
+    expect(remove(foreign("x-one"), "f", RULE)).toThrow("wasn't deleted");
   });
 
   it("refuses to change a rule that is gone or that another app made", () => {
@@ -87,7 +94,7 @@ describe("applyMailFilterChange", () => {
     const mine = { ...RULE, from: ["@mine.example"] };
     const save = (rule: MailRule, opened: MailRule) => applyMailFilterChange(two, { type: "saveRule", id: "r0", rule, opened });
     expect(save(mine, RULE).rules[0]?.rule).toEqual(mine);
-    expect(() => save(mine, { ...RULE, to: ["old@shop.example"] })).toThrow("changed on another device");
+    expect(() => save(mine, { ...RULE, to: ["old@shop.example"] })).toThrow("has changed since you opened it, so your version wasn't saved");
     // The first answer got lost, so the same save arrives twice.
     expect(save(RULE, mine)).toBe(two);
   });
@@ -136,6 +143,18 @@ describe("saving", () => {
     ]);
   });
 
+  it("does not save a rule again, only the spam guards that went missing", () => {
+    const save: MailFilterChange = { type: "saveRule", id: null, rule: RULE };
+    const stored: MailFilters = { ...EMPTY, rules: [{ id: "r9", enabled: true, position: 1, rule: RULE }] };
+    const guards = [0, 1].map((index) => ({ id: `g${index}`, index, ready: true }));
+    expect(remainingMailFilterCalls("acct", stored, save, true)).toEqual([
+      [["x:MailRule/set", { accountId: "acct", create: { guard0: expect.anything(), guard1: expect.anything() }, update: {}, destroy: [] }, "r"]],
+    ]);
+    expect(remainingMailFilterCalls("acct", { ...stored, guards }, save, true)).toEqual([]);
+    // Someone else deleted the rule since; that is not undone.
+    expect(remainingMailFilterCalls("acct", EMPTY, save, true)).toEqual([]);
+  });
+
   it("ties every step to the state its lists were read in", () => {
     const [, destroy = []] = buildMailFiltersSetCalls("acct", blocked, allow);
     const unchanged = { resultOf: "s", name: "SieveScript/set", path: "/destroyed" };
@@ -154,28 +173,28 @@ describe("saving", () => {
     ];
     const problem = (responses: JmapMethodCallLike[]): unknown => {
       try {
-        assertMailFiltersSet(calls, responses);
-        return null;
+        return confirmMailFiltersSet(calls, responses) ? null : "conflict";
       } catch (error) {
         return error;
       }
     };
     expect(problem(respond({ created: { s0: { id: "x" } } }, { destroyed: ["b1"] }))).toBeNull();
     expect(problem(respond({ notCreated: { s0: { type: "alreadyExists" } } }, { notDestroyed: { b1: { type: "notFound" } } }))).toBeNull();
-    expect(problem(respond({ notCreated: { s0: { type: "forbidden" } } }, {}))).toMatchObject({ retry: true });
+    // The entry was gone before the save could name it.
+    expect(problem([["x:BlockedSender/get", { list: [], notFound: ["b1"] }, "d-blocked-ids"], ...respond({ created: { s0: { id: "x" } } }, { destroyed: [] })])).toBeNull();
+    expect(problem(respond({ notCreated: { s0: { type: "forbidden" } } }, {}))).toBe("conflict");
     expect(problem(respond({ notCreated: { s0: { type: "invalidProperties", description: "raw server text" } } }, {}))).toMatchObject({
       message: "The mail server refused this change.",
-      retry: false,
     });
-    expect(problem([["error", { type: "serverFail" }, "c-allowed"]])).toMatchObject({ name: "MailFilterError", retry: false });
-    expect(problem([["error", { type: "stateMismatch" }, "s"], ["error", { type: "invalidResultReference" }, "c-allowed"]])).toMatchObject({ retry: true });
+    expect(problem([["error", { type: "serverFail" }, "c-allowed"]])).toMatchObject({ name: "MailFilterError" });
+    expect(problem([["error", { type: "stateMismatch" }, "s"], ["error", { type: "invalidResultReference" }, "c-allowed"]])).toBe("conflict");
     // An answer that confirms nothing, or names no new entry, is not a saved change.
     expect(problem(respond({ created: { s0: null } }, { destroyed: ["b1"] }))).toBeInstanceOf(MailFilterError);
     expect(problem(respond({ created: { s0: {} } }, { destroyed: ["b1"] }))).toBeInstanceOf(MailFilterError);
     expect(problem(respond({}, { destroyed: ["b1"] }))).toBeInstanceOf(MailFilterError);
     expect(problem(respond({ created: { s0: { id: "x" } } }, { destroyed: [] }))).toBeInstanceOf(MailFilterError);
     const update: JmapMethodCallLike = ["x:MailRule/set", { accountId: "acct", create: {}, update: { r0: { isEnabled: false } }, destroy: [] }, "r"];
-    expect(() => assertMailFiltersSet([update], [["x:MailRule/set", { updated: { r0: null } }, "r"]])).not.toThrow();
-    expect(() => assertMailFiltersSet([update], [["x:MailRule/set", { updated: null }, "r"]])).toThrow("didn't save");
+    expect(confirmMailFiltersSet([update], [["x:MailRule/set", { updated: { r0: null } }, "r"]])).toBe(true);
+    expect(() => confirmMailFiltersSet([update], [["x:MailRule/set", { updated: null }, "r"]])).toThrow("didn't save");
   });
 });

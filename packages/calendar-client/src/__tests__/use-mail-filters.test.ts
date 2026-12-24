@@ -35,20 +35,20 @@ async function setup(initial: MailFilters = STORED) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   let stored = initial;
   let offline = false;
-  const waiting: { change: MailFilterChange; settle: (error?: Error) => void }[] = [];
+  const waiting: { change: MailFilterChange; settle: (error?: Error, readBack?: boolean) => void }[] = [];
   const client = {
     getMailFilters: jest.fn(async (_session: string) => {
       if (offline) throw new Error("offline");
       return stored;
     }),
     changeMailFilters: (_session: string, change: MailFilterChange) =>
-      new Promise<MailFilters>((resolve, reject) => {
+      new Promise<MailFilters | null>((resolve, reject) => {
         waiting.push({
           change,
-          settle: (error) => {
+          settle: (error, readBack = true) => {
             if (error) return reject(error);
             stored = applyMailFilterChange(stored, change);
-            resolve(stored);
+            resolve(readBack ? stored : null);
           },
         });
       }),
@@ -82,7 +82,7 @@ async function setup(initial: MailFilters = STORED) {
     goOffline: () => { offline = true; },
     blocked: () => screen().filters?.blocked.map(({ address }) => address),
     rules: () => screen().filters?.rules.map(({ id, enabled }) => (enabled ? id : `${id} off`)),
-    settle: (index: number, error?: Error) => run(() => waiting[index]?.settle(error)),
+    settle: (index: number, error?: Error, readBack?: boolean) => run(() => waiting[index]?.settle(error, readBack)),
   };
 }
 
@@ -139,6 +139,27 @@ describe("sender lists and rules on screen", () => {
     await settle(0);
     expect(screen().filters?.rules.at(-1)?.rule).toEqual(RULE);
     expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts a change as saved and reads the lists again when the server saved it but sent none back", async () => {
+    const { blocked, client, run, screen, settle, toasts, waiting } = await setup();
+    await run(() => screen().setSender("eve@shop.test", "blocked"));
+    await settle(0, undefined, false);
+    expect(client.getMailFilters).toHaveBeenCalledTimes(2);
+    expect(blocked()).toEqual(["eve@shop.test"]);
+    expect(toasts.saved).toHaveBeenCalledTimes(1);
+    expect(toasts.failed).not.toHaveBeenCalled();
+    expect(waiting).toHaveLength(1);
+  });
+
+  it("knows on every screen that a save is still running", async () => {
+    const { run, screen, settle, show } = await setup();
+    await run(() => screen().save({ type: "enableRule", id: "r1", enabled: false }));
+    act(() => root.unmount());
+    await show();
+    expect(screen().saving).toBe(true);
+    await settle(0);
+    expect(screen().saving).toBe(false);
   });
 
   it("brings nothing back when a save is answered after sign-out", async () => {

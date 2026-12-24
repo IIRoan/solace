@@ -7,16 +7,15 @@ import { parseArgs } from "node:util";
 import { generateKey } from "openpgp";
 
 import {
-  applyMailFilterChange,
-  assertMailFiltersSet,
   buildMailFiltersGetCalls,
-  buildMailFiltersSetCalls,
+  confirmMailFiltersSet,
   MAIL_FILTERS_USING,
   type MailFilterChange,
   type MailFilters,
   onlyInMailFilterState,
   parseMailFilterFolders,
   parseMailFilters,
+  remainingMailFilterCalls,
 } from "../../../packages/calendar-core/src/mail-filters.ts";
 import { type MailRule } from "../../../packages/calendar-core/src/mail-rules.ts";
 import type { JmapMethodCallLike } from "../../../packages/calendar-core/src/mail-server-policy.ts";
@@ -98,11 +97,13 @@ await withTarget(values.image, async ({ base, server }) => {
   };
   const change = async (next: MailFilterChange, current?: MailFilters): Promise<MailFilters> => {
     let stored = current ?? await load();
-    for (const calls of buildMailFiltersSetCalls(accountId, stored, applyMailFilterChange(stored, next))) {
-      assertMailFiltersSet(calls, await run(onlyInMailFilterState(accountId, stored.state, calls)));
+    for (let ruleSaved = false; ; ruleSaved = next.type !== "sender") {
+      const [calls] = remainingMailFilterCalls(accountId, stored, next, ruleSaved);
+      if (!calls) return stored;
+      assert.ok(!ruleSaved, "a saved rule leaves nothing to save");
+      assert.ok(confirmMailFiltersSet(calls, await run(onlyInMailFilterState(accountId, stored.state, calls))));
       stored = await load();
     }
-    return stored;
   };
   const addRule = async (rule: Partial<MailRule>) =>
     (await change({ type: "saveRule", id: null, rule: { ...RULE, ...rule } })).rules.at(-1)?.id ?? "";
@@ -197,12 +198,15 @@ await withTarget(values.image, async ({ base, server }) => {
   for (const next of late) await assert.rejects(change(next, before), /refused/);
   assert.deepEqual(await load(), both);
   for (const entry of ["eve@shop.test", "ann@shop.test"]) await change({ type: "sender", entry, list: null });
+  // Removing an entry that is gone by the time the server looks it up is done, not refused.
+  const removed = { ...(await load()), blocked: before.blocked };
+  assert.deepEqual((await change({ type: "sender", entry: "eve@shop.test", list: null }, removed)).blocked, []);
 
   // One condition holds 64 values, where a domain takes two.
   const many = (count: number, domain: string) => Array.from({ length: count }, (_, index) => `${domain.startsWith("@") ? "a" : "@a"}${index}${domain}`);
   const largest = await addRule({ from: many(32, ".shop.test"), to: many(64, "@solace.test"), markRead: true });
   await assert.rejects(addRule({ from: many(33, ".shop.test"), markRead: true }), /refused/);
-  await change({ type: "deleteRule", id: largest, opened: (await load()).rules[0]?.rule ?? null });
+  await change({ type: "deleteRule", id: largest, opened: (await load()).rules[0]?.rule ?? undefined });
 
   // Rules: order, overlap, a disabled rule, spam, mailing lists and a deleted folder.
   const receiptsRule = await addRule({ to: [PLUS], moveTo: receipts, markRead: true });
