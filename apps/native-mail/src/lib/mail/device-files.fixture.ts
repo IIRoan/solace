@@ -1,9 +1,11 @@
+type DeviceState = { locked: boolean; room: number; cutsShort: boolean };
+
 /** An in-memory cache folder and keychain that outlive a module reset, so a test can end the app and start it again. */
-const device = globalThis as { deviceFiles?: Map<string, string | Uint8Array>; deviceKeychain?: Map<string, string>; deviceState?: { locked: boolean; room: number } };
+const device = globalThis as { deviceFiles?: Map<string, string | Uint8Array>; deviceKeychain?: Map<string, string>; deviceState?: DeviceState };
 export const deviceFiles = (device.deviceFiles ??= new Map());
 export const deviceKeychain = (device.deviceKeychain ??= new Map());
-/** While locked, files are there but cannot be read; `room` is the largest file that still fits. */
-export const deviceState = (device.deviceState ??= { locked: false, room: Infinity });
+/** While locked, files are there but cannot be read; `room` is the largest file that still fits, and `cutsShort` stores that much of a larger one without a word, as Android does. */
+export const deviceState = (device.deviceState ??= { locked: false, room: Infinity, cutsShort: false });
 function store(path: string, content: string | Uint8Array) {
   if (content.length > deviceState.room) throw new Error("No space left on device");
   deviceFiles.set(path, content);
@@ -39,7 +41,10 @@ export const fileSystem = {
       this.uri = uri;
     }
     async write(content: Uint8Array) {
-      store(this.uri, Uint8Array.from(content));
+      store(this.uri, Uint8Array.from(deviceState.cutsShort ? content.slice(0, deviceState.room) : content));
+    }
+    get size() {
+      return deviceFiles.get(this.uri)?.length ?? 0;
     }
     async bytes() {
       const content = deviceFiles.get(this.uri);

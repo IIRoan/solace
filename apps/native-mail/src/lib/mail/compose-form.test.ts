@@ -45,6 +45,12 @@ describe("composeFormReducer", () => {
     expect(opened).toMatchObject({ decrypting: false, draftId: "d1", replyContext, body: "> hi", showCcBcc: false });
   });
 
+  it("puts the files kept on the device back into an encrypted draft", () => {
+    const attachments = [{ id: "a", name: "a.txt", type: "text/plain", size: 1, bytes: new Uint8Array([1]) }];
+    const decrypting = { ...INITIAL_COMPOSE_FORM, decrypting: true, draftId: "d1" };
+    expect(composeFormReducer(decrypting, { type: "decrypted", fields: replyAll, restoredAttachments: attachments }).attachments).toEqual(attachments);
+  });
+
   it("leaves the form unseeded when the draft cannot be decrypted", () => {
     const failed = composeFormReducer(
       { ...INITIAL_COMPOSE_FORM, decrypting: true, draftId: "d1" },

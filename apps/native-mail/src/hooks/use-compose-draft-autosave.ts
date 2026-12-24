@@ -17,6 +17,7 @@ import { noteOutgoingEdit } from "@/lib/mail/outgoing-message-store";
 import { addOutgoingDraft, startOutgoingMessage } from "@/lib/mail/outgoing-messages";
 import { runUnsavedMailWork } from "@/lib/mail/unsaved-mail-work";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
+import { useNotKeptWarning } from "./use-not-kept-warning";
 
 const log = createLogger("native-compose-draft-autosave");
 const AUTOSAVE_DEBOUNCE_MS = 2000;
@@ -86,6 +87,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
   const savedDraftsMailboxIdRef = useRef<string | null>(null);
   const outgoingScopeRef = useRef<string | null>(null);
   const queryClient = useQueryClient();
+  const warnNotKept = useNotKeptWarning();
   const draftHasContent = hasDraftContent(input);
   const latestRef = useRef(input);
   useEffect(() => {
@@ -103,7 +105,11 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     const { sendScope, to, cc, bcc, subject, body, htmlBody, identityId, attachments, draftId } = latestRef.current;
     const fields = { to, cc, bcc, subject, body, htmlBody };
     const draft = { draftId: lastSavedDraftIdRef.current ?? draftId, saved: draftPayload(fields, identityId).key === lastSavedData() };
-    noteOutgoingEdit(sendScope, { fields, identityId, attachments, draft }).catch(() => undefined);
+    const note = async () => {
+      const kept = await noteOutgoingEdit(sendScope, { fields, identityId, attachments, draft }).catch(() => false);
+      if (!kept) warnNotKept(sendScope);
+    };
+    note().catch(() => undefined);
   };
 
   const saveDraftOnce = async (htmlBody: string): Promise<DraftSaveResult> => {

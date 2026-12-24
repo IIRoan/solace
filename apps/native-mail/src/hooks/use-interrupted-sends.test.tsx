@@ -19,8 +19,9 @@ import {
 import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import type { ComposeRequest } from "@/lib/mail/compose-request";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
-import { deviceFiles, deviceState, fileSystem } from "@/lib/mail/device-files.fixture";
+import { deviceFiles, deviceKeychain, deviceState, fileSystem } from "@/lib/mail/device-files.fixture";
 import { findOutgoingDraft } from "@/lib/mail/outgoing-messages";
+import { noteOutgoingEdit } from "@/lib/mail/outgoing-message-store";
 import { clearMailOfflineSnapshot, loadMailOfflineSnapshot, MAIL_OFFLINE_SNAPSHOT_FILE } from "@/lib/mail/mail-offline-store";
 import { MailComposeProvider, useMailCompose } from "@/providers/MailComposeProvider";
 import { useInterruptedSends } from "./use-interrupted-sends";
@@ -61,6 +62,9 @@ const message = {
   attachments: [file],
 };
 
+const SUBMISSION = { accountId: "account", messageId: "sent@solace.test", fingerprint: "a".repeat(64), submissionToken: TOKEN, requestedAt: 1_760_000_000_000, hasSentCopy: false, acknowledged: null };
+const NOT_READ = "A message was still being sent when Solace closed, and this device can't read its copy. It may have gone out, so check Sent.";
+
 type Launch = { core: typeof import("@workspace/calendar-core"); store: typeof import("@/lib/mail/outgoing-message-store") };
 
 /** Runs in modules of its own, so nothing but the disk and the keychain is left of it. */
@@ -79,13 +83,7 @@ async function inAnEarlierLaunch(run: (launch: Launch) => Promise<unknown>, acco
 async function submit({ core, store }: Launch, room = Infinity) {
   await store.saveOutgoingMessage(message);
   deviceState.room = room;
-  Object.assign(core.getMailSendAttemptStore("account").get(SCOPE, "self@solace.test"), {
-    accountId: "account",
-    fingerprint: "a".repeat(64),
-    submissionToken: TOKEN,
-    requestedAt: 1_760_000_000_000,
-    mayHaveSubmitted: true,
-  });
+  Object.assign(core.getMailSendAttemptStore("account").get(SCOPE, "self@solace.test"), SUBMISSION, { mayHaveSubmitted: true });
   await store.noteOutgoingAttempt(SCOPE);
   deviceState.room = Infinity;
 }
@@ -128,7 +126,7 @@ describe("a message that was being sent when the app ended", () => {
     jest.clearAllMocks();
     clearMailSendAttempts();
     deviceFiles.clear();
-    Object.assign(deviceState, { locked: false, room: Infinity });
+    Object.assign(deviceState, { locked: false, room: Infinity, cutsShort: false });
     root = createRoot(document.createElement("div"));
     queryClient = new QueryClient();
   });
@@ -267,18 +265,92 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockToast.mock.calls).toContainEqual(["Your message was sent."]);
   });
 
+  /** Runs the one timed retry of a record that could not be read. */
+  async function launchAndRetry(server: Server, beforeRetry: () => void = () => undefined) {
+    const timers = jest.spyOn(globalThis, "setTimeout");
+    const retry = () => timers.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    await launch(server);
+    await until(() => Boolean(retry()));
+    beforeRetry();
+    await act(async () => retry()?.());
+    timers.mockRestore();
+  }
+
   it("is read again after a while when it could not be at the start, without a draft being tapped", async () => {
     await inAnEarlierLaunch(submit);
     deviceState.locked = true;
-    const timers = jest.spyOn(globalThis, "setTimeout");
-    const retry = () => timers.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
-    await launch({ online: true, accepted: true });
-    await until(() => Boolean(retry()));
-    deviceState.locked = false;
-    await act(async () => retry()?.());
-    timers.mockRestore();
+    await launchAndRetry({ online: true, accepted: true }, () => { deviceState.locked = false; });
     await until(() => stored().length === 0);
     expect(mockToast.mock.calls).toEqual([["Your message was sent."]]);
+  });
+
+  it("keeps no draft closed when it stays unreadable: the user is told once, and it is settled in the launch that can read it", async () => {
+    await inAnEarlierLaunch(submit);
+    deviceState.locked = true;
+    await launchAndRetry({ online: true, accepted: true });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls).toEqual([[NOT_READ, "error", { duration: null }]]);
+    await openDraft("draft-other");
+    expect(mockSheet).toMatchObject({ visible: true, request: { mode: "draft", messageId: "draft-other" } });
+    await until(() => stored().some((name) => name.endsWith(".reported")));
+
+    // The launch after neither waits for it nor mentions it again.
+    await inAnEarlierLaunch(async ({ store }) => { expect(await store.readOutgoingMessages()).toEqual({ messages: [], unread: [], damaged: false }); });
+    expect(stored().filter((name) => name.endsWith(".json"))).toHaveLength(1);
+    deviceState.locked = false;
+    await inAnEarlierLaunch(async ({ store }) => { expect((await store.readOutgoingMessages()).messages).toMatchObject([{ sendScope: SCOPE }]); });
+    expect(stored()).toHaveLength(2);
+  });
+
+  it("keeps no draft closed either when the device can't even store that the user was told", async () => {
+    await inAnEarlierLaunch(submit);
+    Object.assign(deviceState, { locked: true, room: -1 });
+    await launchAndRetry({ online: true, accepted: true });
+    await until(() => mockToast.mock.calls.length > 0);
+    await openDraft("draft-other");
+    expect(mockSheet).toMatchObject({ visible: true, request: { mode: "draft", messageId: "draft-other" } });
+    expect(mockToast.mock.calls).toEqual([[NOT_READ, "error", { duration: null }]]);
+  });
+
+  it("does not let one unreadable message hide another", async () => {
+    await inAnEarlierLaunch(submit);
+    const unreadable = `file:///cache/mail-outgoing/${"c".repeat(32)}.json`;
+    deviceFiles.set(unreadable, new Uint8Array([0xff]));
+    await launchAndRetry({ online: true, accepted: true });
+    await until(() => mockToast.mock.calls.length > 1);
+    expect(mockToast.mock.calls).toEqual([["Your message was sent."], [NOT_READ, "error", { duration: null }]]);
+    expect(stored()).toContain(unreadable);
+  });
+
+  it.each([
+    ["cut short", (sealed: string) => sealed.slice(0, 40)],
+    ["changed", (sealed: string) => sealed.replace(/"ciphertext":"..../, '"ciphertext":"AAAA')],
+  ])("is deleted with one word to the user when its copy is %s", async (_damage, damage) => {
+    await inAnEarlierLaunch(submit);
+    const [name = ""] = stored().filter((entry) => entry.endsWith(".json"));
+    deviceFiles.set(name, damage(String(deviceFiles.get(name))));
+    await launch({ online: true, accepted: true });
+    await until(() => stored().length === 0 && mockToast.mock.calls.length > 0);
+    await openDraft("draft-final");
+    expect(mockSheet.visible).toBe(true);
+    expect(mockToast.mock.calls).toEqual([[NOT_READ, "error", { duration: null }]]);
+  });
+
+  it("goes without a word when its first copy was cut short, because it never left compose", async () => {
+    deviceFiles.set(`file:///cache/mail-outgoing/${TOKEN}.json.tmp`, "{");
+    await launch({ online: true, accepted: false });
+    await until(() => stored().length === 0);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it("goes without a word when its key went with a sign-out", async () => {
+    await inAnEarlierLaunch(submit);
+    deviceKeychain.clear();
+    await launch({ online: true, accepted: true });
+    await until(() => stored().length === 0);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(mockToast).not.toHaveBeenCalled();
   });
 
   it("is settled once when the mailbox is read again while its copy is still being opened", async () => {
@@ -321,6 +393,23 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockSheet.request?.restore?.error).toBe(EARLIER_VERSION_SCHEDULED);
   });
 
+  it.each([
+    ["is scheduled", 86_400_000, EARLIER_VERSION_SCHEDULED],
+    ["was sent", -1_000, EARLIER_VERSION],
+  ])("says its earlier version %s in the launch after, by the time it goes out", async (what, inMs, error) => {
+    await inAnEarlierLaunch(async (app) => {
+      await submit(app);
+      await app.store.saveOutgoingMessage({ ...message, fields: { ...message.fields, body: "Changed later" } });
+      app.core.clearMailSendAttempts();
+      await app.store.noteOutgoingAttempt(SCOPE, new Date(Date.now() + inMs).toISOString());
+    });
+    await launch({ online: true, accepted: false });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls[0]?.[0]).toBe(`An earlier version ${what}, without your last changes.`);
+    await act(async () => toastOptions().action.onPress());
+    expect(mockSheet.request?.restore?.error).toBe(error);
+  });
+
   it("says it may have gone out when the device was too full to write its submission down, also in the launch after it was edited", async () => {
     await inAnEarlierLaunch((app) => submit(app, 0));
     await inAnEarlierLaunch(({ store }) => store.noteOutgoingEdit(SCOPE, { fields: { ...message.fields, body: "Typed after that" }, identityId: "self", attachments: [file], draft: message.draft }));
@@ -332,6 +421,103 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockSheet.request?.restore).toMatchObject({ fields: { body: "Typed after that" }, attachments: [file], error: expect.stringContaining("so it may have gone out") });
   });
 
+  it("asks the server when the device got too full only after its submission was written down", async () => {
+    await inAnEarlierLaunch(async (app) => {
+      await submit(app);
+      deviceState.room = 0;
+      await app.store.noteOutgoingAttempt(SCOPE);
+      deviceState.room = Infinity;
+    });
+    const { request } = await launch({ online: true, accepted: true });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls).toEqual([["Your message was sent."]]);
+    expect(request).toHaveBeenCalled();
+  });
+
+  describe("whose newest text did not fit on the device", () => {
+    const newest = { ...message, fields: { ...message.fields, to: "right@solace.test", body: "The newest text" }, draft: { draftId: "draft-final", saved: false } };
+    /** The older copy stays, and the newest text only reaches Drafts. */
+    async function keepOlderCopy({ store }: Launch, { saved = true, room = Infinity } = {}) {
+      await store.saveOutgoingMessage(message);
+      deviceState.room = 0;
+      await expect(store.saveOutgoingMessage(newest)).rejects.toThrow("No space left");
+      deviceState.room = room;
+      await store.noteOutgoingDraft(SCOPE, { draftId: saved ? "draft-newest" : "draft-final", saved });
+      deviceState.room = Infinity;
+    }
+
+    it.each([Infinity, 0])("offers the draft that has it, never the older text over that draft, with room for %p afterwards", async (room) => {
+      await inAnEarlierLaunch((app) => keepOlderCopy(app, { room }));
+      await launch({ online: true, accepted: false });
+      await until(() => mockToast.mock.calls.length > 0);
+      expect(mockToast.mock.calls[0]?.[0]).toBe("Couldn't send your message.");
+      await openDraft("draft-newest");
+      expect(mockSheet.request).toMatchObject({
+        mode: "draft",
+        messageId: "draft-newest",
+        restore: { fields: null, identityId: null, attachments: [file], replyContext: message.replyContext, draftId: "draft-newest", sendScope: SCOPE, error: expect.stringContaining("This device couldn't store your last changes") },
+      });
+    });
+
+    it("offers the older text with a warning when no draft has it either", async () => {
+      await inAnEarlierLaunch((app) => keepOlderCopy(app, { saved: false }));
+      await launch({ online: true, accepted: false });
+      await until(() => mockToast.mock.calls.length > 0);
+      await act(async () => toastOptions().action.onPress());
+      expect(mockSheet.request).toMatchObject({ mode: "reply", restore: { fields: message.fields, draftId: "draft-final", error: expect.stringContaining("This device couldn't store your last changes") } });
+    });
+
+    it("is settled quietly when that newest text was sent", async () => {
+      await inAnEarlierLaunch(async (app) => {
+        await keepOlderCopy(app);
+        Object.assign(app.core.getMailSendAttemptStore("account").get(SCOPE, "self@solace.test"), SUBMISSION, { mayHaveSubmitted: true });
+        await app.store.noteOutgoingAttempt(SCOPE);
+      });
+      const { destroyed } = await launch({ online: true, accepted: true });
+      await until(() => stored().length === 0);
+      expect(mockToast.mock.calls).toEqual([["Your message was sent."]]);
+      expect(destroyed).toEqual([["draft-newest"]]);
+    });
+
+    it("says an earlier version was sent when only the older text was", async () => {
+      await inAnEarlierLaunch(async (app) => {
+        await submit(app);
+        await keepOlderCopy(app);
+      });
+      await launch({ online: true, accepted: true });
+      await until(() => mockToast.mock.calls.length > 0);
+      expect(mockToast.mock.calls[0]?.[0]).toBe("An earlier version was sent, without your last changes.");
+      await act(async () => toastOptions().action.onPress());
+      expect(mockSheet.request).toMatchObject({ mode: "draft", messageId: "draft-newest" });
+    });
+  });
+
+  it("keeps a file that could not be read for a moment, unlike one the user removed", async () => {
+    const photo = { ...file, id: "photo", name: "Photo.jpg", bytes: new Uint8Array([1, 2, 3]) };
+    await inAnEarlierLaunch(({ store }) => store.saveOutgoingMessage({ ...message, attachments: [file, photo] }));
+    const bytes = jest.spyOn(fileSystem.File.prototype, "bytes").mockRejectedValueOnce(new Error("Device is locked"));
+    await launch({ online: true, accepted: false });
+    await until(() => mockToast.mock.calls.length > 0);
+    bytes.mockRestore();
+    await act(async () => toastOptions().action.onPress());
+    expect(mockSheet.request?.restore?.attachments).toEqual([photo]);
+    // What autosave stores while compose shows neither.
+    expect(await noteOutgoingEdit(SCOPE, { fields: { ...message.fields, body: "Typed after that" }, identityId: "self", attachments: [], draft: message.draft })).toBe(true);
+    await inAnEarlierLaunch(async ({ store }) => {
+      const [left] = (await store.readOutgoingMessages()).messages;
+      if (!left) throw new Error("Nothing was left");
+      expect(await store.openOutgoingMessage(left)).toMatchObject({ fields: { body: "Typed after that" }, attachments: [file], attachmentsLost: false });
+    });
+  });
+
+  it("counts a file the device cut short as not stored", async () => {
+    await inAnEarlierLaunch(async ({ store }) => {
+      Object.assign(deviceState, { room: 5_000, cutsShort: true });
+      expect(await store.saveOutgoingMessage({ ...message, attachments: [{ ...file, bytes: new Uint8Array(10_000) }] })).toBe(false);
+    });
+    expect(stored().filter((name) => name.endsWith(".bin"))).toEqual([]);
+  });
+
   it("keeps the text when only its files do not fit on the device, and says which part is missing", async () => {
     await inAnEarlierLaunch(async ({ store }) => {
       deviceState.room = 5_000;
@@ -341,7 +527,7 @@ describe("a message that was being sent when the app ended", () => {
     await launch({ online: true, accepted: false });
     await until(() => mockToast.mock.calls.length > 0);
     await act(async () => toastOptions().action.onPress());
-    expect(mockSheet.request?.restore).toMatchObject({ fields: message.fields, attachments: [file], error: expect.stringContaining("Some attachments are no longer on this device") });
+    expect(mockSheet.request?.restore).toMatchObject({ fields: message.fields, attachments: [file], error: expect.stringContaining("Some attachments couldn't be read on this device") });
   });
 
   it("never brings back a file that was removed, even when the device was too full to write the rest", async () => {
@@ -355,7 +541,8 @@ describe("a message that was being sent when the app ended", () => {
     await launch({ online: true, accepted: false });
     await until(() => mockToast.mock.calls.length > 0);
     await act(async () => toastOptions().action.onPress());
-    expect(mockSheet.request?.restore).toMatchObject({ attachments: [], fields: { to: "peer@solace.test" } });
+    // Its other recipient did not fit on the device either, so only the draft is offered.
+    expect(mockSheet.request).toMatchObject({ mode: "draft", messageId: "draft-final", restore: { attachments: [], fields: null } });
     expect(stored().filter((name) => name.endsWith(".bin"))).toEqual([]);
   });
 
@@ -389,7 +576,7 @@ describe("a message that was being sent when the app ended", () => {
     await until(() => mockToast.mock.calls.length > 0);
     await act(async () => toastOptions().action.onPress());
     expect(mockSheet.request?.restore?.attachments).toHaveLength(1);
-    expect(mockSheet.request?.restore?.error).toContain("Some attachments are no longer on this device");
+    expect(mockSheet.request?.restore?.error).toContain("Some attachments couldn't be read on this device");
   });
 
   it("keeps the edits and the draft of a message whose earlier version was sent, also in the launch after", async () => {
@@ -451,7 +638,7 @@ describe("a message that was being sent when the app ended", () => {
   it("tries to remove the draft of an accepted message again at the next launch, without a word", async () => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);
-      await app.store.noteOutgoingAccepted(SCOPE, { emailId: "sent", threadId: null, submissionId: "queued", refusedRecipients: ["gone@solace.test"] });
+      await app.store.noteOutgoingAccepted(SCOPE, SUBMISSION, { emailId: "sent", threadId: null, submissionId: "queued", refusedRecipients: ["gone@solace.test"] });
     });
     expect(stored()).toHaveLength(1);
     const { destroyed, request } = await launch({ online: true, accepted: false });
@@ -475,7 +662,7 @@ describe("a message that was being sent when the app ended", () => {
   it("keeps the draft of an accepted message closed in the next launch too, also offline", async () => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);
-      await app.store.noteOutgoingAccepted(SCOPE, { emailId: "sent", threadId: null, submissionId: "queued" });
+      await app.store.noteOutgoingAccepted(SCOPE, SUBMISSION, { emailId: "sent", threadId: null, submissionId: "queued" });
     });
     await launch({ online: false, accepted: false });
     await until(() => Boolean(findOutgoingDraft("draft-final")));
@@ -499,7 +686,7 @@ describe("a message that was being sent when the app ended", () => {
   it("waits for the next launch when its file could not be read just now", async () => {
     await inAnEarlierLaunch(submit);
     deviceState.locked = true;
-    await inAnEarlierLaunch(async ({ store }) => { expect(await store.readOutgoingMessages()).toEqual({ messages: [], complete: false }); });
+    await inAnEarlierLaunch(async ({ store }) => { expect(await store.readOutgoingMessages()).toEqual({ messages: [], unread: [TOKEN], damaged: false }); });
     deviceState.locked = false;
     expect(stored()).toHaveLength(2);
     await inAnEarlierLaunch(async ({ store }) => { expect((await store.readOutgoingMessages()).messages).toHaveLength(1); });

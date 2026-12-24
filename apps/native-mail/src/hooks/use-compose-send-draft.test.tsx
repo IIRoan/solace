@@ -60,7 +60,8 @@ jest.mock("@/lib/mail/outgoing-message-store", () => {
   return {
     ...store,
     saveOutgoingMessage: async (message: Parameters<typeof store.saveOutgoingMessage>[0]) => !isStored(message.sendScope) || store.saveOutgoingMessage(message),
-    noteOutgoingAttempt: async (sendScope: string) => (isStored(sendScope) ? store.noteOutgoingAttempt(sendScope) : undefined),
+    noteOutgoingAttempt: async (...[sendScope, earlier]: Parameters<typeof store.noteOutgoingAttempt>) => (isStored(sendScope) ? store.noteOutgoingAttempt(sendScope, earlier) : undefined),
+    noteOutgoingEdit: async (...[sendScope, edit]: Parameters<typeof store.noteOutgoingEdit>) => !isStored(sendScope) || store.noteOutgoingEdit(sendScope, edit),
   };
 });
 jest.mock("@/lib/mail/outgoing-message-crypto", () => ({

@@ -18,7 +18,9 @@ jest.mock("@/lib/mail/mail-crypto", () => ({
   })),
 }));
 jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
-const mockNoteOutgoingEdit = jest.fn(async (_sendScope: string, _edit: unknown) => undefined);
+const mockToast = jest.fn();
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: mockToast }) }));
+const mockNoteOutgoingEdit = jest.fn(async (_sendScope: string, _edit: unknown) => true);
 jest.mock("@/lib/mail/outgoing-message-store", () => ({
   noteOutgoingEdit: (sendScope: string, edit: unknown) => mockNoteOutgoingEdit(sendScope, edit),
 }));
@@ -415,6 +417,49 @@ it("notes no edit for a save that finishes after the hand-off began", async () =
   await act(async () => { autosave?.beginHandOff(); answers[1]?.("draft-3"); await settle(); });
   expect(saveDraft).toHaveBeenCalledTimes(2);
   expect(mockNoteOutgoingEdit).toHaveBeenCalledTimes(1);
+  act(() => root.unmount());
+});
+
+it("says once that Solace must stay open when a change to a message being sent is not kept", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  mockToast.mockClear();
+  const root = createRoot(document.createElement("div"));
+  const client = new QueryClient();
+  const file: PendingComposeAttachment = { id: "file", name: "plan.pdf", type: "application/pdf", size: 1, bytes: new Uint8Array(1) };
+
+  function Probe({ body, attachments }: { body: string; attachments: PendingComposeAttachment[] }) {
+    useComposeDraftAutosave({
+      sendScope: "compose:not-kept",
+      runtime,
+      enabled: false,
+      to: "ann@example.com",
+      cc: "",
+      bcc: "",
+      subject: "Plans",
+      body,
+      htmlBody: "",
+      attachments,
+      identityId: "identity-1",
+      answersMasked: false,
+      replyContext: null,
+      draftId: "draft-1",
+      setDraftId: () => undefined,
+      setDraftSaveStatus: () => undefined,
+    });
+    return null;
+  }
+
+  const show = (body: string, attachments = NO_ATTACHMENTS) => act(async () => {
+    root.render(<QueryClientProvider client={client}><Probe body={body} attachments={attachments} /></QueryClientProvider>);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await show("First");
+  expect(mockToast).not.toHaveBeenCalled();
+  mockNoteOutgoingEdit.mockRejectedValueOnce(new Error("Full")).mockResolvedValueOnce(false);
+  await show("First", [file]);
+  await show("Second", [file]);
+  await show("Third", [file]);
+  expect(mockToast.mock.calls).toEqual([["Keep Solace open until your message is sent. This device couldn't store a copy of it.", "error"]]);
   act(() => root.unmount());
 });
 

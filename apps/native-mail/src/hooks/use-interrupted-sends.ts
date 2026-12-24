@@ -4,6 +4,7 @@ import {
   EARLIER_VERSION,
   EARLIER_VERSION_SCHEDULED,
   getCurrentMailComposeDraftId,
+  isMailSendHeld,
   MailRecipientsRefusedError,
   refusedRecipientsNotice,
   UNKNOWN_SUBMISSION,
@@ -22,6 +23,7 @@ import {
   onlyDraftLeft,
   subscribeInterruptedSends,
   takeInterruptedSends,
+  takeUnreadableNotice,
   waitingInterruptedSends,
 } from "@/lib/mail/interrupted-sends";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
@@ -41,12 +43,18 @@ import { useHeldSendToast } from "./use-held-send-toast";
 const log = createLogger("native-interrupted-sends");
 const NEVER_SUBMITTED = "Solace closed before this message was sent. Press Send to send it now.";
 const MAYBE_SUBMITTED = "Solace closed while this message was being sent, so it may have gone out. Check Sent before you send it again.";
-const ATTACHMENTS_LOST = "Some attachments are no longer on this device, so add them again.";
+const ATTACHMENTS_LOST = "Some attachments couldn't be read on this device, so add them again.";
+const OUTDATED = "This device couldn't store your last changes, so check the text and attachments before you send it.";
+const UNREADABLE = "A message was still being sent when Solace closed, and this device can't read its copy. It may have gone out, so check Sent.";
 
-function interruption({ attempt, edited, mayBeOut }: OutgoingCopy, receipt: SentJmapMessage | null) {
+function interruption({ attempt, edited, mayBeOut, earlierScheduledFor }: OutgoingCopy, receipt: SentJmapMessage | null) {
   if (mayBeOut) return { sent: MAY_BE_SENT, error: MAYBE_SUBMITTED };
-  if (edited && (receipt || !attempt))
-    return { sent: earlierVersionNotice(receipt?.scheduledFor), error: receipt?.scheduledFor ? EARLIER_VERSION_SCHEDULED : EARLIER_VERSION };
+  if (edited && (receipt || !attempt)) {
+    // It went out meanwhile once that time has passed.
+    const until = receipt?.scheduledFor ?? earlierScheduledFor;
+    const waits = until !== null && isMailSendHeld({ until }, Date.now());
+    return { sent: earlierVersionNotice(waits ? until : undefined), error: waits ? EARLIER_VERSION_SCHEDULED : EARLIER_VERSION };
+  }
   return attempt ? { sent: MAY_BE_SENT, error: UNKNOWN_SUBMISSION } : { sent: null, error: NEVER_SUBMITTED };
 }
 
@@ -84,33 +92,37 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
       if (receipt?.refusedRecipients) toast(refusedRecipientsNotice(receipt.refusedRecipients), "error", { duration: null });
     };
     const lost = message.attachmentsLost ? ATTACHMENTS_LOST : "";
-    const reopen = (restored: { draftId: string | null; draftSaved?: boolean; sendScope?: string; error?: string }): ComposeRequest => ({
-      mode: message.mode ?? undefined,
-      messageId: message.messageId ?? undefined,
-      restore: {
-        fields,
-        attachments,
-        identityId: message.identityId,
-        replyContext: message.replyContext,
-        answersMasked: message.answersMasked,
-        sendAt: message.sendAt,
-        ...restored,
-        error: [restored.error, lost].filter(Boolean).join(" ") || undefined,
-      },
-    });
-    if (receipt && !edited) {
+    const reopen = (restored: { draftId: string | null; draftSaved?: boolean; sendScope?: string; error?: string }): ComposeRequest => {
+      // Only that draft has the newest text; what this device kept is older and may even name other recipients.
+      const newest = message.outdated && restored.draftSaved !== false ? restored.draftId : null;
+      return {
+        ...(newest ? { mode: "draft", messageId: newest } : { mode: message.mode ?? undefined, messageId: message.messageId ?? undefined }),
+        restore: {
+          fields: newest ? null : fields,
+          attachments,
+          identityId: newest ? null : message.identityId,
+          replyContext: message.replyContext,
+          answersMasked: message.answersMasked,
+          sendAt: message.sendAt,
+          ...restored,
+          error: [restored.error, message.outdated ? OUTDATED : lost].filter(Boolean).join(" ") || undefined,
+        },
+      };
+    };
+    if (receipt && attempt && !edited) {
       markOutgoingSent(sendScope);
       discardMailSendAttempt(sendScope);
       if (!onlyDraftLeft(message)) {
-        if (receipt.scheduledFor) announceHeldSend({ hold: { until: receipt.scheduledFor }, receipt, reopen: reopen({ draftId: receipt.emailId }) });
+        if (receipt.scheduledFor) announceHeldSend({ hold: { until: receipt.scheduledFor }, receipt, reopen: (draftId) => reopen({ draftId }) });
         else toast("Your message was sent.");
         announceRefused();
       }
-      await noteOutgoingAccepted(sendScope, receipt);
+      await noteOutgoingAccepted(sendScope, attempt, receipt);
       return;
     }
     if (onlyDraftLeft(message)) return;
-    if (answer) (refused ? noteOutgoingRefused : noteOutgoingAttempt)(sendScope).catch(() => undefined);
+    if (refused) noteOutgoingRefused(sendScope).catch(() => undefined);
+    else if (receipt) noteOutgoingAttempt(sendScope, receipt.scheduledFor).catch(() => undefined);
     const { sent, error } = refused ? { sent: null, error: refused } : interruption(message, receipt);
     holdFailedSend(
       sendScope,
@@ -124,7 +136,9 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
     const session = captureSessionDataScope();
     if (!session) return;
     await claimInterruptedSends();
-    if (!mailbox || !isSessionDataScopeCurrent(session)) return;
+    if (!isSessionDataScopeCurrent(session)) return;
+    if (takeUnreadableNotice()) toast(UNREADABLE, "error", { duration: null });
+    if (!mailbox) return;
     await Promise.all(takeInterruptedSends().map(async (message) => settle(await openOutgoingMessage(message), mailbox, session)));
   });
 
