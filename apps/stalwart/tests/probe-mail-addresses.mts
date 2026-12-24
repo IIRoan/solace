@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 
 import {
   createMailSendAttempt,
+  MailRecipientsRefusedError,
   sendJmapMessage,
   cancelHeldJmapSubmission,
   type JmapRequest,
@@ -112,10 +113,16 @@ async function openMailbox(base: string, user: string) {
     });
   /** The server's own word that a message to `to` was turned away. */
   const refused = async (subject: string, to: string) => {
-    const { submissionId } = await send(subject, to);
-    const [{ list }] = await jmap(["EmailSubmission/get", { accountId, ids: [submissionId], properties: ["deliveryStatus"] }]);
-    const status = (list[0]?.deliveryStatus as Record<string, { delivered: string; smtpReply: string }>)[to];
-    return status?.delivered === "no" && status.smtpReply.startsWith("550 5.1.1");
+    const outcome = await send(subject, to).catch((error: unknown) => error);
+    if (!(outcome instanceof MailRecipientsRefusedError)) return false;
+    const [, { list }] = await jmap(
+      ["EmailSubmission/query", { accountId }],
+      ["EmailSubmission/get", { accountId, "#ids": { resultOf: "0", name: "EmailSubmission/query", path: "/ids" }, properties: ["deliveryStatus"] }],
+    );
+    return list.some(({ deliveryStatus }) => {
+      const status = (deliveryStatus as Record<string, { delivered: string; smtpReply: string }>)[to];
+      return status?.delivered === "no" && status.smtpReply.startsWith("550 5.1.1");
+    });
   };
   const masked = async <T,>(...calls: JmapMethodCallLike[]) => {
     const { methodResponses } = await request(MASKED_ADDRESS_USING, calls);
