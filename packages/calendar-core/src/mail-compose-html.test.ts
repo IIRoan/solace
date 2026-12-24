@@ -185,7 +185,8 @@ it.each([
   ["RE: Dinner", "RE: Dinner", "Fwd: RE: Dinner"],
   ["Re:Dinner", "Re:Dinner", "Fwd: Re:Dinner"],
   ["FWD: Dinner", "Re: FWD: Dinner", "FWD: Dinner"],
-  ["  ", "Re: (no subject)", "Fwd: (no subject)"],
+  ["  ", "Re:", "Fwd:"],
+  [undefined, "Re:", "Fwd:"],
 ])("prefixes the subject %j once", (subject, reply, forward) => {
   expect(prefixSubject(subject, "Re:")).toBe(reply);
   expect(prefixSubject(subject, "Fwd:")).toBe(forward);

@@ -93,10 +93,10 @@ export function prepareQuotedComposeHtml(bodies: { text?: string | null; html?: 
   return markComposeCidImages(sanitizeUntrustedEmailHtml(html));
 }
 
-/** Never repeats a prefix the subject already has, however it was written. */
+/** Never repeats a prefix the subject already has, and adds no words to an empty one, which would start another conversation. */
 export function prefixSubject(value: string | null | undefined, prefix: "Re:" | "Fwd:"): string {
-  const subject = value?.trim() || "(no subject)";
-  return subject.toLowerCase().startsWith(prefix.toLowerCase()) ? subject : `${prefix} ${subject}`;
+  const subject = value?.trim() ?? "";
+  return subject.toLowerCase().startsWith(prefix.toLowerCase()) ? subject : `${prefix} ${subject}`.trimEnd();
 }
 
 export function buildReplyQuoteHtml(input: { date: string; sender: string; quoteHtml: string }): string {
