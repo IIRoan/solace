@@ -151,7 +151,19 @@ priv fn edit(user: solace.web.User, id: str, body: EditRecurringRequest) -> sola
     let category: Option<solace.events.EventCategory> = .None
     if !seals_attributes(u) { if solace.events.filled(u.category_id) is .Some(wanted) { category = .Some(solace.events.own_category(user.id, wanted)?) } }
     solace.events.refuse_plaintext(calendar, if solace.events.is_blank(u.encrypted_content) { series.encrypted_content.clone() } else { u.encrypted_content.clone() })?
-    let row = try { write(user.id, series, body, calendar.id)? } catch {
+    // A whole-series edit that names nobody leaves the guests alone and out of its answer.
+    let regroups = body.edit_scope != "all" || u.participants is .Some(_)
+    let (row, invited) = try { sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let row = write(user.id, series, body, calendar.id)?
+            let invited: Option<(solace.events.Synced, Option<solace.ics.Event>)> = .None
+            if regroups {
+                let invitation = solace.invitations.invitation_event(row, u.invitation_content)?
+                invited = .Some((solace.events.sync_participants(row.id, u.participants ?? inherited(people), .Some(user.clone()))?, invitation))
+            }
+            (row, invited)
+        }
+    })? } catch {
         sql.Error.ForeignKeyViolation => {
             solace.events.refuse_gone(user.id, calendar.id, if category is .Some(c) { .Some(c.id.clone()) } else { series.category_id.clone() })?
             fail sql.Error.ForeignKeyViolation
@@ -159,15 +171,12 @@ priv fn edit(user: solace.web.User, id: str, body: EditRecurringRequest) -> sola
         e => fail e,
     }
     let event = solace.events.view_beside(row.clone(), calendar, category)?
-    // A whole-series edit that names nobody leaves the guests alone and out of its answer.
-    if body.edit_scope == "all" && u.participants is .None { return event }
-    let invitation = solace.invitations.invitation_event(row, u.invitation_content)?
-    let synced = solace.events.sync_participants(row.id, u.participants ?? inherited(people), .Some(user.clone()))?
+    let .Some((synced, invitation)) = invited else { return event }
     if u.participants is .Some(_) {
         let warnings = solace.invitations.send_requests(row.id, synced, event.calendar.name, invitation)
         if !warnings.is_empty() { event.warnings = .Some(warnings) }
     }
-    event.participants = .Some(synced.participants)
+    event.participants = .Some(synced.participants.clone())
     event
 }
 

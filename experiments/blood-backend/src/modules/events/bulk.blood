@@ -5,9 +5,11 @@ priv fn done(action: str, count: i64, verb: str, move created: Option<Vec<Event>
     BulkEventResult { success: true, message: "Successfully $verb $count events", events_processed: count, action: action.clone(), created_events: created }
 }
 
+priv fn no_target() -> solace.AppError { solace.AppError.field("Target calendar not found or access denied", "targetCalendarId") }
+
 /// The caller's own target, refused when a subscription manages it, that may hold these events.
 priv fn bulk_target(user: str, id: str, events: Vec<EventRow>, read_only: str) -> EventCalendar needs { sql.Db } fails { solace.AppError, sql.Error } {
-    let target = find_calendar(user, id)? ?? { fail solace.AppError.field("Target calendar not found or access denied", "targetCalendarId") }
+    let target = find_calendar(user, id)? ?? { fail no_target() }
     if !is_writable(target) { fail solace.AppError.field(read_only, "targetCalendarId") }
     for e in events { refuse_plaintext(target, e.encrypted_content)? }
     target
@@ -29,10 +31,10 @@ priv fn bulk(user: solace.web.User, body: BulkEventRequest) -> BulkEventResult
     if body.action == "move" {
         let id = target ?? { fail solace.AppError.field("Target calendar ID is required for move operation", "targetCalendarId") }
         let calendar = bulk_target(user.id, id, events, "Cannot move events to a read-only calendar.")?
-        let moved = sql"""
+        let moved = try { sql"""
             UPDATE calendar_event SET calendar_id = ${calendar.id}, updated_at = ${solace.now()}
             WHERE ${sql.in_list(sql.frag("id"), body.event_ids)} AND user_id = ${user.id}
-            """.exec()?
+            """.exec()? } catch { sql.Error.ForeignKeyViolation => fail no_target(), e => fail e }
         return done("move", moved, "moved", .None)
     }
     if body.action == "delete" { return done("delete", delete_many(user, events, relations)?, "deleted", .None) }
@@ -40,7 +42,11 @@ priv fn bulk(user: solace.web.User, body: BulkEventRequest) -> BulkEventResult
         let calendar = bulk_target(user.id, id, events, "Cannot copy events to a read-only calendar.")?
         relations.calendars.insert(calendar.id.clone(), calendar)
     }
-    let created = duplicate(user, events, relations, target)?
+    // One transaction, so a duplicate that fails halfway leaves no copies for its retry to add to.
+    let created = try { sql.tx(|tx| { provide { sql.InTx(tx.id()) } { duplicate(user, events, relations, target)? } })? } catch {
+        sql.Error.ForeignKeyViolation => fail solace.AppError.validation(MODIFIED),
+        e => fail e,
+    }
     done("duplicate", created.len().to_i64(), "duplicated", .Some(created))
 }
 
@@ -97,7 +103,7 @@ priv fn duplicate(user: solace.web.User, events: Vec<EventRow>, relations: Relat
         let synced = sync_participants(copy.id, guests, .Some(user.clone()))?
         let minutes = copy.reminder ?? 0
         if minutes > 0 && preferences.reminds {
-            solace.notifications.insert_reminder(copy.id, "email", copy.start, minutes, copy.timezone, solace.notifications.Sealed {}) ?? {
+            save_reminder(copy, minutes) ?? {
                 std.Log.error("Failed to create notifications for a duplicated event", [.Str("event_id", copy.id)])
             }
         }

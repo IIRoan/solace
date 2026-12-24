@@ -80,6 +80,10 @@ priv fn apply(feed: Feed, fetched: Snapshot, a: Attempt) -> SubscriptionSyncResu
         provide { sql.InTx(tx.id()) } {
             // Concurrent syncs of one feed would insert one UID twice.
             let _ = sql"SELECT pg_advisory_xact_lock(hashtextextended(${feed.id}, 110014))".exec()?
+            // The calendar comes first, as for every writer of a feed; one deleted since the fetch takes no events.
+            let _ = sql"""
+                SELECT 1 FROM calendar c JOIN calendar_subscription s ON s.calendar_id = c.id WHERE s.id = ${feed.id} FOR KEY SHARE
+                """.scalar_opt<i32>()? ?? { fail solace.AppError.not_found(NOT_FOUND) }
             let counts = reconcile(feed, fetched.events)?
             stamp(feed.id, .None, sql", etag = ${fetched.etag}, last_modified = ${fetched.last_modified}")?
             counts

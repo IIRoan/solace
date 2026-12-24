@@ -71,6 +71,14 @@ priv fn change(feed: Feed, calendar: SubscribedCalendar, name: Option<solace.Sea
     view_of(stored, changed ?? calendar.clone(), .None)
 }
 
+/// Locks the caller's feed and its calendar; every writer takes the calendar first.
+priv fn hold(user: str, id: str) -> (Feed, SubscribedCalendar) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let found = owned(user, id)?
+    let calendar = sql"SELECT ${sql.frag(CALENDAR)} FROM calendar WHERE id = ${found.calendar_id} AND user_id = $user FOR UPDATE".query_opt<SubscribedCalendar>()?
+    let feed = sql"SELECT ${sql.frag(FEED)} FROM calendar_subscription WHERE id = $id AND user_id = $user FOR UPDATE".query_opt<Feed>()?
+    (feed ?? { fail solace.AppError.not_found(NOT_FOUND) }, calendar ?? { fail solace.AppError.not_found(NOT_FOUND) })
+}
+
 pub layer Live: Subscriptions needs { sql.Db, Process, solace.fetch.Outside, std.sys.Clock, std.sys.Random } {
     fn list_subscriptions(user: solace.web.User) -> Vec<CalendarSubscription> fails { sql.Error } {
         let feeds = sql"SELECT ${sql.frag(FEED)} FROM calendar_subscription WHERE user_id = ${user.id} ORDER BY created_at DESC".query_as<Feed>()?
@@ -135,14 +143,7 @@ pub layer Live: Subscriptions needs { sql.Db, Process, solace.fetch.Outside, std
         fails { solace.AppError, sql.Error } {
         sql.tx(|tx| {
             provide { sql.InTx(tx.id()) } {
-                let found = owned(user.id, path.id)?
-                // Every writer of names locks the calendar before the feed.
-                let calendar = sql"SELECT ${sql.frag(CALENDAR)} FROM calendar WHERE id = ${found.calendar_id} AND user_id = ${user.id} FOR UPDATE".query_opt<SubscribedCalendar>()? ?? {
-                    fail solace.AppError.not_found(NOT_FOUND)
-                }
-                let feed = sql"SELECT ${sql.frag(FEED)} FROM calendar_subscription WHERE id = ${path.id} AND user_id = ${user.id} FOR UPDATE".query_opt<Feed>()? ?? {
-                    fail solace.AppError.not_found(NOT_FOUND)
-                }
+                let (feed, calendar) = hold(user.id, path.id)?
                 if body.expected_name_revision is .Some(expected) {
                     if expected != name_revision(feed, calendar) { fail solace.AppError.conflict("The calendar name changed on another device. Try again.") }
                 }
@@ -154,23 +155,21 @@ pub layer Live: Subscriptions needs { sql.Db, Process, solace.fetch.Outside, std
 
     fn delete_subscription(user: solace.web.User, path: solace.schemas.IdPath, query: DeleteSubscriptionQuery) -> DeleteSubscriptionResponse
         fails { solace.AppError, sql.Error } {
-        let feed = owned(user.id, path.id)?
         let deletes_events = if query.delete_events is .Some(given) { given.value ?? false } else { false }
-        if deletes_events {
-            delete_events(sql"subscription_id = ${feed.id}")?
-            let _ = sql"DELETE FROM calendar_subscription WHERE id = ${feed.id}".exec()?
-            let _ = sql"DELETE FROM calendar WHERE id = ${feed.calendar_id} AND user_id = ${user.id} AND is_sync_only".exec()?
-        } else {
-            let at = solace.now()
-            let _ = sql"""
-                UPDATE calendar_event SET subscription_id = NULL, is_synced = false, external_id = NULL, synced_at = NULL, updated_at = $at
-                WHERE subscription_id = ${feed.id}
-                """.exec()?
-            let _ = sql"""
-                UPDATE calendar SET is_sync_only = false, kind = 'owned', updated_at = $at WHERE id = ${feed.calendar_id} AND user_id = ${user.id} AND is_sync_only
-                """.exec()?
-            let _ = sql"DELETE FROM calendar_subscription WHERE id = ${feed.id}".exec()?
-        }
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                let (feed, calendar) = hold(user.id, path.id)?
+                if deletes_events { delete_events(sql"subscription_id = ${feed.id}")? } else {
+                    let _ = sql"""
+                        UPDATE calendar_event SET subscription_id = NULL, is_synced = false, external_id = NULL, synced_at = NULL, updated_at = ${solace.now()}
+                        WHERE subscription_id = ${feed.id}
+                        """.exec()?
+                }
+                let _ = sql"DELETE FROM calendar_subscription WHERE id = ${feed.id}".exec()?
+                let kept = if deletes_events { sql"DELETE FROM calendar" } else { sql"UPDATE calendar SET is_sync_only = false, kind = 'owned', updated_at = ${solace.now()}" }
+                let _ = sql"$kept WHERE id = ${calendar.id} AND is_sync_only".exec()?
+            }
+        })?
         DeleteSubscriptionResponse { success: true }
     }
 

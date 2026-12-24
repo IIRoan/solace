@@ -26,7 +26,7 @@ priv fn count_editable(user: str) -> i64 needs { sql.Db } fails { sql.Error } {
 }
 
 /// Holds the account's set of calendars for the transaction, so one default stays and the last calendar is never deleted twice over.
-priv fn lock_calendars(user: str) needs { sql.Db } fails { sql.Error } {
+pub fn lock_calendars(user: str) needs { sql.Db } fails { sql.Error } {
     // Not `FOR UPDATE`: an event being added holds the key of its user and its calendar, and would wait for this and be waited for.
     let _ = sql"SELECT 1 FROM \"user\" WHERE id = $user FOR NO KEY UPDATE".exec()?
 }

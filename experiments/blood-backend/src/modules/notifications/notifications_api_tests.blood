@@ -1,0 +1,49 @@
+/// Reminders through the whole API: they follow their event, whoever changes what first.
+namespace solace.notifications
+
+priv fn one_reminder(minutes: str) -> str { "{'notifications':[{'notificationType':'email','minutesBefore':$minutes,'isEnabled':true}]}" }
+/// Reminders of the event that are not `minutes_before` its start.
+priv fn astray(d: solace.web.Desk, id: str) -> i64 needs { solace.System } fails { sql.Error } {
+    d.count(sql"SELECT 1 FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.id = $id AND n.notification_time <> e.start - n.minutes_before * interval '1 minute'")?
+}
+
+test "reminders are set, read, sealed and removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let id = d.event("")
+        let at = "/api/notifications/event/$id"
+        let set = d.send("PUT", at, "{'encryptedDisplayTitle':'v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAA','notifications':[{'notificationType':'email','minutesBefore':30,'isEnabled':true},{'notificationType':'email','minutesBefore':10,'isEnabled':false}]}")
+        assert set.at("/data/created") == "1" && set.at("/data/details/skippedConfigurations/0/reason") == "disabled"
+        // The event shows its earliest reminder that is on.
+        assert d.send("GET", "/api/events/$id", "").at("/reminder") == "30" && d.send("GET", at, "").at("/data/count") == "1"
+        assert d.send("PUT", "$at/sealed", "{'leads':[{'minutesBefore':30,'encryptedLead':'v1.AAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBBBB'}]}").at("/updated") == "1"
+        // Moving the event keeps what was sealed.
+        assert d.send("PUT", "/api/events/$id", "{'start':'2099-06-01T08:00:00.000Z'}").status == 200 && astray(d, id)? == 0
+        assert d.count(sql"SELECT 1 FROM event_notification WHERE event_id = $id AND encrypted_lead LIKE '%B' AND encrypted_display_title LIKE '%A'")? == 1
+        assert d.send("PUT", at, "{'notifications':[{'notificationType':'email','minutesBefore':5,'isEnabled':true},{'notificationType':'email','minutesBefore':5,'isEnabled':true}]}").at("/message") == "Duplicate notification configurations are not allowed"
+        let other = d.app.account()?
+        for method in ["GET", "DELETE"] { assert d.app.send(other, method, at, "").status == 404 }
+        assert d.send("DELETE", at, "").at("/data/deletedCount") == "1" && d.send("GET", "/api/events/$id", "").at("/reminder") == "null"
+        // An event that has begun gets none, and an occurrence has none of its own.
+        assert d.send("PUT", "/api/events/$id", "{'start':'2020-06-01T08:00:00.000Z','end':'2020-06-01T09:00:00.000Z'}").status == 200
+        assert d.send("PUT", at, one_reminder("15")).at("/message") == "Event is in the past; notifications skipped"
+        assert d.send("PUT", "${at}_2099-06-02T09:00:00.000Z", one_reminder("15")).at("/message") == "No notifications to update for this event type"
+    }
+}
+
+test "a reminder follows an event that many devices move at once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        for _ in 0..10 {
+            let id = d.event(",'reminder':30")
+            let statuses = std.tasks.for_n_bounded<u16>(8, 8, |i| {
+                if i % 4 == 3 { d.send("PUT", "/api/notifications/event/$id", one_reminder("$i")).status } else { d.send("PUT", "/api/events/$id", "{'start':'2099-06-01T0$i:00:00.000Z'}").status }
+            })
+            assert statuses.count { s => s >= 500 } == 0
+            assert astray(d, id)? == 0 && d.count(sql"SELECT 1 FROM event_notification WHERE event_id = $id")? == 1
+            d.run(sql"DELETE FROM rate_limit")?
+        }
+    }
+}

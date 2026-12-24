@@ -3,6 +3,7 @@ namespace solace.events
 
 const NOT_FOUND: str = "Event not found or access denied"
 pub const MODIFIED: str = "Event was modified by another process. Please refresh and try again."
+const CHANGED_ELSEWHERE: str = "The event changed on another device. Try again."
 const NO_CIPHERTEXT: str = "Event encryption requires an active encryption session."
 
 const SHAPE: str = "_0000-00-00T00:00:00"
@@ -100,6 +101,11 @@ priv fn save_reminder(event: EventRow, minutes: i32) needs { sql.Db, std.sys.Clo
     sql.savepoint(|| {
         solace.notifications.insert_reminder(event.id, "email", event.start, minutes, event.timezone, solace.notifications.Sealed {})?
     })?
+}
+
+/// Fits a saved event's reminders to it, behind a savepoint for the same reason.
+priv fn move_reminders(event: EventRow, changed: bool, minutes: Option<i32>) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { solace.AppError, sql.Error } {
+    sql.savepoint(|| { solace.notifications.reschedule(event.id, changed, minutes, event.start, event.timezone)? })?
 }
 
 priv fn create(user: solace.web.User, body: CreateEventRequest) -> Event
@@ -209,27 +215,36 @@ priv fn update(user: solace.web.User, requested: str, body: UpdateEventRequest) 
         if row.recurrence is .Some(text) { check_recurrence(text)? }
     }
     if body.reminder is .Some(minutes) { row.reminder = minutes.value }
-    let updated = try { update_event_row(row, row.updated_at)? } catch { sql.Error.ForeignKeyViolation => { refuse_gone(user.id, row.calendar_id, row.category_id)?; fail sql.Error.ForeignKeyViolation }, e => fail e } ?? {
-        fail solace.AppError.validation(MODIFIED)
-    }
-    let warnings: Vec<solace.schemas.OperationWarning> = []
-    let shown: Vec<EventParticipant> = []
-    if body.participants is .Some(given) {
-        let synced = sync_participants(id, given, .Some(user.clone()))?
-        warnings = solace.invitations.send_requests(id, synced, calendar.name, solace.invitations.invitation_event(updated, body.invitation_content)?)
-        shown = synced.participants
-        sort_participants(mut shown)
-    } else {
-        shown = sorted_participants(people)
-    }
     let reminder_given = body.reminder is .Some(_)
-    if given_start is .Some(_) || given_end is .Some(_) || reminder_given {
-        let minutes: Option<i32> = if preferences.reminds && (updated.reminder ?? 0) > 0 { updated.reminder } else { .None }
-        solace.notifications.reschedule(id, reminder_given, minutes, updated.start, updated.timezone) ?? {
-            std.Log.error("Failed to update notifications", [.Str("event_id", id)])
-            warnings.push(reminder_warning("Your event was saved, but reminder settings could not be updated. Try again from event settings."))
+    let reschedules = given_start is .Some(_) || given_end is .Some(_) || reminder_given
+    // One transaction, so the reminders and guests are always those of the event as it was last saved.
+    let (updated, invited, reminded) = try { sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let updated = update_event_row(row, row.updated_at)? ?? { fail solace.AppError.validation(MODIFIED) }
+            let invited: Option<(Synced, Option<solace.ics.Event>)> = .None
+            if body.participants is .Some(given) {
+                let synced = sync_participants(id, given, .Some(user.clone()))?
+                invited = .Some((synced, solace.invitations.invitation_event(updated, body.invitation_content)?))
+            }
+            let reminded = true
+            if reschedules {
+                let minutes: Option<i32> = if preferences.reminds && (updated.reminder ?? 0) > 0 { updated.reminder } else { .None }
+                move_reminders(updated, reminder_given, minutes) ?? {
+                    std.Log.error("Failed to update notifications", [.Str("event_id", id)])
+                    reminded = false
+                }
+            }
+            (updated, invited, reminded)
         }
+    })? } catch { sql.Error.ForeignKeyViolation => { refuse_gone(user.id, row.calendar_id, row.category_id)?; fail sql.Error.ForeignKeyViolation }, e => fail e }
+    let warnings: Vec<solace.schemas.OperationWarning> = []
+    let shown = sorted_participants(people)
+    if invited is .Some((synced, invitation)) {
+        warnings = solace.invitations.send_requests(id, synced, calendar.name, invitation)
+        shown = synced.participants.clone()
+        sort_participants(mut shown)
     }
+    if !reminded { warnings.push(reminder_warning("Your event was saved, but reminder settings could not be updated. Try again from event settings.")) }
     let event = view_beside(updated, calendar, category)?
     event.participants = .Some(shown)
     event.warnings = warnings_or_none(warnings)
@@ -278,10 +293,12 @@ priv fn seal(user: str, id: str, body: SealEncryptionRequest) -> Event needs { s
     if row.is_synced { fail solace.AppError.validation("Cannot seal encryption for synced subscription events.") }
     let version = body.encryption_key_version ?? BOUND_CONTENT_VERSION
     if row.encryption_state != "encrypted" {
-        return view_event(sql"""
+        let sealed = sql"""
             UPDATE calendar_event SET title = '', description = NULL, location = NULL, encryption_state = 'encrypted', encrypted_content = ${body.encrypted_content},
-            blind_index_tokens = NULL, encryption_key_version = $version, updated_at = ${solace.now()} WHERE id = $id RETURNING ${sql.frag(COLUMNS)}
-            """.returning_one<EventRow>()?)?
+            blind_index_tokens = NULL, encryption_key_version = $version, updated_at = ${solace.now()}
+            WHERE id = $id AND encryption_state <> 'encrypted' RETURNING ${sql.frag(COLUMNS)}
+            """.returning_opt<EventRow>()?
+        return view_event(sealed ?? { fail solace.AppError.conflict(CHANGED_ELSEWHERE) })?
     }
     let expected = body.expected_encrypted_content ?? { return view_event(row)? }
     let resealed = sql"""
@@ -289,7 +306,7 @@ priv fn seal(user: str, id: str, body: SealEncryptionRequest) -> Event needs { s
         encryption_key_version = $version, updated_at = ${solace.now()}
         WHERE id = $id AND user_id = $user AND encrypted_content = $expected RETURNING ${sql.frag(COLUMNS)}
         """.returning_opt<EventRow>()?
-    view_event(resealed ?? { fail solace.AppError.conflict("The event changed on another device. Try again.") })?
+    view_event(resealed ?? { fail solace.AppError.conflict(CHANGED_ELSEWHERE) })?
 }
 
 pub layer Live: Events needs { sql.Db, solace.subscriptions.Process, native.Native, solace.Settings, std.Log, solace.System } {

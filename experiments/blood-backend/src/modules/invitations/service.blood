@@ -112,7 +112,7 @@ priv fn import_file(place: Place, file: Source, timezone: str, how: Import, mut 
             }
         }
     }
-    store(place, parsed.events, how)?
+    sql.tx(|tx| { provide { sql.InTx(tx.id()) } { store(place, parsed.events, how)? } })?
 }
 
 /// Marks every copy of these UIDs cancelled and counts them.
@@ -133,6 +133,9 @@ pub fn decline_ics(user: solace.web.User, ics: str)
     if parsed.events.is_empty() { return }
     let event = parsed.events[0].clone()
     let own = own_address(user)
+    let people = solace.subscriptions.participant_inputs(event.participants)
+    for p in mut people { if !own.is_empty() && own_form(p.email) == own { p.status = .Some("declined") } }
+    sql.tx(|tx| { provide { sql.InTx(tx.id()) } { keep_declined(user.id, event, people)? } })?
     if !own.is_empty() {
         if event.participants.find({ p => p.role == .Organizer }) is .Some(organizer) {
             send_reply(Reply {
@@ -141,16 +144,20 @@ pub fn decline_ics(user: solace.web.User, ics: str)
             })
         }
     }
-    let people = solace.subscriptions.participant_inputs(event.participants)
-    for p in mut people { if !own.is_empty() && own_form(p.email) == own { p.status = .Some("declined") } }
-    let known = copies(user.id, [event.uid.clone()])?
+}
+
+/// Stores the hidden copy, or empties and hides the one there is.
+priv fn keep_declined(user: str, event: solace.ics.ParsedEvent, people: Vec<solace.schemas.ParticipantInput>)
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let known = hold_copies(user, [event.uid.clone()])?
     let id: str = if known.is_empty() {
         // Only the invitation's identity and time are kept, not the declined event's text.
-        event.title = ""
-        event.description = .None
-        event.location = .None
-        solace.events.insert_event(copy_of(event, solace.cuid(), user.id, staging_calendar(user.id)?.id))?.id
+        let bare = event.clone()
+        bare.title = ""
+        bare.description = .None
+        bare.location = .None
+        solace.events.insert_event(copy_of(bare, solace.cuid(), user, staging_calendar(user)?.id))?.id
     } else { known[0].id.clone() }
-    if !known.is_empty() { stage_declined(user.id, id)? }
+    if !known.is_empty() { stage_declined(user, id)? }
     let _ = solace.events.sync_participants(id, people, .None)?
 }

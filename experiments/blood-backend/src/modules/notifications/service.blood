@@ -8,9 +8,11 @@ priv fn enforce(user: str, path: str, per_minute: i64) needs { sql.Db, solace.Se
     solace.web.limit("notifications", "$user:$path", per_minute)?
 }
 
-/// The caller's event; `None` for recurring instances and synced events, which have no reminders of their own.
+/// The caller's event, held until the transaction ends so its reminders always fit its time; `None` for recurring instances and synced events, which have no reminders of their own.
 priv fn reminded_event(user: str, id: str) -> Option<solace.events.EventRow> needs { sql.Db } fails { solace.AppError, sql.Error } {
     if solace.events.series_id(id) != id { return .None }
+    // Not `FOR UPDATE`: the worker queueing a reminder holds the key of its event, and would wait for this and be waited for.
+    let _ = sql"SELECT 1 FROM calendar_event WHERE id = $id AND user_id = $user FOR NO KEY UPDATE".exec()?
     let event = solace.events.find_event(user, id)? ?? { fail solace.AppError.not_found("Event not found or access denied") }
     if event.is_synced { .None } else { .Some(event) }
 }
@@ -78,13 +80,9 @@ priv fn set(user: str, event: solace.events.EventRow, body: UpdateEventNotificat
         }
         skipped.push(SkippedNotification { notification_type: s.notification_type.clone(), minutes_before: s.minutes_before, reason })
     }
-    sql.tx(|tx| {
-        provide { sql.InTx(tx.id()) } {
-            mirror(user, event.id, earliest)?
-            let _ = clear(event.id)?
-            for p in planned { store(p.id, event.id, p.setting.notification_type, p.setting.minutes_before, p.schedule, Sealed { title: title.clone(), lead: p.lead.clone() }, now)? }
-        }
-    })?
+    mirror(user, event.id, earliest)?
+    let _ = clear(event.id)?
+    for p in planned { store(p.id, event.id, p.setting.notification_type, p.setting.minutes_before, p.schedule, Sealed { title: title.clone(), lead: p.lead.clone() }, now)? }
     let created = planned.map { p => CreatedNotification {
         id: p.id.clone(), kind: p.setting.notification_type.clone(), minutes_before: p.setting.minutes_before, notification_time: p.schedule.at,
         notification_date_local: p.schedule.local.clone(), notification_timezone: p.schedule.timezone.clone(), is_enabled: true,
@@ -126,24 +124,29 @@ pub layer Live: Notifications needs { sql.Db, solace.Settings, std.sys.Clock, st
     fn set_event_notifications(user: solace.web.User, path: ReminderPath, body: UpdateEventNotificationsRequest, mut cx: solace.web.Context) -> NotificationUpdateResult
         fails { solace.AppError, sql.Error } {
         enforce(user.id, cx.path, WRITES_PER_MINUTE)?
-        let event = reminded_event(user.id, path.event_id)? ?? {
-            return NotificationUpdateResult { success: true, message: "No notifications to update for this event type", data: .None }
-        }
-        set(user.id, event, body)?
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                if reminded_event(user.id, path.event_id)? is .Some(event) { set(user.id, event, body)? } else {
+                    NotificationUpdateResult { success: true, message: "No notifications to update for this event type", data: .None }
+                }
+            }
+        })?
     }
 
     fn delete_event_notifications(user: solace.web.User, path: ReminderPath, mut cx: solace.web.Context) -> NotificationDeleteResult fails { solace.AppError, sql.Error } {
         enforce(user.id, cx.path, WRITES_PER_MINUTE)?
-        if reminded_event(user.id, path.event_id)? is .None {
-            return NotificationDeleteResult { success: true, message: "No notifications to delete for this event type", data: .None, deleted_count: .Some(contract.Nullable.of(.Some(0))) }
-        }
-        let count: i64 = sql.tx(|tx| {
+        let deleted: Option<i64> = sql.tx(|tx| {
             provide { sql.InTx(tx.id()) } {
-                let count = clear(path.event_id)?
-                mirror(user.id, path.event_id, .None)?
-                count
+                if reminded_event(user.id, path.event_id)? is .None { .None } else {
+                    let count = clear(path.event_id)?
+                    mirror(user.id, path.event_id, .None)?
+                    .Some(count)
+                }
             }
         })?
+        let count = deleted ?? {
+            return NotificationDeleteResult { success: true, message: "No notifications to delete for this event type", data: .None, deleted_count: .Some(contract.Nullable.of(.Some(0))) }
+        }
         NotificationDeleteResult {
             success: true, message: "Successfully deleted $count notifications for event",
             data: .Some(contract.Nullable.of(.Some(NotificationDeleteData { event_id: path.event_id.clone(), deleted_count: count }))), deleted_count: .None,
@@ -152,7 +155,8 @@ pub layer Live: Notifications needs { sql.Db, solace.Settings, std.sys.Clock, st
 
     fn seal_event_reminders(user: solace.web.User, path: ReminderPath, body: SealEventRemindersRequest, mut cx: solace.web.Context) -> SealedReminders fails { solace.AppError, sql.Error } {
         enforce(user.id, cx.path, WRITES_PER_MINUTE)?
-        if reminded_event(user.id, path.event_id)? is .None { return SealedReminders { updated: 0 } }
-        SealedReminders { updated: seal(path.event_id, body)? }
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } { SealedReminders { updated: if reminded_event(user.id, path.event_id)? is .None { 0 } else { seal(path.event_id, body)? } } }
+        })?
     }
 }

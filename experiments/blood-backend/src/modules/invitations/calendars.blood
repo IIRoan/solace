@@ -18,19 +18,27 @@ pub fn accepted_calendar(user: str, wanted: Option<str>) -> Option<Home> needs {
         """.query_opt<Home>()?
 }
 
-/// The hidden Invitations calendar, created on first use.
-pub fn staging_calendar(user: str) -> Home needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
-    let stored = sql"""
+priv fn find_staging(user: str) -> Option<Home> needs { sql.Db } fails { sql.Error } {
+    sql"""
         SELECT ${sql.frag(HOME_COLUMNS)} FROM calendar
         WHERE user_id = $user AND name = ${solace.STAGING_CALENDAR} AND kind = 'owned' AND NOT is_sync_only LIMIT 1
         """.query_opt<Home>()?
-    if stored is .Some(home) { return home.clone() }
-    let at = solace.now()
-    sql"""
-        INSERT INTO calendar (id, name, color, kind, is_public, is_visible, is_default, user_id, created_at, updated_at)
-        VALUES (${solace.cuid()}, ${solace.STAGING_CALENDAR}, $STAGING_COLOR, 'owned', false, false, false, $user, $at, $at)
-        RETURNING ${sql.frag(HOME_COLUMNS)}
-        """.returning_one<Home>()?
+}
+
+/// The hidden Invitations calendar, created on first use and only once.
+pub fn staging_calendar(user: str) -> Home needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    if find_staging(user)? is .Some(home) { return home.clone() }
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            solace.calendars.lock_calendars(user)?
+            let at = solace.now()
+            find_staging(user)? ?? sql"""
+                INSERT INTO calendar (id, name, color, kind, is_public, is_visible, is_default, user_id, created_at, updated_at)
+                VALUES (${solace.cuid()}, ${solace.STAGING_CALENDAR}, $STAGING_COLOR, 'owned', false, false, false, $user, $at, $at)
+                RETURNING ${sql.frag(HOME_COLUMNS)}
+                """.returning_one<Home>()?
+        }
+    })?
 }
 
 /// The user's own copies of these UIDs, outside any subscription.
@@ -39,6 +47,16 @@ fn copies(user: str, uids: Vec<str>) -> Vec<solace.events.EventRow> needs { sql.
         SELECT ${sql.frag(solace.events.COLUMNS)} FROM calendar_event
         WHERE user_id = $user AND ${sql.in_list(sql.frag("external_id"), uids)} AND subscription_id IS NULL
         """.query_as<solace.events.EventRow>()?
+}
+
+/// The same copies, held with the account until the transaction ends, so no other device stores, seals or answers them meanwhile.
+fn hold_copies(user: str, uids: Vec<str>) -> Vec<solace.events.EventRow> needs { sql.Db } fails { sql.Error } {
+    solace.calendars.lock_calendars(user)?
+    let _ = sql"""
+        SELECT 1 FROM calendar_event WHERE user_id = $user AND ${sql.in_list(sql.frag("external_id"), uids)} AND subscription_id IS NULL
+        ORDER BY id FOR NO KEY UPDATE
+        """.exec()?
+    copies(user, uids)?
 }
 
 /// Hides a declined copy without its text, so mail never stages the invitation again.

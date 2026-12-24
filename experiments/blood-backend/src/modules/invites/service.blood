@@ -3,6 +3,7 @@ namespace solace.invites
 
 const COLUMNS: str = "id, token, email, status, expires_at, created_at, invited_by_id"
 const EXPIRY_DAYS: i64 = 7
+const ALREADY_ACCEPTED: str = "Cannot revoke an invite that has already been accepted."
 
 @derive(sql.Row)
 struct Stored {
@@ -66,9 +67,10 @@ pub layer Live: Invites needs { sql.Db, solace.Settings, std.Log, solace.System 
     fn revoke_invite(user: solace.web.User, path: solace.schemas.IdPath) -> solace.auth.SuccessFlag fails { solace.AppError, sql.Error } {
         let found = sql"SELECT ${sql.frag(COLUMNS)} FROM invite WHERE id = ${path.id}".query_opt<Stored>()? ?? { fail solace.AppError.not_found("Invite not found.") }
         if found.invited_by_id != user.id { fail solace.AppError.forbidden("You can only revoke your own invites.") }
-        if found.status == InviteStatus.Accepted { fail solace.AppError.validation("Cannot revoke an invite that has already been accepted.") }
+        if found.status == InviteStatus.Accepted { fail solace.AppError.validation(ALREADY_ACCEPTED) }
         if found.status != InviteStatus.Revoked {
-            let _ = sql"UPDATE invite SET status = 'revoked', updated_at = ${solace.now()} WHERE id = ${found.id}".exec()?
+            let revoked = sql"UPDATE invite SET status = 'revoked', updated_at = ${solace.now()} WHERE id = ${found.id} AND status <> 'accepted'".exec()?
+            if revoked == 0 { fail solace.AppError.validation(ALREADY_ACCEPTED) }
             std.Log.info("Invite revoked", [.Str("invite_id", found.id)])
         }
         solace.auth.SuccessFlag { success: true }

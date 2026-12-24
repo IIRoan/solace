@@ -111,7 +111,7 @@ priv fn change(place: Place, row: solace.events.EventRow, people: Vec<solace.eve
 fn store(place: Place, events: Vec<solace.ics.ParsedEvent>, how: Import) -> (i64, i64) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     let known: std.SecureMap<str, solace.events.EventRow> = std.SecureMap.with_key(solace.ics.random_key())
     let ids: Vec<str> = []
-    for row in move copies(place.user, [e.uid.clone() for e in events])? {
+    for row in move hold_copies(place.user, [e.uid.clone() for e in events])? {
         ids.push(row.id.clone())
         known.insert(row.external_id.clone() ?? "", row)
     }
