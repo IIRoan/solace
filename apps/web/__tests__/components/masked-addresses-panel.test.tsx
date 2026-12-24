@@ -172,6 +172,33 @@ it("keeps what was typed and names the limit when the server allows no more addr
   expect(label).toHaveProperty("value", "Books");
 });
 
+it("shows an address the server made although its answer was lost", async () => {
+  await press("New masked address");
+  client.createMaskedAddress.mockImplementationOnce(async () => {
+    stored = [{ ...shop, id: "m4", email: "lost.def@solace.test", details: { label: "Lost", note: "" } }, ...stored];
+    throw new Error("Offline");
+  });
+  await press("Create address");
+  expect(mockToast.error).toHaveBeenCalledWith("Couldn't create the address. Try again.");
+  await press("Cancel");
+  expect(container.textContent).toContain("lost.def@solace.test");
+});
+
+it.each([
+  ["Save", client.updateMaskedAddressDetails, "Couldn't save the change. Try again."],
+  ["Delete", client.deleteMaskedAddress, "Couldn't delete the address. Try again."],
+])("reads the list again after a failed %s", async (action, call, message) => {
+  await press("Shop");
+  call.mockImplementationOnce(async () => {
+    stored = [old];
+    throw new Error("Offline");
+  });
+  await press(action);
+  expect(mockToast.error).toHaveBeenCalledWith(message);
+  expect(container.textContent).toContain("old.def@solace.test");
+  expect(container.textContent).not.toContain("abc.def@solace.test");
+});
+
 it("turns an address off at once and back on when the server refuses", async () => {
   await press("Shop");
   await act(async () => receives()?.click());

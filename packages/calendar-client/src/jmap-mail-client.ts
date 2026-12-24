@@ -39,10 +39,13 @@ import {
   jmapMethodCallsHaveDependencies,
   listScheduledJmapSends,
   MASKED_ADDRESS_DETAILS_AAD,
+  MASKED_ADDRESS_LABELS,
   MASKED_ADDRESS_USING,
   MAIL_FILTERS_OTHER_SCRIPT,
   MAIL_FILTERS_USING,
   MailFilterError,
+  MailServerError,
+  MaskedAddressError,
   moveCanceledJmapCopyToDrafts,
   openMailboxNames,
   orderByIds,
@@ -758,7 +761,7 @@ export abstract class JmapMailClient {
 
   private async sealMaskedAddress(draft: MaskedAddressDraft, previous: MaskedAddressDetails | null) {
     const cipher = await this.maskedAddressCipher();
-    if (!cipher) throw new Error("Unlock your encrypted data to label addresses.");
+    if (!cipher) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.locked);
     return sealMaskedAddressDetails(draft, previous, cipher);
   }
 
@@ -801,19 +804,25 @@ export abstract class JmapMailClient {
     address: MaskedAddress,
     draft: MaskedAddressDraft,
   ): Promise<void> {
-    if (!address.details) throw new Error("This label can't be opened on this device, so it can't be changed here.");
-    const stored = (await this.getMaskedAddresses(session)).find(({ id }) => id === address.id)?.details;
-    if (!stored) throw new Error("This address changed on another device and can't be saved here.");
-    const sealedDetails = await this.sealMaskedAddress(mergeMaskedAddressDraft(stored, address.details, draft), stored);
+    if (!address.details) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.unreadable);
+    const stored = (await this.getMaskedAddresses(session)).find(({ id }) => id === address.id);
+    if (!stored) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.deletedElsewhere);
+    if (!stored.details) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.changedElsewhere);
+    const sealedDetails = await this.sealMaskedAddress(
+      mergeMaskedAddressDraft(stored.details, address.details, draft),
+      stored.details,
+    );
     await this.setMaskedAddresses(session, [
       buildMaskedAddressUpdateCall(this.requirePrimaryAccountId(session), address.id, { sealedDetails }),
     ]);
   }
 
   async deleteMaskedAddress(session: JmapSession, id: string): Promise<void> {
-    await this.setMaskedAddresses(session, [
-      buildMaskedAddressDestroyCall(this.requirePrimaryAccountId(session), id),
-    ]);
+    const calls = [buildMaskedAddressDestroyCall(this.requirePrimaryAccountId(session), id)];
+    await this.setMaskedAddresses(session, calls).catch((error: unknown) => {
+      // Already deleted, by another device or by a request whose answer was lost.
+      if (!(error instanceof MailServerError && error.type === "notFound")) throw error;
+    });
   }
 
   async getVacationResponse(
