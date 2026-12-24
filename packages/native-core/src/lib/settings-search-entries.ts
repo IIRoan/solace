@@ -2,6 +2,7 @@ import {
   APP_NOTIFICATION_SETTING,
   EMAIL_REMINDER_SETTING,
 } from "@workspace/calendar-core";
+import { SIGN_OUT_ELSEWHERE_LABEL } from "@workspace/calendar-core/product-info";
 import type { AccountSheetSearchEntry } from "./account-sheet-model";
 import { SHOW_DEBUG_TOOLS } from "./constants";
 import { THEME_OPTIONS, TIME_FORMAT_OPTIONS } from "./settings-options";
@@ -79,6 +80,12 @@ export const SHARED_SETTINGS_SEARCH_ENTRIES: AccountSheetSearchEntry[] = [
     label: "Sign out",
     location: "Account · Session",
     keywords: "log out",
+  },
+  {
+    pageId: "account",
+    label: SIGN_OUT_ELSEWHERE_LABEL,
+    location: "Account · Session",
+    keywords: "log out other sessions devices lost phone",
   },
   {
     pageId: "account",

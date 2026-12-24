@@ -142,7 +142,7 @@ pub async fn test(
 }
 
 /// `hashPushToken`: the token is looked up and deduplicated by its SHA-256.
-fn token_hash(token: &str) -> String {
+pub(crate) fn token_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.trim().as_bytes()))
 }
 

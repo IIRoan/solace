@@ -7,6 +7,10 @@ import { PrivacySecuritySettings } from "@/components/settings/privacy-security-
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 jest.mock("@/hooks/use-passkeys", () => ({ usePasskeys: () => ({ data: [], isLoading: false }) }));
+const mockSignOutElsewhere = jest.fn();
+jest.mock("@/hooks/use-sign-out-elsewhere", () => ({
+  useSignOutElsewhere: () => ({ mutate: mockSignOutElsewhere, isPending: false }),
+}));
 jest.mock("@/hooks/use-private-search-index-controls", () => ({
   usePrivateSearchIndexControls: () => ({ enabled: false, enable: jest.fn(), disable: jest.fn() }),
 }));
@@ -41,6 +45,36 @@ it("hands the typed password to the account deletion it was given", async () => 
     });
     await act(async () => lastButton()?.click());
     expect(handleDeleteAccount).toHaveBeenCalledWith("typed password");
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
+it("ends the other sessions only after the dialog is confirmed", async () => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const press = (text: string) =>
+    act(async () =>
+      Array.from(document.querySelectorAll("button"))
+        .filter((element) => element.textContent?.trim() === text)
+        .at(-1)
+        ?.click(),
+    );
+  try {
+    await act(async () =>
+      root.render(<PrivacySecuritySettings goBack={jest.fn()} onOpenPasskeys={jest.fn()} />),
+    );
+    await press("Sign out");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Sign out everywhere else?",
+    );
+    await press("Cancel");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(mockSignOutElsewhere).not.toHaveBeenCalled();
+    await press("Sign out");
+    await press("Sign out");
+    expect(mockSignOutElsewhere).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());
     container.remove();

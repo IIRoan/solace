@@ -3,11 +3,12 @@ export type SettingsAccountActionKey =
   | "change-profile-picture"
   | "reset-preferences"
   | "sign-out"
+  | "sign-out-elsewhere"
   | "delete-account";
 
 export interface SettingsAccountAction {
   key: SettingsAccountActionKey;
-  icon: "lock" | "image" | "rotate-ccw" | "log-out" | "trash-2";
+  icon: "lock" | "image" | "rotate-ccw" | "log-out" | "smartphone" | "trash-2";
   label: string;
   description: string;
   destructive: boolean;
@@ -52,6 +53,14 @@ const SIGN_OUT_ACTION: SettingsAccountAction = {
   destructive: true,
 };
 
+const SIGN_OUT_ELSEWHERE_ACTION: SettingsAccountAction = {
+  key: "sign-out-elsewhere",
+  icon: "smartphone",
+  label: "Sign Out Everywhere Else",
+  description: "End every other session, such as on a lost phone.",
+  destructive: true,
+};
+
 const DELETE_ACCOUNT_ACTION: SettingsAccountAction = {
   key: "delete-account",
   icon: "trash-2",
@@ -79,6 +88,7 @@ export function getSettingsAccountActions({
           : ADD_PROFILE_PICTURE_ACTION,
         RESET_PREFERENCES_ACTION,
         SIGN_OUT_ACTION,
+        SIGN_OUT_ELSEWHERE_ACTION,
         DELETE_ACCOUNT_ACTION,
       ]
     : [RESET_PREFERENCES_ACTION];
