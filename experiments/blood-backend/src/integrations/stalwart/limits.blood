@@ -42,7 +42,7 @@ priv fn reported<T>(move value: Option<T>) -> Option<contract.Nullable<T>> {
     if value is .None { .None } else { .Some(contract.Nullable.of(value)) }
 }
 priv fn count(value: std.json.Value) -> Option<i32> {
-    let n = if value.as_str() is .Some(text) { std.num.parse_u64(std.text.trim(text)) ?? { return .None } } else { value.as_u64() ?? { return .None } }
+    let n = if value.as_str() is .Some(text) { std.num.parse_u64(solace.trim(text)) ?? { return .None } } else { value.as_u64() ?? { return .None } }
     if n <= std.i32.MAX.to_u64() { .Some(n.to_i32()) } else { .None }
 }
 
@@ -72,7 +72,7 @@ pub fn duration_ms(value: std.json.Value) -> Option<i64> { amount(value, TIME_UN
 pub fn default_folders(value: std.json.Value) -> Vec<solace.mail.MailDefaultFolder> {
     let out: Vec<solace.mail.MailDefaultFolder> = []
     for (role, folder) in solace.jmap.entries(value) {
-        let name = std.text.trim(solace.jmap.text_at(folder, "/name") ?? "")
+        let name = solace.trim(solace.jmap.text_at(folder, "/name") ?? "")
         if name.is_empty() { continue }
         out.push(solace.mail.MailDefaultFolder {
             role: std.text.lower(role), name,

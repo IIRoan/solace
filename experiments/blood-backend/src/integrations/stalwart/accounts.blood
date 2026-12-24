@@ -136,7 +136,7 @@ pub fn Admin.set_password(a: Admin, account_id: str, secret: str) needs { solace
 priv fn recovered_account_id(error: std.json.Value) -> str {
     if solace.jmap.text_at(error, "/type") != .Some("primaryKeyViolation") { return "" }
     for property in solace.jmap.strings(solace.jmap.pointer(error, "/properties")) {
-        if property == "email" { return std.text.trim(solace.jmap.text_at(error, "/objectId/id") ?? "") }
+        if property == "email" { return solace.trim(solace.jmap.text_at(error, "/objectId/id") ?? "") }
     }
     ""
 }
@@ -162,7 +162,7 @@ priv fn Admin.account(a: Admin, account_id: str) -> std.json.Value needs { solac
 
 /// Deletes the account; one that is already gone counts as deleted.
 pub fn Admin.delete_account(a: Admin, account: str) needs { solace.Settings, solace.System, std.Log } fails { AdminError } {
-    let id = std.text.trim(account)
+    let id = solace.trim(account)
     if id.is_empty() { fail failed("Stalwart account deletion requires a non-empty account id.") }
     let result = a.call("x:Account/set", solace.jmap.object([("destroy", solace.jmap.texts([id.clone()]))]))?
     let refused = member(solace.jmap.pointer(result, "/notDestroyed"), id)

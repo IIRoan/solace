@@ -96,7 +96,7 @@ priv fn bimi_record(domain: str) -> Option<str> needs { native.Native } {
     let found: Option<str> = .None
     for i in 0..items.len() {
         let text = items.get(i).as_str() ?? ""
-        if !std.text.ascii_lower_str(std.text.trim_start(text)).starts_with("v=bimi1") { continue }
+        if !std.text.ascii_lower_str(solace.trim(text)).starts_with("v=bimi1") { continue }
         if found is .Some(_) { return .None }
         found = .Some(text.clone())
     }
@@ -107,8 +107,8 @@ priv fn bimi_record(domain: str) -> Option<str> needs { native.Native } {
 priv fn certificate_location(record: str) -> Option<str> {
     for tag in solace.split(record, ';') {
         let at = std.text.find(tag, "=") ?? { continue }
-        let value = std.text.trim(tag[at + 1..tag.len()])
-        if std.text.ascii_lower_str(std.text.trim(tag[0..at])) == "a" && value.starts_with("https://") { return .Some(value.clone()) }
+        let value = solace.trim(tag[at + 1..tag.len()])
+        if std.text.ascii_lower_str(solace.trim(tag[0..at])) == "a" && value.starts_with("https://") { return .Some(value.clone()) }
     }
     .None
 }

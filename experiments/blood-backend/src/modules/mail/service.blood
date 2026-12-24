@@ -44,7 +44,7 @@ pub layer Live: Mail needs { sql.Db, Process, solace.Settings, solace.auth.Cooki
         published_key(solace.addresses.normalize(path.email))?
     }
     fn access_token(user: solace.web.User) -> MailAccessToken fails { solace.AppError } {
-        let email = std.text.trim(user.email)
+        let email = solace.trim(user.email)
         if email.is_empty() { fail plain(401, "Unauthorized", "A valid session is required to obtain a mail token.") }
         try { access_token_for_user(user.id, email)? } catch {
             solace.AppError { message, cause, .. } => {

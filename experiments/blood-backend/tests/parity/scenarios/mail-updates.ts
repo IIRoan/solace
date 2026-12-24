@@ -104,6 +104,8 @@ export const mailUpdates: Scenario = {
       await box.set({ destroy: [second] })
       await box.sync("one destroyed")
       await ada.get(`/api/mail/sync?accountId=%20${box.accountId}%20`, { label: "a padded account id", named: box.names })
+      await ada.get(`/api/mail/sync?accountId=${encodeURIComponent(`\u00a0${box.accountId}\u2003`)}`, { label: "an account id between Unicode spaces", named: box.names })
+      await ada.get(`/api/mail/sync?accountId=${encodeURIComponent("\t\u00a0\u2003")}`, { label: "an account id of Unicode spaces" })
       await bo.get(`/api/mail/sync?accountId=${box.accountId}`, { label: "someone else's mailbox" })
       await ada.get("/api/mail/sync?accountId=other", { label: "another account" })
       await ada.get("/api/mail/sync", { label: "no account" })

@@ -63,6 +63,8 @@ export const account: Scenario = {
     await guest.get(`/api/account/email-availability?email=${encodeURIComponent(ada.email)}`, { label: "a taken address" })
     await guest.get(`/api/account/email-availability?email=${encodeURIComponent(world.email("free"))}`, { label: "a free address" })
     await guest.get("/api/account/email-availability?email=admin@solace.test", { label: "a reserved address" })
+    await guest.get(`/api/account/email-availability?email=${encodeURIComponent("\t\u00a0\u2003")}`, { label: "an address of Unicode spaces" })
+    await guest.get(`/api/account/email-availability?email=${encodeURIComponent(`\u0085\u3000${world.email("free")}\u00a0`)}`, { label: "a free address between Unicode spaces" })
     await guest.get("/api/account/invite/validate?token=unknown", { label: "an unknown invite" })
     const token = `open-${world.id("open")}`
     await world.sql`INSERT INTO invite(id, token, email, status, invited_by_id, expires_at, created_at, updated_at) VALUES (${world.id("open")}, ${token}, 'new@example.com', 'pending', ${ada.userId}, now() + interval '1 day', now(), now())`

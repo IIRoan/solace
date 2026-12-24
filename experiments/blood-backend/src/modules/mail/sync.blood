@@ -215,7 +215,7 @@ priv fn sync_mailbox(box: Owned) -> MailSyncResult
 /// The caller's own mailbox, synced.
 priv fn sync_for_user(user_id: str, given: str) -> MailSyncResult
     needs { sql.Db, Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } fails { solace.AppError, sql.Error } {
-    let account_id = std.text.trim(given)
+    let account_id = solace.trim(given)
     if account_id.is_empty() { fail solace.AppError.field("A mail accountId is required.", "accountId") }
     let box = owned_by_account(account_id)? ?? { fail not_yours() }
     if box.user_id != user_id { fail not_yours() }

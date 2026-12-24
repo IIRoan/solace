@@ -146,7 +146,7 @@ priv fn try_out(trial: Trial, database_url: str)
     needs { std.sys.Host, solace.Settings, solace.Memory, native.Native, solace.notifications.worker.Apple, std.Log } fails { Stopped } {
     let named = trial.recipient.clone() ?? ""
     if solace.is_blank(named) { named = if trial.extra.is_empty() { std.sys.Env.var("TEST_EMAIL") ?? "" } else { trial.extra[0].clone() } }
-    let recipient = std.text.trim(named)
+    let recipient = solace.trim(named)
     if recipient.is_empty() {
         fail Stopped.Config { reason: "test recipient is required; use --test-to, pass an address after the flag, or set TEST_EMAIL" }
     }

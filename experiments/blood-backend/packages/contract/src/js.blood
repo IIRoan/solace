@@ -27,11 +27,22 @@ pub fn js_space_at(s: str, at: u64) -> u64 {
     if spaced { 3 } else { 0 }
 }
 
+/// As [[js_space_at]] for the white space of Unicode, which has U+0085 and not U+FEFF.
+priv fn unicode_space_at(s: str, at: u64) -> u64 {
+    if s.byte(at) == 0xef { return 0 }
+    if s.byte(at) == 0xc2 && at + 1 < s.len() && s.byte(at + 1) == 0x85 { return 2 }
+    js_space_at(s, at)
+}
+
 /// `String.prototype.trim`.
-pub fn js_trim(s: str) -> str {
+pub fn js_trim(s: str) -> str { trimmed(s, false) }
+/// Rust's `str::trim`, where `std.text.trim` knows only five ASCII characters.
+pub fn unicode_trim(s: str) -> str { trimmed(s, true) }
+
+priv fn trimmed(s: str, unicode: bool) -> str {
     let from: u64 = 0
     while from < s.len() {
-        let n = js_space_at(s, from)
+        let n = if unicode { unicode_space_at(s, from) } else { js_space_at(s, from) }
         if n == 0 { break }
         from += n
     }
@@ -39,7 +50,7 @@ pub fn js_trim(s: str) -> str {
     while end > from {
         let start = end - 1
         while start > from && s.byte(start) & 0xc0 == 0x80 { start -= 1 }
-        let n = js_space_at(s, start)
+        let n = if unicode { unicode_space_at(s, start) } else { js_space_at(s, start) }
         if n == 0 || start + n != end { break }
         end = start
     }

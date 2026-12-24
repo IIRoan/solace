@@ -128,6 +128,6 @@ fn display_text(value: std.json.Value, path: str, max: u64) -> Option<str> {
         if !space { std.text.push_scalar(mut line, c) }
         spaced = space
     }
-    let text = std.text.trim(solace.lists.first_chars(line, max))
+    let text = solace.trim(solace.lists.first_chars(line, max))
     if text.is_empty() { .None } else { .Some(text) }
 }

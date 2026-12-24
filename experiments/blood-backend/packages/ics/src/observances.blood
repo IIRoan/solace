@@ -35,7 +35,7 @@ pub fn weekday_of(day: i64) -> i64 { mod_floor(day + 4, 7) }
 
 /// `YYYYMMDD[THHMMSS]`, a trailing `Z` reported.
 fn basic_date_time(value: str) -> Option<WallTime> {
-    let text = contract.js_trim(value)
+    let text = contract.unicode_trim(value)
     let utc = text.ends_with("Z")
     let length = if utc { text.len() - 1 } else { text.len() }
     if length != 8 && (length != 15 || text.byte(8) != 'T') { return .None }

@@ -10,7 +10,7 @@ pub struct Origins {
 }
 
 priv fn add(mut xs: Vec<str>, value: str) {
-    let entry = std.text.trim(value)
+    let entry = solace.trim(value)
     if entry.is_empty() { return }
     for x in xs { if x == entry { return } }
     xs.push(entry)
@@ -18,24 +18,24 @@ priv fn add(mut xs: Vec<str>, value: str) {
 
 /// The scheme, host and port of an http(s) URL.
 pub fn http_origin(value: str) -> Option<str> {
-    let url = std.url.parse(std.text.trim(value)) ?? { return .None }
+    let url = std.url.parse(solace.trim(value)) ?? { return .None }
     let origin = url.origin()
     if origin.starts_with("http://") || origin.starts_with("https://") { .Some(origin) } else { .None }
 }
 
 priv fn normalized(value: str) -> str {
-    let s = std.text.trim(value)
+    let s = solace.trim(value)
     if http_origin(s) is .Some(origin) { return origin }
     while s.ends_with("/") { s = s[0..s.len() - 1].clone() }
     s
 }
 
 pub fn hostname(value: str) -> Option<str> {
-    let url = std.url.parse(std.text.trim(value)) ?? { return .None }
+    let url = std.url.parse(solace.trim(value)) ?? { return .None }
     if url.host.is_empty() { .None } else { host_name(url.host) }
 }
 priv fn host_name(host: str) -> Option<str> {
-    let h = std.text.ascii_lower_str(std.text.trim(host))
+    let h = std.text.ascii_lower_str(solace.trim(host))
     if h.starts_with("[") && h.ends_with("]") { return .Some(h[1..h.len() - 1].clone()) }
     .Some(h)
 }
@@ -53,7 +53,7 @@ priv fn is_local(host: str) -> bool { is_loopback(host) || is_private_ipv4(host)
 
 /// `solace-dev://api/auth` as itself, `solace-dev://`, `solace-dev://api` and `solace-dev://api/auth`.
 priv fn mobile_variants(mut out: Vec<str>, link: str) {
-    let s = std.text.trim(link)
+    let s = solace.trim(link)
     while s.ends_with("/") { s = s[0..s.len() - 1].clone() }
     if s.is_empty() { return }
     add(mut out, s)

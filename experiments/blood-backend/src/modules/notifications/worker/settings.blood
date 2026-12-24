@@ -47,7 +47,7 @@ fn apple_key() -> AppleKey needs { std.sys.Env, std.sys.Fs } fails { Incomplete 
 
 /// An APNs `.p8` key as PEM; a bare base64 body gets its PKCS#8 armor.
 priv fn armored(raw: str) -> str {
-    let key = std.text.trim(raw)
+    let key = solace.trim(raw)
     if key.is_empty() || key.contains("BEGIN") { return key }
     "-----BEGIN PRIVATE KEY-----\n$key\n-----END PRIVATE KEY-----"
 }

@@ -39,7 +39,7 @@ fn ApnsError.text(e: ApnsError) -> str {
 fn reminder_alert(event_id: str, encrypted_title: str, encrypted_lead: str, due_at: i64) -> Alert {
     Alert {
         kind: "event_reminder", title: "Event reminder", body: "You have an upcoming event", collapse_id: collapse_id("event:", event_id),
-        event_id: event_id.clone(), encrypted_title: std.text.trim(encrypted_title), encrypted_lead: std.text.trim(encrypted_lead), due_at,
+        event_id: event_id.clone(), encrypted_title: solace.trim(encrypted_title), encrypted_lead: solace.trim(encrypted_lead), due_at,
     }
 }
 
@@ -47,13 +47,13 @@ fn reminder_alert(event_id: str, encrypted_title: str, encrypted_lead: str, due_
 fn mail_alert(count: i64, email_id: str, account_id: str) -> Alert {
     Alert {
         kind: "new_mail", title: "New mail", body: if count > 1 { "$count new messages" } else { "You have a new message" },
-        collapse_id: collapse_id("mail:", email_id), email_id: std.text.trim(email_id), account_id: std.text.trim(account_id),
+        collapse_id: collapse_id("mail:", email_id), email_id: solace.trim(email_id), account_id: solace.trim(account_id),
     }
 }
 
 /// `prefix` plus the id, cut to the bytes APNs allows.
 priv fn collapse_id(prefix: str, id: str) -> str {
-    let value = "$prefix${std.text.trim(id)}"
+    let value = "$prefix${solace.trim(id)}"
     if value.len() <= MAX_COLLAPSE_BYTES { return value }
     let end = MAX_COLLAPSE_BYTES
     while !value.is_char_boundary(end) { end -= 1 }
@@ -101,7 +101,7 @@ fn Alert.encode(a: Alert) -> str fails { ApnsError } {
 /// Apple's answer to one push.
 pub struct Delivery { pub status: u16, pub reason: str, pub unregistered: bool }
 
-fn alternate_environment(environment: str) -> str { if std.text.lower(std.text.trim(environment)) == "sandbox" { "production" } else { "sandbox" } }
+fn alternate_environment(environment: str) -> str { if std.text.lower(solace.trim(environment)) == "sandbox" { "production" } else { "sandbox" } }
 
 /// The ES256 provider token, reused until it nears Apple's one-hour limit.
 fn provider_token(key: AppleKey) -> str needs { native.Native, solace.Memory, std.sys.Clock } fails { ApnsError } {

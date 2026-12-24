@@ -24,6 +24,9 @@ export const subscriptions: Scenario = {
     await ada.post("/api/subscriptions/import-ics", { body: { calendarId, encryptedEvents: [row("moved", moved), row("guests", { participants: guests, allDay: true }), row("twice"), row("twice", { id: world.id("again") })] }, label: "an override of a stored series, guests and a repeat" })
     await ada.post("/api/subscriptions/import-ics", { body: { calendarId, skipExisting: false, encryptedEvents: [row("orphan", { ...moved, seriesExternalId: "ext-nowhere" })] }, label: "an override without its series" })
     await ada.get("/api/events?start=2026-06-30T00:00:00.000Z&end=2026-07-10T00:00:00.000Z", { label: "after the second import" })
+    const work = await ada.post("/api/calendars", { body: { encryptedName: sealed("work"), color: "teal", encryptionKeyVersion: 1 }, label: "a second calendar" })
+    await ada.post("/api/subscriptions/import-ics", { body: { calendarId: String(work.body.id), encryptedEvents: [row("copy", { externalId: "ext-one" })] }, label: "the same entry in another calendar" })
+    await ada.get("/api/events/invitations/by-external-id?externalId=ext-one", { label: "the first of two copies" })
 
     const at = world.at(-60)
     const feed = async (name: string, url: string, encryptedUrl: string | null, userId = ada.userId) => {

@@ -17,9 +17,12 @@ const { random, pick } = randomizer(Number(values.seed), () => ["x"])
 const some = <T>(chance: number, make: () => T): T | undefined => (random() < chance ? make() : undefined)
 const upTo = (n: number) => Math.floor(random() * (n + 1))
 const two = (n: number) => String(n).padStart(2, "0")
-/** One character dropped, doubled or replaced. */
+/** White space of Unicode or JavaScript, and three characters that look like it. */
+const SPACES = ["\u0085", "\u00a0", "\u2003", "\u3000", "\ufeff", "\u000b", "\u180e", "\u200b", "\u001f"]
+/** One character dropped, doubled or replaced, or spaces at both ends. */
 function slip(text: string) {
   const at = upTo(text.length - 1)
+  if (random() < 0.25) return `${pick(SPACES)}${text}${pick(SPACES)}`
   return pick([text.slice(0, at) + text.slice(at + 1), text.slice(0, at) + text.charAt(at) + text.slice(at), text.slice(0, at) + pick([..."0129-+:.,TtZz []é\u0000;=\"\\\n"]) + text.slice(at + 1)])
 }
 

@@ -61,7 +61,8 @@ pub fn sha256_hex(text: str) -> str { std.enc.hex_32(std.crypto.sha256(text)) }
 /// Compares secrets without revealing where they differ.
 pub fn same_secret(a: str, b: str) -> bool { std.crypto.ct_eq(a, b) }
 
-pub fn is_blank(s: str) -> bool { std.text.trim_view(s).is_empty() }
+pub fn trim(s: str) -> str { contract.unicode_trim(s) }
+pub fn is_blank(s: str) -> bool { trim(s).is_empty() }
 pub fn split(s: str, separator: u8) -> Vec<str> {
     let out: Vec<str> = []
     let from: u64 = 0

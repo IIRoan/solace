@@ -50,7 +50,7 @@ pub layer Live: Invites needs { sql.Db, solace.Settings, std.Log, solace.System 
             """.returning_one<Stored>()?)
         std.Log.info("Invite created", [.Str("invite_id", invite.id)])
         let origin = solace.web.http_origin(solace.Settings.config().frontend_url) ?? { fail solace.AppError.internal("FRONTEND_URL is not a URL") }
-        let inviter = if solace.is_blank(user.name) { "Someone" } else { std.text.trim(user.name) }
+        let inviter = if solace.is_blank(user.name) { "Someone" } else { solace.trim(user.name) }
         let message = solace.email.invite(inviter, "$origin/login?invite=$token", token)
         if !solace.email.send("invite", email, message) { invite.warnings = .Some([solace.email.delivery_warning("invite", email)]) }
         invite

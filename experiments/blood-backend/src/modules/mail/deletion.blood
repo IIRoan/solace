@@ -15,10 +15,10 @@ pub fn delete_mailbox_locked(user_id: str) needs { sql.Db, solace.Settings, sola
 
 priv fn purge(user_id: str, mailbox: Entry) needs { solace.Settings, solace.System, std.Log } fails { solace.stalwart.AdminError } {
     let admin = provisioner()
-    let linked = std.text.trim(mailbox.stalwart_account_id)
+    let linked = solace.trim(mailbox.stalwart_account_id)
     if !linked.is_empty() { admin.delete_account(linked)? }
     let holder = admin.find_account(mailbox.local_part, mailbox.stalwart_domain_id)? ?? { return }
-    let remote = std.text.trim(solace.jmap.text_at(holder, "/id") ?? "")
+    let remote = solace.trim(solace.jmap.text_at(holder, "/id") ?? "")
     if remote.is_empty() || remote == linked { return }
     if !admin.is_managed(remote, solace.stalwart.managed_marker(user_id))? {
         fail solace.stalwart.AdminError.Failed { message: "Refusing to delete an unrelated mailbox holding the old address." }

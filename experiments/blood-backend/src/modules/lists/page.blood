@@ -61,7 +61,7 @@ priv fn json_ld(html: str) -> Vec<std.json.Value> {
     let out: Vec<std.json.Value> = []
     let .Some(script) = JSON_LD else { return out }
     for found in script.captures_all(html) {
-        if (try std.json.Value.parse(std.text.trim(found.text(html, 1) ?? ""))).ok() is .Some(document) { out.push(document.clone()) }
+        if (try std.json.Value.parse(solace.trim(found.text(html, 1) ?? ""))).ok() is .Some(document) { out.push(document.clone()) }
     }
     out
 }
@@ -144,7 +144,7 @@ priv fn servings_of(value: std.json.Value) -> Option<str> {
 
 /// `PT1H20M` as 80 minutes.
 pub fn iso_minutes(duration: str) -> Option<i32> {
-    let text = std.text.trim(duration)
+    let text = solace.trim(duration)
     let .Some(m) = ISO_DURATION else { return .None }
     let .Some(found) = m.captures(text) else { return .None }
     let minutes: i64 = 0

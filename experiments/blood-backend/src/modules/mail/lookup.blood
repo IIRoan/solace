@@ -15,7 +15,7 @@ priv fn found_in(email: std.json.Value, exact: bool) -> Option<Found> {
 
 /// A Message-ID without its angle brackets, in lower case.
 priv fn bare_message_id(value: str) -> str {
-    let id = std.text.trim(value)
+    let id = solace.trim(value)
     if id.starts_with("<") { id = id[1..id.len()].clone() }
     if id.ends_with(">") { id = id[0..id.len() - 1].clone() }
     std.text.lower(id)

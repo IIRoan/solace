@@ -222,7 +222,7 @@ priv fn delete_orphan(remote: Remote) needs { sql.Db, solace.Settings, solace.Sy
 
 /// Stalwart's failures are told apart by their text.
 pub fn provisioning_error(text: str) -> solace.AppError {
-    let message = std.text.trim(text)
+    let message = solace.trim(text)
     if message.is_empty() { return solace.AppError.upstream(503, "Mailbox provisioning failed for an unknown reason.") }
     let lower = std.text.lower(message)
     for sign in ["already exists", "already in use", "duplicate"] {

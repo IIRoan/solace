@@ -12,7 +12,7 @@ struct ReminderDetails { event_id: str, lead: str, date: str, time: str, duratio
 
 pub fn event_reminder(event: ReminderEvent, minutes_before: i64, from: str) -> Message needs { solace.Settings, std.sys.Fs, std.sys.Random } {
     let details = reminder_details(event, minutes_before, solace.Settings.config().frontend_url)
-    let domain = std.text.trim(from[(std.text.rfind(from, "@") ?? { from.len() - 1 }) + 1..from.len()])
+    let domain = solace.trim(from[(std.text.rfind(from, "@") ?? { from.len() - 1 }) + 1..from.len()])
     let id = "${REMINDER_ID_PREFIX}${std.text.to_hex(solace.random_bytes(16))}@$domain"
     // The subject stays readable in the mailbox, so it names nothing.
     Message { subject: REMINDER_TITLE, text: details.text(), html: details.html(), message_id: .Some(id) }

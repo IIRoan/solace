@@ -27,7 +27,7 @@ priv fn failed(message: str) -> AdminError { .Failed { message: message.clone() 
 /// Calls made with one bearer.
 pub struct Admin { priv token: str }
 
-pub fn Admin.provisioner(config: solace.Config) -> Admin { Admin { token: std.text.trim(config.provision_token) } }
+pub fn Admin.provisioner(config: solace.Config) -> Admin { Admin { token: solace.trim(config.provision_token) } }
 pub fn Admin.owner(token: str) -> Admin { Admin { token: token.clone() } }
 
 pub fn base_url(config: solace.Config) -> str {

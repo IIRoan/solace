@@ -200,7 +200,7 @@ priv fn session_token(cx: solace.web.Context, asked: Asked, refused: Option<Sour
     let .Some(active) = asked.active else { return .None }
     let user = active.user.id.clone()
     if !solace.auth.step_up_verified(cx, active) && solace.auth.has_passkeys(user)? { fail solace.AppError.step_up_required() }
-    let email = std.text.trim(active.user.email)
+    let email = solace.trim(active.user.email)
     if email.is_empty() { return .None }
     if refused == .Some(Source.Session) { invalidate_access_token(user) }
     if refused == .Some(Source.ClientBearer) && asked.given is .Some(rejected) { invalidate_rejected_access_token(user, std.text.trim(rejected[7..rejected.len()])) }

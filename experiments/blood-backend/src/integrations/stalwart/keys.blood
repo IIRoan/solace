@@ -58,7 +58,7 @@ pub fn Admin.mailbox_public_key(a: Admin, account_id: str, email: str) -> Option
     let chosen: Option<std.json.Value> = if keys.len() == 1 { .Some(keys[0].clone()) } else { .None }
     for key in keys { if names_address(key, email) { chosen = .Some(key.clone()); break } }
     let .Some(key) = chosen else { return .None }
-    let armored = std.text.trim(solace.jmap.text_at(key, "/key") ?? "")
+    let armored = solace.trim(solace.jmap.text_at(key, "/key") ?? "")
     if armored.is_empty() || (solace.jmap.text_at(key, "/id") ?? "").is_empty() { return .None }
     let fingerprint = fingerprint_of(key) ?? { return .None }
     validate_public_key(key, fingerprint, solace.now())?

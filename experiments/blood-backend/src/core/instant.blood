@@ -66,7 +66,7 @@ pub fn Instant.of_date(d: std.time.Date) -> Instant { Instant { ms: std.time.day
 
 /// The forms the reference reads: ISO 8601, where a missing time is midnight and a missing offset is UTC, and mail dates.
 pub fn Instant.parse(input: str) -> Option<Instant> {
-    let text = contract.js_trim(input)
+    let text = trim(input)
     // Slicing inside a character ends the process, and no date has any but ASCII.
     if !std.text.is_ascii(text) { return .None }
     if ISO_DATE is .Some(iso) && iso.captures(text) is .Some(found) { return of_iso(found, text) }

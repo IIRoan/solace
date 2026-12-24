@@ -24,8 +24,8 @@ pub fn lookup(user: str, external_id: str) -> InvitationLookup needs { sql.Db } 
     let uid = contract.js_trim(external_id)
     if uid.is_empty() { fail solace.AppError.field("External event id is required", "externalId") }
     let found = copies(user, [uid])?
-    let row = found.try_pop() ?? { return InvitationLookup { event: contract.Nullable.of(.None) } }
-    InvitationLookup { event: contract.Nullable.of(.Some(solace.events.view_event(row)?)) }
+    if found.is_empty() { return InvitationLookup { event: contract.Nullable.of(.None) } }
+    InvitationLookup { event: contract.Nullable.of(.Some(solace.events.view_event(found[0].clone())?)) }
 }
 
 /// Entries by trimmed UID, without blank ones.

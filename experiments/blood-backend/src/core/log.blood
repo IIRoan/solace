@@ -39,7 +39,7 @@ pub fn sanitize_url(target: str) -> str {
 
 /// A short stable reference for correlating logs without the raw value.
 pub fn log_ref(value: str) -> str {
-    let normalized = std.text.lower(std.text.trim(value))
+    let normalized = std.text.lower(solace.trim(value))
     if normalized.is_empty() { return "empty" }
     sha256_hex(normalized)[0..12].clone()
 }

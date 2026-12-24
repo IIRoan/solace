@@ -114,16 +114,16 @@ pub fn pick_mailbox(mailboxes: Vec<std.json.Value>, role: str) -> Option<str> {
     .None
 }
 pub fn pick_identity(identities: Vec<std.json.Value>, from: str) -> Option<str> {
-    let wanted = std.text.lower(std.text.trim(from))
-    for i in identities { if std.text.lower(std.text.trim(solace.jmap.text_at(i, "/email") ?? "")) == wanted { return solace.jmap.text_at(i, "/id") } }
+    let wanted = std.text.lower(solace.trim(from))
+    for i in identities { if std.text.lower(solace.trim(solace.jmap.text_at(i, "/email") ?? "")) == wanted { return solace.jmap.text_at(i, "/id") } }
     .None
 }
 
 /// Uploads an attachment and answers its body part.
 priv fn upload(mailer: solace.Mailer, session: Session, a: solace.email.Attachment) -> std.json.Value needs { solace.Settings, solace.System } fails { Failed } {
-    let kind = std.text.trim(a.content_type)
+    let kind = solace.trim(a.content_type)
     if kind.is_empty() { kind = "application/octet-stream; charset=utf-8" }
-    let media = std.text.trim(solace.split(kind, ';')[0])
+    let media = solace.trim(solace.split(kind, ';')[0])
     let request = mail_request(mailer, .Post, upload_url(session.upload_url, session.mail_account))?.with_bytes_body(a.content.clone())
     let answer = answer_to(request.with_header("content-type", media) ?? { fail Failed { reason: "An attachment has an unusable content type" } })?
     if !answer.is_ok() { fail Failed { reason: "Stalwart blob upload failed (${answer.status})" } }

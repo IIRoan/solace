@@ -8,6 +8,7 @@ test "instants print and read like toISOString" {
     assert (Instant.parse("2026-03-29T02:30:00+02:00") ?? { assert false; return }).iso() == "2026-03-29T00:30:00.000Z"
     assert Instant.parse("2026-02-30T00:00:00Z") is .None
     assert Instant.parse("yesterday") is .None
+    assert Instant.parse("\u{85}2026-01-01\u{a0}") is .Some(_) && Instant.parse("\u{feff}2026-01-01") is .None
 }
 
 test "years outside 0001 to 9999 follow ECMAScript in text and PostgreSQL in the database" {
@@ -116,4 +117,10 @@ test "an unexpected failure answers without its cause" {
 test "a request's JSON is as strict as the reference's parser" {
     for text in ["\"\\ud83d\\udc69\"", "\"\\\\ud800\"", "1.0", "-0", "1e-400", "{\"a\":1,\"a\":2}"] { assert strict_json(text) is .Some(_) }
     for text in ["\"\\ud800\"", "\"\\uDC69\"", "[\"\\ud83d\\ud83d\"]", "1e400", "{\"a\":[-1e400],\"a\":1}", "01", ""] { assert strict_json(text) is .None }
+}
+
+test "trimming drops every white space of Unicode and nothing else" {
+    let spaces = "\t\n\u{b}\u{c}\r \u{85}\u{a0}\u{1680}\u{2000}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"
+    assert trim("${spaces}a${spaces}b${spaces}") == "a${spaces}b" && is_blank(spaces) && is_blank("")
+    for kept in ["\u{feff}", "\u{200b}", "\u{180e}", "\u{1f}", "é", "\u{85b}"] { assert trim(kept) == kept && !is_blank(kept) }
 }

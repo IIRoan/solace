@@ -101,7 +101,7 @@ struct AccountRow { id: str, account_id: str, provider_id: str, user_id: str, cr
 
 priv fn scopes(stored: Option<str>) -> Vec<str> {
     let out: Vec<str> = []
-    for part in solace.split(stored ?? "", ',') { if !solace.is_blank(part) { out.push(std.text.trim(part)) } }
+    for part in solace.split(stored ?? "", ',') { if !solace.is_blank(part) { out.push(solace.trim(part)) } }
     out
 }
 

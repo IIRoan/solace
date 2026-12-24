@@ -94,7 +94,7 @@ fn set(name: str) -> Option<str> needs { std.sys.Env } {
     if value.is_empty() { .None } else { .Some(value) }
 }
 fn trimmed(name: str) -> Option<str> needs { std.sys.Env } {
-    let value = std.text.trim(set(name) ?? "")
+    let value = solace.trim(set(name) ?? "")
     if value.is_empty() { .None } else { .Some(value) }
 }
 priv fn required(name: str) -> str needs { std.sys.Env } fails { ConfigError } {
@@ -103,7 +103,7 @@ priv fn required(name: str) -> str needs { std.sys.Env } fails { ConfigError } {
 priv fn csv(value: str) -> Vec<str> {
     let out: Vec<str> = []
     for part in split(value, ',') {
-        let entry = std.text.trim(part)
+        let entry = solace.trim(part)
         if !entry.is_empty() { out.push(entry) }
     }
     out
@@ -113,14 +113,14 @@ priv fn falsy(name: str) -> bool needs { std.sys.Env } { let v = set(name) ?? ""
 
 /// A sender's bare address from `Name <address>`, `address (comment)` or an address.
 pub fn sender_address(input: str) -> Option<str> {
-    let raw = std.text.trim(input)
+    let raw = solace.trim(input)
     let open = std.text.rfind(raw, "<") ?? raw.len()
     let close = std.text.rfind(raw, ">") ?? 0
     if open < close {
-        let inner = std.text.trim(raw[open + 1..close])
+        let inner = solace.trim(raw[open + 1..close])
         return if inner.contains("@") { .Some(inner) } else { .None }
     }
-    for part in split(raw, ' ') { if part.contains("@") { return .Some(part.clone()) } }
+    for part in solace.ics.words(raw) { if part.contains("@") { return .Some(part.clone()) } }
     .None
 }
 
@@ -140,7 +140,7 @@ pub fn Config.from_env() -> Config needs { std.sys.Env } fails { ConfigError } {
     let noreply_email = sender_address(from_raw) ?? { fail ConfigError { reason: "EMAIL_FROM is not a valid value." } }
     let stalwart_base_url = required("STALWART_BASE_URL")?
     let auth_secret = set("BETTER_AUTH_SECRET") ?? ""
-    if std.text.trim(auth_secret).len() < 32 {
+    if solace.trim(auth_secret).len() < 32 {
         if is_production { fail ConfigError { reason: "BETTER_AUTH_SECRET must be set to at least 32 characters in production." } }
         if is_blank(auth_secret) { auth_secret = "default-dev-secret-change-in-production" }
     }

@@ -41,7 +41,7 @@ priv fn layout(template: str, title: str, preview: str, move fill: Vec<(str, str
 }
 
 /// The name a notice greets, or "there" when the account has none.
-pub fn greeting(name: str) -> str { if solace.is_blank(name) { "there" } else { std.text.trim(name) } }
+pub fn greeting(name: str) -> str { if solace.is_blank(name) { "there" } else { solace.trim(name) } }
 
 /// The sign-in page account notices link to.
 pub fn sign_in_url(config: solace.Config) -> str { "${without_slash(config.frontend_url)}/login" }
@@ -105,7 +105,7 @@ pub struct Undelivered { pub label: str }
 
 /// Sends and answers whether it went out; a failure is only logged. Use it for mail a request can do without.
 pub fn send(label: str, to: str, message: Message) -> bool needs { solace.Settings, solace.System, std.Log } {
-    let address = std.text.trim(to)
+    let address = solace.trim(to)
     let recipient = solace.log_ref(address)
     if address.is_empty() {
         std.Log.error("Email could not be delivered because the recipient email is missing", [.Str("label", label)])

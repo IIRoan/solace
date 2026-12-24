@@ -52,7 +52,7 @@ pub fn Payload.parse(raw: str) -> Option<Payload> {
 
 /// A trimmed string field; absent or null is empty.
 priv fn text(value: std.json.Value, key: str) -> str fails { WrongType } {
-    match value.get(key) ?? .Null { .Null => "", .Str { value: s } => std.text.trim(s), _ => fail WrongType {} }
+    match value.get(key) ?? .Null { .Null => "", .Str { value: s } => solace.trim(s), _ => fail WrongType {} }
 }
 priv fn number(value: std.json.Value, key: str) -> Option<i64> fails { WrongType } {
     let found = value.get(key) ?? .Null
