@@ -43,7 +43,6 @@ test "a reminder follows an event that many devices move at once" {
             })
             assert statuses.count { s => s >= 500 } == 0
             assert astray(d, id)? == 0 && d.count(sql"SELECT 1 FROM event_notification WHERE event_id = $id")? == 1
-            d.run(sql"DELETE FROM rate_limit")?
         }
     }
 }

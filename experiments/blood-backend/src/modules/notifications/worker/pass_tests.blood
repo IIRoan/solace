@@ -76,7 +76,7 @@ test "accepted devices are not retried and never trigger the fallback" {
             add_mailbox("ann@solace.test")?
             for _ in 0..MAX_ATTEMPTS {
                 worker.pass()
-                let _ = sql"UPDATE notification_job SET available_at = NOW() WHERE status = 'pending'".exec()?
+                let _ = sql"UPDATE notification_job SET available_at = NOW() - interval '1 second' WHERE status = 'pending'".exec()?
             }
             assert posts_to(seen, "/accepted").len() == 1
             assert posts_to(seen, "/rejected").len() > 1

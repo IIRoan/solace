@@ -24,7 +24,8 @@ test "eight first devices share the one envelope that was stored" {
         assert app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("s", 2)}}").at("/message") == "Sign in again before setting up encryption."
         assert app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("s", 2)},'enrollmentAuthKey':'${solace.web.auth_key("b")}'}").status == 409
         assert app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("s", 1)}$proof}").at("/message") == "Enrollment requires account key version 2."
-        app.run(sql"DELETE FROM rate_limit")?
+        // Those used up this account's five attempts of the minute.
+        app.run(sql"DELETE FROM rate_limit WHERE key = ${solace.keyed_hash(app.config.auth_secret, "encryption-enrollment|${ada.id}")}")?
         let salts = std.tasks.for_n_bounded<str>(5, 5, |i| app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("salt $i", 2)},'createOnly':true$proof}").at("/kdfSalt"))
         let stored = app.send(ada, "GET", "/api/e2ee/bootstrap", "").at("/passwordEnvelope/kdfSalt")
         assert stored.starts_with("salt ") && salts.count { s => s == stored } == 5
