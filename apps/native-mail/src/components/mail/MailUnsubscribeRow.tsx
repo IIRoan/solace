@@ -11,7 +11,7 @@ import {
   getMailUnsubscribe,
   MAIL_UNSUBSCRIBE_LABELS,
   MAIL_UNSUBSCRIBED_KEYWORD,
-  resolveMessageReplyFrom,
+  resolveMailCommandFrom,
   unsubscribeAddress,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
@@ -35,10 +35,9 @@ export function MailUnsubscribeRow({
   const { theme } = useTheme();
   const skin = useMailSkin();
   const styles = createStyles(theme, skin);
-  const replyFrom = resolveMessageReplyFrom(identities, message);
   const first = getMailUnsubscribe(message, {
     allowOneClick: true,
-    allowMailto: replyFrom !== null,
+    allowMailto: resolveMailCommandFrom(identities, message) !== null,
   })?.targets[0];
   if (!first) return null;
   const done = message.keywords?.[MAIL_UNSUBSCRIBED_KEYWORD] === true;

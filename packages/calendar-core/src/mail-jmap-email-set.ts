@@ -22,6 +22,8 @@ import { MASKED_REPLY_KEYWORD } from "./mail-reply-identity";
 import { isPlusSender } from "./mail-sender";
 import {
   assertMailSendHold,
+  isMailSendHeld,
+  MAX_SEALED_HOLD_MS,
   scheduledSendKeyword,
   SCHEDULED_SEND_KEYWORD_PREFIX,
   type MailSendHold,
@@ -234,6 +236,8 @@ export type SentJmapMessage = {
   submissionId: string;
   /** Who the server refused while it queued the message for everyone else; no bounce tells the sender. */
   refusedRecipients?: string[];
+  /** When it goes out, if it was found again while still waiting for its scheduled time. */
+  scheduledFor?: string;
 };
 
 const MAIL_CAPABILITIES = [
@@ -529,7 +533,7 @@ export const mailSendRecordSchema = z.strictObject({
   submissionToken: z.string().regex(/^[a-f0-9]{32}$/),
   requestedAt: z.number().int().positive(),
   hasSentCopy: z.boolean(),
-  acknowledged: z.strictObject({ emailId: z.string(), threadId: z.string().nullable(), submissionId: z.string(), refusedRecipients: z.array(z.string()).optional() }).nullable(),
+  acknowledged: z.strictObject({ emailId: z.string(), threadId: z.string().nullable(), submissionId: z.string(), refusedRecipients: z.array(z.string()).optional(), scheduledFor: z.string().optional() }).nullable(),
 });
 export type MailSendRecord = z.infer<typeof mailSendRecordSchema>;
 
@@ -765,15 +769,18 @@ export const UNKNOWN_SUBMISSION_WITHOUT_DRAFT =
 export const EARLIER_VERSION =
   "An earlier version of this message was already sent. Your changes are kept; if you send them too, recipients get both.";
 
+export const EARLIER_VERSION_SCHEDULED =
+  "An earlier version of this message is already scheduled. Your changes are kept; if you send them too, recipients get both.";
+
 /** The server may have queued the message; sending again in the same scope only looks for that submission. */
 export function isUnconfirmedMailSend(error: unknown): boolean {
   return error instanceof Error && error.message === UNKNOWN_SUBMISSION;
 }
 
-/** The message went out as it was before its last edits, but not to the recipients named here. */
+/** The message went out, or is scheduled, as it was before its last edits, but not to the recipients named here. */
 export class EarlierVersionSentError extends Error {
-  constructor(readonly refusedRecipients?: string[]) {
-    super(EARLIER_VERSION);
+  constructor(readonly refusedRecipients?: string[], readonly scheduledFor?: string) {
+    super(scheduledFor ? EARLIER_VERSION_SCHEDULED : EARLIER_VERSION);
     this.name = "EarlierVersionSentError";
   }
 }
@@ -886,11 +893,11 @@ const receiptSubmissions = z.object({
   })).max(100),
 });
 
-function attemptTimeWindow(attempt: MailSendAttempt): { after: string; before: string } {
+function attemptTimeWindow(attempt: MailSendAttempt, longestHoldMs = 0): { after: string; before: string } {
   const requestedAt = attempt.requestedAt;
   if (requestedAt === null) throw new Error(UNKNOWN_SUBMISSION);
   const clockSkew = 48 * 60 * 60_000;
-  return { after: new Date(requestedAt - clockSkew).toISOString(), before: new Date(requestedAt + clockSkew).toISOString() };
+  return { after: new Date(requestedAt - clockSkew).toISOString(), before: new Date(requestedAt + longestHoldMs + clockSkew).toISOString() };
 }
 
 async function findAttemptEmails(message: Pick<OutgoingJmapMessage, "isCurrent">, context: SendContext): Promise<z.infer<typeof receiptEmails>["list"]> {
@@ -931,6 +938,12 @@ function acceptedRefusals({ addresses, everyone }: RecipientRefusals): Pick<Sent
   return addresses.length && !everyone ? { refusedRecipients: addresses } : {};
 }
 
+/** An undo window ends within seconds, so only a scheduled message counts as still waiting. */
+function scheduledRelease({ undoStatus, envelope }: z.infer<typeof receiptSubmissions>["list"][number]): Pick<SentJmapMessage, "scheduledFor"> {
+  const until = envelope?.mailFrom.parameters?.HOLDUNTIL;
+  return undoStatus === "pending" && typeof until === "string" && isMailSendHeld({ until }, Date.now()) ? { scheduledFor: until } : {};
+}
+
 /** Takes back what a send that reached nobody stored; the draft it would have replaced stays. */
 async function refuseSend(message: Pick<OutgoingJmapMessage, "isCurrent">, context: SendContext, storedIds: string[], refusals: RecipientRefusals): Promise<never> {
   const { attempt } = context;
@@ -953,7 +966,8 @@ async function reconcileSubmission(message: Pick<OutgoingJmapMessage, "isCurrent
     assertSuccessfulJmapResponses(result, "Confirm earlier submission");
     return result;
   };
-  const window = attemptTimeWindow(context.attempt);
+  // Stalwart compares these dates with when a message goes out, which for a scheduled one is days after it was submitted.
+  const window = attemptTimeWindow(context.attempt, MAX_SEALED_HOLD_MS);
   for (let pageIndex = 0; pageIndex < 10; pageIndex += 1) {
     const position = pageIndex * pageSize;
     const queried = await request([["EmailSubmission/query", { accountId: context.submissionAccountId, filter: window, position, limit: pageSize, calculateTotal: true }, "confirmSubmissions"]]);
@@ -969,8 +983,10 @@ async function reconcileSubmission(message: Pick<OutgoingJmapMessage, "isCurrent
           return refuseSend(message, context, copies.map((email) => email.id), refusals);
         }
         const emails = await findAttemptEmails(message, context).catch(() => []);
-        const stored = context.attempt.hasSentCopy ? emails.find((email) => email.id !== receipt.emailId) : emails.find((email) => email.id === receipt.emailId);
-        return { emailId: stored?.id ?? receipt.emailId, threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id, ...acceptedRefusals(refusals) };
+        // The server already destroyed the submitted email of a message that has a sealed copy.
+        const { hasSentCopy } = context.attempt;
+        const stored = emails.find((email) => (email.id === receipt.emailId) !== hasSentCopy);
+        return { emailId: stored?.id ?? (hasSentCopy ? "" : receipt.emailId), threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id, ...acceptedRefusals(refusals), ...scheduledRelease(receipt) };
       }
     }
     if (!page.ids.length || position + page.ids.length >= page.total) break;
@@ -1107,7 +1123,7 @@ async function performSend(
     if (!receipt) throw new Error(UNKNOWN_SUBMISSION);
     if (attempt.fingerprint !== fingerprint) {
       startAttemptOver(attempt);
-      throw new EarlierVersionSentError(receipt.refusedRecipients);
+      throw new EarlierVersionSentError(receipt.refusedRecipients, receipt.scheduledFor);
     }
     await finishAcceptedSend(message, context);
     return receipt;
@@ -1321,6 +1337,7 @@ export async function moveCanceledJmapCopyToDrafts(input: {
 export async function cancelHeldJmapSubmission(
   input: HeldSubmissionContext & {
     submissionId: string;
+    /** Empty when no copy was found, so there is none to move. */
     copyEmailId: string;
     draftsMailboxId: string;
     onMoveError: (error: unknown) => void;
@@ -1333,6 +1350,7 @@ export async function cancelHeldJmapSubmission(
   if (!result.success) throw findJmapResponseError(canceled, "Cancel send") ?? new Error("Could not cancel the send.");
   if (result.data.notUpdated?.[input.submissionId]?.type === "cannotUnsend") return "sent";
   if (!result.data.updated || !(input.submissionId in result.data.updated)) throw new Error("Could not cancel the send.");
+  if (!input.copyEmailId) return "canceled";
   return moveCanceledJmapCopyToDrafts(input).then(
     () => "canceled" as const,
     (error: unknown) => {

@@ -5,7 +5,7 @@ import {
   getMailUnsubscribePage,
   MAIL_UNSUBSCRIBE_LABELS,
   MAIL_UNSUBSCRIBED_KEYWORD,
-  resolveMessageReplyFrom,
+  resolveMailCommandFrom,
   unsubscribeAddress,
   type MailKeywordEdit,
 } from "@workspace/calendar-core";
@@ -50,10 +50,9 @@ export function useMailUnsubscribeAction({
 }) {
   return async (message: JmapEmailMessage) => {
     if (!activeMailbox) return;
-    const replyFrom = resolveMessageReplyFrom(activeMailbox.identities, message);
     const target = getMailUnsubscribe(message, {
       allowOneClick: true,
-      allowMailto: replyFrom !== null,
+      allowMailto: resolveMailCommandFrom(activeMailbox.identities, message) !== null,
     })?.targets[0];
     if (!target) return;
     // Opened inside the click so no popup blocker stops it; neither page reports back, so nothing is marked done.

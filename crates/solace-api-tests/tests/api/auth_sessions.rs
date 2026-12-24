@@ -16,6 +16,10 @@ use crate::helpers::{
 const INVITE_REQUIRED: &str =
     "An invite is required to create an account. Please use your invite token before signing up.";
 
+fn push_registration(token: &str) -> serde_json::Value {
+    json!({"token": token, "platform": "ios", "bundleId": "onl.solace.calendar", "environment": "sandbox"})
+}
+
 #[tokio::test]
 async fn sign_up_needs_a_claimed_invite() {
     let app = TestApp::spawn().await;
@@ -662,6 +666,83 @@ async fn revoke_other_sessions_keeps_the_current_one() {
     );
     let current: SessionWithUser = ok(user.get("/api/auth/get-session").await.dto());
     assert_eq!(current.user.id.0, user.id);
+}
+
+#[tokio::test]
+async fn signing_out_elsewhere_stops_pushes_to_the_other_devices() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let mut other = app.user().await;
+    let here = format!("push-here-{}", hex(16));
+    let devices = "SELECT count(*) FROM push_device WHERE user_id = $1";
+    let _second = second_session(&app, &user).await;
+    for token in [here.clone(), format!("push-lost-{}", hex(16))] {
+        ok(user
+            .put("/api/push/devices", push_registration(&token))
+            .await
+            .expect_status(200));
+    }
+    ok(other
+        .put(
+            "/api/push/devices",
+            push_registration(&format!("push-other-{}", hex(16))),
+        )
+        .await
+        .expect_status(200));
+
+    ok(user
+        .post(
+            "/api/auth/revoke-other-sessions",
+            json!({"pushToken": here}),
+        )
+        .await
+        .expect_status(200));
+    assert_eq!(count(&app.db, devices, &user.id).await, 1);
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM push_device WHERE token = $1",
+            &here
+        )
+        .await,
+        1,
+        "the phone that asked keeps its reminders"
+    );
+
+    // A browser has no push token, so every phone it signs out goes quiet.
+    ok(user
+        .post("/api/auth/revoke-other-sessions", json!({}))
+        .await
+        .expect_status(200));
+    assert_eq!(count(&app.db, devices, &user.id).await, 0);
+    assert_eq!(count(&app.db, devices, &other.id).await, 1);
+}
+
+/// Someone holding only the password must not be able to sign the owner's devices out.
+#[tokio::test]
+async fn ending_sessions_needs_the_passkey_step_up() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    crate::passkeys::register(&app, &mut user, "Sessions test").await;
+    let mut intruder = second_session(&app, &user).await;
+    let sessions = "SELECT count(*) FROM session WHERE user_id = $1";
+    let before = count(&app.db, sessions, &user.id).await;
+
+    for (path, body) in [
+        ("/api/auth/revoke-other-sessions", json!({})),
+        ("/api/auth/revoke-sessions", json!({})),
+        ("/api/auth/revoke-session", json!({"token": "any"})),
+    ] {
+        let refused = ok(intruder.post(path, body).await);
+        assert_eq!(refused.status.as_u16(), 403, "{path}: {}", refused.text());
+    }
+    assert_eq!(count(&app.db, sessions, &user.id).await, before);
+
+    ok(user
+        .post("/api/auth/revoke-other-sessions", json!({}))
+        .await
+        .expect_status(200));
+    assert_eq!(count(&app.db, sessions, &user.id).await, 1);
 }
 
 #[tokio::test]

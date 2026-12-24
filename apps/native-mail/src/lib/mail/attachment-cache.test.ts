@@ -92,7 +92,7 @@ describe("attachment cache", () => {
     });
   });
 
-  it("also wipes decrypted files earlier builds left in the cache root, keeping the mailbox snapshot, the search index and other caches", async () => {
+  it("also wipes the pickers' plaintext copies and decrypted files earlier builds left in the cache root, keeping the mailbox snapshot, the search index and other caches", async () => {
     jest.mocked(FileSystem.deleteAsync).mockClear();
     jest
       .mocked(FileSystem.readDirectoryAsync)
@@ -102,11 +102,15 @@ describe("attachment cache", () => {
         "solace-private-title-index.json",
         "mail-attachments",
         "ImagePicker",
+        "image_manager_disk_cache",
       ]);
 
     await clearAttachmentCache();
 
     expect(jest.mocked(FileSystem.deleteAsync).mock.calls.map(([uri]) => uri).sort()).toEqual([
+      "file:///cache/DocumentPicker/",
+      "file:///cache/ImageManipulator/",
+      "file:///cache/ImagePicker/",
       "file:///cache/invoice-cp3khzyld1zg.pdf",
       "file:///cache/mail-attachments/",
     ]);

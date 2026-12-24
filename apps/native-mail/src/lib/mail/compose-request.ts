@@ -6,7 +6,8 @@ export type ComposeMode = "reply" | "reply-all" | "forward" | "draft";
 
 /** A sent form held in memory, to reopen compose after an undone or failed send. */
 export interface ComposeRestore {
-  fields: ComposeFields;
+  /** Null when only the draft still has the text, which the request then names. */
+  fields: ComposeFields | null;
   attachments: PendingComposeAttachment[];
   /** The copy in Drafts this message replaces. */
   draftId: string | null;

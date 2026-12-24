@@ -4,6 +4,7 @@ import React, { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { encryptForRecipients } from "@/lib/mail/mail-crypto";
+import type { PendingComposeAttachment } from "@/lib/mail/compose-attachments";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { hasDraftContent, useComposeDraftAutosave, type DraftSaveResult, type SettledDraft } from "./use-compose-draft-autosave";
 
@@ -17,11 +18,14 @@ jest.mock("@/lib/mail/mail-crypto", () => ({
   })),
 }));
 jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
-const mockNoteOutgoingEdit = jest.fn(async (_sendScope: string, _edit: unknown) => undefined);
+const mockToast = jest.fn();
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: mockToast }) }));
+const mockNoteOutgoingEdit = jest.fn(async (_sendScope: string, _edit: unknown) => true);
 jest.mock("@/lib/mail/outgoing-message-store", () => ({
   noteOutgoingEdit: (sendScope: string, edit: unknown) => mockNoteOutgoingEdit(sendScope, edit),
 }));
 
+const NO_ATTACHMENTS: PendingComposeAttachment[] = [];
 const saveDraft = jest.fn(
   async (_session: unknown, _input: Record<string, unknown>) => "draft-2",
 );
@@ -56,6 +60,7 @@ it("saves a draft only as ciphertext sealed to the account's own key", async () 
       subject: "Plans",
       body: "Meet at the harbour",
       htmlBody: "",
+      attachments: NO_ATTACHMENTS,
       identityId: "identity-1",
       answersMasked: true,
       replyContext: { threadId: "t", inReplyTo: ["parent@example.com"], references: ["root@example.com", "parent@example.com"] },
@@ -130,6 +135,7 @@ it("stores the text being sent at once instead of dropping the save that was wai
       subject: "Plans",
       body: "Typed just now",
       htmlBody: "",
+      attachments: NO_ATTACHMENTS,
       identityId: "identity-1",
       answersMasked: false,
       replyContext: null,
@@ -189,6 +195,7 @@ it("stores a message that was brought back only once it was changed, because its
       body,
       runtime,
       enabled: true,
+      attachments: NO_ATTACHMENTS,
       identityId: "identity-1",
       answersMasked: false,
       replyContext: null,
@@ -235,6 +242,7 @@ it("says the text is only in memory when the draft of a message being sent could
       ...fields,
       runtime,
       enabled: false,
+      attachments: NO_ATTACHMENTS,
       identityId: "identity-1",
       answersMasked: false,
       replyContext: null,
@@ -282,6 +290,7 @@ it.each([
       subject: "Plans",
       body: "Typed just now",
       htmlBody: "",
+      attachments: NO_ATTACHMENTS,
       identityId: "identity-1",
       answersMasked: false,
       replyContext: null,
@@ -336,6 +345,7 @@ it("saves one version after the other, each replacing the copy before it", async
       subject: "Plans",
       body: "Meet at the harbour",
       htmlBody: "<p>First</p>",
+      attachments: NO_ATTACHMENTS,
       identityId: "identity-1",
       answersMasked: false,
       replyContext: null,
@@ -358,6 +368,101 @@ it("saves one version after the other, each replacing the copy before it", async
   act(() => root.unmount());
 });
 
+it("notes no edit for a save that finishes after the hand-off began", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const answers: ((id: string) => void)[] = [];
+  saveDraft.mockClear();
+  mockNoteOutgoingEdit.mockClear();
+  const waiting = () => new Promise<string>((resolve) => { answers.push(resolve); });
+  saveDraft.mockImplementationOnce(waiting).mockImplementationOnce(waiting);
+  const root = createRoot(document.createElement("div"));
+  let autosave: ReturnType<typeof useComposeDraftAutosave> | null = null;
+
+  function Probe({ body }: { body: string }) {
+    const hook = useComposeDraftAutosave({
+      sendScope: "compose:draft",
+      runtime,
+      enabled: false,
+      to: "ann@example.com",
+      cc: "",
+      bcc: "",
+      subject: "Plans",
+      body,
+      htmlBody: "",
+      attachments: NO_ATTACHMENTS,
+      identityId: "identity-1",
+      answersMasked: false,
+      replyContext: null,
+      draftId: "draft-1",
+      setDraftId: () => undefined,
+      setDraftSaveStatus: () => undefined,
+    });
+    useEffect(() => {
+      autosave = hook;
+    });
+    return null;
+  }
+
+  const client = new QueryClient();
+  const show = (body: string) => act(async () => root.render(<QueryClientProvider client={client}><Probe body={body} /></QueryClientProvider>));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  await show("First");
+  await act(async () => { autosave?.saveDraft().catch(() => undefined); await settle(); });
+  await show("Typed while that was saved");
+  await act(async () => { answers[0]?.("draft-2"); await settle(); });
+  expect(mockNoteOutgoingEdit.mock.calls).toEqual([
+    ["compose:draft", { fields: expect.objectContaining({ body: "Typed while that was saved" }), identityId: "identity-1", attachments: [], draft: { draftId: "draft-2", saved: false } }],
+  ]);
+  await act(async () => { autosave?.saveDraft().catch(() => undefined); await settle(); });
+  await act(async () => { autosave?.beginHandOff(); answers[1]?.("draft-3"); await settle(); });
+  expect(saveDraft).toHaveBeenCalledTimes(2);
+  expect(mockNoteOutgoingEdit).toHaveBeenCalledTimes(1);
+  act(() => root.unmount());
+});
+
+it("says once that Solace must stay open when a change to a message being sent is not kept", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  mockToast.mockClear();
+  const root = createRoot(document.createElement("div"));
+  const client = new QueryClient();
+  const file: PendingComposeAttachment = { id: "file", name: "plan.pdf", type: "application/pdf", size: 1, bytes: new Uint8Array(1) };
+
+  function Probe({ body, attachments }: { body: string; attachments: PendingComposeAttachment[] }) {
+    useComposeDraftAutosave({
+      sendScope: "compose:not-kept",
+      runtime,
+      enabled: false,
+      to: "ann@example.com",
+      cc: "",
+      bcc: "",
+      subject: "Plans",
+      body,
+      htmlBody: "",
+      attachments,
+      identityId: "identity-1",
+      answersMasked: false,
+      replyContext: null,
+      draftId: "draft-1",
+      setDraftId: () => undefined,
+      setDraftSaveStatus: () => undefined,
+    });
+    return null;
+  }
+
+  const show = (body: string, attachments = NO_ATTACHMENTS) => act(async () => {
+    root.render(<QueryClientProvider client={client}><Probe body={body} attachments={attachments} /></QueryClientProvider>);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await show("First");
+  expect(mockToast).not.toHaveBeenCalled();
+  mockNoteOutgoingEdit.mockRejectedValueOnce(new Error("Full")).mockResolvedValueOnce(false);
+  await show("First", [file]);
+  await show("Second", [file]);
+  await show("Third", [file]);
+  expect(mockToast.mock.calls).toEqual([["Keep Solace open until your message is sent. This device couldn't store a copy of it.", "error"]]);
+  act(() => root.unmount());
+});
+
 it("seals a rich draft's HTML with its text alternative", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   jest.mocked(encryptForRecipients).mockClear();
@@ -375,6 +480,7 @@ it("seals a rich draft's HTML with its text alternative", async () => {
       subject: "Plans",
       body: "Meet at the harbour",
       htmlBody: "<p>Meet at the <strong>harbour</strong></p><ul><li>Bring a coat</li></ul>",
+      attachments: NO_ATTACHMENTS,
       identityId: "identity-1",
       answersMasked: false,
       replyContext: null,

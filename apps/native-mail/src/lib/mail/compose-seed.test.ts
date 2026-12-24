@@ -8,6 +8,7 @@ import {
   planComposeSeed,
   type ComposeSeedInput,
 } from "./compose-seed";
+import type { ComposeRequest } from "./compose-request";
 import { decryptPgpMimeMessage } from "./mail-crypto";
 import type { MailRuntime } from "./mail-runtime";
 import type { JmapEmailMessage, JmapIdentity } from "./types";
@@ -140,6 +141,13 @@ describe("planComposeSeed", () => {
       draftId: "m1",
       fields: { to: "me@example.com", cc: "bo@example.com", bcc: "", subject: "Plans", body: "See you there", htmlBody: "" },
     });
+  });
+
+  it("takes the text from the draft, and the files from the device, when only the draft has the last text", () => {
+    const attachments = [{ id: "a", name: "a.txt", type: "text/plain", size: 1, bytes: new Uint8Array([1]) }];
+    const params: ComposeRequest = { mode: "draft", messageId: "m1", restore: { fields: null, attachments, draftId: "m1", replyContext: null } };
+    expect(plan({ params })).toMatchObject({ kind: "fields", draftId: "m1", fields: { body: "See you there" }, restoredAttachments: attachments });
+    expect(plan({ params, sourceMessage: null })).toBeNull();
   });
 
   it("asks to decrypt an encrypted draft once the mailbox is unlocked", () => {

@@ -9,6 +9,7 @@ import {
   encryptSearchShard,
   mailSendRecordSchema,
   readMailSendRecord,
+  type MailSendRecord,
   type SentJmapMessage,
 } from "@workspace/calendar-core";
 import * as z from "@workspace/calendar-core/zod";
@@ -45,19 +46,28 @@ const storedMessageSchema = z.strictObject({
   attempt: mailSendRecordSchema.nullable(),
   /** Changed since that submission, so finding it does not mean this text was sent. */
   edited: z.boolean(),
+  /** It may be out under a submission this device could not write down, so there is nothing to ask the server for. */
+  mayBeOut: z.boolean(),
+  /** A newer text did not fit on this device, so `fields` are older than what compose showed; a saved draft holds the newest. */
+  outdated: z.boolean(),
+  /** When the version before the last edits goes out. */
+  earlierScheduledFor: z.string().nullable(),
 });
-type StoredMessage = z.infer<typeof storedMessageSchema>;
+export type StoredMessage = z.infer<typeof storedMessageSchema>;
 
-type OutgoingContent = Omit<StoredMessage, "attachments" | "attempt" | "edited"> & {
+type OutgoingContent = Pick<StoredMessage, "sendScope" | "mode" | "messageId" | "fields" | "identityId" | "replyContext" | "answersMasked" | "sendAt" | "draft"> & {
   attachments: PendingComposeAttachment[];
 };
 
-export type OutgoingCopy = OutgoingContent & Pick<StoredMessage, "attempt" | "edited"> & { attachmentsLost: boolean };
+export type OutgoingCopy = Omit<StoredMessage, "attachments"> & { attachments: PendingComposeAttachment[]; attachmentsLost: boolean };
 
 const NO_FIELDS = { to: "", cc: "", bcc: "", subject: "", body: "", htmlBody: "" };
 
 /** What this launch sends is followed in memory; only earlier launches' messages are read back. */
 const savedThisLaunch = new Set<string>();
+
+/** Files compose could not show again; only what the user removed is deleted, so these stay. */
+const unrestoredFiles = new Map<string, Set<string>>();
 
 function fileName(sendScope: string): string {
   const name = /^compose:([a-f0-9]{32})$/.exec(sendScope)?.[1];
@@ -73,18 +83,31 @@ function attachmentPath(file: string): string {
   return `${MAIL_OUTGOING_DIRECTORY}${file}.bin`;
 }
 
+/** An empty file beside a message, which a full disk still takes when the message itself no longer fits. */
+function writeMarker(name: string, marker: "unrecorded" | "reported" | `outdated.${string}`): Promise<void> {
+  return FileSystem.writeAsStringAsync(`${MAIL_OUTGOING_DIRECTORY}${name}.${marker}`, "");
+}
+
+/** The stored text is older than what compose showed; the marker names the draft that has the newest, if one does. */
+async function markOutdated(name: string, { draftId, saved }: StoredMessage["draft"]): Promise<void> {
+  await deleteFiles((entry) => entry.startsWith(`${name}.outdated.`));
+  await writeMarker(name, `outdated.${saved && draftId ? draftId : ""}`);
+}
+
 function inStore<Result>(work: (userId: string) => Promise<Result>): Promise<Result | undefined> {
   const request = mailOfflineStore.capture();
   const userId = request.scope?.accountId;
   return userId ? mailOfflineStore.run(request.isCurrent, () => work(userId)) : Promise.resolve(undefined);
 }
 
-/** Read, but not a message of this account; any other failure can pass, so only this one costs the file. */
+/** Read, but damaged; any other failure can pass, so only this one costs the file. */
 class UnreadableMessageError extends Error {}
 
-async function openMessage(key: CryptoKey, userId: string, name: string, sealed: string): Promise<StoredMessage> {
+/** Null for a message of another account, which nobody here can open or has to hear about. */
+async function openMessage(key: CryptoKey, userId: string, name: string, sealed: string): Promise<StoredMessage | null> {
   const shard: unknown = JSON.parse(sealed);
   if (!isEncryptedSearchShard(shard)) throw new Error("This message is not sealed.");
+  if ("owner" in shard && shard.owner !== userId) return null;
   const message = storedMessageSchema.parse(
     await decryptSearchShard<unknown>(key, shard, { additionalData: `mail-outgoing:v1:${userId}` }),
   );
@@ -96,9 +119,20 @@ async function readMessage(userId: string, name: string): Promise<StoredMessage 
   const key = await readMailOfflineKey();
   if (!key || !(await FileSystem.getInfoAsync(messagePath(name))).exists) return null;
   const sealed = await FileSystem.readAsStringAsync(messagePath(name));
-  return openMessage(key, userId, name, sealed).catch(() => {
+  const message = await openMessage(key, userId, name, sealed).catch(() => {
     throw new UnreadableMessageError("This message is unreadable.");
   });
+  if (!message) return null;
+  const entries = await FileSystem.readDirectoryAsync(MAIL_OUTGOING_DIRECTORY);
+  const outdated = `${name}.outdated.`;
+  const draftId = entries.find((entry) => entry.startsWith(outdated))?.slice(outdated.length);
+  const noted = draftId === undefined ? message : {
+    ...message,
+    outdated: true,
+    edited: message.edited || message.attempt !== null,
+    draft: draftId ? { draftId, saved: true } : { ...message.draft, saved: false },
+  };
+  return entries.includes(`${name}.unrecorded`) ? { ...noted, attempt: null, mayBeOut: true } : noted;
 }
 
 /** Moved into place once whole, so an app that ends halfway keeps the previous copy. */
@@ -107,20 +141,8 @@ async function writeMessage(userId: string, message: StoredMessage): Promise<voi
   const shard = await encryptSearchShard(await getOrCreateMailOfflineKey(), message, {
     additionalData: `mail-outgoing:v1:${userId}`,
   });
-  await FileSystem.writeAsStringAsync(`${path}.tmp`, JSON.stringify(shard));
+  await FileSystem.writeAsStringAsync(`${path}.tmp`, JSON.stringify({ ...shard, owner: userId }));
   await FileSystem.moveAsync({ from: `${path}.tmp`, to: path });
-}
-
-/** iOS removes the old copy before it moves the new one in, so an app that ended in between left only the new one. */
-async function finishInterruptedMoves(): Promise<void> {
-  const names = new Set(await FileSystem.readDirectoryAsync(MAIL_OUTGOING_DIRECTORY));
-  const unmoved = [...names].filter((name) => name.endsWith(".json.tmp") && !names.has(name.slice(0, -".tmp".length)));
-  await Promise.all(
-    unmoved.map((name) => {
-      const from = `${MAIL_OUTGOING_DIRECTORY}${name}`;
-      return FileSystem.moveAsync({ from, to: from.slice(0, -".tmp".length) });
-    }),
-  );
 }
 
 async function deleteFiles(isUnused: (name: string) => boolean): Promise<void> {
@@ -136,36 +158,75 @@ function keepOnlyFiles(name: string, attachments: StoredMessage["attachments"]):
   return deleteFiles((entry) => entry.startsWith(name) && !kept.has(entry));
 }
 
-type ComparedContent = Pick<StoredMessage, "fields" | "identityId"> & { attachments: { id: string }[] };
-
-function isSameContent(stored: ComparedContent, next: ComparedContent): boolean {
-  const content = ({ fields, identityId, attachments }: ComparedContent) =>
-    JSON.stringify([fields.to, fields.cc, fields.bcc, fields.subject, fields.body, fields.htmlBody, identityId, attachments.map(({ id }) => id)]);
-  return content(stored) === content(next);
+function isUnrestored(sendScope: string, attachmentId: string): boolean {
+  return unrestoredFiles.get(sendScope)?.has(attachmentId) ?? false;
 }
 
-/** Called when a message leaves compose, so its text and files outlive the app until the server took it. */
-export async function saveOutgoingMessage(message: OutgoingContent): Promise<void> {
+type ComparedContent = Pick<StoredMessage, "fields" | "identityId"> & { attachments: { id: string }[] };
+
+function isSameContent(stored: StoredMessage, next: ComparedContent): boolean {
+  const content = ({ fields, identityId, attachments }: ComparedContent) =>
+    JSON.stringify([fields.to, fields.cc, fields.bcc, fields.subject, fields.body, fields.htmlBody, identityId, attachments.map(({ id }) => id)]);
+  return content({ ...stored, attachments: stored.attachments.filter(({ id }) => !isUnrestored(stored.sendScope, id)) }) === content(next);
+}
+
+/** Writes a message, then the files it has no copy of yet; false when one of those could not be written, which a restart reports as lost. */
+async function writeWithAttachments(
+  userId: string,
+  message: Omit<StoredMessage, "attachments">,
+  pending: PendingComposeAttachment[],
+  previous: StoredMessage | null,
+): Promise<boolean> {
+  const name = fileName(message.sendScope);
+  await FileSystem.makeDirectoryAsync(MAIL_OUTGOING_DIRECTORY, { intermediates: true });
+  const onDisk = new Set(await FileSystem.readDirectoryAsync(MAIL_OUTGOING_DIRECTORY));
+  const kept = previous?.attachments.filter(({ file }) => onDisk.has(`${file}.bin`)) ?? [];
+  const stored = new Map(kept.map(({ id, file }) => [id, file]));
+  const files = pending.map(({ bytes: _bytes, ...attachment }) => ({ ...attachment, file: stored.get(attachment.id) ?? `${name}-${randomUUID()}` }));
+  const attachments = [...kept.filter(({ id }) => isUnrestored(message.sendScope, id)), ...files];
+  // First, so a file that was taken out of the message never comes back when the rest cannot be written.
+  await deleteFiles((entry) => entry.startsWith(`${name}-`) && !attachments.some(({ file }) => entry === `${file}.bin`));
+  await writeMessage(userId, { ...message, attachments }).catch(async (error: unknown) => {
+    if (!previous || !isSameContent(previous, { ...message, attachments: pending })) await markOutdated(name, message.draft);
+    throw error;
+  });
+  await keepOnlyFiles(name, attachments);
+  const key = await getOrCreateMailOfflineKey();
+  const written = await Promise.all(
+    pending.map(async ({ id, bytes }, index) => {
+      const file = files[index]?.file;
+      if (!file || stored.has(id)) return true;
+      const write = async () => {
+        const sealed = await encryptLocalFile(key, bytes, `mail-outgoing-file:v1:${userId}:${file}`);
+        const target = new File(attachmentPath(file));
+        await target.write(sealed);
+        // Android says nothing when a full disk cuts the file short.
+        if (target.size !== sealed.byteLength) throw new Error("This file was not written whole.");
+      };
+      return write().then(
+        () => true,
+        () => FileSystem.deleteAsync(attachmentPath(file), { idempotent: true }).then(() => false),
+      );
+    }),
+  );
+  return written.every(Boolean);
+}
+
+/** Called when a message leaves compose, so its text and files outlive the app until the server took it; false when only its text will. */
+export async function saveOutgoingMessage({ attachments, ...message }: OutgoingContent): Promise<boolean> {
   const name = fileName(message.sendScope);
   savedThisLaunch.add(message.sendScope);
-  await inStore(async (userId) => {
+  // What compose shows now is the message, so a file it could not show again is no longer part of it.
+  unrestoredFiles.delete(message.sendScope);
+  const complete = await inStore(async (userId) => {
     const previous = await readMessage(userId, name).catch(() => null);
     const attempt = readMailSendRecord(message.sendScope);
-    const key = await getOrCreateMailOfflineKey();
-    await FileSystem.makeDirectoryAsync(MAIL_OUTGOING_DIRECTORY, { intermediates: true });
-    const storeAttachment = async ({ bytes, ...attachment }: PendingComposeAttachment) => {
-      const stored = previous?.attachments.find(({ id }) => id === attachment.id)?.file;
-      if (stored) return { ...attachment, file: stored };
-      const file = `${name}-${randomUUID()}`;
-      await new File(attachmentPath(file)).write(await encryptLocalFile(key, bytes, `mail-outgoing-file:v1:${userId}:${file}`));
-      return { ...attachment, file };
-    };
-    const attachments = await Promise.all(message.attachments.map(storeAttachment));
     // Without its previous copy nobody can tell whether the version that may be out is this one.
-    const edited = attempt !== null && (!previous || previous.edited || !isSameContent(previous, message));
-    await writeMessage(userId, { ...message, attachments, attempt, edited });
-    await keepOnlyFiles(name, attachments);
+    const edited = attempt !== null && (!previous || previous.edited || !isSameContent(previous, { ...message, attachments }));
+    const mayBeOut = attempt === null && (previous?.mayBeOut ?? false);
+    return writeWithAttachments(userId, { ...message, attempt, edited, mayBeOut, outdated: false, earlierScheduledFor: null }, attachments, previous);
   });
+  return complete ?? false;
 }
 
 async function changeOutgoingMessage(sendScope: string, change: (message: StoredMessage) => StoredMessage): Promise<void> {
@@ -179,40 +240,67 @@ async function changeOutgoingMessage(sendScope: string, change: (message: Stored
   });
 }
 
-export function noteOutgoingDraft(sendScope: string, draft: StoredMessage["draft"]): Promise<void> {
-  return changeOutgoingMessage(sendScope, (message) => ({ ...message, draft }));
+export async function noteOutgoingDraft(sendScope: string, draft: StoredMessage["draft"]): Promise<void> {
+  const name = fileName(sendScope);
+  await changeOutgoingMessage(sendScope, (message) => ({ ...message, draft })).catch(() =>
+    inStore(async (userId) => {
+      if ((await readMessage(userId, name))?.outdated) await markOutdated(name, draft);
+    }),
+  );
 }
 
-/** Compose has it open again, so what would be offered after the app ends is what was typed since, not what failed to send. */
-export function noteOutgoingEdit(sendScope: string, { draftId, ...content }: Pick<StoredMessage, "fields" | "identityId"> & { draftId: string }): Promise<void> {
-  return changeOutgoingMessage(sendScope, (message) => {
-    const next = { ...message, ...content, draft: { draftId, saved: true } };
-    return { ...next, edited: message.edited || (message.attempt !== null && !isSameContent(message, next)) };
+/** Compose has it open again, so what would be offered after the app ends is what it holds now, not what failed to send; false when a file did not fit. */
+export async function noteOutgoingEdit(sendScope: string, { attachments, ...content }: Pick<OutgoingContent, "fields" | "identityId" | "draft" | "attachments">): Promise<boolean> {
+  const name = fileName(sendScope);
+  const complete = await inStore(async (userId) => {
+    const previous = await readMessage(userId, name);
+    if (!previous) return true;
+    const edited = previous.edited || (previous.attempt !== null && !isSameContent(previous, { ...content, attachments }));
+    return writeWithAttachments(userId, { ...previous, ...content, edited, outdated: false }, attachments, previous);
   });
+  return complete ?? true;
 }
 
-/** Records whether the message may be out, before it is submitted and again once the server refused it. */
-export function noteOutgoingAttempt(sendScope: string): Promise<void> {
-  return changeOutgoingMessage(sendScope, (message) => ({ ...message, attempt: readMailSendRecord(sendScope) }));
+/** Records whether the message may be out, before it is submitted and again once that failed. */
+export async function noteOutgoingAttempt(sendScope: string, earlierScheduledFor: string | null = null): Promise<void> {
+  const name = fileName(sendScope);
+  const attempt = readMailSendRecord(sendScope);
+  const change = (message: StoredMessage): StoredMessage => {
+    // A new submission is of the text compose showed last.
+    const submittedAgain = attempt !== null && attempt.requestedAt !== message.attempt?.requestedAt;
+    return { ...message, attempt, edited: message.edited && !submittedAgain, mayBeOut: false, earlierScheduledFor };
+  };
+  await changeOutgoingMessage(sendScope, change).catch(async (error: unknown) => {
+    if (!attempt) throw error;
+    await inStore(async (userId) => {
+      const stored = await readMessage(userId, name).catch(() => null);
+      // A message that already names this submission can be looked up, which the marker would prevent.
+      if (stored?.attempt?.submissionToken !== attempt.submissionToken) await writeMarker(name, "unrecorded");
+    });
+  });
 }
 
 /** The server took it for nobody, so no version of it is out. */
 export function noteOutgoingRefused(sendScope: string): Promise<void> {
-  return changeOutgoingMessage(sendScope, (message) => ({ ...message, attempt: null, edited: false }));
+  return changeOutgoingMessage(sendScope, (message) => ({ ...message, attempt: null, edited: false, mayBeOut: false, earlierScheduledFor: null }));
 }
 
 /** The server took it: only the draft it leaves behind still has to go, so its content does not stay. */
-export function noteOutgoingAccepted(sendScope: string, acknowledged: SentJmapMessage): Promise<void> {
+export function noteOutgoingAccepted(sendScope: string, submitted: MailSendRecord, acknowledged: SentJmapMessage): Promise<void> {
   return changeOutgoingMessage(sendScope, (message) => ({
     ...message,
     fields: NO_FIELDS,
     attachments: [],
-    attempt: message.attempt && { ...message.attempt, acknowledged },
+    attempt: { ...submitted, acknowledged },
+    edited: false,
+    mayBeOut: false,
+    outdated: false,
   }));
 }
 
 export async function removeOutgoingMessage(sendScope: string): Promise<void> {
   const name = fileName(sendScope);
+  unrestoredFiles.delete(sendScope);
   await inStore(() => deleteFiles((entry) => entry.startsWith(name)));
 }
 
@@ -238,28 +326,58 @@ async function readAttachments(userId: string, stored: StoredMessage["attachment
   return read.filter((attachment) => attachment !== null);
 }
 
-/** What earlier launches left behind; anything that does not open for this account is deleted, and what could not be read now waits for the next launch. */
-export async function loadOutgoingMessages(): Promise<OutgoingCopy[]> {
-  const loaded = await inStore(async (userId) => {
-    if (!(await FileSystem.getInfoAsync(MAIL_OUTGOING_DIRECTORY)).exists) return [];
-    await finishInterruptedMoves();
-    const names = (await FileSystem.readDirectoryAsync(MAIL_OUTGOING_DIRECTORY)).flatMap((entry) => /^([a-f0-9]{32})\.json$/.exec(entry)?.[1] ?? []);
+/** Reads the files of one message that earlier launches left. */
+export async function openOutgoingMessage(message: StoredMessage): Promise<OutgoingCopy> {
+  const attachments = (await inStore((userId) => readAttachments(userId, message.attachments)).catch(() => [])) ?? [];
+  const lost = message.attachments.filter(({ id }) => !attachments.some((read) => read.id === id));
+  if (lost.length > 0) unrestoredFiles.set(message.sendScope, new Set(lost.map(({ id }) => id)));
+  return { ...message, attachments, attachmentsLost: lost.length > 0 };
+}
+
+export type LeftMessages = {
+  messages: StoredMessage[];
+  /** Messages that could not be read just now and were not reported yet; null when nothing could be read at all. */
+  unread: string[] | null;
+  /** One was damaged, so it is gone without its outcome being known. */
+  damaged: boolean;
+};
+
+/** What earlier launches left behind, without the files; what does not open for this account is deleted. */
+export async function readOutgoingMessages(): Promise<LeftMessages> {
+  const read = await inStore(async (userId) => {
+    if (!(await FileSystem.getInfoAsync(MAIL_OUTGOING_DIRECTORY)).exists) return { messages: [], unread: [], damaged: false };
+    const entries = new Set(await FileSystem.readDirectoryAsync(MAIL_OUTGOING_DIRECTORY));
+    const names = new Set([...entries].flatMap((entry) => /^([a-f0-9]{32})\.json(?:\.tmp)?$/.exec(entry)?.[1] ?? []));
+    const untouched = [...names].filter((name) => savedThisLaunch.has(`compose:${name}`));
     const unread: string[] = [];
-    const readOrKeep = (name: string) =>
-      readMessage(userId, name).catch((error: unknown) => {
+    let damaged = false;
+    const readOrKeep = async (name: string) => {
+      const path = messagePath(name);
+      // iOS removes the old copy before it moves the new one in, so an app that ended in between left only the new one.
+      const wasMoved = entries.has(`${name}.json`);
+      const open = async () => {
+        if (!wasMoved) await FileSystem.moveAsync({ from: `${path}.tmp`, to: path });
+        return readMessage(userId, name);
+      };
+      return open().catch((error: unknown) => {
         if (!(error instanceof UnreadableMessageError)) unread.push(name);
+        // A first copy that was cut short belongs to a message that never left compose.
+        else if (wasMoved) damaged = true;
         return null;
       });
-    const messages = (await Promise.all(names.map(readOrKeep))).filter((message) => message !== null);
-    const kept = new Set(messages.flatMap((message) => [`${fileName(message.sendScope)}.json`, ...message.attachments.map(({ file }) => `${file}.bin`)]));
-    await deleteFiles((entry) => !kept.has(entry) && !unread.some((name) => entry.startsWith(name)));
-    const earlier = messages.filter(({ sendScope }) => !savedThisLaunch.has(sendScope));
-    return Promise.all(
-      earlier.map(async (message) => {
-        const attachments = await readAttachments(userId, message.attachments);
-        return { ...message, attachments, attachmentsLost: attachments.length < message.attachments.length };
-      }),
-    );
+    };
+    const messages = (await Promise.all([...names].filter((name) => !untouched.includes(name)).map(readOrKeep))).filter((message) => message !== null);
+    await deleteFiles((entry) => {
+      const message = messages.find(({ sendScope }) => entry.startsWith(fileName(sendScope)));
+      if (!message) return ![...untouched, ...unread].some((name) => entry.startsWith(name));
+      return !/\.(json|unrecorded|outdated\..*)$/.test(entry) && !message.attachments.some(({ file }) => entry === `${file}.bin`);
+    });
+    return { messages, unread: unread.filter((name) => !entries.has(`${name}.reported`)), damaged };
   });
-  return loaded ?? [];
+  return read ?? { messages: [], unread: null, damaged: false };
+}
+
+/** The user knows about these by now, so they hold back no draft in a later launch either. */
+export async function markUnreadReported(names: string[]): Promise<void> {
+  await inStore(() => Promise.all(names.map((name) => writeMarker(name, "reported"))));
 }

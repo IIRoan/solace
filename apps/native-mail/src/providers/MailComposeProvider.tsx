@@ -8,7 +8,9 @@ import {
 } from "react";
 import { ComposeSheet } from "@/components/mail/ComposeSheet";
 import type { ComposeRequest } from "@/lib/mail/compose-request";
+import { areInterruptedSendsClaimed, claimInterruptedSends } from "@/lib/mail/interrupted-sends";
 import { findOutgoingDraft, settleReopenedMessage } from "@/lib/mail/outgoing-messages";
+import { captureSessionDataScope, isSessionDataScopeCurrent } from "@workspace/native-core/lib/session-data-lifecycle";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { WorkspaceThemeScope } from "@workspace/native-core/providers/ThemeProvider";
@@ -52,6 +54,19 @@ export function MailComposeProvider({ children }: { children: ReactNode }) {
 
   const openCompose = (asked: ComposeRequest = {}) => {
     if (!signedInRef.current) return;
+    if (asked.mode === "draft" && !areInterruptedSendsClaimed()) {
+      // An earlier launch may have been sending this draft, so it opens once that is known, a moment after the app started.
+      const session = captureSessionDataScope();
+      const openOnceClaimed = async () => {
+        const claimed = await claimInterruptedSends();
+        // Another message was opened meanwhile, and a draft never replaces it.
+        if (!isSessionDataScopeCurrent(session) || visibleRef.current) return;
+        if (claimed) openCompose(asked);
+        else toast("Solace can't open drafts yet. Try again in a moment.", "error");
+      };
+      openOnceClaimed().catch(() => undefined);
+      return;
+    }
     const outgoing = asked.mode === "draft" && asked.messageId ? findOutgoingDraft(asked.messageId) : undefined;
     if (outgoing && !outgoing.request) {
       toast(outgoing.sent ? "This message was already sent. Its draft is being removed." : "This message is still being sent.", "info");

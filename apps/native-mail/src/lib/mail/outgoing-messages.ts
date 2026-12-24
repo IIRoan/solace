@@ -30,6 +30,7 @@ export function addOutgoingDraft(sendScope: string, draftId: string): void {
 export function holdOutgoingMessage(queryClient: QueryClient, sendScope: string, request: ComposeRequest): void {
   const draftIds = new Set(outgoing.get(sendScope)?.draftIds);
   if (request.restore?.draftId) draftIds.add(request.restore.draftId);
+  outgoing.get(sendScope)?.release();
   const settled = new Promise<void>((release) => outgoing.set(sendScope, { draftIds, request, release }));
   runUnsavedMailWork(queryClient, () => settled).catch(() => undefined);
 }

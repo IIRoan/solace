@@ -9,8 +9,7 @@ import {
   isCustomMailbox,
   isJmapServerUnavailable,
   reportReachability,
-  applyMailFilterChange,
-  assertMailFiltersSet,
+  confirmMailFiltersSet,
   assertSuccessfulJmapResponses,
   assertVacationResponseSet,
   buildBearerAuthHeader,
@@ -23,7 +22,6 @@ import {
   buildMaskedAddressGetCall,
   buildMaskedAddressUpdateCall,
   buildMailFiltersGetCalls,
-  buildMailFiltersSetCalls,
   buildUnreadMailboxQueryMethodCall,
   buildVacationResponseGetCall,
   buildVacationResponseSetCall,
@@ -36,6 +34,7 @@ import {
   drainMailboxInBatches,
   EMPTY_MAILBOX_BATCH_SIZE,
   encryptsOnAppend,
+  findMaskedAddressId,
   getMailSendAttemptStore,
   getPrimaryMailAccountId,
   findJmapResponseError,
@@ -45,11 +44,16 @@ import {
   mailFoldersKey,
   MailServerError,
   MASKED_ADDRESS_DETAILS_AAD,
+  MASKED_ADDRESS_LABELS,
   MASKED_ADDRESS_USING,
+  MAIL_FILTERS_CHANGED_MEANWHILE,
   MAIL_FILTERS_OTHER_SCRIPT,
   MAIL_FILTERS_USING,
   MailFilterError,
+  MaskedAddressError,
   moveCanceledJmapCopyToDrafts,
+  onlyInMailFilterState,
+  remainingMailFilterCalls,
   openMailboxNames,
   orderByIds,
   mergeMaskedAddressDraft,
@@ -775,7 +779,7 @@ export abstract class JmapMailClient {
 
   private async sealMaskedAddress(draft: MaskedAddressDraft, previous: MaskedAddressDetails | null) {
     const cipher = await this.maskedAddressCipher();
-    if (!cipher) throw new Error("Unlock your encrypted data to label addresses.");
+    if (!cipher) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.locked);
     return sealMaskedAddressDetails(draft, previous, cipher);
   }
 
@@ -785,11 +789,14 @@ export abstract class JmapMailClient {
     return this.getMethodResult<unknown>(envelope, "x:MaskedEmail/set");
   }
 
+  private async listMaskedAddresses(session: JmapSession): Promise<unknown> {
+    const calls = [buildMaskedAddressGetCall(this.requirePrimaryAccountId(session))];
+    return this.getMethodResult<unknown>(await this.call(session, MASKED_ADDRESS_USING, calls), "x:MaskedEmail/get");
+  }
+
   async getMaskedAddresses(session: JmapSession): Promise<MaskedAddress[]> {
-    const accountId = this.requirePrimaryAccountId(session);
     const cipher = await this.maskedAddressCipher();
-    const envelope = await this.call(session, MASKED_ADDRESS_USING, [buildMaskedAddressGetCall(accountId)]);
-    return readMaskedAddresses(this.getMethodResult<unknown>(envelope, "x:MaskedEmail/get"), cipher);
+    return readMaskedAddresses(await this.listMaskedAddresses(session), cipher);
   }
 
   /** Resolves to the new address's id; the address itself comes back with the list. */
@@ -797,14 +804,24 @@ export abstract class JmapMailClient {
     session: JmapSession,
     input: MaskedAddressDraft & { expiry: MaskedAddressExpiry },
   ): Promise<string> {
-    const sealedDetails =
-      input.label.trim() || input.note.trim() ? await this.sealMaskedAddress(input, null) : null;
+    const hasText = Boolean(input.label.trim() || input.note.trim());
+    // Sealed even when empty: this text is how an address is recognised when the answer that it was made gets lost.
+    const sealedDetails = hasText || (await this.maskedAddressCipher()) ? await this.sealMaskedAddress(input, null) : null;
     const calls = buildMaskedAddressCreateCalls(this.requirePrimaryAccountId(session), {
       sealedDetails,
       expiry: input.expiry,
       now: Date.now(),
     });
-    return parseCreatedMaskedAddressId(await this.setMaskedAddresses(session, calls));
+    return this.setMaskedAddresses(session, calls).then(parseCreatedMaskedAddressId, async (error: unknown) => {
+      // Only the answer may be lost, and trying again would then make a second address.
+      const made = sealedDetails
+        ? await this.listMaskedAddresses(session)
+            .then((listed) => findMaskedAddressId(listed, sealedDetails))
+            .catch(() => undefined)
+        : undefined;
+      if (!made) throw error;
+      return made;
+    });
   }
 
   async setMaskedAddressEnabled(session: JmapSession, id: string, enabled: boolean): Promise<void> {
@@ -818,19 +835,25 @@ export abstract class JmapMailClient {
     address: MaskedAddress,
     draft: MaskedAddressDraft,
   ): Promise<void> {
-    if (!address.details) throw new Error("This label can't be opened on this device, so it can't be changed here.");
-    const stored = (await this.getMaskedAddresses(session)).find(({ id }) => id === address.id)?.details;
-    if (!stored) throw new Error("This address changed on another device and can't be saved here.");
-    const sealedDetails = await this.sealMaskedAddress(mergeMaskedAddressDraft(stored, address.details, draft), stored);
+    if (!address.details) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.unreadable);
+    const stored = (await this.getMaskedAddresses(session)).find(({ id }) => id === address.id);
+    if (!stored) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.deletedElsewhere);
+    if (!stored.details) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.changedElsewhere);
+    const sealedDetails = await this.sealMaskedAddress(
+      mergeMaskedAddressDraft(stored.details, address.details, draft),
+      stored.details,
+    );
     await this.setMaskedAddresses(session, [
       buildMaskedAddressUpdateCall(this.requirePrimaryAccountId(session), address.id, { sealedDetails }),
     ]);
   }
 
   async deleteMaskedAddress(session: JmapSession, id: string): Promise<void> {
-    await this.setMaskedAddresses(session, [
-      buildMaskedAddressDestroyCall(this.requirePrimaryAccountId(session), id),
-    ]);
+    const calls = [buildMaskedAddressDestroyCall(this.requirePrimaryAccountId(session), id)];
+    await this.setMaskedAddresses(session, calls).catch((error: unknown) => {
+      // Already deleted, by another device or by a request whose answer was lost.
+      if (!(error instanceof MailServerError && error.type === "notFound")) throw error;
+    });
   }
 
   async getVacationResponse(
@@ -866,39 +889,48 @@ export abstract class JmapMailClient {
 
   /** Sender lists and rules in the order the server applies them. */
   async getMailFilters(session: JmapSession): Promise<MailFilters> {
-    const accountId = this.requirePrimaryAccountId(session);
-    return this.sendMailFilterCalls(session, accountId, []);
+    const { read } = await this.sendMailFilterCalls(session, this.requirePrimaryAccountId(session), []);
+    return read();
   }
 
-  private async sendMailFilterCalls(
-    session: JmapSession,
-    accountId: string,
-    calls: JmapMethodCallLike[],
-  ): Promise<MailFilters> {
+  /** Reads the filters after `calls`; the caller opens that part itself, because a save can be confirmed without it. */
+  private async sendMailFilterCalls(session: JmapSession, accountId: string, calls: JmapMethodCallLike[]) {
     const cipher = await this.getMailboxNameCipher().catch(() => null);
-    const envelope = await this.call(session, MAIL_FILTERS_USING, [...calls, ...buildMailFiltersGetCalls(accountId)]);
-    const responses = envelope.methodResponses ?? [];
-    assertMailFiltersSet(calls, responses);
-    const { list, state } = parseMailFilterFolders(responses);
-    return parseMailFilters(responses, await this.readMailboxes(session, list, state, cipher));
+    const { methodResponses: responses = [] } = await this.call(session, MAIL_FILTERS_USING, [...calls, ...buildMailFiltersGetCalls(accountId)]);
+    const read = async (): Promise<MailFilters> => {
+      const { list, state } = parseMailFilterFolders(responses);
+      return parseMailFilters(responses, await this.readMailboxes(session, list, state, cipher));
+    };
+    return { responses, read };
   }
 
-  /** Applies one change to what the server holds now, not to what a screen loaded earlier, and returns the result. */
-  async changeMailFilters(session: JmapSession, change: MailFilterChange): Promise<MailFilters> {
+  /** Applies one change to what the server holds now, not to what a screen loaded earlier; null once it is saved but can't be read back. */
+  async changeMailFilters(session: JmapSession, change: MailFilterChange): Promise<MailFilters | null> {
     const accountId = this.requirePrimaryAccountId(session);
-    const save = async (): Promise<MailFilters> => {
-      const current = await this.getMailFilters(session);
-      if (current.otherScript) throw new MailFilterError(MAIL_FILTERS_OTHER_SCRIPT);
-      let stored = current;
-      for (const calls of buildMailFiltersSetCalls(accountId, current, applyMailFilterChange(current, change))) {
-        stored = await this.sendMailFilterCalls(session, accountId, calls);
-      }
-      return stored;
-    };
-    return save().catch((error: unknown) => {
-      if (error instanceof MailFilterError && error.retry) return save();
-      throw error;
-    });
+    const isRule = change.type !== "sender" && change.type !== "removeSender";
+    let stored = await this.getMailFilters(session);
+    let ruleSaved = false;
+    let conflicts = 0;
+    for (let requests = 0; ; requests += 1) {
+      if (stored.otherScript) throw new MailFilterError(MAIL_FILTERS_OTHER_SCRIPT);
+      const [calls, ...later] = remainingMailFilterCalls(accountId, stored, change, ruleSaved);
+      // Moving a sender takes two requests; the others make up for what another device saved in between.
+      const isLast = requests === 4 || conflicts > 1;
+      if (!calls || (isLast && ruleSaved)) return stored;
+      if (isLast) throw new MailFilterError(MAIL_FILTERS_CHANGED_MEANWHILE);
+      const { responses, read } = await this.sendMailFilterCalls(session, accountId, onlyInMailFilterState(accountId, stored.state, calls));
+      const saved = confirmMailFiltersSet(calls, responses);
+      if (!saved) conflicts += 1;
+      ruleSaved ||= saved && isRule;
+      const next = await read()
+        .catch(() => this.getMailFilters(session))
+        .catch((error: unknown) => {
+          if (saved && later.length === 0) return null;
+          throw error;
+        });
+      if (!next) return null;
+      stored = next;
+    }
   }
 
   private emailQuery(
@@ -1207,6 +1239,12 @@ export abstract class JmapMailClient {
       submissionAccountId: getSubmissionAccountId(session, mailAccountId),
       request: (using, calls) => this.call(session, using, calls),
     });
+  }
+
+  /** The sealed copy of a scheduled send, by the keyword it carries; empty when it has none. */
+  async findScheduledCopy(session: JmapSession, submissionId: string): Promise<string> {
+    const sends = await this.listScheduledSends(session);
+    return sends.find((send) => send.submissionId === submissionId)?.emailId ?? "";
   }
 
   async saveDraft(session: JmapSession, input: JmapDraft): Promise<string> {

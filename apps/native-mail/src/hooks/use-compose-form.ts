@@ -50,7 +50,7 @@ export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
 
   const finishDraftDecrypt = useEffectEvent(
     (fields: ComposeFields, decryptError: string | null) => {
-      dispatch({ type: "decrypted", fields: decryptError ? null : fields });
+      dispatch({ type: "decrypted", fields: decryptError ? null : fields, restoredAttachments: seedInput.params.restore?.attachments });
       // An editor without the body would autosave over the encrypted draft, so it closes and leaves it intact.
       if (decryptError) {
         toast(decryptError, "error");

@@ -10,11 +10,20 @@ export const MAY_BE_SENT = {
   title: "This message may have been sent",
   advice: "Check Sent before you send it again.",
 };
-export const EARLIER_VERSION_SENT = {
+const EARLIER_VERSION_SENT = {
   toast: "An earlier version was sent, without your last changes.",
   title: "An earlier version was sent",
   advice: "If you send this one too, recipients get both.",
 };
+const EARLIER_VERSION_SCHEDULED = {
+  ...EARLIER_VERSION_SENT,
+  toast: "An earlier version is scheduled, without your last changes.",
+  title: "An earlier version is scheduled",
+};
+
+export function earlierVersionNotice(scheduledFor: string | undefined): typeof MAY_BE_SENT {
+  return scheduledFor ? EARLIER_VERSION_SCHEDULED : EARLIER_VERSION_SENT;
+}
 
 type FailedSend = { sent: typeof MAY_BE_SENT | null; /** Why the server took it for nobody. */ refused?: string | null; saved: boolean; hasAttachments: boolean };
 

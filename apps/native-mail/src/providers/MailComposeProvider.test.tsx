@@ -12,6 +12,7 @@ const mockToast = jest.fn();
 jest.mock("@/components/mail/ComposeSheet", () => ({ ComposeSheet: (props: SheetProps) => { mockSheet = props; return null; } }));
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({ useAuth: () => ({ isAuthenticated: mockAuthenticated }) }));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: mockToast }) }));
+jest.mock("@/lib/mail/outgoing-message-store", () => ({}));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ WorkspaceThemeScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
 const failed = (subject: string): ComposeRequest => ({

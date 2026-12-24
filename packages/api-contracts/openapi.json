@@ -3226,7 +3226,7 @@
         "tags": [
           "Recurring"
         ],
-        "summary": "Deletes one occurrence (an exception), this and future occurrences (ends the rule), or the series with its children.",
+        "summary": "Deletes one occurrence (an exception, or the row an edit gave it, which returns it to the series), this and future occurrences (ends the rule), or the series with its children.",
         "operationId": "deleteRecurringEvent",
         "parameters": [
           {
@@ -3249,6 +3249,24 @@
             "name": "occurrenceDate",
             "in": "query",
             "description": "The occurrence instant; required for `this_only` and `this_and_future`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "detachedEventId",
+            "in": "query",
+            "description": "The row an edit gave the occurrence. With `this_only` it is deleted with its exception so that the series shows the occurrence again, with `this_and_future` along with the others.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expectedUpdatedAt",
+            "in": "query",
+            "description": "With `this_only`: that row's `updatedAt` as the edit left it; one changed since is refused.",
             "required": false,
             "schema": {
               "type": "string"
@@ -4665,6 +4683,20 @@
           "deleteScope": {
             "$ref": "#/components/schemas/RecurrenceScope"
           },
+          "detachedEventId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The row an edit gave the occurrence. With `this_only` it is deleted with its exception so that the series shows the occurrence again, with `this_and_future` along with the others."
+          },
+          "expectedUpdatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `this_only`: that row's `updatedAt` as the edit left it; one changed since is refused."
+          },
           "occurrenceDate": {
             "type": [
               "string",
@@ -4773,8 +4805,16 @@
           "updates"
         ],
         "properties": {
+          "detachedEventId": {
+            "$ref": "#/components/schemas/EventId",
+            "description": "With `this_and_future`: the row an earlier edit gave the occurrence of `occurrenceDate`; the new half takes its place."
+          },
           "editScope": {
             "$ref": "#/components/schemas/RecurrenceScope"
+          },
+          "expectedUpdatedAt": {
+            "type": "string",
+            "description": "With `all`: the series' `updatedAt` as the edit this one takes back left it; a series changed since is refused."
           },
           "movedOccurrence": {
             "$ref": "#/components/schemas/MovedOccurrence",
@@ -9322,7 +9362,8 @@
         "enum": [
           "delete_occurrence",
           "delete_future",
-          "delete_all"
+          "delete_all",
+          "restore_occurrence"
         ]
       },
       "RecurringDeleted": {

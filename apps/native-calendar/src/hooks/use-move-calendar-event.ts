@@ -1,6 +1,9 @@
 import { useCallback, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { persistRecurringEventEdit } from "@workspace/calendar-client";
+import {
+  persistRecurringEventEdit,
+  type EditRecurringEventInput,
+} from "@workspace/calendar-client";
 import {
   afterPaint,
   getErrorMessage,
@@ -34,7 +37,8 @@ interface EventTimeChange {
   /** Which part of a series changes; left out for an event that stands alone. */
   scope?: RecurrenceEditScope;
   resized: boolean;
-  undoing?: boolean;
+  /** Set on the change an Undo makes. */
+  undoes?: EditRecurringEventInput["undoes"];
 }
 
 /** The change that puts the old times back, or null when a series was split or has no single way back. */
@@ -47,10 +51,10 @@ function undoTimeChange(
     start: new Date(event.start).toISOString(),
     end: new Date(event.end).toISOString(),
     resized,
-    undoing: true,
+    undoes: { event, saved },
   };
-  // One moved occurrence now has a row of its own, so it goes back like any single event.
-  if (scope !== "all") return { ...before, event: saved };
+  // One moved occurrence now has a row of its own.
+  if (scope !== "all") return { ...before, scope, event: saved };
   if (!isSeriesEditReversible(event, { start, end })) return null;
   const isSeriesRow = resolveRecurringEventTarget(event)?.parentEventId === event.id;
   return {
@@ -62,8 +66,8 @@ function undoTimeChange(
   };
 }
 
-function doneMessage({ undoing, resized }: EventTimeChange): string {
-  if (undoing) return resized ? "Event length restored" : "Event moved back";
+function doneMessage({ undoes, resized }: EventTimeChange): string {
+  if (undoes) return resized ? "Event length restored" : "Event moved back";
   return resized ? "Event resized" : "Event moved";
 }
 
@@ -83,7 +87,7 @@ export function useMoveCalendarEvent(timezone: string) {
 
   const { mutate } = useMutation({
     scope: EVENT_WRITES,
-    mutationFn: async ({ event: shown, scope, start, end }: EventTimeChange) => {
+    mutationFn: async ({ event: shown, scope, start, end, undoes }: EventTimeChange) => {
       // What Undo goes back to: the place on screen can be one an earlier, failed move never got stored.
       const before = currentEvent(queryClient, shown, scope);
       const saved = scope
@@ -91,6 +95,7 @@ export function useMoveCalendarEvent(timezone: string) {
             event: before,
             scope,
             updates: { start, end },
+            undoes,
           })
         : await calendarApiService.updateEvent(before.id, { start, end, timezone });
       return { saved, before };
@@ -106,7 +111,7 @@ export function useMoveCalendarEvent(timezone: string) {
     onSuccess: ({ saved, before }, change, { write }) => {
       const outcome = editedEventOutcome(write, change.scope, saved, change);
       if (!settleEventWrite(queryClient, write, outcome)) return;
-      const undo = change.undoing ? null : undoTimeChange({ ...change, event: before }, saved);
+      const undo = change.undoes ? null : undoTimeChange({ ...change, event: before }, saved);
       toast(
         doneMessage(change),
         "success",

@@ -1429,7 +1429,7 @@ export interface paths {
         /** Edits one occurrence (detached), this and future occurrences (a split), or the whole series. */
         put: operations["editRecurringEvent"];
         post?: never;
-        /** Deletes one occurrence (an exception), this and future occurrences (ends the rule), or the series with its children. */
+        /** Deletes one occurrence (an exception, or the row an edit gave it, which returns it to the series), this and future occurrences (ends the rule), or the series with its children. */
         delete: operations["deleteRecurringEvent"];
         options?: never;
         head?: never;
@@ -1893,6 +1893,10 @@ export interface components {
         /** @description Query of `DELETE /api/recurring/event/:id`. */
         DeleteRecurringQuery: {
             deleteScope: components["schemas"]["RecurrenceScope"];
+            /** @description The row an edit gave the occurrence. With `this_only` it is deleted with its exception so that the series shows the occurrence again, with `this_and_future` along with the others. */
+            detachedEventId?: string | null;
+            /** @description With `this_only`: that row's `updatedAt` as the edit left it; one changed since is refused. */
+            expectedUpdatedAt?: string | null;
             /** @description The occurrence instant; required for `this_only` and `this_and_future`. */
             occurrenceDate?: string | null;
         };
@@ -1919,7 +1923,11 @@ export interface components {
             recoveryKitRequired?: boolean;
         };
         EditRecurringRequest: {
+            /** @description With `this_and_future`: the row an earlier edit gave the occurrence of `occurrenceDate`; the new half takes its place. */
+            detachedEventId?: components["schemas"]["EventId"];
             editScope: components["schemas"]["RecurrenceScope"];
+            /** @description With `all`: the series' `updatedAt` as the edit this one takes back left it; a series changed since is refused. */
+            expectedUpdatedAt?: string;
             /** @description The occurrence an `all` edit was made on when it has a row of its own; it moves in the same step as the series. */
             movedOccurrence?: components["schemas"]["MovedOccurrence"];
             /** @description The row id a `this_only` or `this_and_future` child takes, which its new content is bound to. */
@@ -3173,7 +3181,7 @@ export interface components {
             valid: boolean;
         };
         /** @enum {string} */
-        RecurringDeleteAction: "delete_occurrence" | "delete_future" | "delete_all";
+        RecurringDeleteAction: "delete_occurrence" | "delete_future" | "delete_all" | "restore_occurrence";
         RecurringDeleted: {
             action: components["schemas"]["RecurringDeleteAction"];
             deletedEventId: components["schemas"]["EventId"];
@@ -6206,6 +6214,10 @@ export interface operations {
                 deleteScope: components["schemas"]["RecurrenceScope"];
                 /** @description The occurrence instant; required for `this_only` and `this_and_future`. */
                 occurrenceDate?: string;
+                /** @description The row an edit gave the occurrence. With `this_only` it is deleted with its exception so that the series shows the occurrence again, with `this_and_future` along with the others. */
+                detachedEventId?: string;
+                /** @description With `this_only`: that row's `updatedAt` as the edit left it; one changed since is refused. */
+                expectedUpdatedAt?: string;
             };
             header?: never;
             path: {

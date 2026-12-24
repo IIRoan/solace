@@ -6,6 +6,7 @@ import {
   senderEntryList,
   senderRemovalDone,
   withPendingMailFilterChanges,
+  withSavedMailFilterChange,
   type MailFilterChange,
   type MailFilters,
   type SenderListName,
@@ -15,7 +16,8 @@ import {
 export type MailFilterConnection<Session> = {
   client: {
     getMailFilters: (session: Session) => Promise<MailFilters>;
-    changeMailFilters: (session: Session, change: MailFilterChange) => Promise<MailFilters>;
+    /** Null once the change is saved but the filters can't be read back. */
+    changeMailFilters: (session: Session, change: MailFilterChange) => Promise<MailFilters | null>;
   };
   session: Session;
 };
@@ -58,8 +60,13 @@ export function useMailFilterController<Session>(
       return client.changeMailFilters(session, change);
     },
     onMutate: cached,
-    onSuccess: async (stored, _change, entry) => {
+    onSuccess: async (stored, change, entry) => {
       if (!entry || cached() !== entry) return;
+      if (!stored) {
+        // The server has the change, so it stays on screen even when its lists can't be read for now.
+        queryClient.setQueryData<MailFilters>(queryKey, (shown) => shown && withSavedMailFilterChange(shown, change));
+        return queryClient.invalidateQueries({ queryKey, exact: true });
+      }
       // A read that began before this save would bring the old lists back.
       await queryClient.cancelQueries({ queryKey, exact: true });
       if (cached() === entry) queryClient.setQueryData(queryKey, stored);
@@ -108,7 +115,8 @@ export function useMailFilterController<Session>(
     save,
     setSender,
     removeSender,
-    saving: mutation.isPending,
+    /** Also true for a save another screen started. */
+    saving: pending.length > 0,
   };
 }
 

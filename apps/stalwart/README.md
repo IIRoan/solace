@@ -31,7 +31,7 @@ The receiving server puts its Authentication-Results above any submitted results
 
 Run `bun apps/stalwart/tests/probe-local-dmarc.mts` against the built test image. It uses a disposable server, local DNS with the server’s public test keys and an isolated PostgreSQL database.
 
-Run `bun apps/stalwart/tests/probe-mail-filters.mts` the same way before changing the Stalwart version. It delivers mail with no client connected and checks where blocked and allowed senders, Solace's mail rules, the auto-reply, SimpleLogin forwards and encryption at rest put it.
+Run `bun apps/stalwart/tests/probe-mail-filters.mts` the same way before changing the Stalwart version. It delivers mail with no client connected and checks where blocked and allowed senders, Solace's mail rules, the auto-reply, SimpleLogin forwards and encryption at rest put it. It also checks that the server refuses a change to these lists and rules made from an outdated state, which both clients rely on.
 
 ## Masked addresses
 

@@ -329,6 +329,29 @@ describe("StalwartJmapClient", () => {
     expect(bodies[2].methodCalls[0]).toEqual(["EmailSubmission/query", { accountId: "sub-acc", filter: { undoStatus: "pending" }, limit: 100 }, "q"]);
   });
 
+  it("finds the sealed copy of a scheduled send by its keyword, and none when it is gone", async () => {
+    const token = "c".repeat(32);
+    let copies: unknown[] = [{ id: "sealed-copy", keywords: { [`$solace-scheduled-${token}`]: true } }];
+    const fetcher = jest.fn<(input: string, init?: RequestInit) => Promise<Response>>(async (_input, init) => {
+      const [[method]] = JSON.parse(String(init?.body)).methodCalls;
+      const pending = { id: "sub1", sendAt: "2026-11-17T07:00:00Z", undoStatus: "pending", envelope: { mailFrom: { parameters: { ENVID: token } } } };
+      const methodResponses = method === "EmailSubmission/query"
+        ? [["EmailSubmission/query", { ids: ["sub1"] }, "q"], ["EmailSubmission/get", { list: [pending] }, "g"]]
+        : [["Email/query", { ids: ["sealed-copy"] }, "q"], ["Email/get", { list: copies }, "g"]];
+      return new Response(JSON.stringify({ methodResponses }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const client = new StalwartJmapClient({ baseUrl: "http://localhost:4001/api/mail/jmap", accessToken: "mail-access-token", fetcher });
+    const session: JmapSession = {
+      apiUrl: "http://localhost:4001/api/mail/jmap/jmap/",
+      accounts: { acc1: {} },
+      primaryAccounts: { "urn:ietf:params:jmap:mail": "acc1", "urn:ietf:params:jmap:submission": "sub-acc" },
+    };
+    await expect(client.findScheduledCopy(session, "sub1")).resolves.toBe("sealed-copy");
+    await expect(client.findScheduledCopy(session, "other")).resolves.toBe("");
+    copies = [];
+    await expect(client.findScheduledCopy(session, "sub1")).resolves.toBe("");
+  });
+
   it("supports bearer tokens for proxied JMAP discovery", async () => {
     const fetcher = jest.fn<
       (input: string, init?: RequestInit) => Promise<Response>

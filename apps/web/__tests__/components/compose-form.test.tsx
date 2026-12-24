@@ -82,14 +82,14 @@ let root: Root;
 type SendOptions = { skipAttachmentCheck?: boolean; sendAt?: string };
 let onSend: jest.Mock<(options?: SendOptions) => Promise<void>>;
 
-function renderForms(autoFocusForm: boolean) {
+function renderForms(autoFocusForm: boolean, isBusy = false) {
   const form = (autoFocus: boolean) => (
     <ComposeForm
       identities={[]}
       fallbackFromEmail="me@solace.onl"
       onClose={jest.fn()}
       onSend={onSend}
-      isBusy={false}
+      isBusy={isBusy}
       autoFocus={autoFocus}
     />
   );
@@ -151,6 +151,12 @@ function type(input: HTMLInputElement, value: string) {
   });
 }
 
+function drop(file: File) {
+  const event = Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer: { files: [file], types: ["Files"] } });
+  field("Subject").dispatchEvent(event);
+  return event;
+}
+
 describe("ComposeForm", () => {
   it("keeps Send enabled and, on an incomplete send, shows each error in its field's row and focuses the first", () => {
     const send = button("Send");
@@ -207,6 +213,38 @@ describe("ComposeForm", () => {
     expect(mockPrepareOutgoingImageFiles).toHaveBeenCalledWith([photo]);
     expect(container.textContent).toContain("clean-trip.jpg");
     expect(container.textContent).not.toContain("Remove trip.jpg");
+  });
+
+  it("sends only once a picked file has been read", async () => {
+    type(field("To"), "alice@example.com");
+    type(field("Subject"), "Trip");
+    await act(async () => { drop(new File(["plan"], "plan.txt", { type: "text/plain" })); });
+    let read = () => {};
+    mockPrepareOutgoingImageFiles.mockImplementationOnce((files) => new Promise((resolve) => { read = () => resolve(files); }));
+    await act(async () => { drop(new File(["photo"], "trip.jpg", { type: "image/jpeg" })); });
+    await act(async () => { button("Send").click(); });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(button("Send").getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { read(); });
+    expect(button("Send").hasAttribute("aria-disabled")).toBe(false);
+    await act(async () => { button("Send").click(); });
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the files of a message that is being sent", async () => {
+    const remove = () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove clean-trip.jpg"]');
+    await act(async () => { drop(new File(["photo"], "trip.jpg", { type: "image/jpeg" })); });
+    mockPrepareOutgoingImageFiles.mockClear();
+    renderForms(false, true);
+    await act(async () => {
+      remove()?.click();
+      drop(new File(["late"], "late.jpg", { type: "image/jpeg" }));
+    });
+    expect(remove()?.disabled).toBe(true);
+    expect(mockPrepareOutgoingImageFiles).not.toHaveBeenCalled();
+    renderForms(false);
+    act(() => remove()?.click());
+    expect(remove()).toBeNull();
   });
 });
 
@@ -364,6 +402,18 @@ describe("ComposeForm signatures, signing and scheduling", () => {
     const masked = { id: "m", subject: "Order", from: [{ name: "Shop", email: "shop@example.com" }], to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.onl" }] };
     act(() => getMailComposeBridge()?.seedReply(masked, "Hello"));
     expect(notice()).toBe("You got this at a masked address, which can't send. The recipient will see alex@solace.onl.");
+    const forward = {
+      ...masked,
+      to: [{ email: "shop-alias@example.com" }],
+      replyTo: [{ email: "reply+abc@simplelogin.co" }],
+      cc: [{ email: "ben@example.com" }],
+      "header:X-Solace-SimpleLogin:asText": "forward",
+      "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
+    };
+    act(() => getMailComposeBridge()?.seedReply(forward, "Hello", "reply-all"));
+    expect(notice()).toBe("You got this through your alias shop-alias@example.com. ben@example.com will see alex@solace.onl.");
+    act(() => getMailComposeBridge()?.seedReply(forward, "Hello"));
+    expect(notice()).toBeUndefined();
     act(() => getMailComposeBridge()?.openNewCompose());
     expect(notice()).toBeUndefined();
     act(() => getMailComposeBridge()?.openDraftEditor({ id: "d", from: [{ email: "old@solace.onl" }] }, { plaintext: "Hi", html: "" }));

@@ -143,7 +143,7 @@ export function planComposeSeed({
   sourcePlaintext,
   plainTextMode,
 }: ComposeSeedInput): ComposeSeedPlan | null {
-  if (params.restore) {
+  if (params.restore?.fields) {
     return {
       kind: "fields",
       fields: params.restore.fields,
@@ -237,6 +237,7 @@ export function planComposeSeed({
         kind: "fields",
         draftId: sourceMessage.id,
         fields: draftFields(draftHeaders(sourceMessage), extractMessageBodies(sourceMessage), plainTextMode),
+        restoredAttachments: params.restore?.attachments,
       };
     }
   }

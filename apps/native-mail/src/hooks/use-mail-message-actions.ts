@@ -6,6 +6,7 @@ import * as WebBrowser from "expo-web-browser";
 import {
   canArchiveFromMailboxRole,
   describeMailDelete,
+  isInSpam,
   listableSender,
   getMailUnsubscribePage,
   mailErrorMessage,
@@ -175,6 +176,7 @@ export function useMailMessageActions({
     runtime?.session?.username,
     ...(runtime?.identities ?? []).map((identity) => identity.email),
   ]);
+  const inSpam = message !== null && isInSpam(message, runtime?.mailboxes ?? []);
   const isActionBusy = markAsUnread.isPending || leavingId === messageId;
 
   const scope = captureSessionDataScope();
@@ -475,6 +477,7 @@ export function useMailMessageActions({
     spamMailboxId,
     moveTargets,
     senderAddress,
+    inSpam,
     handleOpenAttachment,
     handleReply: () => openCompose("reply"),
     handleReplyAll: () => openCompose("reply-all"),

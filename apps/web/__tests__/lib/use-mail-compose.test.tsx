@@ -3,7 +3,9 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { hasUnsavedWork } from "@/hooks/use-unsaved-work";
 import {
   MailComposeProvider,
   useMailCompose,
@@ -15,7 +17,7 @@ import {
   registerComposeDraftSaver,
 } from "@/components/mail/mail-compose-bridge";
 import { registerComposeInlineImage } from "@/lib/mail/compose-inline-images";
-import { clearMailSendAttempts, completeMailSendAttempt, getMailSendAttemptStore, isMailSendScopeOpen, sendJmapMessage, resolveMailServerLimits } from "@workspace/calendar-core";
+import { afterPaint, clearMailSendAttempts, completeMailSendAttempt, getMailSendAttemptStore, isMailSendScopeOpen, sendJmapMessage, resolveMailServerLimits } from "@workspace/calendar-core";
 
 jest.mock("sonner", () => ({
   toast: Object.assign(jest.fn(), { error: jest.fn() }),
@@ -667,6 +669,50 @@ function StrictAutoCompose() {
   }, [compose]);
   return null;
 }
+
+describe("a message that comes back from an undone send", () => {
+  it("waits for the one being written to close, then opens with its files", async () => {
+    let compose: ReturnType<typeof useMailCompose> | null = null;
+    let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const queryClient = new QueryClient();
+    await act(async () => {
+      root.render(
+        <MailComposeProvider mailServerLimits={fallbackMailServerLimits} quoteDateOptions={{ timeFormat: "24h" }}>
+          <ComposeProbe onReady={(value) => { compose = value; }} />
+          <ChromeProbe onReady={(value) => { chrome = value; }} />
+        </MailComposeProvider>,
+      );
+    });
+    await act(async () => { compose?.openNewCompose(); });
+    const written = getMailComposeBridge()?.getDraft();
+    if (!written) throw new Error("Compose did not open");
+    const file = new File(["plan"], "plan.txt", { type: "text/plain" });
+    const undone = { ...written, to: "ann@example.com", subject: "Undone", body: "Hello Ann", attachments: [file] };
+    await act(async () => { compose?.setComposeSubject("Being written"); });
+
+    await act(async () => { getMailComposeBridge()?.restoreDraft(undone, "sealed-copy"); });
+    await act(async () => { getMailComposeBridge()?.restoreDraft({ ...undone, subject: "Undone later" }, null); });
+    expect(getMailComposeBridge()?.getDraft()).toMatchObject({ subject: "Being written", attachments: [] });
+    expect(mockToast.mock.calls.map(([message]) => message)).toEqual(["Your message opens when you close this one.", "Your message opens when you close this one."]);
+    expect(hasUnsavedWork(queryClient)).toBe(true);
+
+    const close = async () => {
+      await act(async () => { chrome?.dismissCompose(); });
+      // The next one opens once this one is off the screen.
+      await act(async () => { await new Promise<void>((resolve) => { afterPaint(resolve); }); });
+    };
+    await close();
+    expect(getMailComposeBridge()?.getDraft()).toMatchObject({ to: "ann@example.com", subject: "Undone", body: "Hello Ann", attachments: [file] });
+    expect(getMailComposeBridge()?.getDraftIdRef()).toBe("sealed-copy");
+    await close();
+    expect(getMailComposeBridge()?.getDraft()).toMatchObject({ subject: "Undone later" });
+    expect(hasUnsavedWork(queryClient)).toBe(false);
+    act(() => root.unmount());
+    mockToast.mockClear();
+  });
+});
 
 it("keeps the real controller's active scope open through StrictMode replay and closes it on unmount", async () => {
   clearMailSendAttempts();

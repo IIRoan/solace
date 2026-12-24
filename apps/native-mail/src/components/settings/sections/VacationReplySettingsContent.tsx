@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { StyleSheet, Text, type TextStyle } from "react-native";
 import {
   mailErrorMessage,
+  VACATION_REPLY_DESCRIPTION,
   VACATION_REPLY_MAX_CHARS,
   VACATION_REPLY_SERVER_NOTICE,
   VACATION_REPLY_UNAVAILABLE,
@@ -104,7 +105,7 @@ function VacationReplyForm({
         <SheetGroup>
           <SheetSwitchItem
             label="Send auto-reply"
-            detail="Answer new mail automatically, once per sender"
+            detail={VACATION_REPLY_DESCRIPTION}
             value={form.enabled}
             onValueChange={(enabled) => patch({ enabled })}
           />

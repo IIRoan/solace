@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { canArchiveFromMailboxRole, getPrimaryMailboxId, isUnwantedMail } from "../mail-mailbox-roles";
+import { canArchiveFromMailboxRole, getPrimaryMailboxId, isInSpam, isUnwantedMail } from "../mail-mailbox-roles";
 
 describe("canArchiveFromMailboxRole", () => {
   it("offers Archive from the inbox, sent mail and custom folders", () => {
@@ -13,6 +13,12 @@ describe("canArchiveFromMailboxRole", () => {
       expect(canArchiveFromMailboxRole(role)).toBe(false);
     }
   });
+});
+
+it("finds a message in Spam whichever of its folders comes first", () => {
+  const boxes = [{ id: "a", role: "inbox" }, { id: "c", role: "Junk" }];
+  expect(isInSpam({ mailboxIds: { a: true, c: true } }, boxes)).toBe(true);
+  expect(isInSpam({ mailboxIds: { a: true } }, boxes)).toBe(false);
 });
 
 describe("isUnwantedMail", () => {

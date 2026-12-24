@@ -2,8 +2,8 @@ import { useState } from "react";
 import {
   describeSenderChange,
   isDomainEntry,
+  SENDER_LISTS_ALLOW_NOTICE,
   SENDER_LISTS_SERVER_NOTICE,
-  SENDER_LISTS_TRUST_NOTICE,
   senderChangeAction,
   senderEntryList,
   senderEntryTargets,
@@ -128,7 +128,7 @@ function SenderChoice({
       <SheetMessage
         text={[
           "Messages you already have stay where they are.",
-          list === "allowed" ? SENDER_LISTS_TRUST_NOTICE : "",
+          list === "allowed" ? SENDER_LISTS_ALLOW_NOTICE : "",
           SENDER_LISTS_SERVER_NOTICE,
         ]
           .filter(Boolean)

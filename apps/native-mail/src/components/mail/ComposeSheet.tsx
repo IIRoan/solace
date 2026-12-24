@@ -196,7 +196,7 @@ function ComposeSession({
 
   const sendSession = useComposeSendSession({ visible, params, draftId: form.draftId, onClose });
   const { closeSendSession } = sendSession;
-  const { saveDraft, settleDraftSave } = useComposeDraftAutosave({
+  const { saveDraft, beginHandOff, settleDraftSave } = useComposeDraftAutosave({
     sendScope: sendSession.scope,
     runtime,
     enabled: visible && Boolean(composeContext) && hasUserContent,
@@ -206,11 +206,12 @@ function ComposeSession({
     subject,
     body,
     htmlBody,
+    attachments,
     identityId: selectedIdentityId,
     answersMasked,
     replyContext: form.replyContext,
     draftId: form.draftId,
-    storedDraft: params.restore?.draftSaved ? { fields: params.restore.fields, identityId: params.restore.identityId ?? null } : null,
+    storedDraft: params.restore?.draftSaved && params.restore.fields ? { fields: params.restore.fields, identityId: params.restore.identityId ?? null } : null,
     setDraftId: (draftId) => dispatch({ type: "draftId", draftId }),
     setDraftSaveStatus,
   });
@@ -226,6 +227,7 @@ function ComposeSession({
     identityId: selectedIdentityId,
     composeContext,
     settings: composeSettings,
+    beginHandOff,
     settleDraftSave,
     setError,
     onRestore,
@@ -315,6 +317,7 @@ function ComposeSession({
               lockedTo={isThreadReply(params.mode) && Boolean(form.seed?.to.trim())}
               mailboxLoading={runtimeQuery.isLoading}
               attachments={attachments}
+              sending={sending}
               error={error}
             />
 
@@ -348,6 +351,7 @@ function ComposeSession({
               active={toolbarVisible}
               onSchedule={runtime?.mailServerPolicy.maxDelayedSendSeconds ? schedule.open : undefined}
               plainTextMode={!richBody}
+              sending={sending}
               formatState={bodyTools.formatState}
               onFormat={(format) => bodyEditorRef.current?.format(format)}
               onLink={bodyTools.openLink}

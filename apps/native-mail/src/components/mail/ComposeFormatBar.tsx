@@ -28,6 +28,7 @@ type Tool = {
   /** Formatting runs on press-in so the editor keeps its caret and selection. */
   pressIn?: boolean;
   active?: boolean;
+  disabled?: boolean;
   onPress: () => void;
 } & (Glyph | { icon: FeatherName });
 
@@ -46,6 +47,8 @@ type ComposeFormatBarProps = {
   active: boolean;
   /** Plain-text compose sends no HTML, so the formatting buttons are hidden. */
   plainTextMode?: boolean;
+  /** Nothing can be added any more once the message is being sent. */
+  sending: boolean;
   formatState: MailEditorFormatState;
   onFormat: (format: MailEditorFormat) => void;
   onLink: () => void;
@@ -61,6 +64,7 @@ type ComposeFormatBarProps = {
 export function ComposeFormatBar({
   active,
   plainTextMode = false,
+  sending,
   formatState,
   onFormat,
   onLink,
@@ -92,7 +96,7 @@ export function ComposeFormatBar({
     closing({ key: "template", label: "Insert template", icon: "file-text", onPress: onInsertTemplate }),
     ...(onSchedule ? [closing({ key: "schedule", label: "Schedule send", icon: "clock", onPress: onSchedule })] : []),
   ];
-  const attach: Tool = { key: "attach", label: "Attach file", icon: "paperclip", onPress: onAttach };
+  const attach: Tool = { key: "attach", label: "Attach file", icon: "paperclip", disabled: sending, onPress: onAttach };
   const firstRow: (Tool | Separator)[] = plainTextMode
     ? [attach, ...insertTools]
     : [
@@ -103,7 +107,7 @@ export function ComposeFormatBar({
         format("bulletList", "Bulleted list", { icon: "list" }, formatState.bulletList),
         { key: "link", label: formatState.link ? "Edit link" : "Add link", icon: "link", active: Boolean(formatState.link), onPress: onLink },
         { key: "before-media", separator: true },
-        { key: "photo", label: "Insert photo", icon: "image", onPress: onInsertPhoto },
+        { key: "photo", label: "Insert photo", icon: "image", disabled: sending, onPress: onInsertPhoto },
         attach,
         { key: "before-more", separator: true },
         { key: "more", label: expanded ? "Fewer tools" : "More tools", icon: "more-horizontal", active: expanded, onPress: () => setExpanded(!expanded) },
@@ -182,11 +186,12 @@ function ToolRow({
         key={tool.key}
         onPress={tool.pressIn ? undefined : tool.onPress}
         onPressIn={tool.pressIn ? tool.onPress : undefined}
+        disabled={tool.disabled}
         accessibilityRole="button"
         accessibilityLabel={tool.label}
-        accessibilityState={tool.key === "more" ? { expanded } : { selected: Boolean(tool.active) }}
+        accessibilityState={tool.key === "more" ? { expanded } : { selected: Boolean(tool.active), disabled: tool.disabled }}
         hitSlop={TOOL_HIT_SLOP}
-        style={({ pressed }) => [styles.tool, (pressed || tool.active) && styles.toolOn]}
+        style={({ pressed }) => [styles.tool, (pressed || tool.active) && styles.toolOn, tool.disabled && styles.toolDisabled]}
       >
         {"icon" in tool ? (
           <Feather name={tool.icon} size={17} color={color} />
@@ -260,6 +265,9 @@ function createStyles(theme: ThemeTokens, skin: MailSkin) {
     },
     toolOn: {
       backgroundColor: skin.pressed,
+    },
+    toolDisabled: {
+      opacity: 0.35,
     },
     separator: {
       width: StyleSheet.hairlineWidth,
