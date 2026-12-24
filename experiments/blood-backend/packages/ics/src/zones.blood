@@ -156,7 +156,7 @@ pub fn Zone.instant(z: Zone, wall: i64, later: bool) -> i64 needs { Zones } {
 }
 
 /// Temporal's `timeZoneId`: a name in its own spelling, an offset as `±HH:MM`.
-pub fn Zone.id(z: Zone) -> str { match z { .Named(name) => name.clone(), .Fixed(minutes) => offset_text(minutes) } }
+pub fn Zone.id(z: Zone) -> str { match z { .Named(name) => name.clone(), .Fixed(minutes) => if minutes == 0 { "UTC" } else { offset_text(minutes) } } }
 
 /// `±HH:MM`.
 pub fn offset_text(minutes: i64) -> str {

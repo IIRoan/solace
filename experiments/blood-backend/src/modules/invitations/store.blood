@@ -107,8 +107,20 @@ priv fn change(place: Place, row: solace.events.EventRow, people: Vec<solace.eve
     writes || regroups
 }
 
-/// New UIDs become copies, changed ones are rewritten and moved, and declined copies stay put unless answered again. Counts both.
-fn store(place: Place, events: Vec<solace.ics.ParsedEvent>, how: Import) -> (i64, i64) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+/// Adds or changes one copy behind a savepoint, so an event the database refuses leaves the ones before it stored.
+priv fn store_one(place: Place, parsed: solace.ics.ParsedEvent, known: Option<view solace.events.EventRow>, people: Vec<solace.events.ParticipantRow>, how: Import) -> (i64, i64)
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    sql.savepoint(|| {
+        if known is .Some(row) { if change(place, row, people, parsed, how)? { (0, 1) } else { (0, 0) } } else {
+            add(place, parsed, how)?
+            (1, 0)
+        }
+    })?
+}
+
+/// New UIDs become copies, changed ones are rewritten and moved, and declined copies stay put unless answered again.
+/// Counts both, or stops with `None` at an event the database refuses.
+fn store(place: Place, events: Vec<solace.ics.ParsedEvent>, how: Import) -> Option<(i64, i64)> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     let known: std.SecureMap<str, solace.events.EventRow> = std.SecureMap.with_key(solace.ics.random_key())
     let ids: Vec<str> = []
     for row in move hold_copies(place.user, [e.uid.clone() for e in events])? {
@@ -124,12 +136,11 @@ fn store(place: Place, events: Vec<solace.ics.ParsedEvent>, how: Import) -> (i64
     }
     let (created, updated): (i64, i64) = (0, 0)
     for parsed in events {
-        if known.get_view_str(parsed.uid) is .Some(row) {
-            if change(place, row, people.get_cloned(row.id) ?? [], parsed, how)? { updated += 1 }
-        } else {
-            add(place, parsed, how)?
-            created += 1
-        }
+        let row = known.get_view_str(parsed.uid)
+        let guests = if row is .Some(copy) { people.get_cloned(copy.id) ?? [] } else { [] }
+        let (added, changed) = store_one(place, parsed, row, guests, how) ?? { return .None }
+        created += added
+        updated += changed
     }
     let uids: Vec<str> = []
     for e in events {
@@ -141,5 +152,5 @@ fn store(place: Place, events: Vec<solace.ics.ParsedEvent>, how: Import) -> (i64
         WHERE user_id = ${place.user} AND ${sql.in_list(sql.frag("external_id"), uids)} AND subscription_id IS NULL
         """.query_as<solace.subscriptions.EventRow>()?
     solace.subscriptions.link_series(solace.subscriptions.rows_by_uid(rows), events)?
-    (created, updated)
+    .Some((created, updated))
 }

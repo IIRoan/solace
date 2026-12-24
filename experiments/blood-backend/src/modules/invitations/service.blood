@@ -3,6 +3,7 @@ namespace solace.invitations
 
 const MAX_ICS_BYTES: u64 = 1_048_576
 const MAX_EVENTS: u64 = 100
+const UNREADABLE: str = "Unknown ICS import error"
 
 /// One ICS file and what the summary calls it.
 struct Source { id: str, ics: str }
@@ -68,7 +69,7 @@ fn import_files(user: str, messages: u64, files: Vec<Source>, how: Import) -> In
         let errors: Vec<str> = []
         let (created, updated) = import_file(place, file, timezone, how, mut errors) ?? {
             // A database's own words never reach the client.
-            errors.push("Unknown ICS import error")
+            errors.push(UNREADABLE.clone())
             (0, 0)
         }
         summary.events_created += created
@@ -112,7 +113,11 @@ priv fn import_file(place: Place, file: Source, timezone: str, how: Import, mut 
             }
         }
     }
-    sql.tx(|tx| { provide { sql.InTx(tx.id()) } { store(place, parsed.events, how)? } })?
+    let stored: Option<(i64, i64)> = sql.tx(|tx| { provide { sql.InTx(tx.id()) } { store(place, parsed.events, how)? } })?
+    stored ?? {
+        errors.push(UNREADABLE.clone())
+        (0, 0)
+    }
 }
 
 /// Marks every copy of these UIDs cancelled and counts them.

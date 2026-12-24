@@ -86,3 +86,19 @@ test "an answer given on two devices ends as one of the two" {
         }
     }
 }
+
+priv fn plain(uid: str, title: str) -> str {
+    "BEGIN:VEVENT\\r\\nUID:$uid@example.com\\r\\nDTSTART:20990601T090000Z\\r\\nDTEND:20990601T100000Z\\r\\nSUMMARY:$title\\r\\nEND:VEVENT\\r\\n"
+}
+
+test "an event the database refuses costs neither the ones before it nor the answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        // A zero byte is text for the reader, and nothing PostgreSQL stores.
+        let file = "BEGIN:VCALENDAR\\r\\n${plain("one", "Fine")}${plain("two", "Not \\u0000 fine")}${plain("three", "Never reached")}END:VCALENDAR"
+        let answer = d.send("POST", "/api/events/invitations/import-ics", "{'icsContent':'$file'}")
+        assert answer.at("/eventsCreated") == "0" && std.text.contains(answer.at("/errors/0"), UNREADABLE)
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE user_id = ${d.who.id} AND title = 'Fine'")? == 1 && d.count(sql"SELECT 1 FROM calendar_event WHERE user_id = ${d.who.id}")? == 1
+    }
+}

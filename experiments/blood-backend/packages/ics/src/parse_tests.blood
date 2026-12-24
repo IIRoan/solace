@@ -234,3 +234,13 @@ test "participant lists compare normalized and unordered" {
     assert participants_differ(existing, [alice.clone(), Participant { email: "bob@example.com", status: .Declined }])
     assert participants_differ(existing, [])
 }
+
+test "a zone written as no offset at all repeats in UTC" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        for zone in ["GMT-0", "GMT+0", "UTC-0"] {
+            let result = parse("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART;TZID=$zone:20260601T090000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "Europe/Amsterdam")
+            let rule = result.events[0].recurrence.clone() ?? { assert false; return }
+            assert rule.timezone == .Some("UTC")
+        }
+    }
+}
