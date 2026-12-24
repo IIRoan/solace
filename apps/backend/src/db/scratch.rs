@@ -48,6 +48,7 @@ impl ScratchDatabase {
         let _ = admin.close().await;
         url.set_path(&name);
         let pool = sea_orm::sqlx::postgres::PgPoolOptions::new()
+            .min_connections(4)
             .max_connections(4)
             .connect(url.as_str())
             .await
