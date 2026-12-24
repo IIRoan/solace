@@ -8,8 +8,8 @@ Both are release builds of the same product state: the Rust backend at commit `5
 
 | Question | Better | Why |
 | --- | --- | --- |
-| Same answers and same stored rows? | equal | 90,000 random requests in sequences and 4,222 chosen ones, no unexplained difference |
-| Many writers at once | equal | the same rules hold, the same three break |
+| Same answers and same stored rows? | equal | 89,970 random requests in sequences and 4,222 chosen ones, no unexplained difference |
+| Many writers at once | Blood | all 28 rules hold in Blood, 8 break in Rust; they would be as easy to fix there |
 | Strictness on the wire | Blood, slightly | 86 of 87 cases as wanted against 84 |
 | Small requests per second | Blood, slightly | 1.1 to 1.3 times with the database, 10 to 30 percent less CPU time per request |
 | Large listings, recurrence | equal | PostgreSQL and JSON are the work |
@@ -28,8 +28,8 @@ Both are release builds of the same product state: the Rust backend at commit `5
 | Check | Compared | Different |
 | --- | --- | --- |
 | Chosen scenarios (`just test-parity`) | 4,222 answers over 193 operations and 98 scenarios, and every table afterwards | none; two accepted differences are named in its output |
-| Random sequences (`just compare differential`) | 90,000 answers over 104 operations in 600 sequences, and 28,209 stored rows | none; 265 paths that Blood's HTTP package refuses itself are not counted |
-| Values (`just compare values`) | 9,015 dates, 855 time zone names, 9,000 recurrence rules, 9,093 calendar files, 9,066 JSON texts | 3 zone readings, all Cuba |
+| Random sequences (`just compare differential`) | 89,970 answers over 104 operations in 600 sequences, and 28,312 stored rows | one, explained below; 268 paths that Blood's HTTP package refuses itself are not counted |
+| Values (`just compare values`) | 9,015 dates, 855 time zone names, 9,000 recurrence rules, 9,093 calendar files, 9,066 JSON texts; another 20,093 calendar files with other random values | 4 readings, all Cuba |
 | The repository's API suite | 585 tests in two modes; 19 more start their own Rust server and cannot judge another | one test, see [limitations.md](limitations.md#differences-from-the-reference-that-clients-can-see) |
 | Process tests (start, stop, lost database, live streams, relay, worker) | 37 tests against each | none |
 | OpenAPI document | 123 operations, 247 schemas | none |
@@ -37,9 +37,9 @@ Both are release builds of the same product state: the Rust backend at commit `5
 
 A random sequence is one account doing 150 things in a row: creating, moving, splitting and deleting events and series, categories, settings, trash, reminders, imports, subscriptions, lists and keys, almost half of them refused, on purpose. Both backends get the same steps, each on its own database. After every sequence all stored rows are compared, not only the answers.
 
-What had to be taken out before the comparison was fair, because the two servers never agree on it and neither do two runs of one: generated ids, the current time, the order of rows that tie on every sort key, and the order of the events saved inside one trash entry, which neither backend asks the database for.
+What had to be taken out before the comparison was fair, because the two servers never agree on it and neither do two runs of one: generated ids, the current time, the order of rows that tie on every sort key, and the order of the events saved inside one trash entry, which neither backend asks the database for. One such case still counts as the single difference above: the search corpus is sorted by the time of the last change, and two events were saved in the same millisecond on one side and not on the other. Repeating that sequence gives equal answers three times out of four.
 
-These sequences and values found what the chosen scenarios had missed. Fixed in Blood on the way: forms of dates with odd fractions and offsets, numbers in JSON beyond 2⁵³ and with exponents, and duplicate keys. A later round with new seeds found three more: white space outside ASCII at the ends of a text, which Blood's `std.text.trim` leaves in place and Rust's `trim` removes, which copy an invitation lookup returns when the same file was imported into two calendars, and an import that ends in the last two hours of the year 9999, which Blood answered with 500 instead of 400. One difference stays: the calendar history of Cuba differs between the operating system's time zone data, which Blood reads, and the copy inside the reference.
+These sequences and values found what the chosen scenarios had missed. Fixed in Blood on the way: forms of dates with odd fractions and offsets, numbers in JSON beyond 2⁵³ and with exponents, and duplicate keys. A later round with new seeds found three more: white space outside ASCII at the ends of a text, which Blood's `std.text.trim` leaves in place and Rust's `trim` removes, which copy an invitation lookup returns when the same file was imported into two calendars, and an import that ends in the last two hours of the year 9999, which Blood answered with 500 instead of 400. The round after the races found two: a repeating event in the zone `GMT-0` was stored with `Etc/GMT` instead of `UTC`, and a calendar file with a zero byte in one title lost the events before it, a side effect of the new transactions. One difference stays: the calendar history of Cuba differs between the operating system's time zone data, which Blood reads, and the copy inside the reference.
 
 ## Many writers at once
 
@@ -47,17 +47,27 @@ Each race sends 24 requests at the same moment, ten rounds per race, and then ch
 
 | Race | What must hold | Rust | Blood |
 | --- | --- | ---: | ---: |
+| A category renamed and recoloured at once | every accepted edit is kept | 10/10 | 10/10 |
+| A calendar renamed, recoloured and hidden at once | every accepted edit is kept | 10/10 | 10/10 |
+| A feed paused, slowed down and resealed at once | every accepted edit is kept | 10/10 | 10/10 |
+| An event moved in time, recoloured and given a reminder at once | every accepted edit is kept | 10/10 | 10/10 |
+| An event with a reminder moved from many devices | one reminder is left, and it fits the event | 9/10 | 10/10 |
+| One mailed invitation opened on many devices | one copy in one hidden calendar | 0/10 | 10/10 |
+| An invitation accepted and declined at once | it is shown and accepted, or hidden, empty and declined | 0/10 | 10/10 |
+| Settings changed in four places at once | every accepted edit is kept | 10/10 | 10/10 |
+| The last calendars deleted at once | one calendar stays, and it is the default | 0/10 | 10/10 |
 | Sealed settings, all from the same copy | one write wins and the rest hear 409 | 10/10 | 10/10 |
 | One event id created many times | one row, and no server error | 10/10 | 10/10 |
 | Default calendars seeded many times | one set of defaults | 10/10 | 10/10 |
-| Several calendars made the default | exactly one default remains | 0/10 | 0/10 |
+| Several calendars made the default | exactly one default remains | 0/10 | 10/10 |
 | One idea changed from the same version | one change wins | 10/10 | 10/10 |
 | One list invitation accepted by two people | one of them joins, and the list has two members | 10/10 | 10/10 |
 | One trashed event restored many times | it comes back once and leaves the trash | 10/10 | 10/10 |
 | An event deleted while it is edited | it is in one place, the calendar or the trash | 10/10 | 10/10 |
 | A calendar deleted while events are added | no event is left without its calendar, and no server error | 10/10 | 10/10 |
-| A category deleted while events take it | no event names a category that is gone, and no server error | 6/10 | 7/10 |
-| A series split at the same occurrence | the occurrence exists once | 0/10 | 0/10 |
+| A category deleted while events take it | no event names a category that is gone, and no server error | 8/10 | 10/10 |
+| Calendars deleted one by one while events land in them | every request is answered, never with a server error | 5/10 | 10/10 |
+| A series split at the same occurrence | the occurrence exists once | 0/10 | 10/10 |
 | A first password envelope stored many times | one is stored, and everyone is told which | 10/10 | 10/10 |
 | A password changed from two devices | one change wins, and its password signs in | 10/10 | 10/10 |
 | A recovery kit used many times | it works once | 10/10 | 10/10 |
@@ -66,11 +76,19 @@ Each race sends 24 requests at the same moment, ten rounds per race, and then ch
 | A limit of sixty a minute hit by ninety at once | exactly sixty pass | 10/10 | 10/10 |
 | An account deleted while it writes | nothing of it stays | 10/10 | 10/10 |
 
-The three broken rules are broken in the same way, because the port keeps the reference's transactions. They are bugs of the product and not of a language:
+The port kept the reference's transactions at first and broke rules in the same way, and it lost edits of its own (below). Blood now holds all of them. Eight are broken in the reference. They are bugs of the product and not of a language:
 
-- **Several calendars made the default** at once can leave two to four defaults, and some requests answer 500 from a deadlock. Nothing locks the account's calendars while the old default is cleared and the new one is written.
+- **One mailed invitation opened on many devices** is stored once per device, each copy in a hidden calendar of its own. The import looks for a copy and stores one in separate steps, without a lock.
+- **An invitation accepted and declined at once** ends as half of each answer, for example declined but still in the visible calendar. The answer is written in several steps outside one transaction.
+- **An event with a reminder, moved from many devices** can keep a reminder that belongs to an earlier time: in 5 of 10 rounds in one run and 1 of 10 in another. Setting reminders reads the event before its transaction starts.
+- **The last calendars deleted at once** can leave an account without any calendar, and some requests answer 500.
+- **Several calendars made the default** at once can leave two to four defaults, and some requests answer 500 from a deadlock.
 - **A series split at the same occurrence** by several requests creates the occurrence several times. Splitting locks the series, but reads it before the lock and does not look again whether it was split meanwhile.
 - **A category or calendar deleted while events take it** can answer 500 from a foreign key. The data stays correct.
+
+What fixed them in Blood is the same each time: one transaction for everything a request changes, a lock on the account or the event taken first and always in the same order, and mail sent only after the commit. For one client alone nothing changes: the comparisons above ran on the same build.
+
+One case is odd in both and left as it is: splitting a series at a day after its end answers 200, but the new half has no occurrence and never shows.
 
 Neither compiler finds these. Both languages make data races in memory impossible and say nothing about races between transactions.
 
@@ -194,25 +212,25 @@ The same behaviour, module by module, in lines without tests:
 
 | Module | Rust | Blood | Blood / Rust |
 | --- | ---: | ---: | ---: |
-| mail | 8,587 | 2,669 | 0.31 |
-| events | 4,319 | 1,504 | 0.35 |
+| mail | 8,587 | 2,671 | 0.31 |
+| events | 4,319 | 1,527 | 0.35 |
 | auth | 3,664 | 1,740 | 0.47 |
 | lists | 3,079 | 1,922 | 0.62 |
-| subscriptions | 2,363 | 908 | 0.38 |
+| subscriptions | 2,363 | 906 | 0.38 |
 | e2ee | 2,176 | 864 | 0.40 |
-| invitations | 1,076 | 598 | 0.56 |
-| notifications | 918 | 1,286 | 1.40 |
-| recurring | 862 | 364 | 0.42 |
+| invitations | 1,076 | 627 | 0.58 |
+| notifications | 918 | 1,289 | 1.40 |
+| recurring | 862 | 382 | 0.44 |
 | profiles | 727 | 194 | 0.27 |
 | account | 600 | 195 | 0.33 |
-| calendars | 592 | 223 | 0.38 |
+| calendars | 592 | 228 | 0.39 |
 | riftbound | 553 | 254 | 0.46 |
-| invites | 442 | 176 | 0.40 |
+| invites | 442 | 178 | 0.40 |
 | settings | 433 | 224 | 0.52 |
 | email | 367 | 386 | 1.05 |
-| categories | 326 | 111 | 0.34 |
+| categories | 326 | 104 | 0.32 |
 | health | 166 | 85 | 0.51 |
-| **Together** | 31,250 | 13,703 | 0.44 |
+| **Together** | 31,250 | 13,776 | 0.44 |
 
 - The largest savings are where the reference describes the same thing several times: a DTO with serde and utoipa attributes, a schema for the Zod port, a handler that extracts, and a mapping from entity to DTO. In Blood one struct and one service declaration produce all of them.
 - Notifications and mail templates are the exceptions. The Blood module holds the notifications worker, which the reference keeps in another crate of 2,491 lines; without it the module has 439 lines.
@@ -233,11 +251,15 @@ All of this passed 604 suite tests and 4,222 compared answers first.
 | shapes | Large listings two to three times as slow as the reference | timestamps read by position |
 | the suite on an overloaded machine | Two servers that share the sending account could exceed what the mail server allows it: 10 of 800 invitation replies were lost, none in the reference | at most 16 calls at once per server, as in the reference; 800 of 800 |
 | values, differential | Rare forms of dates and JSON numbers read differently | read alike |
+| reading both side by side, then races | Changing a category or calendar wrote the whole row back, so of two edits at the same moment one was lost, where Rust kept both | only the sent fields are written, 10 of 10 rounds keep every edit |
+| races, Blood tests | With the transactions of the reference, invitations were stored twice, reminders stayed at an old time and series split twice | one transaction and one lock order, all 28 rules hold |
+| Blood tests | A feed deleted while it synced could end in a deadlock, or answer 500 | the calendar is locked first; "Subscription not found" |
+| random text in Blood tests | A token written right against an address stayed readable in a log line | links and tokens are hidden before addresses |
 | benchmark | A limit of 1,024 connections of our own | the package's 10,000 |
 
 ## What they say about the Rust backend
 
-- The three races above deserve a lock or a second look, whichever language runs in production.
+- The eight races above deserve a lock or a second look. Two of them happen in ordinary use: the same invitation opened on a phone and a laptop, and an event moved while its reminder is changed.
 - Under overload the reference would do better to refuse early than to let everyone wait for three seconds.
 - Nothing else in this comparison asks for a change of it.
 

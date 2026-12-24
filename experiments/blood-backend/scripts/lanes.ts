@@ -15,7 +15,12 @@ function template(backend: string) {
   recreateDatabase(fresh)
   run([backendBinary(backend), "migrate"], { env: backendEnv({ port: firstPort, database: fresh }), quiet: true })
   for (const name of known) psql("postgres", `DROP DATABASE IF EXISTS ${name}`)
-  psql("postgres", `ALTER DATABASE ${fresh} RENAME TO ${database}`)
+  try {
+    psql("postgres", `ALTER DATABASE ${fresh} RENAME TO ${database}`)
+  } catch {
+    // Another comparison that started at the same time was first.
+    psql("postgres", `DROP DATABASE ${fresh}`)
+  }
   return database
 }
 

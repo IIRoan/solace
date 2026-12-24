@@ -1,17 +1,17 @@
 {
- "date": "2026-12-24T20:30:52.583Z",
+ "date": "2026-12-24T22:22:55.180Z",
  "backend": "blood-release",
- "seed": 7301,
- "seconds": 151,
+ "seed": 40001,
+ "seconds": 121,
  "results": {
   "dates": {
    "what": "readings of an instant",
    "cases": 9015,
    "ms": [
-    100838.64803800023,
-    101068.9134870004
+    79496.0440720003,
+    79652.82981299947
    ],
-   "understood": 1981,
+   "understood": 2080,
    "explained": 0,
    "different": []
   },
@@ -19,8 +19,8 @@
    "what": "time zone names with a weekly series over both clock changes",
    "cases": 855,
    "ms": [
-    38456.27166499985,
-    38064.48213400002
+    36439.84851200002,
+    36043.11627599995
    ],
    "understood": 722,
    "explained": 3,
@@ -30,21 +30,21 @@
    "what": "repeat rules with their occurrences in three windows",
    "cases": 9000,
    "ms": [
-    241533.56849199987,
-    255470.4710079995
+    193930.87191599992,
+    199961.66029500056
    ],
-   "understood": 4147,
-   "explained": 0,
+   "understood": 4177,
+   "explained": 1,
    "different": []
   },
   "icalendar": {
    "what": "iCalendar files, as a mailed invitation and as an imported calendar",
    "cases": 9093,
    "ms": [
-    163075.1968379996,
-    154847.80783100025
+    135345.84662299993,
+    144634.1126730006
    ],
-   "understood": 9087,
+   "understood": 9089,
    "explained": 0,
    "different": []
   },
@@ -52,10 +52,10 @@
    "what": "JSON texts, well-formed and not, as the body of a new event",
    "cases": 9066,
    "ms": [
-    36042.02629900002,
-    35438.20189700043
+    34596.85102899977,
+    33720.310985999706
    ],
-   "understood": 301,
+   "understood": 316,
    "explained": 0,
    "different": []
   }

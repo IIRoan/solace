@@ -16,13 +16,14 @@ It is easy to write. `text[0..10]` on user input passes the type checker, the li
 | `GET /api/events?start=123456789é…` | yes |
 | An avatar id of 22 bytes with a non-ASCII character | yes |
 
-All five are fixed, all 175 slices in the code were read again, and `just test-hostile` now puts a two-byte character at every position of every text, query value, path segment and header of every route (106,325 requests). That finds this class of mistake only as far as those requests reach. A supervisor that restarts the process within its start-up time softens the effect, but every open request and stream is lost, and repeating the request keeps the service down.
+All five are fixed, all 175 slices in the code were read again, and `just test-hostile` now puts a two-byte character at every position of every text, query value, path segment and header of every route (106,325 requests). Blood tests also feed thousands of random texts to every parser of outside input; they found one more cut that no request could reach. That finds this class of mistake only as far as those requests reach. A supervisor that restarts the process within its start-up time softens the effect, but every open request and stream is lost, and repeating the request keeps the service down.
 
 ## Differences from the reference that clients can see
 
 - An encoded slash in a path (`%2F`, `..%2f`) is refused by the HTTP package before any code of ours runs: a plain `400 Bad Request` or 404 without the JSON envelope. One test of the black-box suite fails on this (`mail_jmap::paths_outside_the_jmap_allowlist_never_reach_stalwart`); the request is refused by both.
 - An answer without a body still names a content type.
 - Search accepts ISO 8601 dates and the forms the clients send. The reference's parser also takes RFC 2822 dates; no client sends them.
+- When the database refuses part of a change, nothing of that change is stored, where the reference keeps what it wrote before. Both answer 500. A mailed calendar file is the exception: in both, the events before a refused one stay.
 - A download name that ends in a dot or a space is answered with 400, because the HTTP client package refuses to build that URL.
 - Two events that start at the same moment have no defined order in either backend. PostgreSQL's plan decides, so they can appear swapped. The same goes for the events saved inside one trash entry, and for which copy a lookup by external id returns when two calendars hold one.
 

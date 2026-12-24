@@ -25,14 +25,15 @@ Everything ran on one machine against local containers with synthetic data.
 
 | Check | Result |
 | --- | --- |
-| Blood unit, property and database tests | 274 of 274 |
+| Blood tests: units, random input, and whole requests against a database | 374 of 374 |
+| Every SQL statement in the code prepared against the migrated schema | 317 fit, 0 do not; 23 are put together at run time and left to the tests |
 | Unit tests of the Rust library behind the FFI border | 17 of 17 |
 | The repository's black-box API suite, unchanged, development mode | 584 of the 585 tests that can judge an external server |
 | The same with production settings, still on this machine | 584 of 585 |
 | Chosen requests to both backends, answers and stored rows compared | 4,222 of 4,222 answers identical, 0 tables differ |
-| Random sequences of requests to both, compared in the same way | 90,000 of 90,000 answers identical, 0 tables differ |
-| Readings of dates, zones, rules, calendar files and JSON | 37,026 of 37,029 equal, the other three are Cuba's time zone data |
-| 24 requests at the same moment, 18 races | the same rules hold on both, and the same three break |
+| Random sequences of requests to both, compared in the same way | 89,969 of 89,970 answers identical, 0 tables differ; the other one depends on whether two events are saved in the same millisecond |
+| Readings of dates, zones, rules, calendar files and JSON | 37,025 of 37,029 equal, the other four are Cuba's time zone data |
+| Many requests at the same moment, 28 races, ten rounds each | Blood holds all 28 rules, Rust 20 |
 | Unusual HTTP over raw TCP | 86 of 87 cases as strict as wanted, Rust 84 |
 | Server process tests (start, shutdown, lost database, aborted clients, live streams, relay, shared database, notifications worker) | 37 of 37 on both backends |
 | Hostile requests: random bodies, a two-byte character at every position, malformed HTTP | 106,325 and more random ones, the process survived all of them |
@@ -74,7 +75,7 @@ Release builds under equal limits, alternating runs, medians. Every number and t
 | Handwritten code without tests | 46,800 lines, 1.3 MB | 21,800 lines, 1.0 MB, plus 820 lines of Rust and 800 of SQL |
 | Generated code in the sources | 1,800 lines of entities | none |
 | Source files | 230 | 217 |
-| Unit test code | 10,800 lines | 4,000 lines |
+| Unit test code | 10,800 lines | 6,200 lines |
 | Dependencies | 449 crates | 15 packages, plus 325 crates behind FFI |
 | Type check, clean / after an edit | 202 s / 11 s | 17 s / 0.2 s |
 | Development build, clean / after an edit | 271 s / 26 s | 38 s / 9 s |
@@ -133,6 +134,8 @@ curl -s "localhost:16001/api/events?start=2026-03-01T00:00:00.000Z&end=2026-03-3
 ## Worth taking to the Rust backend
 
 Found by sending the same requests to both backends; none of it is a security problem.
+
+- The eight races in [comparison.md](comparison.md#many-writers-at-once). The first to fix is the import of a mailed invitation, which stores one copy per device that opens it at the same moment; then the answer to an invitation, the reminders of a moved event, and deleting the last calendars.
 
 - A zero byte in an id or a query (`%00`) answers 500 on at least 15 routes, because PostgreSQL refuses it. A 400 or 404 would be right. It leaks nothing, but it is noise in the error log that anyone can cause.
 - `GET /api/events/search` with an unreadable date answers 500 instead of 400.

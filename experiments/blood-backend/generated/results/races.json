@@ -1,9 +1,228 @@
 {
- "date": "2026-12-24T15:21:29.313Z",
+ "date": "2026-12-24T22:20:52.548Z",
  "rounds": 10,
  "atOnce": 24,
- "seconds": 243,
+ "seconds": 65,
  "races": {
+  "a category renamed and recoloured at once": {
+   "rule": "every accepted edit is kept",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 240
+    },
+    "seen": {
+     "0 edits lost": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 240
+    },
+    "seen": {
+     "0 edits lost": 10
+    }
+   }
+  },
+  "a calendar renamed, recoloured and hidden at once": {
+   "rule": "every accepted edit is kept",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 360
+    },
+    "seen": {
+     "0 edits lost": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 360
+    },
+    "seen": {
+     "0 edits lost": 10
+    }
+   }
+  },
+  "a feed paused, slowed down and resealed at once": {
+   "rule": "every accepted edit is kept",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 360
+    },
+    "seen": {
+     "0 edits lost": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 360
+    },
+    "seen": {
+     "0 edits lost": 10
+    }
+   }
+  },
+  "an event moved in time, recoloured and given a reminder at once": {
+   "rule": "every accepted edit is kept",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 120,
+     "400": 240
+    },
+    "seen": {
+     "0 edits lost": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 134,
+     "400": 226
+    },
+    "seen": {
+     "0 edits lost": 10
+    }
+   }
+  },
+  "an event with a reminder moved from many devices": {
+   "rule": "one reminder is left, and it fits the event",
+   "rust": {
+    "rounds": 10,
+    "held": 9,
+    "statuses": {
+     "200": 31,
+     "400": 89
+    },
+    "seen": {
+     "1 reminders, 0 at a wrong time": 9,
+     "1 reminders, 1 at a wrong time": 1
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 35,
+     "400": 85
+    },
+    "seen": {
+     "1 reminders, 0 at a wrong time": 10
+    }
+   }
+  },
+  "one mailed invitation opened on many devices": {
+   "rule": "one copy in one hidden calendar",
+   "rust": {
+    "rounds": 10,
+    "held": 0,
+    "statuses": {
+     "200": 120
+    },
+    "seen": {
+     "12 copies, 11 calendars": 3,
+     "12 copies, 12 calendars": 2,
+     "11 copies, 12 calendars": 2,
+     "12 copies, 9 calendars": 1,
+     "12 copies, 10 calendars": 2
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 120
+    },
+    "seen": {
+     "1 copies, 1 calendars": 10
+    }
+   }
+  },
+  "an invitation accepted and declined at once": {
+   "rule": "it is shown and accepted, or hidden, empty and declined",
+   "rust": {
+    "rounds": 10,
+    "held": 0,
+    "statuses": {
+     "200": 120
+    },
+    "seen": {
+     "half of each answer": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 120
+    },
+    "seen": {
+     "one answer": 10
+    }
+   }
+  },
+  "settings changed in four places at once": {
+   "rule": "every accepted edit is kept",
+   "rust": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 240
+    },
+    "seen": {
+     "0 edits lost": 10
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 240
+    },
+    "seen": {
+     "0 edits lost": 10
+    }
+   }
+  },
+  "the last calendars deleted at once": {
+   "rule": "one calendar stays, and it is the default",
+   "rust": {
+    "rounds": 10,
+    "held": 0,
+    "statuses": {
+     "200": 54,
+     "500": 6
+    },
+    "seen": {
+     "0 left, 0 defaults": 4,
+     "1 left, 1 defaults": 6
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 50,
+     "400": 10
+    },
+    "seen": {
+     "1 left, 1 defaults": 10
+    }
+   }
+  },
   "sealed settings, all from the same copy": {
    "rule": "one write wins and the rest hear 409",
    "rust": {
@@ -83,29 +302,25 @@
     "rounds": 10,
     "held": 0,
     "statuses": {
-     "200": 161,
-     "500": 79
+     "200": 162,
+     "500": 78
     },
     "seen": {
-     "3 defaults": 3,
-     "2 defaults": 4,
-     "5 defaults": 1,
-     "4 defaults": 1,
-     "1 defaults": 1
+     "4 defaults": 3,
+     "1 defaults": 1,
+     "3 defaults": 2,
+     "2 defaults": 3,
+     "5 defaults": 1
     }
    },
    "blood": {
     "rounds": 10,
-    "held": 0,
+    "held": 10,
     "statuses": {
-     "200": 153,
-     "500": 87
+     "200": 240
     },
     "seen": {
-     "3 defaults": 3,
-     "4 defaults": 2,
-     "1 defaults": 2,
-     "2 defaults": 3
+     "1 defaults": 10
     }
    }
   },
@@ -190,8 +405,8 @@
     "rounds": 10,
     "held": 10,
     "statuses": {
-     "200": 79,
-     "400": 161
+     "200": 80,
+     "400": 160
     },
     "seen": {
      "0 events, 1 in the trash": 10
@@ -201,8 +416,8 @@
     "rounds": 10,
     "held": 10,
     "statuses": {
-     "200": 64,
-     "400": 176
+     "200": 69,
+     "400": 171
     },
     "seen": {
      "0 events, 1 in the trash": 10
@@ -236,30 +451,55 @@
    "rule": "no event names a category that is gone, and no server error",
    "rust": {
     "rounds": 10,
-    "held": 6,
+    "held": 8,
     "statuses": {
-     "200": 164,
-     "500": 76
+     "200": 194,
+     "500": 46
     },
     "seen": {
-     "0 orphans, 0 server errors": 6,
-     "0 orphans, 23 server errors": 3,
-     "0 orphans, 7 server errors": 1
+     "0 orphans, 0 server errors": 8,
+     "0 orphans, 23 server errors": 2
     }
    },
    "blood": {
     "rounds": 10,
-    "held": 7,
+    "held": 10,
     "statuses": {
-     "200": 171,
-     "400": 41,
-     "500": 28
+     "200": 148,
+     "400": 92
     },
     "seen": {
-     "0 orphans, 0 server errors": 7,
-     "0 orphans, 11 server errors": 1,
-     "0 orphans, 12 server errors": 1,
-     "0 orphans, 5 server errors": 1
+     "0 orphans, 0 server errors": 10
+    }
+   }
+  },
+  "calendars deleted one by one while events land in them": {
+   "rule": "every request is answered, never with a server error",
+   "rust": {
+    "rounds": 10,
+    "held": 5,
+    "statuses": {
+     "200": 424,
+     "400": 18,
+     "500": 38
+    },
+    "seen": {
+     "0 orphans, 10 server errors": 2,
+     "0 orphans, 5 server errors": 1,
+     "0 orphans, 0 server errors": 5,
+     "0 orphans, 4 server errors": 1,
+     "0 orphans, 9 server errors": 1
+    }
+   },
+   "blood": {
+    "rounds": 10,
+    "held": 10,
+    "statuses": {
+     "200": 275,
+     "400": 205
+    },
+    "seen": {
+     "0 orphans, 0 server errors": 10
     }
    }
   },
@@ -272,20 +512,20 @@
      "200": 120
     },
     "seen": {
-     "12 on that day, 12 won": 10
+     "12 on that day, 12 won": 9,
+     "11 on that day, 12 won": 1
     }
    },
    "blood": {
     "rounds": 10,
-    "held": 0,
+    "held": 10,
     "statuses": {
-     "200": 120
+     "200": 12,
+     "400": 108
     },
     "seen": {
-     "2 on that day, 12 won": 1,
-     "12 on that day, 12 won": 6,
-     "6 on that day, 12 won": 1,
-     "11 on that day, 12 won": 2
+     "1 on that day, 1 won": 8,
+     "1 on that day, 2 won": 2
     }
    }
   },
@@ -393,8 +633,8 @@
     "rounds": 10,
     "held": 10,
     "statuses": {
-     "200": 131,
-     "409": 109
+     "200": 95,
+     "409": 145
     },
     "seen": {
      "1 rows, 0 server errors": 10
@@ -404,8 +644,8 @@
     "rounds": 10,
     "held": 10,
     "statuses": {
-     "200": 155,
-     "409": 85
+     "200": 138,
+     "409": 102
     },
     "seen": {
      "1 rows, 0 server errors": 10
@@ -453,8 +693,8 @@
     "rounds": 10,
     "held": 10,
     "statuses": {
-     "200": 214,
-     "409": 26
+     "200": 228,
+     "409": 12
     },
     "seen": {
      "0 rows left, 0 server errors": 10

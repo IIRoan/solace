@@ -210,7 +210,7 @@ test("a burst of mail queues instead of exceeding what the mail server allows on
     async fetch() {
       calls++
       most = Math.max(most, ++now)
-      await Bun.sleep(40)
+      await Bun.sleep(250)
       now--
       return new Response("", { status: 500 })
     },

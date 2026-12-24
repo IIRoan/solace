@@ -19,7 +19,7 @@ request → http package (event loop, parsing, limits)
 | `src/worker.blood` | The `notifications` command: its passes, its cleanup and its health port |
 | `src/config.blood` | Environment to a checked `Config`; no deployment value has a default in production |
 | `src/core/` | Errors, instants, ids, hashing, time zones, shared validation rules |
-| `src/web/` | The small framework: `@derive(solace.web.Api)`, request context, answers, origin rules, rate limits |
+| `src/web/` | The small framework: `@derive(solace.web.Api)`, request context, answers, origin rules, rate limits, and the harness for whole requests in tests |
 | `src/database/` | Migration runner, snapshot helper |
 | `src/modules/<domain>/` | `contract.blood` (DTOs and the service with its routes), `service.blood` and siblings (behaviour) |
 | `src/integrations/` | Outgoing HTTP with the SSRF guard, Stalwart, S3, OpenPGP |
@@ -34,6 +34,16 @@ request → http package (event loop, parsing, limits)
 | `tests/capabilities.ts` | What a script cannot derive for `docs/compatibility.md` |
 | `scripts/` | Every local command, in TypeScript like the rest of the repository |
 | `generated/` | OpenAPI document, TypeScript types, inventory, measured results |
+
+## Tests in Blood
+
+`just test` runs three kinds of tests, all beside the code they test:
+
+- **Units** (`*_tests.blood`), with the clock, the random numbers and the outside world replaced through layers.
+- **Whole requests** (`*_api_tests.blood`). `src/web/testing_tests.blood` sends a request through the guard, the validation, the handler and a scratch database inside the test, without a network. `Desk.open()` gives a signed-in account with a calendar, `send` a reply whose fields are read by JSON pointer. A request takes about a millisecond, so a test can send eight at the same moment and then check a rule in the database.
+- **Random text** (`*_noise_tests.blood`). Each parser of outside input reads thousands of texts made of its own keywords, half characters of other formats and Unicode white space. None may stop the process, and each has a rule to keep, such as "no address survives redaction" or "the relay never leaves the JMAP paths".
+
+A full run ends with `scripts/check-sql.ts`, which lets PostgreSQL prepare every SQL statement found in the sources, so a wrong column name fails even where no test runs the statement.
 
 ## An endpoint
 

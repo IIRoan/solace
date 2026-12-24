@@ -35,14 +35,14 @@ The binary has the reference's process types: `serve`, `jobs`, `notifications` (
 | Command | What |
 | --- | --- |
 | `just check`, `just lint` | Type check and lint, of the TypeScript scripts too |
-| `just test`, `just test-native` | Blood unit, property and database tests; unit tests of the Rust library behind the FFI border |
+| `just test`, `just test-native` | Blood tests: units, random input, and whole requests against a scratch database, then every SQL statement against the schema; unit tests of the Rust library behind the FFI border. Needs `just up` |
 | `just test-process` | Start, shutdown, aborted clients, lost connections, limits, live streams, the JMAP relay, both backends on one database, and the notifications worker against a stand-in for Apple (needs `pasta`, `bwrap` and `openssl`) |
 | `just test-hostile` | Over 100,000 malformed requests; `just test-hostile rust` sends them to the reference |
 | `just test-integration [filter]` | The repository's black-box API suite, unchanged, in development and production mode |
 | `just test-parity [scenario]` | Equal requests to Rust and Blood, compared answer by answer and row by row |
 | `just compare differential --seed 1 --sequences 200` | Random sequences of requests to both, answers and stored rows compared |
 | `just compare values` | Thousands of dates, zones, recurrence rules, calendar files and JSON texts, and what each backend understood |
-| `just compare races` | 24 requests at the same moment, then a rule checked in the database |
+| `just compare races` | Many requests at the same moment, then a rule checked in the database |
 | `just compare wire` | Malformed and unusual HTTP over raw TCP |
 | `just compare defences` | Links to addresses inside the network, and the time of a refused sign-in |
 | `just compare faults`, `just compare shapes` | Slow, silent and lost servers around the backend, overload, stops and little memory; growing load and growing accounts |

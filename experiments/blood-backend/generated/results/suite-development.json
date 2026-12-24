@@ -1,5 +1,5 @@
 {
- "backend": "blood-release",
+ "backend": "blood",
  "production": false,
  "results": [
   {
@@ -11,11 +11,11 @@
    "status": "FAILED"
   },
   {
-   "name": "account_deletion::deleted_accounts_cannot_reacquire_notification_logs",
+   "name": "account_deletion::auth_status_reports_the_session_and_is_never_cached",
    "status": "ok"
   },
   {
-   "name": "account_deletion::email_availability_normalizes_and_classifies_handles",
+   "name": "account_deletion::deleted_accounts_cannot_reacquire_notification_logs",
    "status": "ok"
   },
   {
@@ -23,15 +23,11 @@
    "status": "ok"
   },
   {
-   "name": "account_deletion::auth_status_reports_the_session_and_is_never_cached",
-   "status": "ok"
-  },
-  {
    "name": "account_deletion::a_stale_mailbox_id_still_removes_the_mailbox_found_by_name",
    "status": "ok"
   },
   {
-   "name": "account_deletion::forged_user_ids_are_ignored_and_the_caller_is_deleted",
+   "name": "account_public::auth_status_forwards_session_cookie_changes",
    "status": "ok"
   },
   {
@@ -39,11 +35,11 @@
    "status": "ok"
   },
   {
-   "name": "account_public::email_availability_allows_sixty_lookups_a_minute_per_client",
+   "name": "account_deletion::forged_user_ids_are_ignored_and_the_caller_is_deleted",
    "status": "ok"
   },
   {
-   "name": "account_public::auth_status_forwards_session_cookie_changes",
+   "name": "account_public::email_availability_allows_sixty_lookups_a_minute_per_client",
    "status": "ok"
   },
   {
@@ -59,15 +55,7 @@
    "status": "ok"
   },
   {
-   "name": "account_public::signup_config_names_the_mail_domain",
-   "status": "ok"
-  },
-  {
-   "name": "account_deletion::deletion_finishes_after_the_remote_mailbox_was_already_removed",
-   "status": "ok"
-  },
-  {
-   "name": "account_public::email_availability_normalizes_and_explains",
+   "name": "account_deletion::a_failed_mailbox_deletion_keeps_the_account",
    "status": "ok"
   },
   {
@@ -75,7 +63,7 @@
    "status": "ok"
   },
   {
-   "name": "account_public::claims_refuse_reserved_taken_and_missing_emails",
+   "name": "account_public::signup_config_names_the_mail_domain",
    "status": "ok"
   },
   {
@@ -83,23 +71,27 @@
    "status": "ok"
   },
   {
-   "name": "auth_limits::passkey_ceremonies_allow_ten_requests_a_minute",
+   "name": "account_deletion::email_availability_normalizes_and_classifies_handles",
    "status": "ok"
-  },
-  {
-   "name": "account_deletion::a_failed_mailbox_deletion_keeps_the_account",
-   "status": "ok"
-  },
-  {
-   "name": "account_deletion::provisioning_and_deletion_logs_do_not_keep_account_mappings",
-   "status": "FAILED"
   },
   {
    "name": "auth_limits::an_origin_header_wins_over_expo_origin",
    "status": "ok"
   },
   {
-   "name": "auth_limits::other_auth_endpoints_allow_a_hundred_requests_a_minute",
+   "name": "auth_limits::passkey_ceremonies_allow_ten_requests_a_minute",
+   "status": "ok"
+  },
+  {
+   "name": "account_deletion::deletion_finishes_after_the_remote_mailbox_was_already_removed",
+   "status": "ok"
+  },
+  {
+   "name": "account_public::claims_refuse_reserved_taken_and_missing_emails",
+   "status": "ok"
+  },
+  {
+   "name": "account_public::email_availability_normalizes_and_explains",
    "status": "ok"
   },
   {
@@ -107,23 +99,19 @@
    "status": "ok"
   },
   {
-   "name": "auth_limits::the_expo_apps_sign_in_with_their_schemes",
+   "name": "account_deletion::provisioning_and_deletion_logs_do_not_keep_account_mappings",
+   "status": "FAILED"
+  },
+  {
+   "name": "auth_limits::other_auth_endpoints_allow_a_hundred_requests_a_minute",
    "status": "ok"
   },
   {
-   "name": "auth_limits::sign_in_allows_five_attempts_a_minute_per_client",
+   "name": "auth_passwords::an_account_with_an_envelope_needs_it_rewrapped_with_the_new_password",
    "status": "ok"
   },
   {
    "name": "auth_passwords::a_hash_stored_before_auth_keys_answers_like_a_wrong_password",
-   "status": "ok"
-  },
-  {
-   "name": "account_deletion::deleting_an_account_removes_every_row_mailbox_and_avatar_it_owns",
-   "status": "ok"
-  },
-  {
-   "name": "auth_passwords::a_refused_password_change_keeps_the_previous_password_and_envelope",
    "status": "ok"
   },
   {
@@ -135,7 +123,19 @@
    "status": "ok"
   },
   {
-   "name": "auth_passwords::an_account_with_an_envelope_needs_it_rewrapped_with_the_new_password",
+   "name": "auth_limits::the_expo_apps_sign_in_with_their_schemes",
+   "status": "ok"
+  },
+  {
+   "name": "auth_limits::sign_in_allows_five_attempts_a_minute_per_client",
+   "status": "ok"
+  },
+  {
+   "name": "account_deletion::deleting_an_account_removes_every_row_mailbox_and_avatar_it_owns",
+   "status": "ok"
+  },
+  {
+   "name": "auth_passwords::a_refused_password_change_keeps_the_previous_password_and_envelope",
    "status": "ok"
   },
   {
@@ -143,11 +143,11 @@
    "status": "ok"
   },
   {
-   "name": "auth_passwords::update_user_renames_and_reissues_the_session_cookie",
+   "name": "auth_passwords::raw_passwords_are_refused_wherever_a_password_is_taken",
    "status": "ok"
   },
   {
-   "name": "auth_passwords::verify_password_checks_the_current_password",
+   "name": "auth_passwords::update_user_renames_and_reissues_the_session_cookie",
    "status": "ok"
   },
   {
@@ -159,11 +159,11 @@
    "status": "ok"
   },
   {
-   "name": "auth_passwords::change_password_revokes_other_sessions_without_rotating_the_current_one",
+   "name": "auth_passwords::change_password_takes_auth_keys_salted_with_the_account_email",
    "status": "ok"
   },
   {
-   "name": "auth_sessions::an_expired_session_is_deleted_and_its_cookies_expired",
+   "name": "auth_passwords::verify_password_checks_the_current_password",
    "status": "ok"
   },
   {
@@ -171,15 +171,19 @@
    "status": "ok"
   },
   {
-   "name": "auth_sessions::get_session_returns_the_session_and_user",
-   "status": "ok"
-  },
-  {
    "name": "auth_sessions::get_session_without_a_valid_cookie_is_null",
    "status": "ok"
   },
   {
-   "name": "auth_passwords::raw_passwords_are_refused_wherever_a_password_is_taken",
+   "name": "auth_sessions::an_expired_session_is_deleted_and_its_cookies_expired",
+   "status": "ok"
+  },
+  {
+   "name": "auth_passwords::password_and_envelope_roll_back_when_session_revocation_fails",
+   "status": "ok"
+  },
+  {
+   "name": "auth_sessions::get_session_returns_the_session_and_user",
    "status": "ok"
   },
   {
@@ -191,7 +195,11 @@
    "status": "ok"
   },
   {
-   "name": "auth_passwords::stale_automatic_rewrap_cannot_replace_a_changed_password_envelope",
+   "name": "auth_passwords::change_password_revokes_other_sessions_without_rotating_the_current_one",
+   "status": "ok"
+  },
+  {
+   "name": "auth_sessions::production_expires_legacy_host_scoped_cookies_except_for_expo",
    "status": "ok"
   },
   {
@@ -199,15 +207,11 @@
    "status": "ok"
   },
   {
-   "name": "auth_sessions::revoke_other_sessions_keeps_the_current_one",
+   "name": "auth_passwords::stale_automatic_rewrap_cannot_replace_a_changed_password_envelope",
    "status": "ok"
   },
   {
-   "name": "auth_passwords::change_password_takes_auth_keys_salted_with_the_account_email",
-   "status": "ok"
-  },
-  {
-   "name": "auth_sessions::production_expires_legacy_host_scoped_cookies_except_for_expo",
+   "name": "auth_passwords::change_password_stores_the_envelope_for_the_new_password_with_it",
    "status": "ok"
   },
   {
@@ -223,27 +227,7 @@
    "status": "ok"
   },
   {
-   "name": "auth_sessions::sign_in_checks_the_origin_and_fetch_metadata",
-   "status": "ok"
-  },
-  {
    "name": "auth_sessions::sign_out_without_a_session_still_succeeds",
-   "status": "ok"
-  },
-  {
-   "name": "auth_sessions::sign_in_failures_do_not_reveal_which_part_was_wrong",
-   "status": "ok"
-  },
-  {
-   "name": "auth_sessions::sign_up_needs_a_claimed_invite",
-   "status": "ok"
-  },
-  {
-   "name": "auth_sessions::revoke_sessions_signs_out_everywhere",
-   "status": "ok"
-  },
-  {
-   "name": "auth_sessions::sign_up_refuses_reserved_system_addresses",
    "status": "ok"
   },
   {
@@ -251,7 +235,15 @@
    "status": "ok"
   },
   {
-   "name": "auth_sessions::sign_in_with_the_password",
+   "name": "auth_sessions::sign_up_needs_a_claimed_invite",
+   "status": "ok"
+  },
+  {
+   "name": "auth_sessions::sign_up_refuses_reserved_system_addresses",
+   "status": "ok"
+  },
+  {
+   "name": "auth_sessions::revoke_other_sessions_keeps_the_current_one",
    "status": "ok"
   },
   {
@@ -259,7 +251,11 @@
    "status": "ok"
   },
   {
-   "name": "auth_passwords::password_and_envelope_roll_back_when_session_revocation_fails",
+   "name": "auth_sessions::sign_in_with_the_password",
+   "status": "ok"
+  },
+  {
+   "name": "auth_sessions::sign_in_checks_the_origin_and_fetch_metadata",
    "status": "ok"
   },
   {
@@ -267,15 +263,15 @@
    "status": "ok"
   },
   {
-   "name": "calendars::an_encrypted_name_is_required",
-   "status": "ok"
-  },
-  {
    "name": "calendars::a_new_ciphertext_name_replaces_the_key_version_and_clears_stored_tokens",
    "status": "ok"
   },
   {
-   "name": "calendars::create_stores_an_encrypted_owned_calendar",
+   "name": "auth_sessions::revoke_sessions_signs_out_everywhere",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::an_encrypted_name_is_required",
    "status": "ok"
   },
   {
@@ -283,27 +279,7 @@
    "status": "ok"
   },
   {
-   "name": "auth_passwords::change_password_stores_the_envelope_for_the_new_password_with_it",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::deleting_can_move_the_events_to_another_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::create_validation_reports_zod_messages",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::concurrent_seeds_store_one_set",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::deleting_the_default_promotes_the_oldest_regular_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "auth_sessions::sign_up_validates_its_body",
+   "name": "auth_sessions::sign_in_failures_do_not_reveal_which_part_was_wrong",
    "status": "ok"
   },
   {
@@ -311,11 +287,27 @@
    "status": "ok"
   },
   {
+   "name": "calendars::create_validation_reports_zod_messages",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::create_stores_an_encrypted_owned_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "auth_sessions::sign_up_creates_the_user_credential_session_and_accepts_the_invite",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::concurrent_seeds_store_one_set",
+   "status": "ok"
+  },
+  {
    "name": "calendars::encrypted_names_are_stored_byte_for_byte_beside_a_blank_name",
    "status": "ok"
   },
   {
-   "name": "calendars::invalid_colors_are_rejected_with_the_allowed_list",
+   "name": "auth_sessions::sign_up_validates_its_body",
    "status": "ok"
   },
   {
@@ -323,11 +315,11 @@
    "status": "ok"
   },
   {
-   "name": "calendars::listing_adds_no_defaults_once_the_user_has_a_calendar",
+   "name": "calendars::deleting_can_move_the_events_to_another_calendar",
    "status": "ok"
   },
   {
-   "name": "calendars::every_named_and_hex_color_is_accepted",
+   "name": "calendars::listing_adds_no_defaults_once_the_user_has_a_calendar",
    "status": "ok"
   },
   {
@@ -335,7 +327,11 @@
    "status": "ok"
   },
   {
-   "name": "calendars::events_can_only_be_created_in_own_writable_calendars",
+   "name": "calendars::deleting_the_default_promotes_the_oldest_regular_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::every_named_and_hex_color_is_accepted",
    "status": "ok"
   },
   {
@@ -343,11 +339,39 @@
    "status": "ok"
   },
   {
+   "name": "calendars::moving_events_needs_an_own_target_other_than_the_staging_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::plaintext_names_are_refused_as_unknown_keys",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::invalid_colors_are_rejected_with_the_allowed_list",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::other_users_calendars_behave_as_not_found",
+   "status": "ok"
+  },
+  {
    "name": "calendars::moving_events_accepts_an_own_subscribed_calendar_as_target",
    "status": "ok"
   },
   {
-   "name": "auth_sessions::sign_up_creates_the_user_credential_session_and_accepts_the_invite",
+   "name": "calendars::owner_ids_in_bodies_and_queries_are_rejected",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::seeding_ignores_the_staging_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::seeding_validates_every_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::subscribed_calendars_only_accept_visibility_updates",
    "status": "ok"
   },
   {
@@ -359,55 +383,7 @@
    "status": "ok"
   },
   {
-   "name": "calendars::plaintext_names_are_refused_as_unknown_keys",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::owner_ids_in_bodies_and_queries_are_rejected",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::moving_events_needs_an_own_target_other_than_the_staging_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::seeding_stores_the_encrypted_starting_set_once",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::seeding_ignores_the_staging_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::other_users_calendars_behave_as_not_found",
-   "status": "ok"
-  },
-  {
    "name": "categories::anonymous_callers_are_refused",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::the_last_editable_calendar_cannot_be_deleted",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::the_delete_query_is_validated",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::subscribed_calendars_only_accept_visibility_updates",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::seeding_validates_every_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::updates_change_only_the_given_fields",
-   "status": "ok"
-  },
-  {
-   "name": "calendars::the_invitations_staging_calendar_cannot_become_the_default",
    "status": "ok"
   },
   {
@@ -415,15 +391,39 @@
    "status": "ok"
   },
   {
+   "name": "calendars::the_delete_query_is_validated",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::the_last_editable_calendar_cannot_be_deleted",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::the_list_holds_own_calendars_default_first_then_by_name",
+   "status": "ok"
+  },
+  {
+   "name": "categories::create_validation_reports_zod_messages",
+   "status": "ok"
+  },
+  {
    "name": "categories::delete_detaches_events_and_removes_the_category",
    "status": "ok"
   },
   {
-   "name": "categories::invalid_colors_are_rejected_with_the_allowed_list",
+   "name": "calendars::seeding_stores_the_encrypted_starting_set_once",
    "status": "ok"
   },
   {
    "name": "categories::encrypted_names_are_stored_byte_for_byte_beside_a_blank_name",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::the_invitations_staging_calendar_cannot_become_the_default",
+   "status": "ok"
+  },
+  {
+   "name": "calendars::events_can_only_be_created_in_own_writable_calendars",
    "status": "ok"
   },
   {
@@ -435,11 +435,11 @@
    "status": "ok"
   },
   {
-   "name": "categories::create_validation_reports_zod_messages",
+   "name": "calendars::updates_change_only_the_given_fields",
    "status": "ok"
   },
   {
-   "name": "calendars::the_list_holds_own_calendars_default_first_then_by_name",
+   "name": "categories::owner_ids_in_bodies_are_rejected",
    "status": "ok"
   },
   {
@@ -451,7 +451,7 @@
    "status": "ok"
   },
   {
-   "name": "categories::updates_change_name_and_color",
+   "name": "e2e_security::authenticated_session_resolves",
    "status": "ok"
   },
   {
@@ -459,27 +459,7 @@
    "status": "ok"
   },
   {
-   "name": "e2e_security::event_plaintext_alongside_ciphertext_is_rejected",
-   "status": "ok"
-  },
-  {
-   "name": "categories::owner_ids_in_bodies_are_rejected",
-   "status": "ok"
-  },
-  {
-   "name": "e2e_security::legacy_plaintext_display_title_is_accepted_but_never_stored",
-   "status": "ok"
-  },
-  {
-   "name": "e2e_security::ics_subscriptions_to_private_addresses_are_refused",
-   "status": "ok"
-  },
-  {
-   "name": "e2e_security::unauthenticated_writes_are_refused",
-   "status": "ok"
-  },
-  {
-   "name": "e2e_security::web_sends_csp_and_security_headers",
+   "name": "categories::invalid_colors_are_rejected_with_the_allowed_list",
    "status": "ok"
   },
   {
@@ -487,7 +467,11 @@
    "status": "ok"
   },
   {
-   "name": "e2e_security::authenticated_session_resolves",
+   "name": "categories::the_list_holds_own_active_categories_by_name_with_usage_counts",
+   "status": "ok"
+  },
+  {
+   "name": "e2e_security::unauthenticated_writes_are_refused",
    "status": "ok"
   },
   {
@@ -495,7 +479,23 @@
    "status": "ok"
   },
   {
+   "name": "e2e_security::web_sends_csp_and_security_headers",
+   "status": "ok"
+  },
+  {
    "name": "e2e_security::unknown_reminder_fields_are_still_rejected",
+   "status": "ok"
+  },
+  {
+   "name": "e2e_security::session_payload_exposes_no_ip_or_user_agent",
+   "status": "ok"
+  },
+  {
+   "name": "e2ee::a_device_registers_without_a_server_copy_of_its_keys",
+   "status": "ok"
+  },
+  {
+   "name": "e2e_security::event_plaintext_alongside_ciphertext_is_rejected",
    "status": "ok"
   },
   {
@@ -507,11 +507,11 @@
    "status": "ok"
   },
   {
-   "name": "categories::the_list_holds_own_active_categories_by_name_with_usage_counts",
+   "name": "categories::updates_change_name_and_color",
    "status": "ok"
   },
   {
-   "name": "e2e_security::session_payload_exposes_no_ip_or_user_agent",
+   "name": "e2e_security::ics_subscriptions_to_private_addresses_are_refused",
    "status": "ok"
   },
   {
@@ -519,11 +519,15 @@
    "status": "ok"
   },
   {
-   "name": "e2ee::a_device_registers_without_a_server_copy_of_its_keys",
+   "name": "e2e_security::legacy_plaintext_display_title_is_accepted_but_never_stored",
    "status": "ok"
   },
   {
-   "name": "e2ee::competing_first_devices_open_the_same_committed_password_envelope",
+   "name": "e2ee::device_deletes_are_rate_limited_per_user",
+   "status": "ok"
+  },
+  {
+   "name": "e2ee::an_argon2id_envelope_keeps_its_parameters_and_a_pbkdf2_rotation_clears_them",
    "status": "ok"
   },
   {
@@ -531,15 +535,11 @@
    "status": "ok"
   },
   {
-   "name": "e2ee::a_signed_out_device_is_deleted_by_its_owner_only",
-   "status": "ok"
-  },
-  {
-   "name": "e2ee::current_enrollment_requires_current_protocol_and_prevents_downgrades",
-   "status": "ok"
-  },
-  {
    "name": "e2ee::bootstrap_keeps_token_lists_empty_even_when_legacy_writers_send_them",
+   "status": "ok"
+  },
+  {
+   "name": "e2ee::a_signed_out_device_is_deleted_by_its_owner_only",
    "status": "ok"
   },
   {
@@ -547,7 +547,11 @@
    "status": "ok"
   },
   {
-   "name": "e2ee::device_registration_requires_local_wrapping_and_rejects_server_key_copies",
+   "name": "e2ee::re_registering_a_device_updates_it_in_place",
+   "status": "ok"
+  },
+  {
+   "name": "e2ee::competing_first_devices_open_the_same_committed_password_envelope",
    "status": "ok"
   },
   {
@@ -555,11 +559,7 @@
    "status": "ok"
   },
   {
-   "name": "e2ee::re_registering_a_device_updates_it_in_place",
-   "status": "ok"
-  },
-  {
-   "name": "e2ee::password_envelope_fields_are_validated",
+   "name": "e2ee::encryption_writes_refuse_unsupported_and_mismatched_generations",
    "status": "ok"
   },
   {
@@ -571,7 +571,7 @@
    "status": "ok"
   },
   {
-   "name": "e2ee::device_deletes_are_rate_limited_per_user",
+   "name": "e2ee::device_registration_requires_local_wrapping_and_rejects_server_key_copies",
    "status": "ok"
   },
   {
@@ -583,7 +583,7 @@
    "status": "ok"
   },
   {
-   "name": "e2ee::an_argon2id_envelope_keeps_its_parameters_and_a_pbkdf2_rotation_clears_them",
+   "name": "e2ee::current_enrollment_requires_current_protocol_and_prevents_downgrades",
    "status": "ok"
   },
   {
@@ -591,7 +591,7 @@
    "status": "ok"
   },
   {
-   "name": "edges::cross_site_writes_are_refused_from_untrusted_origins",
+   "name": "e2ee::password_envelope_fields_are_validated",
    "status": "ok"
   },
   {
@@ -607,7 +607,7 @@
    "status": "ok"
   },
   {
-   "name": "e2ee::the_password_envelope_is_created_then_rotated_in_place",
+   "name": "edges::cross_site_writes_are_refused_from_untrusted_origins",
    "status": "ok"
   },
   {
@@ -615,7 +615,7 @@
    "status": "ok"
   },
   {
-   "name": "e2ee::retired_migration_routes_are_absent_and_legacy_enrollment_is_rejected",
+   "name": "edges::integers_beyond_what_the_api_stores_are_validation_errors",
    "status": "ok"
   },
   {
@@ -623,27 +623,15 @@
    "status": "ok"
   },
   {
+   "name": "e2ee::the_password_envelope_is_created_then_rotated_in_place",
+   "status": "ok"
+  },
+  {
    "name": "e2ee::key_material_is_scoped_to_its_owner",
    "status": "ok"
   },
   {
-   "name": "edges::integers_beyond_what_the_api_stores_are_validation_errors",
-   "status": "ok"
-  },
-  {
-   "name": "e2ee::encryption_writes_refuse_unsupported_and_mismatched_generations",
-   "status": "ok"
-  },
-  {
-   "name": "edges::guarded_routes_authenticate_before_they_validate",
-   "status": "ok"
-  },
-  {
-   "name": "encryption_upgrades::anonymous_callers_are_refused",
-   "status": "ok"
-  },
-  {
-   "name": "encrypted_blobs::reads_null_before_the_first_upload",
+   "name": "e2ee::retired_migration_routes_are_absent_and_legacy_enrollment_is_rejected",
    "status": "ok"
   },
   {
@@ -651,35 +639,19 @@
    "status": "ok"
   },
   {
+   "name": "encryption_upgrades::anonymous_callers_are_refused",
+   "status": "ok"
+  },
+  {
+   "name": "edges::guarded_routes_authenticate_before_they_validate",
+   "status": "ok"
+  },
+  {
    "name": "encryption_upgrades::a_trash_between_the_live_and_trashed_reads_never_reports_the_account_bound",
    "status": "ok"
   },
   {
-   "name": "encrypted_blobs::the_body_is_validated",
-   "status": "ok"
-  },
-  {
-   "name": "encrypted_blobs::uploads_create_then_replace_the_blob",
-   "status": "ok"
-  },
-  {
-   "name": "encryption_upgrades::unbound_content_in_the_trash_is_counted_until_a_restore_lists_it_for_binding",
-   "status": "ok"
-  },
-  {
-   "name": "encryption_upgrades::a_reseal_over_a_ciphertext_that_changed_since_it_was_read_is_refused",
-   "status": "ok"
-  },
-  {
-   "name": "event_limits::a_listing_over_the_response_budget_is_refused",
-   "status": "ok"
-  },
-  {
-   "name": "encryption_upgrades::sealing_reminders_leaves_sent_ones_and_other_users_alone",
-   "status": "ok"
-  },
-  {
-   "name": "event_limits::listed_ranges_are_capped_at_732_days",
+   "name": "encrypted_blobs::reads_null_before_the_first_upload",
    "status": "ok"
   },
   {
@@ -687,7 +659,19 @@
    "status": "ok"
   },
   {
+   "name": "encryption_upgrades::sealing_reminders_leaves_sent_ones_and_other_users_alone",
+   "status": "ok"
+  },
+  {
+   "name": "encryption_upgrades::a_reseal_over_a_ciphertext_that_changed_since_it_was_read_is_refused",
+   "status": "ok"
+  },
+  {
    "name": "encryption_upgrades::the_report_lists_what_an_older_client_left_readable_until_it_is_resealed",
+   "status": "ok"
+  },
+  {
+   "name": "event_limits::a_listing_over_the_response_budget_is_refused",
    "status": "ok"
   },
   {
@@ -695,19 +679,23 @@
    "status": "ok"
   },
   {
-   "name": "event_limits::participant_lists_are_capped",
+   "name": "encrypted_blobs::the_body_is_validated",
    "status": "ok"
   },
   {
-   "name": "event_trash::a_deleted_event_waits_in_the_trash_and_comes_back_unchanged",
+   "name": "event_limits::listed_ranges_are_capped_at_732_days",
    "status": "ok"
   },
   {
-   "name": "event_limits::sealed_names_are_capped",
+   "name": "encryption_upgrades::unbound_content_in_the_trash_is_counted_until_a_restore_lists_it_for_binding",
    "status": "ok"
   },
   {
-   "name": "event_trash::a_detached_occurrence_restored_alone_relinks_to_its_series",
+   "name": "encrypted_blobs::uploads_create_then_replace_the_blob",
+   "status": "ok"
+  },
+  {
+   "name": "event_limits::listings_bound_tiny_rows_and_related_content_before_loading_them",
    "status": "ok"
   },
   {
@@ -715,11 +703,7 @@
    "status": "ok"
   },
   {
-   "name": "event_trash::a_restore_without_its_calendar_lands_in_the_default_one_and_drops_a_deleted_category",
-   "status": "ok"
-  },
-  {
-   "name": "event_trash::a_restored_bound_event_keeps_the_id_and_ciphertext_it_is_bound_to",
+   "name": "event_limits::sealed_names_are_capped",
    "status": "ok"
   },
   {
@@ -727,7 +711,15 @@
    "status": "ok"
   },
   {
+   "name": "event_limits::participant_lists_are_capped",
+   "status": "ok"
+  },
+  {
    "name": "event_trash::a_series_comes_back_with_its_exceptions_and_detached_occurrence",
+   "status": "ok"
+  },
+  {
+   "name": "event_trash::a_restore_without_its_calendar_lands_in_the_default_one_and_drops_a_deleted_category",
    "status": "ok"
   },
   {
@@ -735,15 +727,7 @@
    "status": "ok"
   },
   {
-   "name": "event_trash::an_occurrence_edited_while_its_series_is_trashed_waits_and_is_never_left_behind",
-   "status": "ok"
-  },
-  {
-   "name": "event_trash::a_staged_invitation_copy_comes_back_to_the_hidden_calendar_it_left",
-   "status": "ok"
-  },
-  {
-   "name": "event_trash::the_trash_lists_its_newest_500_entries",
+   "name": "event_trash::a_restored_bound_event_keeps_the_id_and_ciphertext_it_is_bound_to",
    "status": "ok"
   },
   {
@@ -751,7 +735,11 @@
    "status": "ok"
   },
   {
-   "name": "events::a_create_that_fails_midway_stores_nothing_and_can_be_retried",
+   "name": "event_trash::a_detached_occurrence_restored_alone_relinks_to_its_series",
+   "status": "ok"
+  },
+  {
+   "name": "event_trash::a_deleted_event_waits_in_the_trash_and_comes_back_unchanged",
    "status": "ok"
   },
   {
@@ -763,7 +751,7 @@
    "status": "ok"
   },
   {
-   "name": "events::anonymous_callers_are_refused",
+   "name": "event_trash::a_staged_invitation_copy_comes_back_to_the_hidden_calendar_it_left",
    "status": "ok"
   },
   {
@@ -771,7 +759,11 @@
    "status": "ok"
   },
   {
-   "name": "events::a_reminder_on_create_schedules_an_email_notification",
+   "name": "event_trash::the_trash_lists_its_newest_500_entries",
+   "status": "ok"
+  },
+  {
+   "name": "events::anonymous_callers_are_refused",
    "status": "ok"
   },
   {
@@ -779,19 +771,11 @@
    "status": "ok"
   },
   {
-   "name": "events::a_reminder_insert_failure_keeps_the_event_and_returns_a_warning",
+   "name": "event_trash::an_occurrence_edited_while_its_series_is_trashed_waits_and_is_never_left_behind",
    "status": "ok"
   },
   {
-   "name": "event_limits::listings_bound_tiny_rows_and_related_content_before_loading_them",
-   "status": "ok"
-  },
-  {
-   "name": "events::an_encrypted_event_is_stored_as_ciphertext_only",
-   "status": "ok"
-  },
-  {
-   "name": "events::an_update_stores_new_ciphertext_and_schedule",
+   "name": "events::a_create_that_fails_midway_stores_nothing_and_can_be_retried",
    "status": "ok"
   },
   {
@@ -799,7 +783,11 @@
    "status": "ok"
   },
   {
-   "name": "events::bulk_move_and_duplicate_refuse_a_read_only_target",
+   "name": "events::an_encrypted_event_is_stored_as_ciphertext_only",
+   "status": "ok"
+  },
+  {
+   "name": "events::a_reminder_insert_failure_keeps_the_event_and_returns_a_warning",
    "status": "ok"
   },
   {
@@ -807,15 +795,7 @@
    "status": "ok"
   },
   {
-   "name": "events::bulk_duplicate_refuses_another_users_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "events::deleting_an_event_removes_its_reminders_and_logs",
-   "status": "ok"
-  },
-  {
-   "name": "events::client_controlled_encryption_state_is_rejected",
+   "name": "events::a_reminder_on_create_schedules_an_email_notification",
    "status": "ok"
   },
   {
@@ -823,11 +803,15 @@
    "status": "ok"
   },
   {
-   "name": "events::field_shapes_are_validated_with_the_zod_message",
+   "name": "events::client_controlled_encryption_state_is_rejected",
    "status": "ok"
   },
   {
-   "name": "events::invitation_content_needs_ciphertext_and_participants",
+   "name": "events::bulk_move_and_duplicate_refuse_a_read_only_target",
+   "status": "ok"
+  },
+  {
+   "name": "events::field_shapes_are_validated_with_the_zod_message",
    "status": "ok"
   },
   {
@@ -839,7 +823,11 @@
    "status": "ok"
   },
   {
-   "name": "events::plaintext_content_beside_ciphertext_is_rejected",
+   "name": "events::invitation_content_needs_ciphertext_and_participants",
+   "status": "ok"
+  },
+  {
+   "name": "events::deleting_an_event_removes_its_reminders_and_logs",
    "status": "ok"
   },
   {
@@ -847,11 +835,7 @@
    "status": "ok"
   },
   {
-   "name": "events::protected_fields_need_new_ciphertext_on_update",
-   "status": "ok"
-  },
-  {
-   "name": "events::participant_addresses_are_validated",
+   "name": "events::an_update_stores_new_ciphertext_and_schedule",
    "status": "ok"
   },
   {
@@ -859,19 +843,11 @@
    "status": "ok"
   },
   {
-   "name": "events::sealing_replaces_plaintext_with_ciphertext",
-   "status": "ok"
-  },
-  {
-   "name": "events::recurring_instance_ids_resolve_to_their_series",
-   "status": "ok"
-  },
-  {
    "name": "events::object_shaped_fields_are_rejected",
    "status": "ok"
   },
   {
-   "name": "events::sealed_colour_and_category_keep_no_plaintext_copy",
+   "name": "events::protected_fields_need_new_ciphertext_on_update",
    "status": "ok"
   },
   {
@@ -879,7 +855,11 @@
    "status": "ok"
   },
   {
-   "name": "events::synced_events_are_read_only",
+   "name": "events::plaintext_content_beside_ciphertext_is_rejected",
+   "status": "ok"
+  },
+  {
+   "name": "events::sealed_colour_and_category_keep_no_plaintext_copy",
    "status": "ok"
   },
   {
@@ -887,43 +867,7 @@
    "status": "ok"
   },
   {
-   "name": "events::unbound_content_can_be_rebound_by_an_update",
-   "status": "ok"
-  },
-  {
-   "name": "events_import::anonymous_callers_are_refused",
-   "status": "ok"
-  },
-  {
-   "name": "events::updates_reschedule_reminders_and_keep_the_title_ciphertext",
-   "status": "ok"
-  },
-  {
-   "name": "events::service_rules_reject_inconsistent_events",
-   "status": "ok"
-  },
-  {
-   "name": "events_import::a_rule_event_saves_refuse_refuses_the_whole_import",
-   "status": "ok"
-  },
-  {
-   "name": "events_import::encrypted_entries_are_strictly_validated",
-   "status": "ok"
-  },
-  {
-   "name": "events::update_rules_mirror_create",
-   "status": "ok"
-  },
-  {
-   "name": "events_import::imports_store_only_ciphertext",
-   "status": "ok"
-  },
-  {
-   "name": "events_import::duplicates_are_skipped_per_owner_and_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "events_import::an_entry_keeps_the_id_its_content_is_bound_to",
+   "name": "events::participant_addresses_are_validated",
    "status": "ok"
   },
   {
@@ -931,35 +875,23 @@
    "status": "ok"
   },
   {
-   "name": "events_list::declined_invitation_copies_are_hidden_everywhere",
+   "name": "events::synced_events_are_read_only",
    "status": "ok"
   },
   {
-   "name": "events_list::a_split_series_lists_both_halves_and_the_detached_row_once",
+   "name": "events::updates_reschedule_reminders_and_keep_the_title_ciphertext",
    "status": "ok"
   },
   {
-   "name": "events_list::categories_are_active_ones_by_name",
+   "name": "events::unbound_content_can_be_rebound_by_an_update",
    "status": "ok"
   },
   {
-   "name": "events_import::overrides_link_to_their_series",
+   "name": "events::recurring_instance_ids_resolve_to_their_series",
    "status": "ok"
   },
   {
-   "name": "events_list::recurrence_rules_expand_like_the_hand_written_engine",
-   "status": "ok"
-  },
-  {
-   "name": "events_list::listed_series_apply_their_occurrence_exceptions",
-   "status": "ok"
-  },
-  {
-   "name": "events_import::other_users_and_read_only_calendars_are_refused",
-   "status": "ok"
-  },
-  {
-   "name": "events_list::recurring_series_expand_into_instances",
+   "name": "events_import::anonymous_callers_are_refused",
    "status": "ok"
   },
   {
@@ -967,15 +899,63 @@
    "status": "ok"
   },
   {
-   "name": "events_list::rows_with_unreadable_rules_are_dropped_except_standups",
+   "name": "events_import::an_entry_keeps_the_id_its_content_is_bound_to",
    "status": "ok"
   },
   {
-   "name": "events_list::search_hits_carry_trimmed_calendar_and_category_labels",
+   "name": "events::sealing_replaces_plaintext_with_ciphertext",
    "status": "ok"
   },
   {
-   "name": "events_list::other_users_never_see_each_others_events",
+   "name": "events::bulk_duplicate_refuses_another_users_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "events_import::encrypted_entries_are_strictly_validated",
+   "status": "ok"
+  },
+  {
+   "name": "events_import::imports_store_only_ciphertext",
+   "status": "ok"
+  },
+  {
+   "name": "events_import::a_rule_event_saves_refuse_refuses_the_whole_import",
+   "status": "ok"
+  },
+  {
+   "name": "events::update_rules_mirror_create",
+   "status": "ok"
+  },
+  {
+   "name": "events_import::overrides_link_to_their_series",
+   "status": "ok"
+  },
+  {
+   "name": "events_import::other_users_and_read_only_calendars_are_refused",
+   "status": "ok"
+  },
+  {
+   "name": "events_list::listed_series_apply_their_occurrence_exceptions",
+   "status": "ok"
+  },
+  {
+   "name": "events_list::a_split_series_lists_both_halves_and_the_detached_row_once",
+   "status": "ok"
+  },
+  {
+   "name": "events_list::declined_invitation_copies_are_hidden_everywhere",
+   "status": "ok"
+  },
+  {
+   "name": "events_import::duplicates_are_skipped_per_owner_and_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "events_list::recurring_series_expand_into_instances",
+   "status": "ok"
+  },
+  {
+   "name": "events::service_rules_reject_inconsistent_events",
    "status": "ok"
   },
   {
@@ -983,11 +963,7 @@
    "status": "ok"
   },
   {
-   "name": "events_list::the_first_list_creates_no_calendars",
-   "status": "ok"
-  },
-  {
-   "name": "events_list::the_range_must_be_valid",
+   "name": "events_list::recurrence_rules_expand_like_the_hand_written_engine",
    "status": "ok"
   },
   {
@@ -995,19 +971,15 @@
    "status": "ok"
   },
   {
-   "name": "invitations::a_deeply_nested_invitation_fails_to_parse_and_the_server_keeps_serving",
-   "status": "ok"
-  },
-  {
-   "name": "events_list::search_paging_coerces_query_strings_like_zod",
-   "status": "ok"
-  },
-  {
    "name": "events_list::search_matches_plaintext_rows_by_words_and_title_substring",
    "status": "ok"
   },
   {
-   "name": "events_list::timezone_rules_keep_the_wall_clock_across_dst",
+   "name": "events_list::search_hits_carry_trimmed_calendar_and_category_labels",
+   "status": "ok"
+  },
+  {
+   "name": "events_list::the_first_list_creates_no_calendars",
    "status": "ok"
   },
   {
@@ -1015,19 +987,19 @@
    "status": "ok"
   },
   {
-   "name": "invitations::accepting_needs_a_writable_calendar",
+   "name": "events_list::search_paging_coerces_query_strings_like_zod",
    "status": "ok"
   },
   {
-   "name": "invitations::a_new_invitation_copy_takes_the_id_its_content_is_bound_to",
+   "name": "events_list::the_range_must_be_valid",
    "status": "ok"
   },
   {
-   "name": "invitations::accepting_moves_the_copy_to_the_default_calendar_and_replies",
+   "name": "events_list::categories_are_active_ones_by_name",
    "status": "ok"
   },
   {
-   "name": "invitations::cancellation_counts_each_distinct_uid_once_and_leaves_other_copies_alone",
+   "name": "invitations::a_deeply_nested_invitation_fails_to_parse_and_the_server_keeps_serving",
    "status": "ok"
   },
   {
@@ -1035,15 +1007,15 @@
    "status": "ok"
   },
   {
-   "name": "invitations::attendee_copies_are_read_only_and_deleting_declines",
+   "name": "events_list::timezone_rules_keep_the_wall_clock_across_dst",
    "status": "ok"
   },
   {
-   "name": "invitations::concurrent_imports_of_one_invitation_keep_separate_copies",
+   "name": "events_list::other_users_never_see_each_others_events",
    "status": "ok"
   },
   {
-   "name": "invitations::declining_from_mail_replies_and_records_a_tombstone",
+   "name": "events_list::rows_with_unreadable_rules_are_dropped_except_standups",
    "status": "ok"
   },
   {
@@ -1051,7 +1023,23 @@
    "status": "ok"
   },
   {
-   "name": "invitations::invitation_content_sealed_without_its_row_id_is_refused_and_stores_nothing",
+   "name": "invitations::accepting_needs_a_writable_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "invitations::accepting_moves_the_copy_to_the_default_calendar_and_replies",
+   "status": "ok"
+  },
+  {
+   "name": "invitations::attendee_copies_are_read_only_and_deleting_declines",
+   "status": "ok"
+  },
+  {
+   "name": "invitations::cancellation_counts_each_distinct_uid_once_and_leaves_other_copies_alone",
+   "status": "ok"
+  },
+  {
+   "name": "invitations::a_new_invitation_copy_takes_the_id_its_content_is_bound_to",
    "status": "ok"
   },
   {
@@ -1059,7 +1047,7 @@
    "status": "ok"
   },
   {
-   "name": "invitations::declining_keeps_a_hidden_tombstone_that_blocks_restaging",
+   "name": "invitations::cancelled_copies_can_be_edited_and_removed",
    "status": "ok"
   },
   {
@@ -1067,15 +1055,15 @@
    "status": "ok"
   },
   {
-   "name": "invitations::imports_with_ciphertext_store_no_plaintext",
+   "name": "invitations::concurrent_imports_of_one_invitation_keep_separate_copies",
    "status": "ok"
   },
   {
-   "name": "invitations::invitation_lookups_are_validated_and_scoped",
+   "name": "invitations::declining_keeps_a_hidden_tombstone_that_blocks_restaging",
    "status": "ok"
   },
   {
-   "name": "invitations::cancelled_copies_can_be_edited_and_removed",
+   "name": "invitations::declining_from_mail_replies_and_records_a_tombstone",
    "status": "ok"
   },
   {
@@ -1083,15 +1071,7 @@
    "status": "ok"
   },
   {
-   "name": "invitations::mailbox_aliases_link_to_their_solace_user",
-   "status": "ok"
-  },
-  {
-   "name": "invitations::reserved_addresses_are_hidden_and_purged_from_participants",
-   "status": "ok"
-  },
-  {
-   "name": "invitations::removed_attendees_never_reach_the_organizers_event",
+   "name": "invitations::invitation_content_sealed_without_its_row_id_is_refused_and_stores_nothing",
    "status": "ok"
   },
   {
@@ -1099,7 +1079,27 @@
    "status": "ok"
   },
   {
-   "name": "invitations::the_corpus_lists_the_invitation_copies_still_readable_for_sealing",
+   "name": "invitations::mailbox_aliases_link_to_their_solace_user",
+   "status": "ok"
+  },
+  {
+   "name": "invitations::imports_with_ciphertext_store_no_plaintext",
+   "status": "ok"
+  },
+  {
+   "name": "invitations::participant_lists_are_merged_and_normalized",
+   "status": "ok"
+  },
+  {
+   "name": "invitations::reserved_addresses_are_hidden_and_purged_from_participants",
+   "status": "ok"
+  },
+  {
+   "name": "invitations::replies_never_go_to_yourself_or_reserved_addresses",
+   "status": "ok"
+  },
+  {
+   "name": "invitations::invitation_lookups_are_validated_and_scoped",
    "status": "ok"
   },
   {
@@ -1111,55 +1111,7 @@
    "status": "ok"
   },
   {
-   "name": "invitations::staged_invitations_land_in_the_hidden_invitations_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "invites::an_invite_is_created_for_seven_days_and_mailed",
-   "status": "ok"
-  },
-  {
-   "name": "invitations::only_the_invited_attendee_can_rsvp",
-   "status": "ok"
-  },
-  {
-   "name": "invitations::replies_never_go_to_yourself_or_reserved_addresses",
-   "status": "ok"
-  },
-  {
-   "name": "invites::invite_mail_bursts_wait_out_stalwarts_concurrency_limit",
-   "status": "ok"
-  },
-  {
-   "name": "invitations::participant_lists_are_merged_and_normalized",
-   "status": "ok"
-  },
-  {
-   "name": "invites::invites_are_listed_newest_first_for_their_sender_only",
-   "status": "ok"
-  },
-  {
-   "name": "invites::invites_are_validated_and_deduplicated",
-   "status": "ok"
-  },
-  {
-   "name": "lists::anonymous_callers_are_refused",
-   "status": "ok"
-  },
-  {
-   "name": "lists::an_ended_sync_contains_the_complete_final_board",
-   "status": "ok"
-  },
-  {
-   "name": "lists::an_igdb_link_is_read_only_through_igdbs_api",
-   "status": "ok"
-  },
-  {
-   "name": "invites::only_the_sender_can_revoke_and_only_before_acceptance",
-   "status": "ok"
-  },
-  {
-   "name": "lists::a_deleted_member_leaves_the_list_and_its_ideas_with_the_other",
+   "name": "invitations::the_corpus_lists_the_invitation_copies_still_readable_for_sealing",
    "status": "ok"
   },
   {
@@ -1167,15 +1119,51 @@
    "status": "ok"
   },
   {
-   "name": "lists::link_previews_refuse_private_hosts_and_non_web_links",
+   "name": "invitations::removed_attendees_never_reach_the_organizers_event",
    "status": "ok"
   },
   {
-   "name": "lists::an_ended_list_takes_no_writes_and_goes_when_its_last_member_leaves",
+   "name": "invitations::only_the_invited_attendee_can_rsvp",
+   "status": "ok"
+  },
+  {
+   "name": "invites::invite_mail_bursts_wait_out_stalwarts_concurrency_limit",
+   "status": "ok"
+  },
+  {
+   "name": "invites::an_invite_is_created_for_seven_days_and_mailed",
+   "status": "ok"
+  },
+  {
+   "name": "invites::invites_are_listed_newest_first_for_their_sender_only",
+   "status": "ok"
+  },
+  {
+   "name": "lists::an_ended_sync_contains_the_complete_final_board",
+   "status": "ok"
+  },
+  {
+   "name": "lists::anonymous_callers_are_refused",
+   "status": "ok"
+  },
+  {
+   "name": "lists::an_igdb_link_is_read_only_through_igdbs_api",
    "status": "ok"
   },
   {
    "name": "lists::accounts_without_the_grant_see_it_disabled_and_are_refused",
+   "status": "ok"
+  },
+  {
+   "name": "lists::a_deleted_member_leaves_the_list_and_its_ideas_with_the_other",
+   "status": "ok"
+  },
+  {
+   "name": "lists::link_previews_refuse_private_hosts_and_non_web_links",
+   "status": "ok"
+  },
+  {
+   "name": "invites::invites_are_validated_and_deduplicated",
    "status": "ok"
   },
   {
@@ -1187,11 +1175,11 @@
    "status": "ok"
   },
   {
-   "name": "lists::place_search_takes_two_to_a_hundred_characters_and_says_when_apple_maps_is_off",
+   "name": "lists::malformed_ideas_are_rejected_before_storage",
    "status": "ok"
   },
   {
-   "name": "lists::invite_replacement_and_acceptance_finish_without_deadlock",
+   "name": "invites::only_the_sender_can_revoke_and_only_before_acceptance",
    "status": "ok"
   },
   {
@@ -1199,7 +1187,7 @@
    "status": "ok"
   },
   {
-   "name": "lists::the_grant_command_turns_lists_on_once",
+   "name": "lists::place_search_takes_two_to_a_hundred_characters_and_says_when_apple_maps_is_off",
    "status": "ok"
   },
   {
@@ -1207,19 +1195,11 @@
    "status": "ok"
   },
   {
-   "name": "lists::owners_list_update_and_delete_only_their_own_ideas",
+   "name": "lists::invite_replacement_and_acceptance_finish_without_deadlock",
    "status": "ok"
   },
   {
-   "name": "lists::sync_sends_only_ideas_the_device_lacks_at_their_current_version",
-   "status": "ok"
-  },
-  {
-   "name": "lists::malformed_ideas_are_rejected_before_storage",
-   "status": "ok"
-  },
-  {
-   "name": "lists::where_to_watch_validates_the_title_and_country_before_any_lookup",
+   "name": "lists::the_grant_command_turns_lists_on_once",
    "status": "ok"
   },
   {
@@ -1227,35 +1207,19 @@
    "status": "ok"
   },
   {
+   "name": "lists::where_to_watch_validates_the_title_and_country_before_any_lookup",
+   "status": "ok"
+  },
+  {
+   "name": "lists::an_ended_list_takes_no_writes_and_goes_when_its_last_member_leaves",
+   "status": "ok"
+  },
+  {
    "name": "lists::shared_sections_are_replaced_only_over_the_version_a_member_read",
    "status": "ok"
   },
   {
-   "name": "mail_account::a_new_post_quantum_mailbox_requires_the_upgraded_account_key",
-   "status": "ok"
-  },
-  {
-   "name": "lists::two_accounts_share_one_list_and_keep_their_own_ideas_private",
-   "status": "ok"
-  },
-  {
-   "name": "mail_account::anonymous_callers_are_refused",
-   "status": "ok"
-  },
-  {
-   "name": "mail_account::an_expired_public_key_never_activates_or_enters_the_directory",
-   "status": "ok"
-  },
-  {
-   "name": "mail_account::an_invited_account_is_approved_but_not_provisioned",
-   "status": "ok"
-  },
-  {
-   "name": "mail_account::a_classical_mailbox_key_certifies_its_post_quantum_successor_as_openpgpjs_signs_it",
-   "status": "ok"
-  },
-  {
-   "name": "mail_account::bootstrap_rejects_invalid_bodies_with_the_zod_message",
+   "name": "lists::owners_list_update_and_delete_only_their_own_ideas",
    "status": "ok"
   },
   {
@@ -1263,11 +1227,19 @@
    "status": "ok"
   },
   {
-   "name": "mail_account::concurrent_backends_register_their_callbacks_and_mint_mail_tokens",
-   "status": "FAILED"
+   "name": "lists::sync_sends_only_ideas_the_device_lacks_at_their_current_version",
+   "status": "ok"
   },
   {
-   "name": "mail_account::bootstrap_requires_a_vault_secret_sealed_to_the_account_key",
+   "name": "mail_account::a_new_post_quantum_mailbox_requires_the_upgraded_account_key",
+   "status": "ok"
+  },
+  {
+   "name": "invitations::staged_invitations_land_in_the_hidden_invitations_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "mail_account::anonymous_callers_are_refused",
    "status": "ok"
   },
   {
@@ -1275,11 +1247,35 @@
    "status": "ok"
   },
   {
-   "name": "mail_account::an_active_mailbox_without_a_vault_refuses_key_replacement",
+   "name": "mail_account::a_rotation_retry_keeps_the_committed_certified_key",
    "status": "ok"
   },
   {
-   "name": "mail_account::a_rotation_retry_keeps_the_committed_certified_key",
+   "name": "mail_account::an_expired_public_key_never_activates_or_enters_the_directory",
+   "status": "ok"
+  },
+  {
+   "name": "mail_account::a_classical_mailbox_key_certifies_its_post_quantum_successor_as_openpgpjs_signs_it",
+   "status": "ok"
+  },
+  {
+   "name": "mail_account::an_invited_account_is_approved_but_not_provisioned",
+   "status": "ok"
+  },
+  {
+   "name": "mail_account::concurrent_backends_register_their_callbacks_and_mint_mail_tokens",
+   "status": "FAILED"
+  },
+  {
+   "name": "lists::two_accounts_share_one_list_and_keep_their_own_ideas_private",
+   "status": "ok"
+  },
+  {
+   "name": "mail_account::bootstrap_requires_a_vault_secret_sealed_to_the_account_key",
+   "status": "ok"
+  },
+  {
+   "name": "mail_account::an_active_mailbox_without_a_vault_refuses_key_replacement",
    "status": "ok"
   },
   {
@@ -1295,11 +1291,7 @@
    "status": "ok"
   },
   {
-   "name": "mail_account::deleting_the_account_removes_the_mailbox_from_stalwart",
-   "status": "ok"
-  },
-  {
-   "name": "mail_account::encryption_policy_drift_does_not_lock_the_owner_out_of_an_active_mailbox",
+   "name": "mail_account::committed_stages_activate_atomically_but_operator_quarantine_is_preserved",
    "status": "ok"
   },
   {
@@ -1307,11 +1299,11 @@
    "status": "ok"
   },
   {
-   "name": "mail_account::committed_stages_activate_atomically_but_operator_quarantine_is_preserved",
+   "name": "mail_account::encryption_policy_drift_does_not_lock_the_owner_out_of_an_active_mailbox",
    "status": "ok"
   },
   {
-   "name": "mail_account::mail_config_is_public",
+   "name": "mail_account::bootstrap_rejects_invalid_bodies_with_the_zod_message",
    "status": "ok"
   },
   {
@@ -1319,7 +1311,7 @@
    "status": "ok"
   },
   {
-   "name": "mail_account::key_rotation_rejects_ambiguous_packets_without_changing_the_vault",
+   "name": "mail_account::mail_config_is_public",
    "status": "ok"
   },
   {
@@ -1327,19 +1319,31 @@
    "status": "ok"
   },
   {
+   "name": "mail_account::key_rotation_needs_a_current_certification_by_the_live_key_it_replaces",
+   "status": "ok"
+  },
+  {
+   "name": "mail_account::deleting_the_account_removes_the_mailbox_from_stalwart",
+   "status": "ok"
+  },
+  {
    "name": "mail_account::missing_explicit_provisioner_credentials_never_provision_a_mailbox",
    "status": "FAILED"
+  },
+  {
+   "name": "mail_account::key_rotation_refuses_keys_clients_could_not_use",
+   "status": "ok"
+  },
+  {
+   "name": "mail_account::key_rotation_rejects_ambiguous_packets_without_changing_the_vault",
+   "status": "ok"
   },
   {
    "name": "mail_account::mailbox_creation_rejects_replaced_crypto_profiles",
    "status": "ok"
   },
   {
-   "name": "mail_account::key_rotation_needs_a_current_certification_by_the_live_key_it_replaces",
-   "status": "ok"
-  },
-  {
-   "name": "mail_account::key_rotation_refuses_keys_clients_could_not_use",
+   "name": "mail_account::key_rotation_stores_the_vault_first_then_switches_the_mailbox_key",
    "status": "ok"
   },
   {
@@ -1355,19 +1359,11 @@
    "status": "ok"
   },
   {
-   "name": "mail_account::passkey_step_up_gates_the_mail_token_and_the_proxy_session",
+   "name": "mail_account::mailboxes_resolve_by_owner_and_never_attach_to_another_account",
    "status": "ok"
   },
   {
    "name": "mail_account::provisioning_keeps_owner_markers_out_of_sending_identities",
-   "status": "ok"
-  },
-  {
-   "name": "mail_account::key_rotation_stores_the_vault_first_then_switches_the_mailbox_key",
-   "status": "ok"
-  },
-  {
-   "name": "mail_account::mailboxes_resolve_by_owner_and_never_attach_to_another_account",
    "status": "ok"
   },
   {
@@ -1379,7 +1375,11 @@
    "status": "ok"
   },
   {
-   "name": "mail_account::unapproved_accounts_cannot_bootstrap",
+   "name": "mail_account::the_provisioner_without_impersonation_cannot_read_an_owner_mailbox",
+   "status": "ok"
+  },
+  {
+   "name": "mail_account::passkey_step_up_gates_the_mail_token_and_the_proxy_session",
    "status": "ok"
   },
   {
@@ -1393,10 +1393,6 @@
   {
    "name": "mail_admin::a_passkey_account_requires_its_session_bound_step_up",
    "status": "FAILED"
-  },
-  {
-   "name": "mail_account::the_provisioner_without_impersonation_cannot_read_an_owner_mailbox",
-   "status": "ok"
   },
   {
    "name": "mail_admin::an_unconfigured_gate_does_not_grant_access",
@@ -1415,7 +1411,11 @@
    "status": "FAILED"
   },
   {
-   "name": "mail_account::principal_metadata_does_not_expose_another_mailboxs_owner_marker",
+   "name": "mail_account::vault_backups_round_trip_and_keep_the_seal_unless_replaced",
+   "status": "ok"
+  },
+  {
+   "name": "mail_jmap::a_revoked_client_bearer_cannot_keep_the_same_revoked_token_cached",
    "status": "ok"
   },
   {
@@ -1423,7 +1423,7 @@
    "status": "ok"
   },
   {
-   "name": "mail_jmap::migrated_app_sessions_need_current_keys_even_with_a_cached_mail_bearer",
+   "name": "mail_account::turning_off_encrypt_on_append_keeps_the_key_a_rotation_installed",
    "status": "ok"
   },
   {
@@ -1435,11 +1435,11 @@
    "status": "FAILED"
   },
   {
-   "name": "mail_account::vault_backups_round_trip_and_keep_the_seal_unless_replaced",
+   "name": "mail_account::principal_metadata_does_not_expose_another_mailboxs_owner_marker",
    "status": "ok"
   },
   {
-   "name": "mail_account::sender_identity_names_are_safe_without_rejecting_existing_profile_names",
+   "name": "mail_account::unapproved_accounts_cannot_bootstrap",
    "status": "ok"
   },
   {
@@ -1451,15 +1451,15 @@
    "status": "ok"
   },
   {
-   "name": "mail_jmap::a_revoked_client_bearer_cannot_keep_the_same_revoked_token_cached",
-   "status": "ok"
-  },
-  {
    "name": "mail_jmap::large_uploads_with_a_refused_token_retry_with_a_fresh_one",
    "status": "ok"
   },
   {
    "name": "mail_jmap::proxy_calls_without_mailbox_credentials_are_refused",
+   "status": "ok"
+  },
+  {
+   "name": "mail_jmap::the_proxy_is_rate_limited_per_client_address",
    "status": "ok"
   },
   {
@@ -1479,31 +1479,15 @@
    "status": "ok"
   },
   {
-   "name": "mail_jmap::the_proxy_is_rate_limited_per_client_address",
+   "name": "mail_jmap::migrated_app_sessions_need_current_keys_even_with_a_cached_mail_bearer",
    "status": "ok"
   },
   {
-   "name": "mail_jmap::mail_flows_between_users_and_tokens_stay_in_their_own_account",
+   "name": "mail_account::sender_identity_names_are_safe_without_rejecting_existing_profile_names",
    "status": "ok"
   },
   {
    "name": "mail_sender_logo::sender_logo_anonymous_guard_runs_before_validation",
-   "status": "ok"
-  },
-  {
-   "name": "mail_sender_logo::sender_logo_is_null_without_a_verified_mark",
-   "status": "ok"
-  },
-  {
-   "name": "mail_account::turning_off_encrypt_on_append_keeps_the_key_a_rotation_installed",
-   "status": "ok"
-  },
-  {
-   "name": "mail_support::bridge_secrets_match_the_server_derivation",
-   "status": "ok"
-  },
-  {
-   "name": "mail_realtime::the_stream_opens_with_a_retry_hint_even_without_a_mailbox",
    "status": "ok"
   },
   {
@@ -1515,7 +1499,15 @@
    "status": "ok"
   },
   {
-   "name": "mail_sync::anonymous_callers_are_refused",
+   "name": "mail_support::bridge_secrets_match_the_server_derivation",
+   "status": "ok"
+  },
+  {
+   "name": "mail_sender_logo::sender_logo_is_null_without_a_verified_mark",
+   "status": "ok"
+  },
+  {
+   "name": "mail_jmap::mail_flows_between_users_and_tokens_stay_in_their_own_account",
    "status": "ok"
   },
   {
@@ -1523,11 +1515,47 @@
    "status": "ok"
   },
   {
-   "name": "mail_sync::accepted_imports_without_a_sealed_copy_store_nothing",
+   "name": "mail_sync::anonymous_callers_are_refused",
+   "status": "ok"
+  },
+  {
+   "name": "mail_sync::accepted_invitation_imports_land_on_the_default_writable_calendar",
    "status": "ok"
   },
   {
    "name": "mail_sync::client_encrypted_invitation_imports_store_only_ciphertext",
+   "status": "ok"
+  },
+  {
+   "name": "mail_realtime::the_stream_opens_with_a_retry_hint_even_without_a_mailbox",
+   "status": "ok"
+  },
+  {
+   "name": "mail_sync::accepted_imports_without_a_sealed_copy_store_nothing",
+   "status": "ok"
+  },
+  {
+   "name": "mail_sync::mailed_invitations_are_staged_in_the_hidden_invitations_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "mail_trust::mail_trust_anonymous_guard_runs_before_validation",
+   "status": "ok"
+  },
+  {
+   "name": "mail_sync::the_query_takes_exactly_an_account_id",
+   "status": "ok"
+  },
+  {
+   "name": "mail_sync::syncs_return_jmap_changes_since_the_stored_state",
+   "status": "ok"
+  },
+  {
+   "name": "mail_trust::mail_trust_counts_retained_records_but_releases_replaced_bytes",
+   "status": "ok"
+  },
+  {
+   "name": "mail_realtime::mailbox_changes_are_announced_to_the_owner_only",
    "status": "ok"
   },
   {
@@ -1539,31 +1567,7 @@
    "status": "ok"
   },
   {
-   "name": "mail_trust::mail_trust_anonymous_guard_runs_before_validation",
-   "status": "ok"
-  },
-  {
-   "name": "mail_sync::accepted_invitation_imports_land_on_the_default_writable_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "mail_sync::the_query_takes_exactly_an_account_id",
-   "status": "ok"
-  },
-  {
-   "name": "mail_sync::mailed_invitations_are_staged_in_the_hidden_invitations_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "mail_trust::mail_trust_counts_retained_records_but_releases_replaced_bytes",
-   "status": "ok"
-  },
-  {
    "name": "mail_trust::mail_trust_first_write_race_and_stale_updates_have_one_winner",
-   "status": "ok"
-  },
-  {
-   "name": "mail_sync::syncs_return_jmap_changes_since_the_stored_state",
    "status": "ok"
   },
   {
@@ -1571,15 +1575,11 @@
    "status": "ok"
   },
   {
-   "name": "mail_trust::mail_trust_reads_only_the_requested_owner_record_and_changes_it_with_the_index",
-   "status": "ok"
-  },
-  {
-   "name": "mail_trust::mail_trust_survives_old_settings_writers_and_is_deleted_with_the_account",
-   "status": "ok"
-  },
-  {
    "name": "mail_trust::mail_trust_requires_nullable_expectation_and_bounded_strict_inputs",
+   "status": "ok"
+  },
+  {
+   "name": "mail_trust::mail_trust_reads_only_the_requested_owner_record_and_changes_it_with_the_index",
    "status": "ok"
   },
   {
@@ -1587,19 +1587,19 @@
    "status": "ok"
   },
   {
+   "name": "mail_trust::mail_trust_survives_old_settings_writers_and_is_deleted_with_the_account",
+   "status": "ok"
+  },
+  {
    "name": "notification_preview::a_migrated_account_can_unregister_push_without_unlocked_keys",
    "status": "ok"
   },
   {
-   "name": "notification_preview::preview_grants_need_a_session_and_its_own_enabled_mail_registration",
-   "status": "ok"
-  },
-  {
-   "name": "mail_sync::only_the_mailbox_owner_can_sync_it",
-   "status": "ok"
-  },
-  {
    "name": "notification_preview::adding_a_passkey_invalidates_a_preview_grant_issued_without_step_up",
+   "status": "ok"
+  },
+  {
+   "name": "notification_preview::revoked_preview_grants_are_rate_limited_before_repeated_owner_lookups",
    "status": "ok"
   },
   {
@@ -1611,27 +1611,7 @@
    "status": "ok"
   },
   {
-   "name": "notification_preview::a_preview_grant_reads_only_an_attempted_owned_notification_and_cannot_access_app_apis",
-   "status": "ok"
-  },
-  {
-   "name": "notification_preview::revoked_preview_grants_are_rate_limited_before_repeated_owner_lookups",
-   "status": "ok"
-  },
-  {
-   "name": "notification_preview::notification_previews_use_the_current_mailbox_binding_and_reject_nonmail_jobs",
-   "status": "ok"
-  },
-  {
    "name": "notifications::an_update_stores_enabled_schedules_and_reports_skipped_ones",
-   "status": "ok"
-  },
-  {
-   "name": "mail_realtime::mailbox_changes_are_announced_to_the_owner_only",
-   "status": "ok"
-  },
-  {
-   "name": "notifications::past_events_skip_every_schedule",
    "status": "ok"
   },
   {
@@ -1639,11 +1619,35 @@
    "status": "ok"
   },
   {
+   "name": "mail_sync::only_the_mailbox_owner_can_sync_it",
+   "status": "ok"
+  },
+  {
    "name": "notification_preview::revoking_a_session_or_push_registration_revokes_its_preview_credential",
    "status": "ok"
   },
   {
-   "name": "notifications::removing_or_replacing_reminders_cancels_their_queued_work",
+   "name": "notification_preview::preview_grants_need_a_session_and_its_own_enabled_mail_registration",
+   "status": "ok"
+  },
+  {
+   "name": "notification_preview::notification_previews_use_the_current_mailbox_binding_and_reject_nonmail_jobs",
+   "status": "ok"
+  },
+  {
+   "name": "notifications::past_events_skip_every_schedule",
+   "status": "ok"
+  },
+  {
+   "name": "notifications::other_users_get_not_found",
+   "status": "ok"
+  },
+  {
+   "name": "notifications::the_reminder_field_follows_the_earliest_enabled_email_reminder",
+   "status": "ok"
+  },
+  {
+   "name": "notification_preview::a_preview_grant_reads_only_an_attempted_owned_notification_and_cannot_access_app_apis",
    "status": "ok"
   },
   {
@@ -1655,7 +1659,7 @@
    "status": "ok"
   },
   {
-   "name": "notifications::the_title_ciphertext_is_stored_kept_and_cleared",
+   "name": "notifications::removing_or_replacing_reminders_cancels_their_queued_work",
    "status": "ok"
   },
   {
@@ -1663,7 +1667,11 @@
    "status": "ok"
   },
   {
-   "name": "notifications::other_users_get_not_found",
+   "name": "passkeys::an_old_step_up_cookie_is_renewed_daily_during_use",
+   "status": "ok"
+  },
+  {
+   "name": "notifications::the_title_ciphertext_is_stored_kept_and_cleared",
    "status": "ok"
   },
   {
@@ -1671,27 +1679,15 @@
    "status": "ok"
   },
   {
-   "name": "notifications::the_reminder_field_follows_the_earliest_enabled_email_reminder",
-   "status": "ok"
-  },
-  {
-   "name": "passkeys::a_registration_needs_its_challenge_cookie_and_the_right_origin",
-   "status": "ok"
-  },
-  {
-   "name": "passkeys::an_rs256_passkey_registers_and_signs_in",
-   "status": "ok"
-  },
-  {
-   "name": "passkeys::passkey_sign_in_rejects_unknown_replayed_and_forged_assertions",
-   "status": "ok"
-  },
-  {
-   "name": "passkeys::an_old_step_up_cookie_is_renewed_daily_during_use",
+   "name": "passkeys::accounts_with_a_passkey_need_step_up_after_a_password_sign_in",
    "status": "ok"
   },
   {
    "name": "passkeys::one_time_tokens_hand_over_the_issuing_session_once_within_three_minutes",
+   "status": "ok"
+  },
+  {
+   "name": "passkeys::complete_step_up_refuses_a_session_without_a_passkey_sign_in",
    "status": "ok"
   },
   {
@@ -1703,11 +1699,11 @@
    "status": "ok"
   },
   {
-   "name": "passkeys::accounts_with_a_passkey_need_step_up_after_a_password_sign_in",
+   "name": "passkeys::registration_options_follow_simplewebauthn",
    "status": "ok"
   },
   {
-   "name": "passkeys::signing_in_with_a_passkey_creates_a_session_with_step_up",
+   "name": "passkeys::passkey_sign_in_rejects_unknown_replayed_and_forged_assertions",
    "status": "ok"
   },
   {
@@ -1715,15 +1711,11 @@
    "status": "ok"
   },
   {
-   "name": "passkeys::the_native_passkey_sign_in_bridge_hands_its_step_up_to_the_app",
+   "name": "passkeys::signing_in_with_a_passkey_creates_a_session_with_step_up",
    "status": "ok"
   },
   {
-   "name": "passkeys::passkeys_are_listed_renamed_and_deleted_by_their_owner_only",
-   "status": "ok"
-  },
-  {
-   "name": "passkeys::complete_step_up_refuses_a_session_without_a_passkey_sign_in",
+   "name": "passkeys::a_registration_needs_its_challenge_cookie_and_the_right_origin",
    "status": "ok"
   },
   {
@@ -1731,15 +1723,7 @@
    "status": "ok"
   },
   {
-   "name": "profiles::anonymous_callers_are_refused",
-   "status": "ok"
-  },
-  {
-   "name": "profiles::an_upload_is_stored_only_as_re_encoded_webp_variants",
-   "status": "ok"
-  },
-  {
-   "name": "passkeys::registration_options_follow_simplewebauthn",
+   "name": "passkeys::passkeys_are_listed_renamed_and_deleted_by_their_owner_only",
    "status": "ok"
   },
   {
@@ -1747,7 +1731,19 @@
    "status": "ok"
   },
   {
-   "name": "profiles::invalid_pictures_are_rejected_and_the_current_one_kept",
+   "name": "profiles::an_upload_is_stored_only_as_re_encoded_webp_variants",
+   "status": "ok"
+  },
+  {
+   "name": "profiles::anonymous_callers_are_refused",
+   "status": "ok"
+  },
+  {
+   "name": "passkeys::the_native_passkey_sign_in_bridge_hands_its_step_up_to_the_app",
+   "status": "ok"
+  },
+  {
+   "name": "profiles::avatar_queries_are_validated",
    "status": "ok"
   },
   {
@@ -1759,19 +1755,15 @@
    "status": "ok"
   },
   {
+   "name": "passkeys::an_rs256_passkey_registers_and_signs_in",
+   "status": "ok"
+  },
+  {
    "name": "profiles::any_signed_in_user_can_see_an_uploaded_avatar",
    "status": "ok"
   },
   {
-   "name": "profiles::lookup_returns_paths_only_for_people_with_an_uploaded_picture",
-   "status": "ok"
-  },
-  {
-   "name": "profiles::avatar_writes_are_rate_limited_per_user",
-   "status": "ok"
-  },
-  {
-   "name": "profiles::removing_a_picture_clears_the_reference_and_its_objects",
+   "name": "profiles::invalid_pictures_are_rejected_and_the_current_one_kept",
    "status": "ok"
   },
   {
@@ -1779,11 +1771,19 @@
    "status": "ok"
   },
   {
+   "name": "profiles::uploaded_avatars_resolve_only_while_attached_and_stored",
+   "status": "ok"
+  },
+  {
+   "name": "profiles::removing_a_picture_clears_the_reference_and_its_objects",
+   "status": "ok"
+  },
+  {
    "name": "push_devices::anonymous_callers_are_refused",
    "status": "ok"
   },
   {
-   "name": "profiles::uploaded_avatars_resolve_only_while_attached_and_stored",
+   "name": "profiles::avatar_writes_are_rate_limited_per_user",
    "status": "ok"
   },
   {
@@ -1795,11 +1795,7 @@
    "status": "ok"
   },
   {
-   "name": "push_devices::a_token_moves_to_the_user_who_registers_it_last",
-   "status": "ok"
-  },
-  {
-   "name": "push_devices::re_registering_keeps_the_learned_environment",
+   "name": "profiles::lookup_returns_paths_only_for_people_with_an_uploaded_picture",
    "status": "ok"
   },
   {
@@ -1807,15 +1803,7 @@
    "status": "ok"
   },
   {
-   "name": "push_devices::the_test_push_is_rate_limited_per_user_and_path",
-   "status": "ok"
-  },
-  {
    "name": "push_devices::registration_is_validated",
-   "status": "ok"
-  },
-  {
-   "name": "push_devices::listing_shows_only_enabled_devices_most_recently_seen_first",
    "status": "ok"
   },
   {
@@ -1823,11 +1811,19 @@
    "status": "ok"
   },
   {
+   "name": "push_devices::another_users_token_cannot_be_unregistered",
+   "status": "ok"
+  },
+  {
    "name": "push_devices::the_test_push_needs_notifications_on_and_an_enabled_device",
    "status": "ok"
   },
   {
-   "name": "push_devices::the_test_push_queues_an_opaque_reminder_job",
+   "name": "push_devices::listing_shows_only_enabled_devices_most_recently_seen_first",
+   "status": "ok"
+  },
+  {
+   "name": "push_devices::re_registering_keeps_the_learned_environment",
    "status": "ok"
   },
   {
@@ -1839,11 +1835,15 @@
    "status": "ok"
   },
   {
-   "name": "profiles::avatar_queries_are_validated",
+   "name": "push_devices::a_token_moves_to_the_user_who_registers_it_last",
    "status": "ok"
   },
   {
-   "name": "push_devices::another_users_token_cannot_be_unregistered",
+   "name": "push_devices::the_test_push_is_rate_limited_per_user_and_path",
+   "status": "ok"
+  },
+  {
+   "name": "push_devices::the_test_push_queues_an_opaque_reminder_job",
    "status": "ok"
   },
   {
@@ -1851,11 +1851,11 @@
    "status": "ok"
   },
   {
-   "name": "recovery_kit::a_new_kit_replaces_the_old_one_and_tells_the_owner",
+   "name": "recovery_kit::a_kit_is_stored_behind_the_current_password_and_reported_by_status",
    "status": "ok"
   },
   {
-   "name": "recovery_kit::a_kit_is_stored_behind_the_current_password_and_reported_by_status",
+   "name": "recovery_kit::a_recovery_keeps_passkeys_unless_asked",
    "status": "ok"
   },
   {
@@ -1863,11 +1863,7 @@
    "status": "ok"
   },
   {
-   "name": "recovery_kit::retired_kit_writes_cannot_replace_the_current_recovery_copy",
-   "status": "ok"
-  },
-  {
-   "name": "recovery_kit::a_recovery_keeps_passkeys_unless_asked",
+   "name": "recovery_kit::a_new_kit_replaces_the_old_one_and_tells_the_owner",
    "status": "ok"
   },
   {
@@ -1879,7 +1875,11 @@
    "status": "ok"
   },
   {
-   "name": "recovery_kit::obsolete_kit_verifiers_require_renewal_and_cannot_recover",
+   "name": "recovery_kit::retired_kit_writes_cannot_replace_the_current_recovery_copy",
+   "status": "ok"
+  },
+  {
+   "name": "recovery_kit::a_kit_only_account_keeps_its_original_keys_until_recovery",
    "status": "ok"
   },
   {
@@ -1895,23 +1895,11 @@
    "status": "ok"
   },
   {
-   "name": "recurring::a_malformed_child_id_is_refused",
-   "status": "ok"
-  },
-  {
-   "name": "recurring::common_patterns_are_fixed",
-   "status": "ok"
-  },
-  {
    "name": "recovery_kit::storing_a_kit_needs_step_up_once_the_account_has_a_passkey",
    "status": "ok"
   },
   {
-   "name": "recovery_kit::start_answers_one_way_for_an_unknown_email_no_kit_and_a_wrong_key",
-   "status": "ok"
-  },
-  {
-   "name": "recurring::content_edits_need_ciphertext_and_store_no_plaintext",
+   "name": "recurring::a_malformed_child_id_is_refused",
    "status": "ok"
   },
   {
@@ -1919,15 +1907,7 @@
    "status": "ok"
   },
   {
-   "name": "recurring::deleting_one_occurrence_records_a_deleted_exception",
-   "status": "ok"
-  },
-  {
-   "name": "recurring::deleting_all_removes_the_series_and_its_children",
-   "status": "ok"
-  },
-  {
-   "name": "recurring::deleting_this_and_future_ends_the_series",
+   "name": "recovery_kit::completing_a_recovery_resets_the_password_ends_sessions_and_consumes_the_kit",
    "status": "ok"
   },
   {
@@ -1935,39 +1915,15 @@
    "status": "ok"
   },
   {
-   "name": "recurring::editing_one_occurrence_detaches_it_with_its_own_ciphertext",
+   "name": "recurring::deleting_all_removes_the_series_and_its_children",
    "status": "ok"
   },
   {
-   "name": "recurring::edit_requests_are_validated",
+   "name": "recurring::deleting_one_occurrence_records_a_deleted_exception",
    "status": "ok"
   },
   {
-   "name": "recovery_kit::a_kit_only_account_keeps_its_original_keys_until_recovery",
-   "status": "ok"
-  },
-  {
-   "name": "recovery_kit::start_allows_ten_attempts_per_client_in_fifteen_minutes",
-   "status": "ok"
-  },
-  {
-   "name": "recurring::edits_refuse_rules_that_event_saves_refuse",
-   "status": "ok"
-  },
-  {
-   "name": "recurring::listing_old_counted_series_keeps_only_unexhausted_occurrences",
-   "status": "ok"
-  },
-  {
-   "name": "recurring::edits_cannot_target_other_users_or_read_only_calendars",
-   "status": "ok"
-  },
-  {
-   "name": "recurring::feed_series_and_invitation_copies_stay_read_only_and_plaintext_never_moves_in",
-   "status": "ok"
-  },
-  {
-   "name": "recurring::listing_stays_prompt_over_rules_written_straight_to_the_database",
+   "name": "recurring::common_patterns_are_fixed",
    "status": "ok"
   },
   {
@@ -1975,7 +1931,51 @@
    "status": "ok"
   },
   {
+   "name": "recurring::content_edits_need_ciphertext_and_store_no_plaintext",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::edit_requests_are_validated",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::editing_one_occurrence_detaches_it_with_its_own_ciphertext",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::feed_series_and_invitation_copies_stay_read_only_and_plaintext_never_moves_in",
+   "status": "ok"
+  },
+  {
+   "name": "recovery_kit::start_answers_one_way_for_an_unknown_email_no_kit_and_a_wrong_key",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::edits_refuse_rules_that_event_saves_refuse",
+   "status": "ok"
+  },
+  {
+   "name": "recovery_kit::obsolete_kit_verifiers_require_renewal_and_cannot_recover",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::edits_cannot_target_other_users_or_read_only_calendars",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::deleting_this_and_future_ends_the_series",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::listing_stays_prompt_over_rules_written_straight_to_the_database",
+   "status": "ok"
+  },
+  {
    "name": "recurring::rule_objects_are_strictly_validated",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::listing_old_counted_series_keeps_only_unexhausted_occurrences",
    "status": "ok"
   },
   {
@@ -1987,7 +1987,7 @@
    "status": "ok"
   },
   {
-   "name": "recurring::sealed_edits_drop_the_plaintext_colour_and_category",
+   "name": "recovery_kit::start_allows_ten_attempts_per_client_in_fifteen_minutes",
    "status": "ok"
   },
   {
@@ -1995,11 +1995,15 @@
    "status": "ok"
   },
   {
-   "name": "recurring::single_bulk_and_calendar_deletes_take_the_series_exceptions",
+   "name": "recurring::series_and_occurrence_categories_follow_the_edit",
    "status": "ok"
   },
   {
    "name": "retained_content::anonymous_calls_are_refused_before_validation",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::scoped_edits_invite_new_attendees_with_transient_content",
    "status": "ok"
   },
   {
@@ -2011,11 +2015,19 @@
    "status": "ok"
   },
   {
-   "name": "recurring::series_and_occurrence_categories_follow_the_edit",
+   "name": "retained_content::all_five_kinds_reseal_without_changing_identity_aad_format_or_metadata",
    "status": "ok"
   },
   {
-   "name": "recurring::scoped_edits_invite_new_attendees_with_transient_content",
+   "name": "retained_content::bounded_batches_resume_and_invalid_envelopes_remain_visible",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::sealed_edits_drop_the_plaintext_colour_and_category",
+   "status": "ok"
+  },
+  {
+   "name": "recurring::single_bulk_and_calendar_deletes_take_the_series_exceptions",
    "status": "ok"
   },
   {
@@ -2023,15 +2035,7 @@
    "status": "ok"
   },
   {
-   "name": "retained_content::all_five_kinds_reseal_without_changing_identity_aad_format_or_metadata",
-   "status": "ok"
-  },
-  {
    "name": "retained_content::extended::current_generation_feed_url_cas_supports_binding_without_widening_inventory_or_other_kinds",
-   "status": "ok"
-  },
-  {
-   "name": "retained_content::bounded_batches_resume_and_invalid_envelopes_remain_visible",
    "status": "ok"
   },
   {
@@ -2043,15 +2047,11 @@
    "status": "ok"
   },
   {
-   "name": "retained_content::extended::feed_url_cas_preserves_every_other_column_and_rejects_stale_or_foreign_writes",
-   "status": "ok"
-  },
-  {
    "name": "retained_content::extended::all_retained_schedule_states_support_exact_field_cas_without_false_generation_claims",
    "status": "ok"
   },
   {
-   "name": "recovery_kit::completing_a_recovery_resets_the_password_ends_sessions_and_consumes_the_kit",
+   "name": "retained_content::metadata_validation_does_not_swallow_statement_cancellation",
    "status": "ok"
   },
   {
@@ -2059,11 +2059,11 @@
    "status": "ok"
   },
   {
-   "name": "retained_content::extended::restore_and_purge_racing_a_trash_reseal_never_recreate_or_overwrite_rows",
+   "name": "retained_content::malformed_stored_metadata_is_unclassified_and_cannot_pass_cas",
    "status": "ok"
   },
   {
-   "name": "retained_content::metadata_validation_does_not_swallow_statement_cancellation",
+   "name": "retained_content::extended::feed_url_cas_preserves_every_other_column_and_rejects_stale_or_foreign_writes",
    "status": "ok"
   },
   {
@@ -2075,15 +2075,7 @@
    "status": "ok"
   },
   {
-   "name": "retained_content::extended::trashed_events_and_reminders_reseal_under_one_lock_and_restore_original_ids",
-   "status": "ok"
-  },
-  {
-   "name": "retained_content::malformed_stored_metadata_is_unclassified_and_cannot_pass_cas",
-   "status": "ok"
-  },
-  {
-   "name": "riftbound::riftbound_accepts_only_opaque_public_ids_and_never_a_riot_identity_or_url",
+   "name": "retained_content::extended::restore_and_purge_racing_a_trash_reseal_never_recreate_or_overwrite_rows",
    "status": "ok"
   },
   {
@@ -2091,7 +2083,11 @@
    "status": "ok"
   },
   {
-   "name": "retained_content::keyset_pages_cover_unchanged_leaders_and_never_cross_owners",
+   "name": "retained_content::extended::trashed_events_and_reminders_reseal_under_one_lock_and_restore_original_ids",
+   "status": "ok"
+  },
+  {
+   "name": "search_token_retirement::old_writers_cannot_reintroduce_search_tokens",
    "status": "ok"
   },
   {
@@ -2103,15 +2099,11 @@
    "status": "ok"
   },
   {
-   "name": "search_token_retirement::old_writers_cannot_reintroduce_search_tokens",
-   "status": "ok"
-  },
-  {
    "name": "settings::an_update_without_a_row_creates_it",
    "status": "ok"
   },
   {
-   "name": "settings::invalid_values_are_rejected_with_the_zod_message",
+   "name": "riftbound::riftbound_accepts_only_opaque_public_ids_and_never_a_riot_identity_or_url",
    "status": "ok"
   },
   {
@@ -2119,27 +2111,11 @@
    "status": "ok"
   },
   {
-   "name": "settings::concurrent_first_reads_all_get_the_same_defaults",
-   "status": "ok"
-  },
-  {
-   "name": "settings::reset_deletes_the_row_and_the_next_read_recreates_defaults",
-   "status": "ok"
-  },
-  {
-   "name": "settings::sealed_preferences_must_be_a_bounded_string",
-   "status": "ok"
-  },
-  {
    "name": "riftbound::recent_past_imports_are_idempotent_owner_scoped_and_ciphertext_only",
    "status": "ok"
   },
   {
-   "name": "settings::service_rules_reject_inconsistent_values",
-   "status": "ok"
-  },
-  {
-   "name": "retained_content::trashed_ciphertext_and_all_stored_reminders_remain_retirement_dependencies",
+   "name": "retained_content::keyset_pages_cover_unchanged_leaders_and_never_cross_owners",
    "status": "ok"
   },
   {
@@ -2147,19 +2123,15 @@
    "status": "ok"
   },
   {
-   "name": "settings::the_pacific_new_alias_is_a_valid_timezone",
+   "name": "settings::invalid_values_are_rejected_with_the_zod_message",
    "status": "ok"
   },
   {
-   "name": "settings::the_three_day_view_can_be_the_default_view",
+   "name": "settings::sealed_preferences_must_be_a_bounded_string",
    "status": "ok"
   },
   {
-   "name": "settings::sealed_preferences_replace_their_plaintext_copies",
-   "status": "ok"
-  },
-  {
-   "name": "stalwart_webhook::events_for_unlinked_mailboxes_and_other_types_are_not_pushed",
+   "name": "retained_content::trashed_ciphertext_and_all_stored_reminders_remain_retirement_dependencies",
    "status": "ok"
   },
   {
@@ -2167,19 +2139,11 @@
    "status": "ok"
   },
   {
-   "name": "stalwart_webhook::oversized_bodies_are_rejected_before_the_signature_check",
+   "name": "settings::service_rules_reject_inconsistent_values",
    "status": "ok"
   },
   {
-   "name": "settings::updates_are_stored_and_returned",
-   "status": "ok"
-  },
-  {
-   "name": "stalwart_webhook::signed_bodies_must_be_well_formed_payloads",
-   "status": "ok"
-  },
-  {
-   "name": "stalwart_webhook::a_redelivered_message_is_pushed_again_only_after_its_push_was_skipped",
+   "name": "settings::reset_deletes_the_row_and_the_next_read_recreates_defaults",
    "status": "ok"
   },
   {
@@ -2187,11 +2151,47 @@
    "status": "ok"
   },
   {
+   "name": "settings::sealed_preferences_replace_their_plaintext_copies",
+   "status": "ok"
+  },
+  {
+   "name": "settings::the_pacific_new_alias_is_a_valid_timezone",
+   "status": "ok"
+  },
+  {
+   "name": "stalwart_webhook::events_for_unlinked_mailboxes_and_other_types_are_not_pushed",
+   "status": "ok"
+  },
+  {
+   "name": "settings::concurrent_first_reads_all_get_the_same_defaults",
+   "status": "ok"
+  },
+  {
+   "name": "stalwart_webhook::oversized_bodies_are_rejected_before_the_signature_check",
+   "status": "ok"
+  },
+  {
+   "name": "stalwart_webhook::an_outbox_insert_failure_is_retryable_and_replay_queues_once",
+   "status": "ok"
+  },
+  {
+   "name": "stalwart_webhook::signed_bodies_must_be_well_formed_payloads",
+   "status": "ok"
+  },
+  {
+   "name": "settings::the_three_day_view_can_be_the_default_view",
+   "status": "ok"
+  },
+  {
    "name": "stalwart_webhook::unsigned_and_badly_signed_posts_are_refused",
    "status": "ok"
   },
   {
-   "name": "settings::the_owner_id_comes_from_the_session_only",
+   "name": "settings::updates_are_stored_and_returned",
+   "status": "ok"
+  },
+  {
+   "name": "stalwart_webhook::a_redelivered_message_is_pushed_again_only_after_its_push_was_skipped",
    "status": "ok"
   },
   {
@@ -2203,10 +2203,6 @@
    "status": "ok"
   },
   {
-   "name": "subscriptions::a_kept_feed_calendar_and_its_events_can_be_sealed_until_no_plaintext_is_left",
-   "status": "ok"
-  },
-  {
    "name": "subscriptions::a_sealed_create_with_a_private_url_is_refused_and_stores_nothing",
    "status": "ok"
   },
@@ -2215,16 +2211,16 @@
    "status": "FAILED"
   },
   {
-   "name": "stalwart_webhook::an_outbox_insert_failure_is_retryable_and_replay_queues_once",
+   "name": "settings::the_owner_id_comes_from_the_session_only",
+   "status": "ok"
+  },
+  {
+   "name": "stalwart_webhook::reminder_mail_is_not_pushed_but_lookalikes_are",
    "status": "ok"
   },
   {
    "name": "subscriptions::broken_feeds_preserve_the_mirror_and_validators_but_valid_empty_calendars_clear_it",
    "status": "FAILED"
-  },
-  {
-   "name": "subscriptions::a_sealed_feed_syncs_only_from_the_url_in_the_request",
-   "status": "ok"
   },
   {
    "name": "subscriptions::concurrent_syncs_never_mirror_one_uid_twice",
@@ -2235,19 +2231,7 @@
    "status": "ok"
   },
   {
-   "name": "subscriptions::an_unreadable_rule_fails_only_its_event",
-   "status": "ok"
-  },
-  {
-   "name": "stalwart_webhook::reminder_mail_is_not_pushed_but_lookalikes_are",
-   "status": "ok"
-  },
-  {
-   "name": "subscriptions::anonymous_callers_are_refused",
-   "status": "ok"
-  },
-  {
-   "name": "subscriptions::create_refuses_hosts_that_resolve_to_loopback_at_connect_time",
+   "name": "subscriptions::a_sealed_feed_syncs_only_from_the_url_in_the_request",
    "status": "ok"
   },
   {
@@ -2255,19 +2239,19 @@
    "status": "ok"
   },
   {
-   "name": "subscriptions::custom_tzids_are_read_by_their_vtimezone",
+   "name": "subscriptions::an_unreadable_rule_fails_only_its_event",
    "status": "ok"
   },
   {
-   "name": "subscriptions::create_validates_the_body",
+   "name": "mail_account::provisioning_bursts_apply_backpressure_and_retry_before_first_token_mints",
    "status": "ok"
   },
   {
-   "name": "subscriptions::create_refuses_a_url_the_user_already_follows",
+   "name": "subscriptions::anonymous_callers_are_refused",
    "status": "ok"
   },
   {
-   "name": "subscriptions::create_refuses_private_and_loopback_literals_before_connecting",
+   "name": "subscriptions::a_kept_feed_calendar_and_its_events_can_be_sealed_until_no_plaintext_is_left",
    "status": "ok"
   },
   {
@@ -2275,11 +2259,23 @@
    "status": "ok"
   },
   {
+   "name": "subscriptions::create_validates_the_body",
+   "status": "ok"
+  },
+  {
    "name": "subscriptions::delete_keeps_events_and_turns_the_calendar_into_an_owned_one",
    "status": "ok"
   },
   {
-   "name": "subscriptions::create_rejects_unsupported_schemes_and_credentials",
+   "name": "subscriptions::custom_tzids_are_read_by_their_vtimezone",
+   "status": "ok"
+  },
+  {
+   "name": "subscriptions::delete_with_delete_events_removes_events_and_the_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "subscriptions::delete_validates_its_query",
    "status": "ok"
   },
   {
@@ -2291,11 +2287,23 @@
    "status": "FAILED"
   },
   {
-   "name": "subscriptions::encrypted_import_reports_events_already_in_the_calendar",
+   "name": "subscriptions::create_refuses_private_and_loopback_literals_before_connecting",
    "status": "ok"
   },
   {
-   "name": "subscriptions::encrypted_import_stores_ciphertext_as_sent_and_links_overrides",
+   "name": "subscriptions::create_rejects_unsupported_schemes_and_credentials",
+   "status": "ok"
+  },
+  {
+   "name": "subscriptions::create_refuses_hosts_that_resolve_to_loopback_at_connect_time",
+   "status": "ok"
+  },
+  {
+   "name": "subscriptions::create_refuses_a_url_the_user_already_follows",
+   "status": "ok"
+  },
+  {
+   "name": "subscriptions::imports_are_validated",
    "status": "ok"
   },
   {
@@ -2303,19 +2311,11 @@
    "status": "ok"
   },
   {
-   "name": "subscriptions::encrypted_import_refuses_read_only_calendars",
-   "status": "ok"
-  },
-  {
    "name": "subscriptions::imported_zones_are_tz_database_zones_never_labels",
    "status": "ok"
   },
   {
-   "name": "subscriptions::delete_validates_its_query",
-   "status": "ok"
-  },
-  {
-   "name": "subscriptions::delete_with_delete_events_removes_events_and_the_calendar",
+   "name": "subscriptions::encrypted_import_stores_ciphertext_as_sent_and_links_overrides",
    "status": "ok"
   },
   {
@@ -2323,19 +2323,11 @@
    "status": "FAILED"
   },
   {
-   "name": "subscriptions::imports_are_validated",
-   "status": "ok"
-  },
-  {
    "name": "subscriptions::non_ascii_rule_parts_and_property_names_still_import",
    "status": "ok"
   },
   {
-   "name": "subscriptions::missing_and_foreign_feeds_are_not_found",
-   "status": "ok"
-  },
-  {
-   "name": "subscriptions::manual_sync_also_runs_for_paused_feeds",
+   "name": "subscriptions::encrypted_import_refuses_read_only_calendars",
    "status": "ok"
   },
   {
@@ -2343,7 +2335,11 @@
    "status": "ok"
   },
   {
-   "name": "subscriptions::sealing_a_feed_url_leaves_only_a_placeholder_and_the_ciphertext",
+   "name": "subscriptions::readable_renames_are_rejected_for_historical_and_sealed_feeds",
+   "status": "ok"
+  },
+  {
+   "name": "subscriptions::encrypted_import_reports_events_already_in_the_calendar",
    "status": "ok"
   },
   {
@@ -2351,35 +2347,23 @@
    "status": "ok"
   },
   {
-   "name": "subscriptions::subscription_creation_requires_sealed_fields_and_rolls_back_replays",
-   "status": "FAILED"
-  },
-  {
-   "name": "subscriptions::sealing_with_a_stale_name_revision_preserves_newer_readable_and_sealed_names",
-   "status": "ok"
-  },
-  {
    "name": "subscriptions::sealing_url_with_a_stale_name_revision_preserves_newer_url",
    "status": "ok"
   },
   {
-   "name": "subscriptions::readable_renames_are_rejected_for_historical_and_sealed_feeds",
-   "status": "ok"
+   "name": "subscriptions::subscription_creation_requires_sealed_fields_and_rolls_back_replays",
+   "status": "FAILED"
   },
   {
    "name": "subscriptions::sealing_a_feed_name_blanks_both_readable_copies_and_then_refuses_readable_renames",
    "status": "ok"
   },
   {
-   "name": "subscriptions::skipped_wall_times_keep_the_offset_before_the_jump",
+   "name": "subscriptions::sealing_with_a_stale_name_revision_preserves_newer_readable_and_sealed_names",
    "status": "ok"
   },
   {
-   "name": "subscriptions::update_changes_the_feed_and_its_mirrored_calendar",
-   "status": "ok"
-  },
-  {
-   "name": "subscriptions::sync_refuses_a_stored_private_url_and_records_the_failure",
+   "name": "subscriptions::manual_sync_also_runs_for_paused_feeds",
    "status": "ok"
   },
   {
@@ -2387,11 +2371,19 @@
    "status": "ok"
   },
   {
-   "name": "subscriptions::update_rejects_invalid_colors_listing_every_allowed_one",
+   "name": "subscriptions::staged_rules_keep_only_what_event_saves_accept",
    "status": "ok"
   },
   {
-   "name": "subscriptions::staged_rules_keep_only_what_event_saves_accept",
+   "name": "subscriptions::sync_refuses_a_stored_private_url_and_records_the_failure",
+   "status": "ok"
+  },
+  {
+   "name": "subscriptions::skipped_wall_times_keep_the_offset_before_the_jump",
+   "status": "ok"
+  },
+  {
+   "name": "subscriptions::sealing_a_feed_url_leaves_only_a_placeholder_and_the_ciphertext",
    "status": "ok"
   },
   {
@@ -2399,11 +2391,19 @@
    "status": "ok"
   },
   {
-   "name": "mail_account::provisioning_bursts_apply_backpressure_and_retry_before_first_token_mints",
+   "name": "subscriptions::update_accepts_every_named_color_and_hex_colors",
    "status": "ok"
   },
   {
-   "name": "subscriptions::update_accepts_every_named_color_and_hex_colors",
+   "name": "subscriptions::update_changes_the_feed_and_its_mirrored_calendar",
+   "status": "ok"
+  },
+  {
+   "name": "subscriptions::update_rejects_invalid_colors_listing_every_allowed_one",
+   "status": "ok"
+  },
+  {
+   "name": "subscriptions::missing_and_foreign_feeds_are_not_found",
    "status": "ok"
   },
   {
