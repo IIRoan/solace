@@ -141,14 +141,39 @@ function toParsedMailAttachment(
     type: attachment.mimeType || "application/octet-stream",
     size: getAttachmentSize(attachment.content),
     content: attachment.content,
+    shownInline: attachment.shownInline,
+    unlisted: attachment.unlisted,
   };
 }
 
-/** The parser returns only the parts the reader lists, so every one becomes an attachment row. */
+/** Every part the parser kept; the reader leaves the unlisted ones, such as an invitation, out of its files. */
 export function listedDecryptedAttachments(
   attachments: ParsedMailAttachment[] = [],
 ): MailAttachment[] {
   return attachments.map(toParsedMailAttachment);
+}
+
+/** A mail's files with its calendars readable; one that is only a body part belongs to the message, like a decrypted one. */
+export function withCalendarContents(
+  files: readonly MailAttachment[],
+  calendars: readonly { blobId: string; name?: string; type?: string }[],
+  contents: Record<string, string | undefined>,
+): MailAttachment[] {
+  const listed = files.map((file) => {
+    const content = file.blobId ? contents[file.blobId] : undefined;
+    return content === undefined ? file : { ...file, name: file.name ?? "invite.ics", content };
+  });
+  const parts = calendars.filter(({ blobId }) => !files.some((file) => file.blobId === blobId));
+  return [
+    ...listed,
+    ...parts.map(({ blobId, name, type }) => ({
+      blobId,
+      name: name ?? "invite.ics",
+      type: type ?? "text/calendar",
+      content: contents[blobId],
+      ...(name ? {} : { unlisted: true }),
+    })),
+  ];
 }
 
 type AttachmentMailbox = {

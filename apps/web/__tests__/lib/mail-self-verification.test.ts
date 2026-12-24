@@ -407,7 +407,7 @@ it("opens an HTML-only image draft without returning raw MIME as its editable te
   });
   jest.mocked(client.getBlobAsText).mockResolvedValue(armoredMessage);
   const result = await decrypt();
-  expect(result.text).toBe("");
+  expect(result.text).toBeNull();
   expect(result.html).toBe(html);
   expect(result.rawMimeFallback).toBeUndefined();
 });

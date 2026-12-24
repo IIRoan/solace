@@ -10,7 +10,7 @@ import {
   resolveMailSenderKeySource,
   mailSignerAddress,
   resolveMailSignerReview,
-  mailSignatureBlobId,
+  mailOriginalBlobId,
   collectOwnMailAddresses,
 } from "@workspace/calendar-core";
 import { mailApiService } from "@workspace/native-core/lib/api";
@@ -179,7 +179,7 @@ export async function decryptEncryptedMessage(
     return finish(result);
   }
 
-  const blobId = mailSignatureBlobId(message);
+  const blobId = mailOriginalBlobId(message);
   if (blobId) {
     const rawMime = await runtime.client.getBlobAsText(runtime.session, blobId);
     assertCurrent();

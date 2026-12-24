@@ -4,6 +4,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import type { MailDemoConfig } from "@workspace/calendar-core";
 import { limitMailDisplayContent } from "@workspace/calendar-core/mail-mime-limits";
 import { createLogger } from "@workspace/logger";
+import { noteDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
 import { decryptMessageForCompose } from "@/lib/mail/decrypt-message-for-compose";
 import {
   buildMailPreviewSnippet,
@@ -88,6 +89,7 @@ async function resolveDecryptedPreview(input: {
         message: fullMessage,
         config: input.config,
       });
+      noteDecryptedMailFiles(input.queryClient, input.message.id, decrypted.attachments);
       return { ...decrypted, ...limitMailDisplayContent(decrypted) };
     } catch {
       log.warn("Failed to decrypt conversation preview", {

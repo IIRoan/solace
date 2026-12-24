@@ -23,6 +23,8 @@ const conversation: JmapEmailMessage = {
   receivedAt: "2026-11-10T10:00:00Z",
 };
 
+const HELLO = { text: "Hello", html: null };
+
 it("reopens a draft with a megabyte inline image without shortening the stored HTML", () => {
   const html = '<p>Screenshot</p><img src="data:image/png;base64,' + "A".repeat(1_400_000) + '">';
   const seed = buildDraftSeed(conversation, identities, "primary", { plaintext: "Screenshot", html });
@@ -39,14 +41,14 @@ it("reopens a reply draft in the conversation it answers and a new draft in none
 
 it("bounds replies and forwards and keeps a visible shortening marker in the quote", () => {
   const text = "x".repeat(MAX_MAIL_DISPLAY_CHARACTERS) + "UNQUOTED_TAIL";
-  for (const seed of [buildReplySeed(conversation, text, identities, "primary", DATE_OPTIONS), buildForwardSeed(conversation, text, identities, "primary", DATE_OPTIONS)]) {
+  for (const seed of [buildReplySeed(conversation, { text, html: null }, identities, "primary", DATE_OPTIONS), buildForwardSeed(conversation, { text, html: null }, identities, "primary", DATE_OPTIONS)]) {
     expect(seed.patch.composeBody).toContain("[Earlier message shortened.]");
     expect(seed.patch.composeBody).not.toContain("UNQUOTED_TAIL");
   }
 });
 
 it("reply all preserves other recipients and Cc while excluding all self identities", () => {
-  const seed = buildReplySeed(conversation, "Hello", identities, "primary", DATE_OPTIONS, "reply-all");
+  const seed = buildReplySeed(conversation, HELLO, identities, "primary", DATE_OPTIONS, "reply-all");
 
   expect(seed.patch.composeTo).toBe("reply@solace.test");
   expect(seed.patch.composeCc).toBe("other@solace.test, copy@solace.test");
@@ -55,7 +57,7 @@ it("reply all preserves other recipients and Cc while excluding all self identit
 });
 
 it("reply all preserves original To and Cc when replying to a self-sent message", () => {
-  const seed = buildReplySeed({ ...conversation, from: [{ email: "alias@solace.test" }], replyTo: [] }, "Hello", identities, "primary", DATE_OPTIONS, "reply-all");
+  const seed = buildReplySeed({ ...conversation, from: [{ email: "alias@solace.test" }], replyTo: [] }, HELLO, identities, "primary", DATE_OPTIONS, "reply-all");
   expect(seed.patch.composeTo).toBe("other@solace.test");
   expect(seed.patch.composeCc).toBe("copy@solace.test");
 });
@@ -70,14 +72,14 @@ it("reply all excludes a verified SimpleLogin alias and uses its reverse alias",
     "header:X-Solace-SimpleLogin:asText": "forward",
     "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop@alias.example.net" }],
   };
-  const seed = buildReplySeed(message, "Hello", identities, "primary", DATE_OPTIONS, "reply-all");
+  const seed = buildReplySeed(message, HELLO, identities, "primary", DATE_OPTIONS, "reply-all");
   expect(seed.patch.composeTo).toBe("sender_at_shop_example_abc@simplelogin.co");
   expect(seed.patch.composeCc).toBe("copy@solace.test");
 });
 
 it("ordinary reply keeps only Reply-To and preserves the same quote", () => {
-  const reply = buildReplySeed(conversation, "Hello", identities, "primary", DATE_OPTIONS);
-  const replyAll = buildReplySeed(conversation, "Hello", identities, "primary", DATE_OPTIONS, "reply-all");
+  const reply = buildReplySeed(conversation, HELLO, identities, "primary", DATE_OPTIONS);
+  const replyAll = buildReplySeed(conversation, HELLO, identities, "primary", DATE_OPTIONS, "reply-all");
 
   expect(reply.patch.composeTo).toBe("reply@solace.test");
   expect(reply.patch.composeCc).toBe("");
@@ -89,7 +91,7 @@ it("ordinary reply keeps only Reply-To and preserves the same quote", () => {
 it("escapes the sender name and plain-text body in the reply quote", () => {
   const seed = buildReplySeed(
     { id: "m1", subject: "Hi", from: [{ name: HOSTILE, email: "a@solace.onl" }], receivedAt: "2026-10-01T10:00:00Z" },
-    "1 < 2 & <b>bold</b>",
+    { text: "1 < 2 & <b>bold</b>", html: null },
     [],
     null,
     DATE_OPTIONS,
@@ -104,7 +106,7 @@ it("escapes the sender name and plain-text body in the reply quote", () => {
 it("escapes the sender and subject in the forward header", () => {
   const seed = buildForwardSeed(
     { id: "m1", subject: HOSTILE, from: [{ name: `Eve ${HOSTILE}`, email: "e@solace.onl" }], receivedAt: "2026-10-01T10:00:00Z" },
-    "body",
+    { text: "body", html: null },
     [],
     null,
     DATE_OPTIONS,
@@ -164,22 +166,22 @@ describe("the signature a compose opens with", () => {
 
   it("puts a reply's signature above the quote or at the very bottom, as the signature position says", () => {
     withSettings({ replySignaturePosition: "above_quote" }, () => {
-      expect(buildReplySeed(conversation, "Hello", signed, "primary", DATE_OPTIONS).patch.composeHtmlBody).toMatch(
+      expect(buildReplySeed(conversation, HELLO, signed, "primary", DATE_OPTIONS).patch.composeHtmlBody).toMatch(
         new RegExp(`^<p></p>${BLOCK}<div><p>On .+ wrote:</p></div><div data-quoted-html>`),
       );
     });
     withSettings({ replySignaturePosition: "below_quote" }, () => {
-      expect(buildReplySeed(conversation, "Hello", signed, "primary", DATE_OPTIONS).patch.composeHtmlBody).toMatch(
+      expect(buildReplySeed(conversation, HELLO, signed, "primary", DATE_OPTIONS).patch.composeHtmlBody).toMatch(
         new RegExp(`^<p></p><div><p>On .+ wrote:</p></div><div data-quoted-html>.*</div>${BLOCK}$`),
       );
     });
     withSettings({ plainTextMode: true, replySignaturePosition: "above_quote" }, () => {
-      expect(buildReplySeed(conversation, "Hello", signed, "primary", DATE_OPTIONS).patch.composeBody).toMatch(
+      expect(buildReplySeed(conversation, HELLO, signed, "primary", DATE_OPTIONS).patch.composeBody).toMatch(
         /^\n\n-- \nMe\nSolace\n\nOn .+ wrote:\n> Hello$/,
       );
     });
     withSettings({ plainTextMode: true, replySignaturePosition: "below_quote" }, () => {
-      expect(buildReplySeed(conversation, "Hello", signed, "primary", DATE_OPTIONS).patch.composeBody).toMatch(
+      expect(buildReplySeed(conversation, HELLO, signed, "primary", DATE_OPTIONS).patch.composeBody).toMatch(
         /^\n\nOn .+ wrote:\n> Hello\n\n-- \nMe\nSolace$/,
       );
     });
@@ -187,12 +189,12 @@ describe("the signature a compose opens with", () => {
 
   it("puts a forward's signature above or below the forwarded message", () => {
     withSettings({ replySignaturePosition: "above_quote" }, () => {
-      expect(buildForwardSeed(conversation, "Hello", signed, "primary", DATE_OPTIONS).patch.composeHtmlBody).toMatch(
+      expect(buildForwardSeed(conversation, HELLO, signed, "primary", DATE_OPTIONS).patch.composeHtmlBody).toMatch(
         new RegExp(`^<p></p>${BLOCK}<div>---------- Forwarded message ----------`),
       );
     });
     withSettings({ plainTextMode: true, replySignaturePosition: "below_quote" }, () => {
-      expect(buildForwardSeed(conversation, "Hello", signed, "primary", DATE_OPTIONS).patch.composeBody).toMatch(
+      expect(buildForwardSeed(conversation, HELLO, signed, "primary", DATE_OPTIONS).patch.composeBody).toMatch(
         /^\n\n---------- Forwarded message ----------\n[\s\S]*\n\nHello\n\n-- \nMe\nSolace$/,
       );
     });
@@ -204,20 +206,51 @@ describe("the signature a compose opens with", () => {
   });
 });
 
+it("quotes the words, not the markup, of an HTML-only message in a plain-text reply", () => {
+  const html = [{ partId: "1", type: "text/html" }];
+  const message = { ...conversation, textBody: html, htmlBody: html, bodyValues: { 1: { value: "<p>Lunch <b>today</b>?</p>" } } };
+  for (const seed of [
+    buildReplySeed(message, null, identities, "primary", DATE_OPTIONS),
+    buildForwardSeed(message, null, identities, "primary", DATE_OPTIONS),
+  ]) {
+    expect(seed.patch.composeBody).toContain("Lunch today?");
+    expect(seed.patch.composeBody).not.toContain("<b>");
+  }
+});
+
+it.each([
+  ["pgp_mime", { bodyStructure: { type: "multipart/encrypted" } }],
+  ["inline_pgp", { textBody: [{ partId: "1" }], bodyValues: { 1: { value: "-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----" } } }],
+])("quotes an encrypted %s mail that has only HTML", (_state, encrypted) => {
+  const message = { ...conversation, ...encrypted };
+  for (const text of [null, " "]) {
+    const decrypted = { text, html: '<p>Lunch <b>today</b>?</p><img src="x" onerror="alert(1)">' };
+    for (const seed of [
+      buildReplySeed(message, decrypted, identities, "primary", DATE_OPTIONS),
+      buildForwardSeed(message, decrypted, identities, "primary", DATE_OPTIONS),
+    ]) {
+      expect(seed.patch.composeHtmlBody).toContain("<p>Lunch <b>today</b>?</p>");
+      expect(seed.patch.composeHtmlBody).not.toContain("onerror");
+      expect(seed.patch.composeBody).toContain("Lunch today?");
+      expect(seed.patch.composeBody).not.toMatch(/<b>|BEGIN PGP/);
+    }
+  }
+});
+
 describe("the sender a compose opens with", () => {
   const plusMail: JmapEmailMessage = { ...conversation, to: [{ email: "me+shop@solace.test" }], cc: [] };
   beforeEach(() => localStorage.setItem("mail:composeSettings", JSON.stringify({ autoSelectReplyIdentity: true })));
   afterEach(() => localStorage.removeItem("mail:composeSettings"));
 
   it("answers from the plus address the message was sent to, and forwards from the mailbox", () => {
-    const reply = buildReplySeed(plusMail, "Hello", identities, "alias", DATE_OPTIONS);
+    const reply = buildReplySeed(plusMail, HELLO, identities, "alias", DATE_OPTIONS);
     expect(reply).toMatchObject({ identityId: "primary+shop", patch: { composeTo: "reply@solace.test", composeCc: "" } });
-    expect(buildForwardSeed(plusMail, "Hello", identities, "alias", DATE_OPTIONS).identityId).toBe("primary");
+    expect(buildForwardSeed(plusMail, HELLO, identities, "alias", DATE_OPTIONS).identityId).toBe("primary");
   });
 
   it("keeps the chosen sender while automatic selection is off", () => {
     localStorage.removeItem("mail:composeSettings");
-    expect(buildReplySeed(plusMail, "Hello", identities, "alias", DATE_OPTIONS).identityId).toBe("alias");
+    expect(buildReplySeed(plusMail, HELLO, identities, "alias", DATE_OPTIONS).identityId).toBe("alias");
   });
 
   it("reopens a draft with the plus address it was saved from and remembers a sender that is gone", () => {
@@ -231,8 +264,8 @@ describe("the sender a compose opens with", () => {
   it("remembers that a reply, and its saved draft, answers mail from a masked address", () => {
     const masked: JmapEmailMessage = { ...conversation, to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test" }], cc: [] };
     const answers = (seed: ReturnType<typeof buildDraftSeed>) => seed.patch.composeReplyContext?.answersMasked;
-    expect(answers(buildReplySeed(masked, "Hello", identities, "primary", DATE_OPTIONS))).toBe(true);
-    expect(answers(buildReplySeed(conversation, "Hello", identities, "primary", DATE_OPTIONS))).toBe(false);
+    expect(answers(buildReplySeed(masked, HELLO, identities, "primary", DATE_OPTIONS))).toBe(true);
+    expect(answers(buildReplySeed(conversation, HELLO, identities, "primary", DATE_OPTIONS))).toBe(false);
     const draft: JmapEmailMessage = { ...conversation, from: [{ email: "me@solace.test" }], keywords: { $draft: true, "$solace-masked-reply": true } };
     expect(answers(buildDraftSeed(draft, identities, "primary", { plaintext: "Text", html: "" }))).toBe(true);
   });

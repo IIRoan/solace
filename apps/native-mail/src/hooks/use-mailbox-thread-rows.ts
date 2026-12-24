@@ -116,7 +116,7 @@ export function useMailboxThreadRows({
   ).length;
 
   const latestMessages = threadRows.map((row) => row.latestMessage);
-  const { previews: decryptedPreviews } = useConversationDecryptedPreviews(
+  const { previews: decryptedPreviews, attachments: decryptedAttachments } = useConversationDecryptedPreviews(
     runtime,
     latestMessages,
   );
@@ -159,6 +159,7 @@ export function useMailboxThreadRows({
     primaryMessageIds,
     threadRows,
     decryptedPreviews,
+    decryptedAttachments,
     unreadThreadCount,
     onEndReached: pagePrefetch.onEndReached,
     viewabilityConfigCallbackPairs,

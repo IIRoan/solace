@@ -18,8 +18,8 @@ export type MailSearchScorableMessage = {
   receivedAt?: string | null;
   keywords?: Record<string, boolean> | null;
   bodyValues?: Record<string, { value?: string | null }> | null;
-  textBody?: Array<{ partId?: string }> | null;
-  htmlBody?: Array<{ partId?: string }> | null;
+  textBody?: Array<{ partId?: string | null }> | null;
+  htmlBody?: Array<{ partId?: string | null }> | null;
 };
 
 export type MailSearchScore = {
@@ -48,13 +48,14 @@ export function tokenizeSearchQuery(query: string): string[] {
   );
 }
 
-function getBodyValue(
+function joinBodyValues(
   bodyValues: MailSearchScorableMessage["bodyValues"],
-  partId: string | undefined,
-): string | null {
-  if (!bodyValues || !partId) return null;
-  const value = bodyValues[partId]?.value;
-  return typeof value === "string" ? value : null;
+  parts: MailSearchScorableMessage["textBody"],
+): string {
+  return (parts ?? [])
+    .map(({ partId }) => (partId && bodyValues?.[partId]?.value) || "")
+    .filter(Boolean)
+    .join("\n");
 }
 
 function htmlToSearchText(value: string): string {
@@ -62,10 +63,8 @@ function htmlToSearchText(value: string): string {
 }
 
 function extractSearchableBody(message: MailSearchScorableMessage): string {
-  const textPartId = message.textBody?.[0]?.partId;
-  const htmlPartId = message.htmlBody?.[0]?.partId;
-  const text = getBodyValue(message.bodyValues, textPartId);
-  const html = getBodyValue(message.bodyValues, htmlPartId);
+  const text = joinBodyValues(message.bodyValues, message.textBody);
+  const html = joinBodyValues(message.bodyValues, message.htmlBody);
 
   if (text) return text;
   if (html) return htmlToSearchText(html);

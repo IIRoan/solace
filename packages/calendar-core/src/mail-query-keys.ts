@@ -6,6 +6,8 @@ export const mailKeys = {
     [...mailKeys.messages(), mailboxId] as const,
   message: (messageId: string) =>
     [...mailKeys.all, "message", messageId] as const,
+  pictures: (messageId: string) =>
+    [...mailKeys.message(messageId), "pictures"] as const,
   threads: () => [...mailKeys.all, "threads"] as const,
   thread: (threadId: string | null) =>
     [...mailKeys.threads(), threadId] as const,

@@ -1,8 +1,7 @@
 import { useEffect, useEffectEvent, useRef, type Dispatch } from "react";
 import {
+  finalizeQuotedImages,
   htmlHasUnhydratedInlinePlaceholders,
-  INLINE_IMAGE_PLACEHOLDER,
-  replaceInlineImagePlaceholders,
 } from "@workspace/calendar-core";
 import { bytesToBase64 } from "@/lib/mail/binary-utils";
 import type { ComposeFormAction } from "@/lib/mail/compose-form";
@@ -17,7 +16,6 @@ export type QuotedImages = {
 
 const NO_IMAGES: QuotedImages = { loaded: new Map(), failed: new Set() };
 const NO_PENDING_IMAGES = Promise.resolve(NO_IMAGES);
-const IMG_TAG = /<img\b[^>]*>/gi;
 
 /** Downloads the quoted message's inline images as data URLs; one that cannot be loaded or shown is reported as failed. */
 export async function loadQuotedImages(
@@ -27,7 +25,7 @@ export async function loadQuotedImages(
   const loaded = new Map<string, string>();
   const failed = new Set<string>();
   const inline = (message.attachments ?? []).filter(
-    (attachment) => attachment.cid && attachment.disposition === "inline" && attachment.blobId,
+    (attachment) => attachment.cid && attachment.disposition !== "attachment" && attachment.blobId,
   );
   await Promise.all(
     inline.map(async (attachment) => {
@@ -46,11 +44,6 @@ export async function loadQuotedImages(
     }),
   );
   return { loaded, failed };
-}
-
-/** Fills a quote's loaded images and drops every image still waiting, so a send never carries a placeholder. */
-export function finalizeQuotedImages(html: string, images: QuotedImages): string {
-  return replaceInlineImagePlaceholders(html, images.loaded).replace(IMG_TAG, (tag) => (tag.includes(INLINE_IMAGE_PLACEHOLDER) ? "" : tag));
 }
 
 /** Loads a reply or forward's quoted inline images once its body shows their placeholders. */
@@ -92,6 +85,6 @@ export function useComposeQuotedImages({
 
   return {
     /** Waits for loading quoted images, then returns `html` with them in place and none left waiting. */
-    finalize: async (html: string) => finalizeQuotedImages(html, await pendingRef.current),
+    finalize: async (html: string) => finalizeQuotedImages(html, (await pendingRef.current).loaded),
   };
 }

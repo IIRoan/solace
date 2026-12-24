@@ -877,7 +877,7 @@ describe("native reply send headers", () => {
     expect(submitted?.attachments).toEqual([
       { blobId: "plain-blob", name: "chart.png", type: "image/png", size: 8, disposition: "inline", cid },
     ]);
-    // The self-sealed Sent copy keeps the image embedded, because the reader drops cid parts of decrypted mail.
+    // The self-sealed Sent copy keeps the image embedded, like the encrypted mail.
     expect(sealedInput?.sentCopyContent).toEqual(
       expect.objectContaining({ html: `<p>Look <img src="${IMAGE}" alt="chart.png"></p>`, attachments: [] }),
     );

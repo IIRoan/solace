@@ -69,19 +69,18 @@ function readDecryptedContent(plaintext: string, editable: boolean) {
   } catch (error) {
     if (getMailReadLimitNotice(error)) throw error;
   }
-  const { text, ...content } = parsed ?? {
-    text: null,
+  if (parsed) {
+    const { text, ...content } = parsed;
+    return { ...content, plaintext: text };
+  }
+  return {
+    plaintext: null,
     html: null,
     attachments: [],
     truncated: false,
-  };
-  if (text !== null) return { ...content, plaintext: text };
-  return {
-    ...content,
-    plaintext: null,
     sourceText: clipMailText(plaintext, MAX_MAIL_DISPLAY_CHARACTERS),
     sourceTruncated: plaintext.length > MAX_MAIL_DISPLAY_CHARACTERS,
-    rawMimeFallback: !parsed,
+    rawMimeFallback: true,
   };
 }
 

@@ -344,15 +344,14 @@ export function useMessageReaderController(props: MessageReaderProps) {
   const isEventFile = ({ type, name }: MailAttachment) =>
     showsCalendarSection && isCalendarAttachmentMeta(type, name) && !(detailsBeside && name?.trim());
   const showAttachment = (attachment: MailAttachment) =>
-    !displaySettings.hideInlineImageAttachments ||
-    !(attachment.disposition === "inline" && Boolean(attachment.cid?.trim()));
+    !displaySettings.hideInlineImageAttachments || !attachment.shownInline;
   const displayAttachments: MailAttachment[] = (
     attachments ??
     message?.attachments ??
     []
   ).filter(
     (attachment) =>
-      showAttachment(attachment) && !isEventFile(attachment),
+      showAttachment(attachment) && !isEventFile(attachment) && !(showsCalendarSection && attachment.unlisted),
   );
 
   const handleLoadAttachmentHoverPreview = (
@@ -472,6 +471,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
   const limitedBodies = limitMailDisplayContent({
     html: decryptedHtml ?? (_earlyBodies?.html || ""),
     text: plaintext ?? (_earlyBodies?.text || ""),
+    truncated: !decryptedHtml && plaintext == null && _earlyBodies?.truncated,
   });
   const _displayHtml = cleanInviteMailHtml(
     limitedBodies.html ?? "",
@@ -519,7 +519,9 @@ export function useMessageReaderController(props: MessageReaderProps) {
     const displayHtml = _displayHtml;
     const displayText = _displayText;
     const isHtmlEmail = Boolean(displayHtml);
-    const renderAsHtml = isHtmlEmail && (htmlHasQuote || !plaintextQuote);
+    // The text version has no place for pictures, and those shown in the HTML are missing from the files.
+    const hasShownPictures = attachments?.some((attachment) => attachment.shownInline) ?? false;
+    const renderAsHtml = isHtmlEmail && (htmlHasQuote || hasShownPictures || !plaintextQuote);
 
     const senderEmail = message.from?.[0]?.email ?? "";
     const senderName = message.from?.[0]?.name ?? undefined;
@@ -549,7 +551,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
             threadMessage.id === message.id
               ? displayAttachments
               : (conversationAttachments?.[threadMessage.id] ?? []).filter(
-                  showAttachment,
+                  (attachment) => showAttachment(attachment) && !attachment.unlisted,
                 ),
           ),
         )

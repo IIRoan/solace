@@ -4,7 +4,7 @@ import { MAIL_DRAFT_TEXT_LIMITS } from "@workspace/calendar-core/mail-mime-parse
 import {
   composeReplyContext,
   decryptDraftFields,
-  decryptMessagePlaintext,
+  decryptQuoteSource,
   planComposeSeed,
   type ComposeSeedInput,
 } from "./compose-seed";
@@ -54,9 +54,9 @@ describe("planComposeSeed", () => {
     expect(sourceMessage.bodyValues["1"].value).toHaveLength(MAX_MAIL_DISPLAY_CHARACTERS + 1);
   });
   it("bounds both quote paths and includes the shortening marker in the submitted text", () => {
-    const sourcePlaintext = "x".repeat(MAX_MAIL_DISPLAY_CHARACTERS) + "UNQUOTED_TAIL";
+    const sourceContent = { text: "x".repeat(MAX_MAIL_DISPLAY_CHARACTERS) + "UNQUOTED_TAIL", html: null };
     for (const mode of ["reply", "forward"] as const) {
-      const seed = plan({ params: { mode }, sourcePlaintext });
+      const seed = plan({ params: { mode }, sourceContent });
       expect(seed?.kind === "fields" && seed.fields.body).toContain("[Earlier message shortened.]");
       expect(seed?.kind === "fields" && seed.fields.body).not.toContain("UNQUOTED_TAIL");
     }
@@ -161,7 +161,7 @@ describe("planComposeSeed", () => {
       expect(plan({ params: { mode }, sourceMessage: encrypted, runtime: undefined })).toBeNull();
     }
 
-    const reply = plan({ params: { mode: "reply" }, sourceMessage: encrypted, sourcePlaintext: "See you there" });
+    const reply = plan({ params: { mode: "reply" }, sourceMessage: encrypted, sourceContent: { text: "See you there", html: null } });
     const body = reply?.kind === "fields" ? reply.fields.body : "";
     expect(body).toContain("Ann wrote:\n> See you there");
     expect(body).not.toContain("BEGIN PGP");
@@ -255,21 +255,19 @@ describe("decryptDraftFields", () => {
     expect(result.error).toBe("Could not decrypt this draft.");
   });
 
-  it("refuses an HTML-only image draft before the plain-text editor can replace its stored content", async () => {
+  it("opens an HTML-only draft with all of its HTML, never its MIME source", async () => {
     const html = '<p>Screenshot</p><img src="data:image/png;base64,' + "A".repeat(1_400_000) + '">';
-    const plaintext = "Content-Type: text/html\r\n\r\n" + html;
-    jest.mocked(decryptPgpMimeMessage).mockResolvedValueOnce({ plaintext, html, rawMimeFallback: true, signatureVerificationState: "not_signed", hasVerifiedSignature: false });
+    jest.mocked(decryptPgpMimeMessage).mockResolvedValueOnce({ plaintext: null, html, signatureVerificationState: "not_signed", hasVerifiedSignature: false });
     const result = await decryptDraftFields({} as MailRuntime, draft);
-    expect(result.error).toContain("could not be opened safely");
-    expect(result.error).toContain("saved draft has not been changed");
-    expect(result.fields.body).toBe("");
+    expect(result.error).toBeNull();
+    expect(result.fields).toMatchObject({ body: "Screenshot", htmlBody: html });
   });
 
-  it("never seeds raw MIME from a small HTML-only encrypted draft", async () => {
-    jest.mocked(decryptPgpMimeMessage).mockResolvedValueOnce({ plaintext: "Content-Type: text/html\r\n\r\n<p>Keep this draft</p>", html: "<p>Keep this draft</p>", rawMimeFallback: true, signatureVerificationState: "not_signed", hasVerifiedSignature: false });
+  it("refuses a draft that is only a photo, which the editor would save over empty", async () => {
+    const attachments = [{ name: "trail.png", type: "image/png", content: new Uint8Array([1]) }];
+    jest.mocked(decryptPgpMimeMessage).mockResolvedValueOnce({ plaintext: null, html: null, attachments, signatureVerificationState: "not_signed", hasVerifiedSignature: false });
     const result = await decryptDraftFields({} as MailRuntime, draft);
-    expect(result.error).toContain("could not be opened safely");
-    expect(result.fields.body).toBe("");
+    expect(result.error).toContain("saved draft has not been changed");
   });
 
   it("refuses a raw MIME parse fallback even without HTML", async () => {
@@ -338,11 +336,26 @@ it("quotes a complete cached body but decrypts again for an offline preview", as
   const decrypt = jest.mocked(decryptPgpMimeMessage);
   decrypt.mockClear();
   const runtime = {} as MailRuntime;
-  await expect(decryptMessagePlaintext(runtime, source, cached)).resolves.toBe("Full message");
+  await expect(decryptQuoteSource(runtime, source, cached)).resolves.toEqual({ text: "Full message", html: null });
   expect(decrypt).not.toHaveBeenCalled();
   decrypt.mockResolvedValueOnce(cached);
-  await expect(decryptMessagePlaintext(runtime, source, {
+  await expect(decryptQuoteSource(runtime, source, {
     ...cached, plaintext: "Preview", offlinePreviewOnly: true,
-  })).resolves.toBe("Full message");
+  })).resolves.toEqual({ text: "Full message", html: null });
   expect(decrypt).toHaveBeenCalledTimes(1);
+});
+
+it.each([null, " "])("quotes the HTML of an encrypted mail whose text part is %j", async (plaintext) => {
+  const html = '<p>Lunch <b>today</b>?</p><p>Bring:</p><ul><li>bread</li><li><a href="https://example.com/tea">tea</a></li></ul>';
+  const cached = { plaintext, html: `<style>p { color: red }</style>${html}`, hasVerifiedSignature: false, signatureVerificationState: "not_signed" as const };
+  const sourceMessage: JmapEmailMessage = { ...source, textBody: [], bodyValues: {}, bodyStructure: { type: "multipart/encrypted" } };
+  const sourceContent = await decryptQuoteSource({} as MailRuntime, sourceMessage, cached);
+  for (const mode of ["reply", "forward"] as const) {
+    const rich = plan({ params: { mode }, sourceMessage, sourceContent, plainTextMode: false });
+    expect(rich?.kind === "fields" && rich.fields.htmlBody).toContain(`<div data-quoted-html${mode === "forward" ? '="forward"' : ""}>${html}</div>`);
+    const plain = plan({ params: { mode }, sourceMessage, sourceContent });
+    const quote = "Lunch today?\n\nBring:\n\n- bread\n- tea <https://example.com/tea>";
+    const body = plain?.kind === "fields" ? plain.fields.body : "";
+    expect(body).toContain(`\n${mode === "reply" ? quote.replace(/^/gm, "> ") : quote}`);
+  }
 });

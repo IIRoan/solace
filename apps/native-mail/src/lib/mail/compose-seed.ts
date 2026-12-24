@@ -6,11 +6,13 @@ import {
   hasComposeFormatting,
   htmlToPlainText,
   insertPlainTextSignature,
+  isUneditableDraft,
   placeComposeQuote,
   plainTextToComposeHtml,
   readDraftReplyContext,
   resolveMessageReplyRecipients,
   type ComposeTextFields,
+  type MailQuoteSource,
   type QuotedDateOptions,
   type ReplyContext,
   type SignatureSource,
@@ -67,7 +69,7 @@ export interface ComposeSeedInput {
   dateOptions: QuotedDateOptions;
   runtime: MailRuntime | undefined;
   /** The decrypted source body, once an encrypted message has been opened for a reply or forward. */
-  sourcePlaintext?: string;
+  sourceContent?: MailQuoteSource;
   /** Plain-text compose seeds text and no HTML; otherwise the body is the rich editor's HTML. */
   plainTextMode: boolean;
 }
@@ -140,7 +142,7 @@ export function planComposeSeed({
   fromEmail,
   dateOptions,
   runtime,
-  sourcePlaintext,
+  sourceContent,
   plainTextMode,
 }: ComposeSeedInput): ComposeSeedPlan | null {
   if (params.restore) {
@@ -176,7 +178,7 @@ export function planComposeSeed({
   // Quoting must use the decrypted text; the raw body of an encrypted message is PGP armor.
   if (
     (params.mode === "reply" || params.mode === "reply-all" || params.mode === "forward") &&
-    sourcePlaintext === undefined &&
+    sourceContent === undefined &&
     isEncrypted(sourceMessage)
   ) {
     return runtime ? { kind: "decrypt-source" } : null;
@@ -196,8 +198,8 @@ export function planComposeSeed({
             }).to.join(", "),
             subject: prefixSubject(sourceMessage.subject, "Re:"),
           },
-          () => buildReplyHtml(sourceMessage, dateOptions, sourcePlaintext),
-          () => buildReplyBody(sourceMessage, dateOptions, sourcePlaintext),
+          () => buildReplyHtml(sourceMessage, dateOptions, sourceContent),
+          () => buildReplyBody(sourceMessage, dateOptions, sourceContent),
         ),
       };
     case "reply-all": {
@@ -214,8 +216,8 @@ export function planComposeSeed({
             cc: recipients.cc,
             subject: prefixSubject(sourceMessage.subject, "Re:"),
           },
-          () => buildReplyHtml(sourceMessage, dateOptions, sourcePlaintext),
-          () => buildReplyBody(sourceMessage, dateOptions, sourcePlaintext),
+          () => buildReplyHtml(sourceMessage, dateOptions, sourceContent),
+          () => buildReplyBody(sourceMessage, dateOptions, sourceContent),
         ),
       };
     }
@@ -224,8 +226,8 @@ export function planComposeSeed({
         kind: "fields",
         fields: quoteFields(
           { ...EMPTY_FIELDS, subject: prefixSubject(sourceMessage.subject, "Fwd:") },
-          () => buildForwardHtml(sourceMessage, dateOptions, sourcePlaintext),
-          () => buildForwardBody(sourceMessage, dateOptions, sourcePlaintext),
+          () => buildForwardHtml(sourceMessage, dateOptions, sourceContent),
+          () => buildForwardBody(sourceMessage, dateOptions, sourceContent),
         ),
       };
     case "draft": {
@@ -251,7 +253,7 @@ async function decryptMessageContent(
   runtime: MailRuntime,
   message: JmapEmailMessage,
   forDraft: boolean,
-): Promise<{ text: string; html?: string | null; truncated?: boolean }> {
+): Promise<MailQuoteSource & { truncated?: boolean }> {
   const limits = forDraft ? MAIL_DRAFT_TEXT_LIMITS : undefined;
   const decrypted =
     classifyMessageEncryption(message) === "inline_pgp"
@@ -266,22 +268,24 @@ async function decryptMessageContent(
           limits,
         )
       : await decryptPgpMimeMessage(runtime, message.id, message.bodyStructure, undefined, limits);
-  if (forDraft && decrypted.rawMimeFallback) {
-    throw new Error("This draft could not be opened safely here. Edit it on the web. The saved draft has not been changed.");
+  const { plaintext: text, html = null, truncated } = decrypted;
+  if (forDraft && isUneditableDraft({ ...decrypted, text })) {
+    throw new Error("This draft could not be opened safely here. The saved draft has not been changed.");
   }
-  return { text: decrypted.plaintext, html: decrypted.html, truncated: decrypted.truncated };
+  return { text, html, truncated };
 }
 
-/** The plaintext of an inline PGP or PGP/MIME message, bounded for quoting. */
-export async function decryptMessagePlaintext(
+/** The body of an inline PGP or PGP/MIME message, bounded for quoting. */
+export async function decryptQuoteSource(
   runtime: MailRuntime,
   message: JmapEmailMessage,
   cached?: MailDecryptResult,
-): Promise<string> {
-  const content = cached && !cached.offlinePreviewOnly
-    ? { text: cached.plaintext, truncated: cached.truncated }
-    : await decryptMessageContent(runtime, message, false);
-  return limitMailQuoteContent({ text: content.text, truncated: content.truncated }).text ?? "";
+): Promise<MailQuoteSource> {
+  return limitMailQuoteContent(
+    cached && !cached.offlinePreviewOnly
+      ? { text: cached.plaintext, html: cached.html, truncated: cached.truncated }
+      : await decryptMessageContent(runtime, message, false),
+  );
 }
 
 /** A failed draft read returns headers for the error state; the editor closes before seeding or autosaving. */
