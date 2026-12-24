@@ -33,6 +33,7 @@ import {
   DEFAULT_JMAP_MAX_METHOD_CALLS,
   drainMailboxInBatches,
   encryptsOnAppend,
+  findMaskedAddressId,
   getMailSendAttemptStore,
   getPrimaryMailAccountId,
   getSubmissionAccountId,
@@ -771,11 +772,14 @@ export abstract class JmapMailClient {
     return this.getMethodResult<unknown>(envelope, "x:MaskedEmail/set");
   }
 
+  private async listMaskedAddresses(session: JmapSession): Promise<unknown> {
+    const calls = [buildMaskedAddressGetCall(this.requirePrimaryAccountId(session))];
+    return this.getMethodResult<unknown>(await this.call(session, MASKED_ADDRESS_USING, calls), "x:MaskedEmail/get");
+  }
+
   async getMaskedAddresses(session: JmapSession): Promise<MaskedAddress[]> {
-    const accountId = this.requirePrimaryAccountId(session);
     const cipher = await this.maskedAddressCipher();
-    const envelope = await this.call(session, MASKED_ADDRESS_USING, [buildMaskedAddressGetCall(accountId)]);
-    return readMaskedAddresses(this.getMethodResult<unknown>(envelope, "x:MaskedEmail/get"), cipher);
+    return readMaskedAddresses(await this.listMaskedAddresses(session), cipher);
   }
 
   /** Resolves to the new address's id; the address itself comes back with the list. */
@@ -790,7 +794,16 @@ export abstract class JmapMailClient {
       expiry: input.expiry,
       now: Date.now(),
     });
-    return parseCreatedMaskedAddressId(await this.setMaskedAddresses(session, calls));
+    return this.setMaskedAddresses(session, calls).then(parseCreatedMaskedAddressId, async (error: unknown) => {
+      // Only the answer may be lost, and trying again would then make a second address.
+      const made = sealedDetails
+        ? await this.listMaskedAddresses(session)
+            .then((listed) => findMaskedAddressId(listed, sealedDetails))
+            .catch(() => undefined)
+        : undefined;
+      if (!made) throw error;
+      return made;
+    });
   }
 
   async setMaskedAddressEnabled(session: JmapSession, id: string, enabled: boolean): Promise<void> {

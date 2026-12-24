@@ -170,6 +170,11 @@ export async function readMaskedAddresses(
   return addresses.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** The address made with exactly these sealed details, which are never the same twice. */
+export function findMaskedAddressId(result: unknown, sealedDetails: string): string | undefined {
+  return maskedAddressListSchema.parse(result).list.find(({ description }) => description === sealedDetails)?.id;
+}
+
 async function openMaskedAddress(
   record: MaskedAddressRecord,
   cipher: MailboxNameCipher | null,

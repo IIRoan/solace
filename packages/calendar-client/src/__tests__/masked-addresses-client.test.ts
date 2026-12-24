@@ -16,13 +16,14 @@ const SESSION = {
   accounts: { a1: { name: "alex@solace.test" } },
 } as unknown as JmapSession; // Only the fields that name the account are read.
 
-/** Marks what it sealed and for which purpose, so a test can tell sealed text from readable text. */
+let seals = 0;
+/** Marks what it sealed and for which purpose, never the same twice, so a test can tell sealed text from readable text. */
 const cipherFor = (aad: string): MailboxNameCipher => ({
-  seal: async (name) => `enc1.${aad}.${Buffer.from(name).toString("base64url")}`,
+  seal: async (name) => `enc1.${aad}.${Buffer.from(name).toString("base64url")}.${seals++}`,
   open: async (name) => name,
   inspect: async (name) =>
     name.startsWith(`enc1.${aad}.`)
-      ? { kind: "current", name: Buffer.from(name.slice(`enc1.${aad}.`.length), "base64url").toString() }
+      ? { kind: "current", name: Buffer.from(name.split(".")[2] ?? "", "base64url").toString() }
       : { kind: "unreadable" },
   isCurrent: () => true,
   withAad: cipherFor,
@@ -33,6 +34,8 @@ type Stored = { id: string; email: string; enable: boolean; description?: string
 class TestClient extends JmapMailClient {
   readonly stored = new Map<string, Stored>();
   readonly sent: JmapMethodCallLike[] = [];
+  /** What goes wrong with the next create: its answer, or the request before it arrives. */
+  lost: "answer" | "request" | null = null;
   protected readonly emailViews = { row: { properties: [] }, index: { properties: [] }, search: { properties: [] }, detail: { properties: [] } };
 
   constructor(cipher: MailboxNameCipher | null = cipherFor("mailbox")) {
@@ -50,7 +53,11 @@ class TestClient extends JmapMailClient {
 
   protected async executeCall(_session: JmapSession, _using: string[], calls: JmapMethodCallLike[]): Promise<JmapEnvelope> {
     this.sent.push(...calls);
-    return { methodResponses: calls.map(([method, args, id]) => [method, this.answer(method, args), id]) } as JmapEnvelope;
+    const lost = calls.some(([, args]) => "create" in args) ? this.lost : null;
+    if (lost === "request") throw new TypeError("Failed to fetch");
+    const envelope = { methodResponses: calls.map(([method, args, id]) => [method, this.answer(method, args), id]) } as JmapEnvelope;
+    if (lost) throw new TypeError("Failed to fetch");
+    return envelope;
   }
 
   private answer(method: string, args: Record<string, unknown>) {
@@ -105,6 +112,15 @@ describe("masked addresses through the shared mail client", () => {
     expect(await client.getMaskedAddresses(SESSION)).toEqual([]);
     expect(JSON.stringify(client.sent)).not.toMatch(/Bookshop|Orders/);
     expect(client.sent.map(([method]) => method).filter((method) => !method.startsWith("x:MaskedEmail/"))).toEqual([]);
+  });
+
+  it("counts an address as made when only the answer was lost, so trying again never makes a second one", async () => {
+    const { client } = await withAddress();
+    client.lost = "answer";
+    await expect(client.createMaskedAddress(SESSION, bookshop)).resolves.toBe("m2");
+    client.lost = "request";
+    await expect(client.createMaskedAddress(SESSION, bookshop)).rejects.toThrow("Failed to fetch");
+    expect(client.stored.size).toBe(2);
   });
 
   it("keeps a note and unknown keys another device stored while a label was being edited", async () => {
