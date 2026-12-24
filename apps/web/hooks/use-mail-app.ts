@@ -536,12 +536,14 @@ export function useMailApp() {
     anchoredConversation,
     selectedMailboxMessage,
   );
-  const selectedConversationMessage =
-    selectedConversationMessages.find(
-      (message) => message.id === selectedConversationMessageId,
-    ) ?? null;
+  const openedConversationMessage = selectedConversationMessages.find(
+    (message) => message.id === (selectedConversationMessageId ?? selectedMessageId),
+  );
+  // The conversation may hold the text a list row lacks; the row knows the current folder and flags.
   const selectedMessage =
-    selectedConversationMessage ?? selectedMailboxMessage ?? null;
+    openedConversationMessage && selectedMailboxMessage?.id === openedConversationMessage.id
+      ? mergeMailMessage(openedConversationMessage, selectedMailboxMessage)
+      : (openedConversationMessage ?? selectedMailboxMessage);
   useEffect(() => {
     const reply = quickReplyScopeRef.current;
     if (reply && reply.messageId !== selectedMessage?.id) {
@@ -553,6 +555,32 @@ export function useMailApp() {
   const selectedMessageBodyLoaded = selectedMessage
     ? messageHasLoadedBody(selectedMessage)
     : false;
+
+  const clearDecryptedMessage = () => {
+    setSelectedMessagePlaintext(null);
+    setSelectedMessageRead(null);
+    setSelectedMessageDecryptedHtml(null);
+    setSelectedMessageDecryptedAttachments(null);
+    setSelectedMessageSignatureVerificationState("not_signed");
+    setSelectedMessageSenderKeyTrustState(undefined);
+    setSelectedMessageDecryptError(null);
+    setSelectedMessageIsDecrypting(false);
+  };
+  // Decrypted text belongs to the message it came from, so it never outlives that message's turn in the reader.
+  const [decryptedForId, setDecryptedForId] = useState<string | null>(null);
+  if (decryptedForId !== (selectedMessage?.id ?? null)) {
+    setDecryptedForId(selectedMessage?.id ?? null);
+    clearDecryptedMessage();
+  }
+  const selectedEncryption = selectedMessage ? classifyMessageEncryption(selectedMessage) : null;
+  const selectedReadSettled =
+    selectedMessage !== null &&
+    selectedMessageRead !== null &&
+    selectedMessageRead.messageId === selectedMessage.id &&
+    selectedMessageRead.state !== "pending";
+  const selectedDecryptSettled =
+    (selectedEncryption !== "inline_pgp" && selectedEncryption !== "pgp_mime" &&
+      !(selectedMessage && mailSignatureBlobId(selectedMessage))) || selectedReadSettled;
 
   useEffect(() => {
     const mailbox = activeMailboxRef.current;
@@ -920,15 +948,7 @@ export function useMailApp() {
       const mailbox = activeMailboxRef.current;
       if (!selectedMessage || !mailbox) {
         queueMicrotask(() => {
-          if (isCancelled()) return;
-          setSelectedMessagePlaintext(null);
-          setSelectedMessageRead(null);
-          setSelectedMessageDecryptedHtml(null);
-          setSelectedMessageDecryptedAttachments(null);
-          setSelectedMessageSignatureVerificationState("not_signed");
-        setSelectedMessageSenderKeyTrustState(undefined);
-          setSelectedMessageDecryptError(null);
-          setSelectedMessageIsDecrypting(false);
+          if (!isCancelled()) clearDecryptedMessage();
         });
         return;
       }
@@ -2125,9 +2145,9 @@ export function useMailApp() {
   };
 
   // Seeds quote the body once, and only a loaded message says which of the user's addresses it reached.
-  const selectedMessageBodyPending = !selectedMessageBodyLoaded;
+  const selectedMessageBodyPending = !selectedMessageBodyLoaded || !selectedDecryptSettled;
   const reportMissingBody = () => {
-    if (!isMessageBodyLoading) toast.error("This message didn't load. Open it again first.");
+    if (!isMessageBodyLoading && !selectedMessageBodyLoaded) toast.error("This message didn't load. Open it again first.");
   };
 
   const seedMessageReply = (mode: "reply" | "reply-all") => {
@@ -3566,15 +3586,6 @@ export function useMailApp() {
     return messages;
   };
 
-  const selectedEncryption = selectedMessage ? classifyMessageEncryption(selectedMessage) : null;
-  const selectedReadSettled =
-    selectedMessage !== null &&
-    selectedMessageRead !== null &&
-    selectedMessageRead.messageId === selectedMessage.id &&
-    selectedMessageRead.state !== "pending";
-  const selectedDecryptSettled =
-    (selectedEncryption !== "inline_pgp" && selectedEncryption !== "pgp_mime" &&
-      !(selectedMessage && mailSignatureBlobId(selectedMessage))) || selectedReadSettled;
   // The reader opens only once the thread's earlier messages, the body and its decryption are in, so it never shows half loaded.
   const isSelectedConversationReady =
     selectedMessage !== null &&

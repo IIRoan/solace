@@ -1568,6 +1568,14 @@ describe("MessageReader — reply bar", () => {
     expect(reply?.disabled).toBe(true);
   });
 
+  it("can't answer a message that is still being decrypted", () => {
+    render({ message: baseMessage, loading: { messageBody: false, decrypting: true, conversation: false } });
+    expandReplyBar();
+    expect(container.querySelector<HTMLButtonElement>("[aria-label='Send reply']")?.disabled).toBe(true);
+    const reply = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Reply");
+    expect(reply?.disabled).toBe(true);
+  });
+
   it("names the user's own address when replies don't go out from the one the message reached", () => {
     render({ identities: bob, message: toBobsShop });
     expandReplyBar();

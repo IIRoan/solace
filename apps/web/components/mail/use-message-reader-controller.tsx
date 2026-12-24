@@ -162,7 +162,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
     message && ((isMessageBodyLoading && !messageHasLoadedBody(message)) || isConversationLoading),
   );
   // Replies quote the body, and only a loaded message says which of the user's addresses it reached.
-  const canReply = !isBusy && !isBodyLoading && Boolean(message && messageHasLoadedBody(message));
+  const canReply = !isBusy && !isBodyLoading && !isDecrypting && Boolean(message && messageHasLoadedBody(message));
   const hasPrev = navigation?.hasPrev;
   const hasNext = navigation?.hasNext;
   const { settings: displaySettings } = useMailDisplaySettings();
