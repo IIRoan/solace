@@ -120,7 +120,7 @@ export const SETTINGS_MAIL_ITEMS: readonly SettingsNavItem<SettingsMailId>[] = [
   {
     id: "mail-display",
     label: "Content & display",
-    description: "Remote images, trusted senders, and reading appearance",
+    description: "Remote images, links, trusted senders, and appearance",
   },
   {
     id: "mail-list",
