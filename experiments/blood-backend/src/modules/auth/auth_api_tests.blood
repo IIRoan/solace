@@ -1,0 +1,243 @@
+/// Signing in, changing and recovering a password, and what guards a session, through the whole API.
+namespace solace.auth
+
+const WRONG_KIT: str = "Email or recovery key is incorrect."
+
+priv fn sign_in(app: solace.web.App, device: solace.web.Client, email: str, key: str) -> solace.web.Reply needs { solace.System, native.Native, std.tasks.Tasks } {
+    app.send(device, "POST", "/api/auth/sign-in/email", "{'email':'$email','password':'$key'}")
+}
+/// The fields of an envelope over account key 2.
+priv fn envelope(salt: str) -> str { "'kdfSalt':'$salt','wrappedAccountKey':'account under $salt','wrappedSearchKey':'search','keyVersion':2" }
+priv fn kit_key(letter: str) -> str {
+    let key: str = "rk2:"
+    for _ in 0..43 { key.push(letter) }
+    key
+}
+/// An account with password `a` whose envelope is `first`.
+priv fn enrolled(app: solace.web.App) -> solace.web.Client needs { solace.System, native.Native, std.tasks.Tasks } fails { sql.Error } {
+    let who = app.account()?
+    app.password(who, solace.web.auth_key("a"))?
+    assert app.send(who, "PUT", "/api/e2ee/password", "{${envelope("first")},'enrollmentAuthKey':'${solace.web.auth_key("a")}'}").at("/kdfSalt") == "first"
+    who
+}
+
+test "signing in takes the derived key of the right account" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let (right, wrong) = (solace.web.auth_key("a"), solace.web.auth_key("b"))
+        app.password(ada, right)?
+        let phone = solace.web.guest()
+        let opened = sign_in(app, phone, std.text.ascii_upper_str(ada.email), right)
+        assert opened.status == 200 && opened.at("/user/id") == ada.id && opened.at("/redirect") == "false"
+        assert app.send(phone.with(opened.cookie()), "GET", "/api/me", "").at("/user/email") == ada.email
+        // A wrong password and an unknown address answer the same.
+        let (refused, unknown) = (sign_in(app, phone, ada.email, wrong), sign_in(app, phone, "nobody@solace.test", right))
+        assert refused.status == 401 && refused.at("/code") == "INVALID_EMAIL_OR_PASSWORD" && refused.text == unknown.text && refused.status == unknown.status
+        assert sign_in(app, phone, ada.email, "a readable password").at("/code") == "AUTH_KEY_REQUIRED"
+        assert sign_in(app, phone, "nobody", right).at("/code") == "INVALID_EMAIL"
+        // The sixth attempt in a minute has to wait.
+        assert sign_in(app, phone, ada.email, right).status == 429 && sign_in(app, solace.web.guest(), ada.email, right).status == 200
+        // A hash from before derived keys never opens.
+        app.run(sql"UPDATE account SET password = substr(password, 5) WHERE user_id = ${ada.id}")?
+        assert sign_in(app, solace.web.guest(), ada.email, right).status == 401
+    }
+}
+
+test "a request with cookies must come from Solace" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let origins: Vec<(str, str)> = [("https://solace.example", "INVALID_ORIGIN"), ("null", "MISSING_OR_NULL_ORIGIN"), ("http://localhost:4100.example", "INVALID_ORIGIN")]
+        for (origin, code) in origins {
+            let elsewhere = ada.clone()
+            elsewhere.headers.retain { h => h.name != "origin" }
+            elsewhere.headers.push(solace.web.Pair { name: "origin", value: origin.clone() })
+            let refused = app.send(elsewhere, "POST", "/api/auth/sign-out", "{}")
+            std.test.assert_eq(origin, "${refused.status} ${refused.at("/code")}", "403 $code")
+        }
+        assert app.send(ada, "GET", "/api/categories", "").status == 200
+        for url in ["https://solace.example", "//solace.example", "/%2f/solace.example", "/\\\\solace.example"] {
+            std.test.assert_eq(url, app.send(ada, "POST", "/api/auth/sign-out", "{'callbackURL':'$url'}").at("/code"), "INVALID_CALLBACK_URL")
+        }
+        assert app.send(ada, "POST", "/api/auth/sign-out", "{'callbackURL':'/calendar'}").status == 200
+        assert app.send(ada, "GET", "/api/categories", "").status == 401
+    }
+}
+
+test "sessions are listed and ended by their owner" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        app.password(ada, solace.web.auth_key("a"))?
+        let phone = ada.with(sign_in(app, ada, ada.email, solace.web.auth_key("a")).cookie())
+        assert app.send(ada, "GET", "/api/auth/list-sessions", "").at("/2") == "null"
+        let theirs = app.send(ada, "GET", "/api/auth/get-session", "").at("/session/token")
+        // Another account's token is answered like one's own, and stays.
+        assert app.send(bob, "POST", "/api/auth/revoke-session", "{'token':'$theirs'}").at("/status") == "true"
+        assert app.send(ada, "GET", "/api/user", "").status == 200
+        assert app.send(phone, "POST", "/api/auth/revoke-other-sessions", "").status == 200
+        assert app.send(ada, "GET", "/api/user", "").status == 401 && app.send(phone, "GET", "/api/user", "").status == 200
+        // Looking at sessions takes one younger than a day.
+        app.run(sql"UPDATE session SET created_at = created_at - interval '25 hours' WHERE user_id = ${ada.id}")?
+        assert app.send(phone, "GET", "/api/auth/list-sessions", "").at("/code") == "SESSION_NOT_FRESH"
+        assert app.send(phone, "POST", "/api/auth/revoke-sessions", "").status == 200 && app.send(phone, "GET", "/api/auth/get-session", "").text == "null"
+        assert app.send(phone, "GET", "/api/me", "").text == "{\"user\":null}"
+    }
+}
+
+test "a new password brings its envelope, or nothing changes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = enrolled(app)?
+        let other = ada.with(sign_in(app, ada, ada.email, solace.web.auth_key("a")).cookie())
+        let (old, next) = (solace.web.auth_key("a"), solace.web.auth_key("n"))
+        let keys = ",'passwordEnvelope':{${envelope("second")}}"
+        let cases: Vec<(str, str)> = [
+            ("{'email':'${ada.email}','currentPassword':'$old','newPassword':'$next'}", "PASSWORD_ENVELOPE_REQUIRED"),
+            ("{'email':'${ada.email}','currentPassword':'${solace.web.auth_key("x")}','newPassword':'$next'$keys}", "INVALID_PASSWORD"),
+            ("{'email':'other@solace.test','currentPassword':'$old','newPassword':'$next'$keys}", "AUTH_KEY_EMAIL_MISMATCH"),
+            ("{'email':'${ada.email}','currentPassword':'$old','newPassword':'readable'$keys}", "AUTH_KEY_REQUIRED"),
+        ]
+        // Five changes in a quarter of an hour is the limit, so each device has its own address.
+        for (body, code) in cases { std.test.assert_eq(body, app.send(ada, "POST", "/api/auth/change-password", body).at("/code"), code) }
+        assert app.count(sql"SELECT 1 FROM user_encryption_password WHERE user_id = ${ada.id} AND kdf_salt = 'first'")? == 1
+        let changed = app.send(ada, "POST", "/api/auth/change-password", "{'email':'${ada.email}','currentPassword':'$old','newPassword':'$next','revokeOtherSessions':true$keys}")
+        assert changed.status == 200 && changed.at("/envelopeStored") == "true"
+        assert app.count(sql"SELECT 1 FROM user_encryption_password WHERE user_id = ${ada.id} AND kdf_salt = 'second'")? == 1
+        assert app.send(other, "GET", "/api/user", "").status == 401 && app.send(ada, "GET", "/api/user", "").status == 200
+        assert sign_in(app, solace.web.guest(), ada.email, old).status == 401 && sign_in(app, solace.web.guest(), ada.email, next).status == 200
+    }
+}
+
+test "of eight password changes at once the envelope belongs to the winner" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = enrolled(app)?
+        let letters = "bcdefghi"
+        let devices: Vec<solace.web.Client> = []
+        for _ in 0..8 { let d = solace.web.guest(); d.cookie = ada.cookie.clone(); devices.push(d) }
+        let statuses = std.tasks.for_n_bounded<u16>(8, 8, |i| {
+            let letter = letters[i..i + 1]
+            app.send(devices[i], "POST", "/api/auth/change-password",
+                "{'email':'${ada.email}','currentPassword':'${solace.web.auth_key("a")}','newPassword':'${solace.web.auth_key(letter)}','passwordEnvelope':{${envelope("salt $letter")}}}").status
+        })
+        assert statuses.count { s => s == 200 } == 1 && statuses.count { s => s >= 500 } == 0
+        for i in 0..8 {
+            let letter = letters[i..i + 1]
+            let opens = sign_in(app, solace.web.guest(), ada.email, solace.web.auth_key(letter)).status == 200
+            assert opens == (statuses[i] == 200)
+            if opens { assert app.count(sql"SELECT 1 FROM user_encryption_password WHERE user_id = ${ada.id} AND kdf_salt = ${"salt $letter"}")? == 1 }
+        }
+    }
+}
+
+test "a recovery kit resets the password once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = enrolled(app)?
+        let kit = kit_key("k")
+        let wrapped = "'wrappedAccountKey':'under the kit','wrappedSearchKey':'s','keyVersion':2"
+        assert app.send(ada, "PUT", "/api/e2ee/recovery-kit", "{'currentPassword':'${solace.web.auth_key("x")}','recoveryAuthKey':'$kit',$wrapped}").at("/message") == "Incorrect password"
+        assert app.send(ada, "PUT", "/api/e2ee/recovery-kit", "{'currentPassword':'${solace.web.auth_key("a")}','recoveryAuthKey':'$kit',$wrapped}").at("/exists") == "true"
+        assert app.count(sql"SELECT 1 FROM user_recovery_kit WHERE user_id = ${ada.id} AND auth_key_hash LIKE 'rk2:scrypt:%' AND strpos(auth_key_hash, $kit) = 0")? == 1
+        let guest = solace.web.guest()
+        let started = app.send(guest, "POST", "/api/auth/recovery/start", "{'email':'${ada.email}','recoveryAuthKey':'$kit'}")
+        assert started.at("/wrappedAccountKey") == "under the kit"
+        // A wrong key, an unknown address and an account without a kit answer the same.
+        let bob = app.account()?
+        let refusals: Vec<(str, str)> = [(ada.email.clone(), kit_key("w")), ("nobody@solace.test", kit.clone()), (bob.email.clone(), kit.clone()), (ada.email.clone(), "k")]
+        for (email, key) in refusals {
+            let refused = app.send(guest, "POST", "/api/auth/recovery/start", "{'email':'$email','recoveryAuthKey':'$key'}")
+            assert refused.status == 401 && refused.at("/message") == WRONG_KIT
+        }
+        // Eight resets at once: the kit is good for one.
+        let devices: Vec<solace.web.Client> = []
+        for _ in 0..8 { devices.push(solace.web.guest()) }
+        let statuses = std.tasks.for_n_bounded<u16>(8, 8, |i| {
+            app.send(devices[i], "POST", "/api/auth/recovery/complete",
+                "{'email':'${ada.email}','recoveryAuthKey':'$kit','newPassword':'${solace.web.auth_key("r")}','passwordEnvelope':{${envelope("reset $i")}}}").status
+        })
+        assert statuses.count { s => s == 200 } == 1 && statuses.count { s => s == 401 } == 7
+        assert app.send(ada, "GET", "/api/user", "").status == 401 && app.count(sql"SELECT 1 FROM user_recovery_kit WHERE user_id = ${ada.id}")? == 0
+        assert sign_in(app, guest, ada.email, solace.web.auth_key("a")).status == 401 && sign_in(app, guest, ada.email, solace.web.auth_key("r")).status == 200
+    }
+}
+
+test "a passkey must have been used in this very session" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        let jar = Cookies.new(app.config)
+        let session = app.send(ada, "GET", "/api/auth/get-session", "").at("/session/id")
+        app.run(sql"""
+            INSERT INTO passkey (id, "publicKey", "userId", "credentialID", counter, "deviceType", "backedUp") VALUES (${ada.id}, 'key', ${ada.id}, ${ada.id}, 0, 'singleDevice', false)
+            """)?
+        assert app.send(ada, "GET", "/api/categories", "").status == 403 && app.send(ada, "GET", "/api/account/auth-status", "").at("/requiresPasskeyStepUp") == "true"
+        let at = solace.now().seconds()
+        let step_up = solace.split(jar.step_up(ada.id, session, at), ';')[0].clone()
+        let verified = ada.with("${ada.cookie}; $step_up")
+        assert app.send(verified, "GET", "/api/categories", "").status == 200 && app.send(verified, "GET", "/api/account/auth-status", "").at("/requiresPasskeyStepUp") == "false"
+        // Another session's, another user's, an expired and a changed one do not count.
+        let refused: Vec<str> = [jar.step_up(ada.id, "other", at), jar.step_up(bob.id, session, at), jar.step_up(ada.id, session, at - 2 * SESSION_SECONDS), "${step_up}x"]
+        for c in refused { assert app.send(ada.with("${ada.cookie}; ${solace.split(c, ';')[0]}"), "GET", "/api/categories", "").status == 403 }
+        assert app.send(ada, "POST", "/api/auth/change-password", "{'email':'${ada.email}','currentPassword':'a','newPassword':'b','passwordEnvelope':{${envelope("s")}}}").at("/code") == "PASSKEY_STEP_UP_REQUIRED"
+    }
+}
+
+test "an account on its second key wants clients that know it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = enrolled(app)?
+        let old = ada.clone()
+        old.headers.retain { h => !h.name.starts_with("x-solace") }
+        let calendar = "{'encryptedName':'c','color':'blue'}"
+        assert app.send(old, "GET", "/api/calendars", "").status == 200 && app.send(old, "GET", "/api/e2ee/bootstrap", "").status == 409
+        let refused = app.send(old, "POST", "/api/calendars", calendar)
+        assert refused.status == 409 && refused.at("/message") == "Update Solace to open this account's encryption format."
+        let locked = ada.clone()
+        locked.headers.retain { h => h.name != "x-solace-account-key-version" }
+        assert app.send(locked, "POST", "/api/calendars", calendar).at("/message") == "Sign in again to update this device's encryption keys."
+        assert app.send(ada, "POST", "/api/calendars", calendar).status == 200
+        // An account that is being deleted takes no more writes.
+        app.run(sql"INSERT INTO account_deletion (user_id) VALUES (${ada.id})")?
+        assert app.send(ada, "GET", "/api/calendars", "").status == 409
+    }
+}
+
+test "a one-time token opens one session on one device" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let token = app.send(ada, "GET", "/api/auth/one-time-token/generate", "").at("/token")
+        assert token.len() == 32 && app.count(sql"SELECT 1 FROM verification WHERE strpos(identifier || value, $token) > 0")? == 0
+        let devices: Vec<solace.web.Client> = []
+        for _ in 0..8 { devices.push(solace.web.guest()) }
+        let answers = std.tasks.for_n_bounded<str>(8, 8, |i| app.send(devices[i], "POST", "/api/auth/one-time-token/verify", "{'token':'$token'}").at("/user/id"))
+        assert answers.count { a => a == ada.id } == 1
+        let late = app.send(ada, "GET", "/api/auth/one-time-token/generate", "").at("/token")
+        app.run(sql"UPDATE verification SET expires_at = now() - interval '1 minute' WHERE identifier LIKE 'one-time-token:%'")?
+        assert app.send(solace.web.guest(), "POST", "/api/auth/one-time-token/verify", "{'token':'$late'}").at("/message") == "Invalid token"
+    }
+}
+
+test "a profile changes its name and nothing else" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        assert app.send(ada, "POST", "/api/auth/update-user", "{'name':'Zoë 🦊'}").status == 200 && app.send(ada, "GET", "/api/user", "").at("/name") == "Zoë 🦊"
+        for body in ["{'email':'new@solace.test'}", "{'image':'https://images.example/a.png'}", "{}", "[]"] { std.test.assert_eq(body, app.send(ada, "POST", "/api/auth/update-user", body).status, 400) }
+        assert app.send(ada, "GET", "/api/user", "").at("/email") == ada.email && app.send(ada, "POST", "/api/auth/delete-user", "{}").status == 404
+        assert app.send(solace.web.guest(), "GET", "/api/user", "").status == 401
+    }
+}

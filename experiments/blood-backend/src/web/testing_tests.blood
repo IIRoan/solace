@@ -41,7 +41,14 @@ pub fn App.close(move a: App) needs { std.sys.Host } {
 }
 
 /// Real hashing takes a tenth of a second, which these tests do not need.
-layer QuickHash: solace.auth.Hasher { fn derive(text: str, salt: str) -> Vec<u8> { std.crypto.hmac_sha256(salt, text).to_vec() } }
+layer QuickHash: solace.auth.Hasher {
+    fn derive(text: str, salt: str) -> Vec<u8> {
+        let half = std.crypto.hmac_sha256(salt, text)
+        let key = half.to_vec()
+        for b in half { key.push(b) }
+        key
+    }
+}
 
 pub struct Reply { pub status: u16, pub text: str, pub cookies: Vec<str> }
 
@@ -51,10 +58,43 @@ pub fn Reply.at(r: Reply, path: str) -> str {
     if value.as_str() is .Some(text) { text.clone() } else { value.encode() }
 }
 
-/// Somebody who sends requests; a guest has no cookie.
-pub struct Client { pub id: str, pub email: str, pub cookie: str }
+/// The cookies the answer sets, as the browser sends them back.
+pub fn Reply.cookie(r: Reply) -> str {
+    let kept: Vec<str> = []
+    for c in r.cookies { let pair = solace.split(c, ';')[0]; if !pair.ends_with("=") { kept.push(pair.clone()) } }
+    std.text.join(kept, "; ")
+}
 
-pub fn guest() -> Client { Client { id: "", email: "", cookie: "" } }
+/// Somebody who sends requests from an address of their own; a guest has no cookie.
+pub struct Client { pub id: str, pub email: str, pub cookie: str, pub headers: Vec<Pair> }
+
+/// Every current client names its origin and the encryption format it understands.
+pub fn guest() -> Client needs { std.sys.Random } {
+    let b = solace.random_bytes(3)
+    let headers: Vec<Pair> = [
+        Pair { name: "x-real-ip", value: "10.${b[0]}.${b[1]}.${b[2]}" }, Pair { name: "origin", value: "http://localhost:4100" },
+        Pair { name: "x-solace-encryption-version", value: "2" }, Pair { name: "x-solace-account-key-version", value: "2" },
+    ]
+    Client { id: "", email: "", cookie: "", headers }
+}
+
+/// The same person on another device, signed in with `cookie`.
+pub fn Client.with(c: Client, cookie: str) -> Client { Client { id: c.id.clone(), email: c.email.clone(), cookie: cookie.clone(), headers: c.headers.clone() } }
+
+/// A well-formed key as clients derive it from a password.
+pub fn auth_key(letter: str) -> str {
+    let key: str = "solace-ak1:"
+    for _ in 0..43 { key.push(letter) }
+    key
+}
+/// Gives the account a password.
+pub fn App.password(a: App, who: Client, key: str) needs { solace.System } fails { sql.Error } {
+    let hash = provide { QuickHash } { solace.auth.hash_password(key) }
+    a.run(sql"""
+        INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at)
+        VALUES (${solace.cuid()}, ${who.id}, 'credential', ${who.id}, $hash, now(), now())
+        """)?
+}
 
 /// A signed-in account with nothing in it.
 pub fn App.account(a: App) -> Client needs { solace.System } fails { sql.Error } {
@@ -65,7 +105,7 @@ pub fn App.account(a: App) -> Client needs { solace.System } fails { sql.Error }
         let session = solace.auth.create_session(id, false)?
         let jar = solace.auth.CookieJar.settings()
         let name = jar.name("session_token")
-        Client { id, email, cookie: solace.split(jar.signed(name, session.token, .None), ';')[0].clone() }
+        Client { id, email, cookie: solace.split(jar.signed(name, session.token, .None), ';')[0].clone(), headers: guest().headers }
     }
 }
 
@@ -77,7 +117,9 @@ pub fn App.send(a: App, who: Client, method: str, target: str, body: str) -> Rep
     let cut = std.text.find(target, "?") ?? target.len()
     let path = target[0..cut].clone()
     let route = best_route(a.routes, method, path) ?? { return Reply { status: 404, text: "", cookies: [] } }
-    let headers: Vec<Pair> = [Pair { name: "content-type", value: "application/json" }, Pair { name: "cookie", value: who.cookie.clone() }]
+    let headers = who.headers.clone()
+    headers.push(Pair { name: "content-type", value: "application/json" })
+    if !who.cookie.is_empty() { headers.push(Pair { name: "cookie", value: who.cookie.clone() }) }
     let cx = Context {
         method: method.clone(), path: path.clone(), query: target[std.num.min(cut + 1, target.len())..target.len()].clone(), headers,
         params: captures(route.path, path), body: std.bytes.of_str(std.text.replace(body, "'", "\"")), request_id: "test",
@@ -128,3 +170,35 @@ pub fn App.count(a: App, query: sql.Query) -> i64 needs { solace.System } fails 
 pub fn App.run(a: App, query: sql.Query) needs { solace.System } fails { sql.Error } {
     provide { sql.pg.Pooled(a.pool) } { let _ = query.exec()? }
 }
+
+/// A signed-in account with one calendar on an API of its own: where most tests start.
+pub struct Desk { pub app: App, pub who: Client, pub calendar: str }
+
+pub fn Desk.open() -> Desk needs { std.sys.Host, native.Native, std.tasks.Tasks } fails { sql.Error } {
+    let app = App.open()?
+    errdefer app.close()
+    let who = app.account()?
+    let calendar = app.send(who, "POST", "/api/calendars", "{'encryptedName':'c','color':'blue'}").at("/id")
+    Desk { app, who, calendar }
+}
+pub fn Desk.close(move d: Desk) needs { std.sys.Host } {
+    let Desk { app, .. } = move d
+    app.close()
+}
+pub fn Desk.send(d: Desk, method: str, target: str, body: str) -> Reply needs { solace.System, native.Native, std.tasks.Tasks } { d.app.send(d.who, method, target, body) }
+pub fn Desk.count(d: Desk, query: sql.Query) -> i64 needs { solace.System } fails { sql.Error } { d.app.count(query)? }
+pub fn Desk.run(d: Desk, query: sql.Query) needs { solace.System } fails { sql.Error } { d.app.run(query)? }
+
+/// The body of a sealed event on 1 June 2099, with `more` fields after it.
+pub fn Desk.body(d: Desk, id: str, more: str) -> str {
+    "{'id':'$id','calendarId':'${d.calendar}','start':'2099-06-01T09:00:00.000Z','end':'2099-06-01T10:00:00.000Z','encryptedContent':'sealed','encryptionKeyVersion':2$more}"
+}
+/// Creates one and gives back its id.
+pub fn Desk.event(d: Desk, more: str) -> str needs { solace.System, native.Native, std.tasks.Tasks, std.test.Asserts } {
+    let id = proposed_id()
+    let made = d.send("POST", "/api/events", d.body(id, more))
+    std.test.assert_eq(made.text, made.at("/id"), id)
+    id
+}
+/// The field that makes an event repeat every day.
+pub const DAILY: str = ",'recurrence':'{\\'frequency\\':\\'daily\\',\\'interval\\':1}'"

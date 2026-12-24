@@ -1,0 +1,129 @@
+/// Keys, devices and re-sealing through the whole API: the server keeps ciphertext apart and never lets it go backwards.
+namespace solace.e2ee
+
+/// What an envelope over account key `version` says.
+priv fn wrapped(salt: str, version: i32) -> str { "'kdfSalt':'$salt','wrappedAccountKey':'account under $salt','wrappedSearchKey':'search','keyVersion':$version" }
+/// An account with password `a` whose envelope is `first`.
+priv fn enrolled(app: solace.web.App) -> solace.web.Client needs { solace.System, native.Native, std.tasks.Tasks } fails { sql.Error } {
+    let who = app.account()?
+    app.password(who, solace.web.auth_key("a"))?
+    assert app.send(who, "PUT", "/api/e2ee/password", "{${wrapped("first", 2)},'enrollmentAuthKey':'${solace.web.auth_key("a")}'}").at("/kdfSalt") == "first"
+    who
+}
+/// A sealed envelope of an account key generation, as clients store it.
+priv fn sealed(version: i32, text: str) -> str { "{\"version\":$version,\"algorithm\":\"AES-GCM\",\"iv\":\"iv\",\"ciphertext\":\"$text\"}" }
+
+test "eight first devices share the one envelope that was stored" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        app.password(ada, solace.web.auth_key("a"))?
+        let proof = ",'enrollmentAuthKey':'${solace.web.auth_key("a")}'"
+        assert app.send(ada, "GET", "/api/e2ee/bootstrap", "").at("/passwordEnvelope") == "null"
+        assert app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("s", 2)}}").at("/message") == "Sign in again before setting up encryption."
+        assert app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("s", 2)},'enrollmentAuthKey':'${solace.web.auth_key("b")}'}").status == 409
+        assert app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("s", 1)}$proof}").at("/message") == "Enrollment requires account key version 2."
+        app.run(sql"DELETE FROM rate_limit")?
+        let salts = std.tasks.for_n_bounded<str>(5, 5, |i| app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("salt $i", 2)},'createOnly':true$proof}").at("/kdfSalt"))
+        let stored = app.send(ada, "GET", "/api/e2ee/bootstrap", "").at("/passwordEnvelope/kdfSalt")
+        assert stored.starts_with("salt ") && salts.count { s => s == stored } == 5
+    }
+}
+
+test "an envelope is replaced only over the one the client read" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = enrolled(app)?
+        let expected = ",'expectedKdfSalt':'first','expectedWrappedAccountKey':'account under first'"
+        for body in ["{${wrapped("next", 2)}}", "{${wrapped("next", 2)},'expectedKdfSalt':'first'}", "{${wrapped("next", 2)},'expectedKdfSalt':'old','expectedWrappedAccountKey':'account under first'}", "{${wrapped("next", 1)}$expected}"] {
+            std.test.assert_eq(body, app.send(ada, "PUT", "/api/e2ee/password", body).status, 409)
+        }
+        // A create over an existing envelope answers with that one.
+        assert app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("next", 2)},'createOnly':true}").at("/kdfSalt") == "first"
+        let statuses = std.tasks.for_n_bounded<u16>(8, 8, |i| app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("next $i", 2)}$expected}").status)
+        assert statuses.count { s => s == 200 } == 1 && statuses.count { s => s == 409 } == 7
+    }
+}
+
+test "a device keeps its keys to itself" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (enrolled(app)?, app.account()?)
+        let device = "'deviceId':'phone','publicKey':'local-device-key-v2','publicKeyAlgorithm':'AES-GCM-256-LOCAL-v2','wrapAlgorithm':'AES-GCM-256-LOCAL-v2','keyVersion':2"
+        let made = app.send(ada, "PUT", "/api/e2ee/device", "{$device,'deviceLabel':'My phone'}")
+        assert made.status == 200 && made.at("/wrappedAccountKey") == "" && made.at("/deviceLabel") == "null"
+        // The same device registers in place, and nothing it wrapped is accepted.
+        assert app.send(ada, "PUT", "/api/e2ee/device", "{$device}").at("/id") == made.at("/id")
+        assert app.send(ada, "PUT", "/api/e2ee/device", "{$device,'wrappedAccountKey':'key'}").status == 400
+        for old in ["'keyVersion':1", "'wrapAlgorithm':'RSA-OAEP-4096'", "'publicKeyAlgorithm':'RSA-OAEP-4096'", "'publicKey':'a real public key'"] {
+            let name = solace.split(old, ':')[0]
+            let fields: Vec<str> = []
+            for field in solace.split(device, ',') { fields.push(if field.starts_with("$name:") { old.clone() } else { field.clone() }) }
+            std.test.assert_eq(old, app.send(ada, "PUT", "/api/e2ee/device", "{${std.text.join(fields, ",")}}").status, 409)
+        }
+        assert app.send(bob, "DELETE", "/api/e2ee/devices/phone", "").status == 404
+        assert app.send(ada, "DELETE", "/api/e2ee/devices/phone", "").status == 200 && app.send(ada, "DELETE", "/api/e2ee/devices/phone", "").status == 404
+        // Keys that only a recovery kit still holds are recovered, never replaced.
+        app.run(sql"INSERT INTO user_recovery_kit (user_id, auth_key_hash, wrapped_account_key, wrapped_search_key, key_version, created_at) VALUES (${ada.id}, 'rk2:scrypt:a:b', 'k', 's', 2, now())")?
+        app.run(sql"DELETE FROM user_encryption_password WHERE user_id = ${ada.id}")?
+        assert app.send(ada, "GET", "/api/e2ee/bootstrap", "").at("/recoveryKitRequired") == "true"
+        assert app.send(ada, "PUT", "/api/e2ee/device", "{$device}").at("/message") == KEY_RECOVERY_REQUIRED
+        assert app.send(ada, "PUT", "/api/e2ee/password", "{${wrapped("new", 2)},'enrollmentAuthKey':'${solace.web.auth_key("a")}'}").at("/message") == KEY_RECOVERY_REQUIRED
+        assert app.send(ada, "DELETE", "/api/e2ee/recovery-kit", "").at("/message") == KEY_RECOVERY_REQUIRED
+    }
+}
+
+test "what is stored in an older form is reported until it is sealed again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let (coloured, unbound, trashed) = (d.event(",'color':'red'"), d.event(""), d.event(""))
+        let clean = d.send("GET", "/api/e2ee/upgrades", "")
+        assert clean.at("/eventsWithReadableAttributes/0") == coloured && clean.at("/eventsWithReadableAttributes/1") == "null" && clean.at("/eventsWithUnboundContent") == "[]"
+        d.run(sql"UPDATE calendar_event SET encryption_key_version = 1 WHERE id IN ($unbound, $trashed)")?
+        assert d.send("DELETE", "/api/events/$trashed", "").status == 200
+        d.run(sql"INSERT INTO event_notification (id, event_id, notification_type, minutes_before, notification_time, notification_date_local, updated_at) VALUES ($unbound, $unbound, 'email', 5, '2099-06-01', '2099-06-01', now())")?
+        d.run(sql"UPDATE calendar_event SET external_id = 'mailed', encryption_state = 'plaintext', encrypted_content = NULL, title = 'readable', color = NULL WHERE id = $coloured")?
+        let found = d.send("GET", "/api/e2ee/upgrades", "")
+        assert found.at("/eventsWithUnboundContent") == "[\"$unbound\"]" && found.at("/trashWithUnboundContent") == "1" && found.at("/readableInvitations") == "1"
+        assert found.at("/eventsWithUnsealedReminders/0") == unbound
+        // Another account is told of nothing.
+        assert d.app.send(d.app.account()?, "GET", "/api/e2ee/upgrades", "").at("/eventsWithUnboundContent") == "[]"
+        assert d.send("POST", "/api/events/$unbound/seal-encryption", "{'encryptedContent':'bound','encryptionKeyVersion':2,'expectedEncryptedContent':'sealed'}").status == 200
+        assert d.send("GET", "/api/e2ee/upgrades", "").at("/eventsWithUnboundContent") == "[]"
+    }
+}
+
+/// The status of replacing one calendar's name.
+priv fn replaced(app: solace.web.App, who: solace.web.Client, id: str, expected: str, given: str) -> u16 needs { solace.System, native.Native, std.tasks.Tasks } {
+    let quoted = std.text.replace(expected, "\"", "\\\"")
+    app.send(who, "PUT", "/api/e2ee/retained-content", "{'kind':'calendarName','id':'$id','expectedEncryptedContent':'$quoted','encryptionKeyVersion':1,'encryptedContent':$given}").status
+}
+
+test "older ciphertext is replaced in place, page after page" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = enrolled(app)?
+        app.run(sql"""
+            INSERT INTO calendar (id, user_id, name, encrypted_name, encryption_state, encryption_key_version, color, created_at, updated_at)
+            SELECT ${ada.id} || lpad(n::text, 3, '0'), ${ada.id}, '', ${sealed(1, "old")}, 'encrypted', 1, 'blue', now(), now() FROM generate_series(1, 40) n
+            """)?
+        let first = app.send(ada, "GET", "/api/e2ee/retained-content", "")
+        assert first.at("/counts/0/kind") == "calendarName" && first.at("/counts/0/generationOne") == "40" && first.at("/batch/31/kind") == "calendarName" && first.at("/batch/32") == "null"
+        let second = app.send(ada, "GET", "/api/e2ee/retained-content?afterKind=${first.at("/nextCursor/kind")}&afterId=${first.at("/nextCursor/id")}", "")
+        assert second.at("/batch/0/id") == "${ada.id}033" && second.at("/batch/7/id") == "${ada.id}040" && second.at("/batch/8") == "null" && second.at("/nextCursor") == "null"
+        assert app.send(ada, "GET", "/api/e2ee/retained-content?afterKind=calendarName", "").status == 400
+        let id: str = "${ada.id}001"
+        assert replaced(app, app.account()?, id, sealed(1, "old"), sealed(2, "theirs")) == 409
+        assert replaced(app, ada, id, sealed(1, "stale"), sealed(2, "new")) == 409 && replaced(app, ada, id, sealed(1, "old"), sealed(1, "new")) == 400 && replaced(app, ada, id, sealed(1, "old"), "'plain'") == 400
+        assert replaced(app, ada, id, sealed(1, "old"), sealed(2, "new")) == 200
+        // Content on the second key never goes back, not even over itself.
+        assert replaced(app, ada, id, sealed(2, "new"), sealed(2, "newer")) == 409
+        assert app.count(sql"SELECT 1 FROM calendar WHERE id = $id AND encrypted_name = ${sealed(2, "new")} AND encryption_key_version = 1")? == 1
+        assert app.send(ada, "GET", "/api/e2ee/retained-content", "").at("/counts/0/generationOne") == "39"
+    }
+}
