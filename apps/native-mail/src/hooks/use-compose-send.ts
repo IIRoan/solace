@@ -29,7 +29,7 @@ import {
   type OutgoingMimeAttachment,
   type SentJmapMessage,
 } from "@workspace/calendar-core";
-import { EARLIER_VERSION_SENT, MAY_BE_SENT, useFailedSend } from "./use-failed-send";
+import { earlierVersionNotice, MAY_BE_SENT, useFailedSend } from "./use-failed-send";
 import { useHeldSendToast } from "./use-held-send-toast";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { useRecentContacts } from "@workspace/native-core/hooks/use-recent-contacts";
@@ -79,6 +79,7 @@ type ComposeSendInput = {
   identityId: string | null;
   composeContext: ReturnType<typeof resolveComposeContext>;
   settings: MailComposeSettings;
+  beginHandOff: () => void;
   settleDraftSave: (sentHtml: string, sendScope: string) => Promise<SettledDraft>;
   setError: (message: string | null) => void;
   /** Closes compose once nothing is left to ask; the send goes on without it. */
@@ -93,6 +94,7 @@ type ComposeSendInput = {
 
 /** Only a send slow enough to wonder about is announced while it runs. */
 const SENDING_NOTICE_DELAY_MS = 1500;
+const NOT_KEPT = "Keep Solace open until your message is sent. This device couldn't store a copy of it.";
 const CLOSED_BEFORE_SENT = "This message was closed before it was sent.";
 
 function countInlineImages(html: string): number {
@@ -110,6 +112,7 @@ export function useComposeSend({
   identityId,
   composeContext,
   settings,
+  beginHandOff,
   settleDraftSave,
   setError,
   onHandOff,
@@ -141,7 +144,7 @@ export function useComposeSend({
     const unconfirmed = isUnconfirmedMailSend(err) || hasUnansweredMailSend(sendScope);
     const error = unconfirmed ? UNKNOWN_SUBMISSION : mailErrorMessage(err, "Failed to send message");
     const maybeSent = unconfirmed ? MAY_BE_SENT : null;
-    const sent = err instanceof EarlierVersionSentError ? EARLIER_VERSION_SENT : maybeSent;
+    const sent = err instanceof EarlierVersionSentError ? earlierVersionNotice(err.scheduledFor) : maybeSent;
     const refused = err instanceof MailRecipientsRefusedError ? err.message : null;
     (refused ? noteOutgoingRefused : noteOutgoingAttempt)(sendScope).catch(() => undefined);
     holdFailedSend(sendScope, reopen(draftId, { sendScope, error, draftSaved: saved }), { sent, refused, saved, hasAttachments: attachments.length > 0 });
@@ -154,6 +157,10 @@ export function useComposeSend({
     const session = captureSessionDataScope();
     const isSessionCurrent = () => isSessionDataScopeCurrent(session);
     const forgetStoredCopy = () => removeOutgoingMessage(sendScope).catch(() => undefined);
+    // A full disk never stops a send, and what an earlier try stored stays.
+    const warnNotKept = () => {
+      if (isSessionCurrent()) toast(NOT_KEPT, "error");
+    };
     let handedOff: HandedOffSend | null = null;
     let sendingNotice: ReturnType<typeof setTimeout> | undefined;
     const send = async () => {
@@ -210,7 +217,8 @@ export function useComposeSend({
         if (handedOff) return handedOff;
         if (!isOpen()) throw new Error(CLOSED_BEFORE_SENT);
         // Kept on this device before compose closes and until the server took it, so ending the app loses neither its files nor whether it may be out.
-        await saveOutgoingMessage({
+        beginHandOff();
+        const kept = await saveOutgoingMessage({
           sendScope,
           mode: source?.mode ?? null,
           messageId: source?.messageId ?? null,
@@ -221,7 +229,7 @@ export function useComposeSend({
           sendAt: sendAt ?? null,
           draft: { draftId: form.draftId, saved: false },
           attachments,
-        }).catch(forgetStoredCopy);
+        }).catch(() => false);
         if (!isOpen()) {
           await forgetStoredCopy();
           throw new Error(CLOSED_BEFORE_SENT);
@@ -236,6 +244,7 @@ export function useComposeSend({
           if (isSessionCurrent()) toast("Sending your message…", "info");
         }, SENDING_NOTICE_DELAY_MS);
         onHandOff();
+        if (!kept) warnNotKept();
         return sending;
       };
       // Solace's reader drops cid parts of decrypted mail, so encrypted mail keeps its images inline as data URLs.
@@ -321,8 +330,7 @@ export function useComposeSend({
         identityId,
         // The copy stored at the hand-off leaves Drafts only once this send is accepted.
         previousDraftId: (await draft).draftId,
-        // Without its attempt the stored copy would call a message unsent that may be out.
-        onSubmitting: () => noteOutgoingAttempt(sendScope).catch(forgetStoredCopy),
+        onSubmitting: () => noteOutgoingAttempt(sendScope).catch(warnNotKept),
         onFinished: () => {
           forgetOutgoingMessage(sendScope);
           forgetStoredCopy().catch(() => undefined);
@@ -349,9 +357,10 @@ export function useComposeSend({
         .then((receipt) => {
           clearTimeout(sendingNotice);
           markOutgoingSent(sendScope);
+          // Before the attempt is let go, because the copy on this device may lack it.
+          noteOutgoingAccepted(sendScope, receipt).catch(() => undefined);
           discardMailSendAttempt(sendScope);
           if (!isSessionCurrent()) return;
-          noteOutgoingAccepted(sendScope, receipt).catch(() => undefined);
           const recipientValidation = validateComposeRecipients({
             to,
             cc,

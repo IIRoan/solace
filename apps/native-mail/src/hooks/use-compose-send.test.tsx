@@ -38,9 +38,10 @@ import type { SettledDraft } from "./use-compose-draft-autosave";
 import { resolveOutgoingMessageBody } from "@/lib/mail/outgoing-message-crypto";
 import { findOutgoingDraft, settleReopenedMessage } from "@/lib/mail/outgoing-messages";
 import type { PendingComposeAttachment } from "@/lib/mail/compose-attachments";
-import { deviceFiles } from "@/lib/mail/device-files.fixture";
+import { deviceFiles, deviceState } from "@/lib/mail/device-files.fixture";
 
 const mockSetError = jest.fn();
+const mockBeginHandOff = jest.fn();
 const mockOnHandOff = jest.fn();
 const mockOnRestore = jest.fn();
 const mockSettleDraftSave = jest.fn(async (_sentHtml: string): Promise<SettledDraft> => ({ draftId: null, saved: true }));
@@ -89,6 +90,16 @@ jest.mock("expo-file-system", () => jest.requireActual<typeof import("@/lib/mail
 jest.mock("expo-file-system/legacy", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").legacyFileSystem);
 jest.mock("expo-secure-store", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").secureStore);
 jest.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
+// Sealing takes real time, so only a message in a scope as compose makes them gets a copy on the device.
+jest.mock("@/lib/mail/outgoing-message-store", () => {
+  const store = jest.requireActual<typeof import("@/lib/mail/outgoing-message-store")>("@/lib/mail/outgoing-message-store");
+  const isStored = (sendScope: string) => /^compose:[a-f0-9]{32}$/.test(sendScope);
+  return {
+    ...store,
+    saveOutgoingMessage: async (message: Parameters<typeof store.saveOutgoingMessage>[0]) => !isStored(message.sendScope) || store.saveOutgoingMessage(message),
+    noteOutgoingAttempt: async (sendScope: string) => (isStored(sendScope) ? store.noteOutgoingAttempt(sendScope) : undefined),
+  };
+});
 jest.mock("@/lib/mail/outgoing-message-crypto", () => ({
   resolveOutgoingMessageBody: jest.fn(async () => ({
     kind: "inline",
@@ -202,6 +213,7 @@ function Composer({
     identityId: "self",
     composeContext: resolveComposeContext(runtime),
     settings,
+    beginHandOff: mockBeginHandOff,
     settleDraftSave: mockSettleDraftSave,
     setError: mockSetError,
     onHandOff: mockOnHandOff,
@@ -228,6 +240,7 @@ describe("native reply send headers", () => {
     clearMailSendAttempts();
     activateSessionData("owner");
     jest.clearAllMocks();
+    deviceState.room = Infinity;
     mockSettleDraftSave.mockResolvedValue({ draftId: null, saved: true });
     mockSendMessage.mockReset();
     mockSendMessage.mockResolvedValue({
@@ -760,6 +773,42 @@ describe("native reply send headers", () => {
     expect(await storedEndings(["json"])).toEqual(["json"]);
     await act(async () => (mockSendMessage.mock.calls[0]?.[1].onFinished as () => void)());
     expect(await storedEndings([])).toEqual([]);
+  });
+
+  it("stops noting edits before the message is written to the device, so an older autosave cannot follow it", async () => {
+    const onDevice: number[] = [];
+    mockBeginHandOff.mockImplementationOnce(() => { onDevice.push(storedFiles().length); });
+    await send(undefined, { sendScope: STORED_SCOPE });
+    expect(onDevice).toEqual([0]);
+  });
+
+  it("sends from a full device, says to keep Solace open, and leaves what an earlier try stored", async () => {
+    mockSendMessage.mockRejectedValueOnce(new Error("Offline"));
+    await send(undefined, { sendScope: STORED_SCOPE, attachments: [attachment] });
+    expect(await storedEndings(["bin", "json"])).toEqual(["bin", "json"]);
+    mockToast.mockClear();
+    deviceState.room = 0;
+    await send(undefined, { sendScope: STORED_SCOPE, attachments: [attachment], sends: 2 });
+    expect(mockToast.mock.calls).toEqual([[expect.stringMatching(/^Keep Solace open until your message is sent\./), "error"], ["Encrypted message sent"]]);
+    expect(storedFiles().map((name) => name.split(".").at(-1)).sort()).toEqual(["bin", "json"]);
+  });
+
+  it("still submits when the device filled up since the hand-off, and marks its copy as maybe sent", async () => {
+    let answer: (() => void) | undefined;
+    mockSendMessage.mockImplementationOnce(async (_session, input) => {
+      const attempt = getMailSendAttemptStore("account").get(STORED_SCOPE, "self@solace.test");
+      Object.assign(attempt, { accountId: "account", fingerprint: "a".repeat(64), requestedAt: Date.now(), mayHaveSubmitted: true });
+      deviceState.room = 0;
+      await (input.onSubmitting as () => Promise<void>)();
+      await new Promise<void>((resolve) => { answer = resolve; });
+      return { emailId: "sent", threadId: "thread", submissionId: "receipt" };
+    });
+    await send(undefined, { sendScope: STORED_SCOPE, attachments: [attachment] });
+    expect(await storedEndings(["bin", "json", "unrecorded"])).toEqual(["bin", "json", "unrecorded"]);
+    deviceState.room = Infinity;
+    await act(async () => answer?.());
+    // Accepted, so its submission is written after all, to finish removing the draft.
+    expect(await storedEndings(["json"])).toEqual(["json"]);
   });
 
   it("only looks up a message that may be out: nothing is sealed or uploaded again, and a passed send time does not matter", async () => {

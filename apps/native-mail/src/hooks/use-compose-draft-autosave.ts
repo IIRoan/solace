@@ -9,6 +9,7 @@ import {
 } from "@workspace/calendar-core";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { createLogger } from "@workspace/logger";
+import type { PendingComposeAttachment } from "@/lib/mail/compose-attachments";
 import { getPrimaryMailboxId } from "@/lib/mail/mail-helpers";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { createMailSealer } from "@/lib/mail/outgoing-message-crypto";
@@ -38,6 +39,8 @@ type ComposeDraftAutosaveInput = Omit<DraftFields, "htmlBody"> & {
   enabled: boolean;
   /** Empty while composing plain text. */
   htmlBody: string;
+  /** Never part of a draft, but kept on this device with a message that was brought back. */
+  attachments: PendingComposeAttachment[];
   identityId: string | null;
   /** The mail being answered came in at a masked address, which the draft keeps so it can warn again. */
   answersMasked: boolean;
@@ -84,20 +87,34 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
   const outgoingScopeRef = useRef<string | null>(null);
   const queryClient = useQueryClient();
   const draftHasContent = hasDraftContent(input);
+  const latestRef = useRef(input);
+  useEffect(() => {
+    latestRef.current = input;
+  });
+
+  const lastSavedData = () => {
+    const { storedDraft } = latestRef.current;
+    return lastSavedDataRef.current ?? (storedDraft ? draftPayload(storedDraft.fields, storedDraft.identityId).key : null);
+  };
+
+  /** Updates this device's copy of a message that was brought back, always to what compose shows now, so its files and recipients belong together. */
+  const noteEdit = () => {
+    if (outgoingScopeRef.current) return;
+    const { sendScope, to, cc, bcc, subject, body, htmlBody, identityId, attachments, draftId } = latestRef.current;
+    const fields = { to, cc, bcc, subject, body, htmlBody };
+    const draft = { draftId: lastSavedDraftIdRef.current ?? draftId, saved: draftPayload(fields, identityId).key === lastSavedData() };
+    noteOutgoingEdit(sendScope, { fields, identityId, attachments, draft }).catch(() => undefined);
+  };
 
   const saveDraftOnce = async (htmlBody: string): Promise<DraftSaveResult> => {
     if (!draftHasContent) return { status: "empty" };
     if (!input.runtime) return { status: "failed" };
 
     const { to, cc, bcc, bodies, key: payloadKey } = draftPayload({ ...input, htmlBody }, input.identityId);
-    const { storedDraft } = input;
-    if (lastSavedDataRef.current === null && storedDraft) {
-      lastSavedDataRef.current = draftPayload(storedDraft.fields, storedDraft.identityId).key;
-    }
     // A save queued behind an autosave runs with its render's draftId, which that autosave already replaced.
     const previousDraftId = lastSavedDraftIdRef.current ?? input.draftId;
 
-    if (previousDraftId && payloadKey === lastSavedDataRef.current) {
+    if (previousDraftId && payloadKey === lastSavedData()) {
       return { status: "saved", draftId: previousDraftId };
     }
 
@@ -141,13 +158,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
 
       if (previousDraftId) replacedDraftIdsRef.current.push(previousDraftId);
       lastSavedDraftIdRef.current = savedDraftId;
-      if (outgoingScopeRef.current) {
-        addOutgoingDraft(outgoingScopeRef.current, savedDraftId);
-      } else {
-        const { to: toField, cc: ccField, bcc: bccField, subject, body, identityId } = input;
-        const fields = { to: toField, cc: ccField, bcc: bccField, subject, body, htmlBody };
-        noteOutgoingEdit(input.sendScope, { fields, identityId, draftId: savedDraftId }).catch(() => undefined);
-      }
+      if (outgoingScopeRef.current) addOutgoingDraft(outgoingScopeRef.current, savedDraftId);
       input.setDraftId(savedDraftId);
       lastSavedDataRef.current = payloadKey;
       savedDraftsMailboxIdRef.current = draftsMailboxId;
@@ -173,7 +184,9 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
           /* prior failure already surfaced */
         }
       }
-      return saveDraftOnce(sentHtml ?? input.htmlBody);
+      const result = await saveDraftOnce(sentHtml ?? input.htmlBody);
+      noteEdit();
+      return result;
     });
     inflightSaveRef.current = promise;
     promise.finally(() => {
@@ -182,6 +195,11 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
       }
     });
     return promise;
+  };
+
+  /** Called before the message being sent is written to this device, so a save that finishes later cannot put older text over it. */
+  const beginHandOff = () => {
+    outgoingScopeRef.current = input.sendScope;
   };
 
   /** Stores the HTML being sent at once instead of after the debounce, so Drafts holds the message until the server accepts it. */
@@ -240,6 +258,15 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     input.to,
   ]);
 
+  const notedAttachmentsRef = useRef<PendingComposeAttachment[] | null>(null);
+  const noteAttachments = useEffectEvent(noteEdit);
+  // At once instead of with the next save: a file that was removed must not come back, whatever happens to the app.
+  useEffect(() => {
+    const opened = notedAttachmentsRef.current === null;
+    notedAttachmentsRef.current = input.attachments;
+    if (!opened) noteAttachments();
+  }, [input.attachments]);
+
   // Each save replaces the draft id, so refresh the Drafts list once compose unmounts to reopen the latest copy.
   useEffect(
     () => () => {
@@ -258,5 +285,5 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     [queryClient],
   );
 
-  return { saveDraft, settleDraftSave, inflightSaveRef };
+  return { saveDraft, beginHandOff, settleDraftSave, inflightSaveRef };
 }

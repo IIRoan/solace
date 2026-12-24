@@ -21,6 +21,7 @@ import type { PendingComposeAttachment } from "@/lib/mail/compose-attachments";
 import type { ComposeRequest } from "@/lib/mail/compose-request";
 import { refreshMailRuntimePolicy, type MailRuntime } from "@/lib/mail/mail-runtime";
 import { resolveComposeContext } from "@/lib/mail/use-mail";
+import { saveOutgoingMessage, type OutgoingCopy } from "@/lib/mail/outgoing-message-store";
 import { MailComposeProvider, useMailCompose } from "@/providers/MailComposeProvider";
 import { useComposeDraftAutosave } from "./use-compose-draft-autosave";
 import { useComposeLeave } from "./use-compose-leave";
@@ -52,6 +53,16 @@ jest.mock("expo-file-system/legacy", () => jest.requireActual<typeof import("@/l
 jest.mock("expo-secure-store", () => jest.requireActual<typeof import("@/lib/mail/device-files.fixture")>("@/lib/mail/device-files.fixture").secureStore);
 jest.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 jest.mock("@/lib/mail/mail-runtime", () => ({ refreshMailRuntimePolicy: jest.fn(async (runtime: unknown) => runtime) }));
+// Sealing takes real time, so only a message in a scope as compose makes them gets a copy on the device.
+jest.mock("@/lib/mail/outgoing-message-store", () => {
+  const store = jest.requireActual<typeof import("@/lib/mail/outgoing-message-store")>("@/lib/mail/outgoing-message-store");
+  const isStored = (sendScope: string) => /^compose:[a-f0-9]{32}$/.test(sendScope);
+  return {
+    ...store,
+    saveOutgoingMessage: async (message: Parameters<typeof store.saveOutgoingMessage>[0]) => !isStored(message.sendScope) || store.saveOutgoingMessage(message),
+    noteOutgoingAttempt: async (sendScope: string) => (isStored(sendScope) ? store.noteOutgoingAttempt(sendScope) : undefined),
+  };
+});
 jest.mock("@/lib/mail/outgoing-message-crypto", () => ({
   createMailSealer: async () => ({
     selfPublicKeyArmored: "self-key",
@@ -92,7 +103,7 @@ const photo: PendingComposeAttachment = { id: "photo", name: "photo.txt", type: 
 const onHandOff = jest.fn();
 const setDraftId = jest.fn();
 
-type ComposerProps = { open: boolean; attachments: PendingComposeAttachment[]; htmlBody?: string; flushBody?: () => Promise<string | null> };
+type ComposerProps = { open: boolean; sendScope?: string; to?: string; attachments: PendingComposeAttachment[]; htmlBody?: string; flushBody?: () => Promise<string | null> };
 
 /** The real send against a server that queued the first submission and lost its answer; `answers` says which later asks get through. */
 function queueFirstVersion(answers: boolean[]) {
@@ -122,11 +133,11 @@ function Drafts() {
 }
 
 /** Compose as the sheet wires it: autosaving while open, and still mounted once the send has closed it. */
-function Composer({ open, attachments, htmlBody = "", flushBody }: ComposerProps) {
+function Composer({ open, sendScope = "compose:one", to = "peer@solace.test", attachments, htmlBody = "", flushBody }: ComposerProps) {
   const { openCompose } = useMailCompose();
-  const form = { ...INITIAL_COMPOSE_FORM, to: "peer@solace.test", subject: "Plans", body: "Typed just now", htmlBody, attachments };
-  const { saveDraft: saveNow, settleDraftSave } = useComposeDraftAutosave({
-    sendScope: "compose:one",
+  const form = { ...INITIAL_COMPOSE_FORM, to, subject: "Plans", body: "Typed just now", htmlBody, attachments };
+  const { saveDraft: saveNow, beginHandOff, settleDraftSave } = useComposeDraftAutosave({
+    sendScope,
     ...form,
     runtime,
     enabled: open,
@@ -137,7 +148,7 @@ function Composer({ open, attachments, htmlBody = "", flushBody }: ComposerProps
     setDraftSaveStatus: () => undefined,
   });
   const { send } = useComposeSend({
-    sendScope: "compose:one",
+    sendScope,
     runtime,
     mode: undefined,
     sourceMessageId: undefined,
@@ -147,6 +158,7 @@ function Composer({ open, attachments, htmlBody = "", flushBody }: ComposerProps
     identityId: "self",
     composeContext: resolveComposeContext(runtime),
     settings: DEFAULT_MAIL_COMPOSE_SETTINGS,
+    beginHandOff,
     settleDraftSave,
     setError: () => undefined,
     onHandOff,
@@ -154,7 +166,7 @@ function Composer({ open, attachments, htmlBody = "", flushBody }: ComposerProps
     flushBody,
   });
   const { dismiss } = useComposeLeave({
-    sendScope: "compose:one",
+    sendScope,
     runtime,
     mode: undefined,
     form,
@@ -164,7 +176,7 @@ function Composer({ open, attachments, htmlBody = "", flushBody }: ComposerProps
     visible: open,
     identityPickerOpen: false,
     closeIdentityPicker: () => undefined,
-    onClose: () => { discardMailSendAttempt("compose:one"); mockSheet.onClose(); },
+    onClose: () => { discardMailSendAttempt(sendScope); mockSheet.onClose(); },
   });
   useEffect(() => { swipeShut = dismiss; });
   return <button type="button" onClick={() => send()} />;
@@ -455,6 +467,38 @@ describe("a message sent before its draft was autosaved", () => {
     await settle(() => { buttons?.[0]?.onPress?.(); failure().action.onPress(); });
     expect(mockSheet).toMatchObject({ visible: false, request: null });
   });
+
+  it("keeps the device's copy in step once it is open again: the files and recipient shown last, never a removed file", async () => {
+    const sendScope = `compose:${"b".repeat(32)}`;
+    const others: PendingComposeAttachment[] = [{ ...photo, id: "other", name: "other.txt", bytes: new Uint8Array([2]) }];
+    const message = { sendScope, mode: null, messageId: null, identityId: "self", replyContext: null, answersMasked: false, sendAt: null };
+    const fields = { to: "peer@solace.test", cc: "", bcc: "", subject: "Plans", body: "Typed just now", htmlBody: "" };
+    const storedCopy = async () => {
+      let copy: OutgoingCopy | undefined;
+      await jest.isolateModulesAsync(async () => {
+        jest.requireActual<typeof import("@workspace/native-core/lib/session-data-lifecycle")>("@workspace/native-core/lib/session-data-lifecycle").activateSessionData("owner");
+        const store = jest.requireActual<typeof import("@/lib/mail/outgoing-message-store")>("@/lib/mail/outgoing-message-store");
+        const [left] = (await store.readOutgoingMessages()).messages;
+        if (left) copy = await store.openOutgoingMessage(left);
+      });
+      return copy && { to: copy.fields.to, attachments: copy.attachments, draft: copy.draft };
+    };
+    const expectStored = async (expected: Awaited<ReturnType<typeof storedCopy>>) => {
+      const deadline = Date.now() + 6_000;
+      while (JSON.stringify(await storedCopy()) !== JSON.stringify(expected) && Date.now() < deadline) await settle();
+      expect(await storedCopy()).toEqual(expected);
+    };
+    await saveOutgoingMessage({ ...message, fields, attachments: [photo], draft: { draftId: "draft-older", saved: true } });
+    await render({ open: true, sendScope, attachments: [photo] });
+    // Long before an autosave is due, and though Drafts never holds files.
+    await render({ open: true, sendScope, attachments: [] });
+    await expectStored({ to: "peer@solace.test", attachments: [], draft: { draftId: "draft-older", saved: false } });
+    expect(saveDraft).not.toHaveBeenCalled();
+    saveDraft.mockRejectedValueOnce(new Error("Offline"));
+    await render({ open: true, sendScope, attachments: others });
+    await render({ open: true, sendScope, attachments: others, to: "someone-else@solace.test" });
+    await expectStored({ to: "someone-else@solace.test", attachments: others, draft: { draftId: "draft-older", saved: false } });
+  }, 15_000);
 
   it("leaves memory soon after it was sent, though compose was gone before the submission", async () => {
     let stored: ((id: string) => void) | undefined;

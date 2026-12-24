@@ -1,9 +1,13 @@
 /** An in-memory cache folder and keychain that outlive a module reset, so a test can end the app and start it again. */
-const device = globalThis as { deviceFiles?: Map<string, string | Uint8Array>; deviceKeychain?: Map<string, string>; deviceState?: { locked: boolean } };
+const device = globalThis as { deviceFiles?: Map<string, string | Uint8Array>; deviceKeychain?: Map<string, string>; deviceState?: { locked: boolean; room: number } };
 export const deviceFiles = (device.deviceFiles ??= new Map());
 export const deviceKeychain = (device.deviceKeychain ??= new Map());
-/** While locked, files are there but cannot be read. */
-export const deviceState = (device.deviceState ??= { locked: false });
+/** While locked, files are there but cannot be read; `room` is the largest file that still fits. */
+export const deviceState = (device.deviceState ??= { locked: false, room: Infinity });
+function store(path: string, content: string | Uint8Array) {
+  if (content.length > deviceState.room) throw new Error("No space left on device");
+  deviceFiles.set(path, content);
+}
 
 export const legacyFileSystem = {
   cacheDirectory: "file:///cache/",
@@ -16,7 +20,7 @@ export const legacyFileSystem = {
     if (typeof content !== "string") throw new Error("No such file");
     return content;
   },
-  writeAsStringAsync: async (path: string, content: string) => { deviceFiles.set(path, content); },
+  writeAsStringAsync: async (path: string, content: string) => store(path, content),
   moveAsync: async ({ from, to }: { from: string; to: string }) => {
     const content = deviceFiles.get(from);
     if (content === undefined) throw new Error("No such file");
@@ -35,7 +39,7 @@ export const fileSystem = {
       this.uri = uri;
     }
     async write(content: Uint8Array) {
-      deviceFiles.set(this.uri, Uint8Array.from(content));
+      store(this.uri, Uint8Array.from(content));
     }
     async bytes() {
       const content = deviceFiles.get(this.uri);

@@ -196,7 +196,7 @@ function ComposeSession({
 
   const sendSession = useComposeSendSession({ visible, params, draftId: form.draftId, onClose });
   const { closeSendSession } = sendSession;
-  const { saveDraft, settleDraftSave } = useComposeDraftAutosave({
+  const { saveDraft, beginHandOff, settleDraftSave } = useComposeDraftAutosave({
     sendScope: sendSession.scope,
     runtime,
     enabled: visible && Boolean(composeContext) && hasUserContent,
@@ -206,6 +206,7 @@ function ComposeSession({
     subject,
     body,
     htmlBody,
+    attachments,
     identityId: selectedIdentityId,
     answersMasked,
     replyContext: form.replyContext,
@@ -226,6 +227,7 @@ function ComposeSession({
     identityId: selectedIdentityId,
     composeContext,
     settings: composeSettings,
+    beginHandOff,
     settleDraftSave,
     setError,
     onRestore,

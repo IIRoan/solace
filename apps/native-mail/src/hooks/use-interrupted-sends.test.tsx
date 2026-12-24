@@ -8,6 +8,7 @@ import {
   clearMailSendAttempts,
   confirmJmapSend,
   EARLIER_VERSION,
+  EARLIER_VERSION_SCHEDULED,
   getMailSendAttemptStore,
   hasUnansweredMailSend,
   refusedRecipientsNotice,
@@ -18,7 +19,7 @@ import {
 import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import type { ComposeRequest } from "@/lib/mail/compose-request";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
-import { deviceFiles, deviceState } from "@/lib/mail/device-files.fixture";
+import { deviceFiles, deviceState, fileSystem } from "@/lib/mail/device-files.fixture";
 import { findOutgoingDraft } from "@/lib/mail/outgoing-messages";
 import { clearMailOfflineSnapshot, loadMailOfflineSnapshot, MAIL_OFFLINE_SNAPSHOT_FILE } from "@/lib/mail/mail-offline-store";
 import { MailComposeProvider, useMailCompose } from "@/providers/MailComposeProvider";
@@ -37,6 +38,9 @@ jest.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({ useAuth: () => ({ isAuthenticated: true }) }));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ WorkspaceThemeScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: mockToast }) }));
+jest.mock("@workspace/native-core/hooks/use-user-timezone", () => ({ useUserTimezone: () => "Europe/Amsterdam" }));
+jest.mock("@workspace/native-core/hooks/use-user-time-format", () => ({ useUserTimeFormat: () => "24h" }));
+jest.mock("./use-mail-list-settings", () => ({ useMailListSettings: () => ({ settings: { undoToastDurationMs: 5000 } }) }));
 jest.mock("@/components/mail/ComposeSheet", () => ({ ComposeSheet: (props: Sheet) => { mockSheet = props; return null; } }));
 jest.mock("@/lib/mail/mail-api", () => ({}));
 jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
@@ -60,7 +64,7 @@ const message = {
 type Launch = { core: typeof import("@workspace/calendar-core"); store: typeof import("@/lib/mail/outgoing-message-store") };
 
 /** Runs in modules of its own, so nothing but the disk and the keychain is left of it. */
-async function inAnEarlierLaunch(run: (launch: Launch) => Promise<void>, accountId = "owner") {
+async function inAnEarlierLaunch(run: (launch: Launch) => Promise<unknown>, accountId = "owner") {
   await jest.isolateModulesAsync(async () => {
     const session = jest.requireActual<typeof import("@workspace/native-core/lib/session-data-lifecycle")>("@workspace/native-core/lib/session-data-lifecycle");
     session.activateSessionData(accountId);
@@ -72,8 +76,9 @@ async function inAnEarlierLaunch(run: (launch: Launch) => Promise<void>, account
 }
 
 /** The connection was open when the app ended, so only the server knows whether it took the message. */
-async function submit({ core, store }: Launch) {
+async function submit({ core, store }: Launch, room = Infinity) {
   await store.saveOutgoingMessage(message);
+  deviceState.room = room;
   Object.assign(core.getMailSendAttemptStore("account").get(SCOPE, "self@solace.test"), {
     accountId: "account",
     fingerprint: "a".repeat(64),
@@ -82,9 +87,10 @@ async function submit({ core, store }: Launch) {
     mayHaveSubmitted: true,
   });
   await store.noteOutgoingAttempt(SCOPE);
+  deviceState.room = Infinity;
 }
 
-type Server = { online: boolean; accepted: boolean; refusesCleanup?: boolean; delivered?: Record<string, "yes" | "no"> };
+type Server = { online: boolean; accepted: boolean; scheduledFor?: string; refusesCleanup?: boolean; delivered?: Record<string, "yes" | "no"> };
 
 function mailbox(server: Server) {
   const destroyed: unknown[] = [];
@@ -94,7 +100,7 @@ function mailbox(server: Server) {
     const deliveryStatus = Object.fromEntries(Object.entries(server.delivered ?? {}).map(([address, delivered]) => [address, { delivered, smtpReply: delivered === "no" ? "550 5.1.2 Unknown" : "250 2.1.5 Queued" }]));
     const reply = (result: Record<string, unknown>) => ({ methodResponses: [[method, result, id] as JmapMethodCallLike] });
     if (method === "EmailSubmission/query") return reply({ ids: server.accepted ? ["queued"] : [], total: server.accepted ? 1 : 0, position: 0 });
-    if (method === "EmailSubmission/get") return reply({ list: [{ id: "queued", emailId: "sent", undoStatus: "final", envelope: { mailFrom: { parameters: { ENVID: TOKEN } } }, deliveryStatus }] });
+    if (method === "EmailSubmission/get") return reply({ list: [{ id: "queued", emailId: "sent", undoStatus: server.scheduledFor ? "pending" : "final", envelope: { mailFrom: { parameters: { ENVID: TOKEN, HOLDUNTIL: server.scheduledFor } } }, deliveryStatus }] });
     if (params.destroy) {
       if (server.refusesCleanup) throw new Error("Cleanup failed");
       destroyed.push(params.destroy);
@@ -107,8 +113,9 @@ function mailbox(server: Server) {
     store.restore(input.sendScope, record);
     return confirmJmapSend(input, { attempt: store.get(input.sendScope, ""), mailAccountId: "account", submissionAccountId: "account", policy: null, request, onCleanupError: () => undefined });
   };
-  const runtime = { client: { confirmSend }, session: {} } as unknown as MailRuntime; // Only the lookup of an earlier send is exercised.
-  return { runtime, destroyed, request };
+  const cancelHeldSubmission = jest.fn(async () => "canceled");
+  const runtime = { client: { confirmSend, cancelHeldSubmission }, session: {}, mailboxes: [{ id: "drafts", role: "drafts" }] } as unknown as MailRuntime; // Only the lookup and the cancel of an earlier send are exercised.
+  return { runtime, destroyed, request, cancelHeldSubmission };
 }
 
 describe("a message that was being sent when the app ended", () => {
@@ -121,7 +128,7 @@ describe("a message that was being sent when the app ended", () => {
     jest.clearAllMocks();
     clearMailSendAttempts();
     deviceFiles.clear();
-    deviceState.locked = false;
+    Object.assign(deviceState, { locked: false, room: Infinity });
     root = createRoot(document.createElement("div"));
     queryClient = new QueryClient();
   });
@@ -154,6 +161,7 @@ describe("a message that was being sent when the app ended", () => {
   const show = (runtime: MailRuntime | undefined) => act(async () => root.render(
     <QueryClientProvider client={queryClient}><MailComposeProvider><Mailbox runtime={runtime} /></MailComposeProvider></QueryClientProvider>,
   ));
+  const openDraft = (messageId: string) => act(async () => openCompose({ mode: "draft", messageId }));
   const toastOptions = () => mockToast.mock.calls[0]?.[2] as { duration: null; action: { onPress: () => void }; onDismiss: () => void };
 
   it("keeps nothing readable on the device", async () => {
@@ -209,6 +217,148 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockToast.mock.calls).toEqual([["Your message was sent."]]);
   });
 
+  it("opens no draft before it is known which ones an earlier launch was sending, and then every other one", async () => {
+    await inAnEarlierLaunch(submit);
+    activateSessionData("owner");
+    await show(undefined);
+    await openDraft("draft-final");
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockSheet.visible).toBe(false);
+    expect(mockToast.mock.calls).toEqual([["This message is still being sent.", "info"]]);
+    await openDraft("draft-other");
+    expect(mockSheet).toMatchObject({ visible: true, request: { mode: "draft", messageId: "draft-other" } });
+  });
+
+  it("lets a draft that waited for that go when another message was opened meanwhile", async () => {
+    await inAnEarlierLaunch(submit);
+    activateSessionData("owner");
+    await show(undefined);
+    await act(async () => { openCompose({ mode: "draft", messageId: "draft-other" }); openCompose({ to: "peer@solace.test" }); });
+    await until(() => Boolean(findOutgoingDraft("draft-final")));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(mockSheet.request).toEqual({ to: "peer@solace.test" });
+  });
+
+  it("holds its draft back before its files are read", async () => {
+    await inAnEarlierLaunch(submit);
+    let finishReading: (bytes: Uint8Array) => void = () => undefined;
+    const bytes = jest.spyOn(fileSystem.File.prototype, "bytes").mockReturnValueOnce(new Promise((resolve) => { finishReading = resolve; }));
+    await launch({ online: true, accepted: true });
+    await until(() => bytes.mock.calls.length > 0);
+    await openDraft("draft-final");
+    finishReading(new Uint8Array());
+    bytes.mockRestore();
+    expect(mockSheet.visible).toBe(false);
+    expect(mockToast.mock.calls).toEqual([["This message is still being sent.", "info"]]);
+  });
+
+  it("opens no draft while it cannot be read, and is settled as soon as it can", async () => {
+    await inAnEarlierLaunch(submit);
+    deviceState.locked = true;
+    await launch({ online: true, accepted: true });
+    await openDraft("draft-final");
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls).toEqual([["Solace can't open drafts yet. Try again in a moment.", "error"]]);
+    mockToast.mockClear();
+    deviceState.locked = false;
+    await openDraft("draft-final");
+    await until(() => stored().length === 0);
+    expect(mockSheet.visible).toBe(false);
+    expect(mockToast.mock.calls).toContainEqual(["Your message was sent."]);
+  });
+
+  it("is read again after a while when it could not be at the start, without a draft being tapped", async () => {
+    await inAnEarlierLaunch(submit);
+    deviceState.locked = true;
+    const timers = jest.spyOn(globalThis, "setTimeout");
+    const retry = () => timers.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+    await launch({ online: true, accepted: true });
+    await until(() => Boolean(retry()));
+    deviceState.locked = false;
+    await act(async () => retry()?.());
+    timers.mockRestore();
+    await until(() => stored().length === 0);
+    expect(mockToast.mock.calls).toEqual([["Your message was sent."]]);
+  });
+
+  it("is settled once when the mailbox is read again while its copy is still being opened", async () => {
+    await inAnEarlierLaunch(submit);
+    activateSessionData("owner");
+    const server = { online: false, accepted: true };
+    await act(async () => {
+      for (const { runtime } of [mailbox(server), mailbox(server)]) {
+        root.render(<QueryClientProvider client={queryClient}><MailComposeProvider><Mailbox runtime={runtime} /></MailComposeProvider></QueryClientProvider>);
+        await Promise.resolve();
+      }
+    });
+    await until(() => mockToast.mock.calls.length > 0);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(mockToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("is announced as scheduled while it waits, and Undo brings it back whole", async () => {
+    await inAnEarlierLaunch(submit);
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const { cancelHeldSubmission } = await launch({ online: true, accepted: true, scheduledFor: tomorrow });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls.map(([text]) => text)).toEqual([expect.stringMatching(/^Scheduled for /)]);
+    await act(async () => toastOptions().action.onPress());
+    await until(() => mockSheet.visible);
+    expect(cancelHeldSubmission).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ submissionId: "queued" }));
+    expect(mockSheet.request).toMatchObject({ mode: "reply", restore: { fields: message.fields, attachments: [file], draftId: "sent" } });
+    expect(mockSheet.request?.restore?.error).toBeUndefined();
+  });
+
+  it("calls the version before its last edits scheduled while it waits", async () => {
+    await inAnEarlierLaunch(async (app) => {
+      await submit(app);
+      await app.store.saveOutgoingMessage({ ...message, fields: { ...message.fields, body: "Changed later" } });
+    });
+    await launch({ online: true, accepted: true, scheduledFor: new Date(Date.now() + 86_400_000).toISOString() });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls[0]?.[0]).toBe("An earlier version is scheduled, without your last changes.");
+    await act(async () => toastOptions().action.onPress());
+    expect(mockSheet.request?.restore?.error).toBe(EARLIER_VERSION_SCHEDULED);
+  });
+
+  it("says it may have gone out when the device was too full to write its submission down, also in the launch after it was edited", async () => {
+    await inAnEarlierLaunch((app) => submit(app, 0));
+    await inAnEarlierLaunch(({ store }) => store.noteOutgoingEdit(SCOPE, { fields: { ...message.fields, body: "Typed after that" }, identityId: "self", attachments: [file], draft: message.draft }));
+    const { request } = await launch({ online: true, accepted: true });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls[0]?.[0]).toBe("Couldn't confirm your message was sent.");
+    expect(request).not.toHaveBeenCalled();
+    await openDraft("draft-final");
+    expect(mockSheet.request?.restore).toMatchObject({ fields: { body: "Typed after that" }, attachments: [file], error: expect.stringContaining("so it may have gone out") });
+  });
+
+  it("keeps the text when only its files do not fit on the device, and says which part is missing", async () => {
+    await inAnEarlierLaunch(async ({ store }) => {
+      deviceState.room = 5_000;
+      expect(await store.saveOutgoingMessage({ ...message, attachments: [file, { ...file, id: "large", bytes: new Uint8Array(10_000) }] })).toBe(false);
+      deviceState.room = Infinity;
+    });
+    await launch({ online: true, accepted: false });
+    await until(() => mockToast.mock.calls.length > 0);
+    await act(async () => toastOptions().action.onPress());
+    expect(mockSheet.request?.restore).toMatchObject({ fields: message.fields, attachments: [file], error: expect.stringContaining("Some attachments are no longer on this device") });
+  });
+
+  it("never brings back a file that was removed, even when the device was too full to write the rest", async () => {
+    await inAnEarlierLaunch(async ({ store }) => {
+      await store.saveOutgoingMessage(message);
+      deviceState.room = 0;
+      const edit = { fields: { ...message.fields, to: "someone-else@solace.test" }, identityId: "self", attachments: [], draft: message.draft };
+      await expect(store.noteOutgoingEdit(SCOPE, edit)).rejects.toThrow("No space left");
+      deviceState.room = Infinity;
+    });
+    await launch({ online: true, accepted: false });
+    await until(() => mockToast.mock.calls.length > 0);
+    await act(async () => toastOptions().action.onPress());
+    expect(mockSheet.request?.restore).toMatchObject({ attachments: [], fields: { to: "peer@solace.test" } });
+    expect(stored().filter((name) => name.endsWith(".bin"))).toEqual([]);
+  });
+
   it("is found when the app ended while its latest copy was being moved into place", async () => {
     await inAnEarlierLaunch(submit);
     const [name = ""] = stored().filter((entry) => entry.endsWith(".json"));
@@ -255,7 +405,7 @@ describe("a message that was being sent when the app ended", () => {
     // The offer does not wait for what it writes down.
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     await inAnEarlierLaunch(async ({ store }) => {
-      const [left] = await store.loadOutgoingMessages();
+      const [left] = (await store.readOutgoingMessages()).messages;
       expect(left).toMatchObject({ attempt: null, edited: true });
     });
     await act(async () => toastOptions().action.onPress());
@@ -275,7 +425,7 @@ describe("a message that was being sent when the app ended", () => {
     expect(destroyed).toEqual([]);
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     await inAnEarlierLaunch(async ({ store }) => {
-      expect(await store.loadOutgoingMessages()).toMatchObject([{ attempt: null, edited: false }]);
+      expect((await store.readOutgoingMessages()).messages).toMatchObject([{ attempt: null, edited: false }]);
     });
     await act(async () => toastOptions().action.onPress());
     expect(mockSheet.request?.restore).toMatchObject({ attachments: [file], draftId: "draft-final", error: refused });
@@ -338,7 +488,7 @@ describe("a message that was being sent when the app ended", () => {
   it("brings back what was typed after it was opened again", async () => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);
-      await app.store.noteOutgoingEdit(SCOPE, { fields: { ...message.fields, body: "Typed after that" }, identityId: "self", draftId: "draft-later" });
+      await app.store.noteOutgoingEdit(SCOPE, { fields: { ...message.fields, body: "Typed after that" }, identityId: "self", attachments: [file], draft: { draftId: "draft-later", saved: true } });
     });
     await launch({ online: false, accepted: false });
     await until(() => mockToast.mock.calls.length > 0);
@@ -349,10 +499,10 @@ describe("a message that was being sent when the app ended", () => {
   it("waits for the next launch when its file could not be read just now", async () => {
     await inAnEarlierLaunch(submit);
     deviceState.locked = true;
-    await inAnEarlierLaunch(async ({ store }) => { expect(await store.loadOutgoingMessages()).toEqual([]); });
+    await inAnEarlierLaunch(async ({ store }) => { expect(await store.readOutgoingMessages()).toEqual({ messages: [], complete: false }); });
     deviceState.locked = false;
     expect(stored()).toHaveLength(2);
-    await inAnEarlierLaunch(async ({ store }) => { expect(await store.loadOutgoingMessages()).toHaveLength(1); });
+    await inAnEarlierLaunch(async ({ store }) => { expect((await store.readOutgoingMessages()).messages).toHaveLength(1); });
   });
 
   it("counts as changed when its previous copy could not be read", async () => {
