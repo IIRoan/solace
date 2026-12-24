@@ -9,6 +9,7 @@ import {
   oneClickUnsubscribeUrl,
   registerMailLinks,
   resolveMailLink,
+  splitMailLinkUrl,
   startMailLinkResponder,
   takeMailLinkClick,
   takeMailLinkFragment,
@@ -195,5 +196,28 @@ describe("mail link handoff", () => {
     expect(takeMailLinkFragment()).toBe(`${TOKEN}.2`);
     expect(window.location.href).toBe(`${window.location.origin}/mail`);
     expect(takeMailLinkFragment()).toBe("");
+  });
+});
+
+describe("splitMailLinkUrl", () => {
+  it("sets the site apart from the rest of its address", () => {
+    expect(splitMailLinkUrl("https://tickets.example.com:8443/order/1042?id=1#a")).toEqual({
+      before: "https://",
+      host: "tickets.example.com:8443",
+      after: "/order/1042?id=1#a",
+    });
+  });
+
+  it("names the site that opens, not one written before the @", () => {
+    const url = new URL("https://bank.example:x@login.example/bank.example").href;
+    expect(splitMailLinkUrl(url)).toEqual({ before: "https://bank.example:x@", host: "login.example", after: "/bank.example" });
+    expect(splitMailLinkUrl("https://login.example@login.example/@x").before).toBe("https://login.example@");
+  });
+
+  it("keeps the site whole when the text around it is too long to show", () => {
+    const { before, host, after } = splitMailLinkUrl(`https://${"bank.example".repeat(60)}@evil.example/${"a".repeat(900)}`);
+    expect(host).toBe("evil.example");
+    expect(before).toHaveLength(301);
+    expect(after).toHaveLength(301);
   });
 });

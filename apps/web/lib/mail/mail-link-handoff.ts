@@ -134,6 +134,13 @@ export function shownMailLinkUrl(url: string): string {
   return url.length > SHOWN_URL_MAX_LENGTH ? `${url.slice(0, SHOWN_URL_MAX_LENGTH)}…` : url;
 }
 
+/** A canonical address around its host, each side cut on its own so a long one never pushes the host out of sight. */
+export function splitMailLinkUrl(url: string): { before: string; host: string; after: string } {
+  const before = /^https?:\/\/(?:[^/?#]*@)?/i.exec(url)?.[0] ?? "";
+  const { host } = new URL(url);
+  return { before: shownMailLinkUrl(before), host, after: shownMailLinkUrl(url.slice(before.length + host.length)) };
+}
+
 /** Replaces the link page, so the destination gets no opener and, with the page's no-referrer policy, no referrer. */
 export function openMailLinkTarget(url: string): void {
   window.location.replace(url);

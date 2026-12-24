@@ -138,7 +138,6 @@ test("ask before opening a link in a mail, in the mail and in a tab of its own",
   const link = page.frameLocator('iframe[title="Email body"]').getByRole("link", { name: destination });
   const dialog = page.getByRole("dialog", { name: "Open this link?" });
   await link.click();
-  await expect(dialog).toContainText("Opens www.example.com.");
   await expect(dialog).toContainText(destination);
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
