@@ -115,6 +115,7 @@ export interface MessageListProps {
   /** First day of the account's week, for the "Earlier this week" heading. */
   weekStartsOn?: number;
   scheduledSendAtById?: ReadonlyMap<string, string>;
+  decryptedFileIds?: ReadonlySet<string>;
   onLoadMore?: () => void;
   hasMore?: boolean;
   isLoadingMore?: boolean;
@@ -154,6 +155,7 @@ export function MessageList({
   timezone,
   weekStartsOn = 1,
   scheduledSendAtById,
+  decryptedFileIds,
   onLoadMore,
   hasMore,
   isLoadingMore,
@@ -245,6 +247,7 @@ export function MessageList({
     timeFormat,
     timezone,
     scheduledSendAtById,
+    decryptedFileIds,
     mailboxActions: {
       onDelete,
       onMove,

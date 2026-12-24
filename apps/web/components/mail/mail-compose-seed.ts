@@ -14,12 +14,15 @@ import {
   placeComposeQuote,
   plainTextToComposeHtml,
   prepareQuotedComposeHtml,
+  quotableText,
+  quotedMailBodies,
   readDraftReplyContext,
   resolveMessageForwardFrom,
   resolveMessageReplyFrom,
   resolveComposeSignature,
   resolveMessageReplyRecipients,
   type MailComposeSettings,
+  type MailQuoteSource,
   type MailtoDraft,
   type QuotedDateOptions,
   type SignatureSource,
@@ -64,7 +67,7 @@ function resolveSeedIdentity(
 
 export function buildReplySeed(
   message: JmapEmailMessage,
-  plaintext: string | null,
+  decrypted: MailQuoteSource | null,
   identities: JmapIdentity[],
   resolvedIdentityId: string | null,
   dateOptions: QuotedDateOptions,
@@ -88,9 +91,8 @@ export function buildReplySeed(
     identities,
   });
   const subject = message.subject ?? "";
-  const rawBodies = extractMessageBodies(message);
-  const { text, html } = limitMailQuoteContent({ text: plaintext ?? rawBodies.text, html: rawBodies.html });
-  const body = text ?? "";
+  const { text, html } = limitMailQuoteContent(quotedMailBodies(message, decrypted));
+  const body = quotableText({ text, html });
   const date = formatQuotedMailDate(message.receivedAt, dateOptions);
   const sender = message.from?.[0]?.email ?? "";
   const from = message.from?.[0];
@@ -129,7 +131,7 @@ export function buildReplySeed(
 
 export function buildForwardSeed(
   message: JmapEmailMessage,
-  plaintext: string | null,
+  decrypted: MailQuoteSource | null,
   identities: JmapIdentity[],
   resolvedIdentityId: string | null,
   dateOptions: QuotedDateOptions,
@@ -139,9 +141,8 @@ export function buildForwardSeed(
     resolveMessageForwardFrom(identities, message),
   );
   const subject = message.subject ?? "";
-  const rawBodies = extractMessageBodies(message);
-  const { text, html } = limitMailQuoteContent({ text: plaintext ?? rawBodies.text, html: rawBodies.html });
-  const body = text ?? "";
+  const { text, html } = limitMailQuoteContent(quotedMailBodies(message, decrypted));
+  const body = quotableText({ text, html });
   const sender = message.from?.[0]?.email ?? "";
   const currentIdentity = findMailSender(identities, forwardIdentityId) ?? identities[0] ?? null;
   const signatureIdentity = resolveComposeSignature(

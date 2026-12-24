@@ -250,7 +250,7 @@ export function useComposeSend({
         if (!kept) warnNotKept();
         return sending;
       };
-      // Solace's reader drops cid parts of decrypted mail, so encrypted mail keeps its images inline as data URLs.
+      // Encrypted mail keeps its images inline as data URLs, so one HTML body holds the whole message.
       const inline =
         outgoingHtml && !willEncrypt
           ? // The same ids when a failed send is tried again, so the server's copy is recognized as this message.
@@ -278,7 +278,7 @@ export function useComposeSend({
         runtime,
         recipients: allRecipients,
         ...content,
-        // The Sent copy keeps its images embedded, since the reader drops cid parts of decrypted mail.
+        // The Sent copy keeps its images embedded, like the encrypted mail.
         sentCopyContent: selfCopy.html === inline.html ? undefined : selfCopy,
         sign: settings.signOutgoingMail,
         onRecipientsReady: handOff,

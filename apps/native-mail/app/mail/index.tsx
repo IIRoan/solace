@@ -189,6 +189,7 @@ function MailThreadList({ controller }: { controller: MailListController }) {
     selectedIds,
     selectionActive,
     decryptedPreviews,
+    decryptedAttachments,
     timeFormat,
     timezone,
     scheduledSendAtById,
@@ -206,7 +207,7 @@ function MailThreadList({ controller }: { controller: MailListController }) {
   } = controller;
 
   const renderItem = ({ item }: { item: (typeof threadRows)[number] }) => {
-    const rowState = getThreadRowState(item, primaryMessageIds, selectedIds);
+    const rowState = getThreadRowState(item, primaryMessageIds, selectedIds, decryptedAttachments);
     const dayHeading = dayHeadings.get(item.id);
     return (
       <>

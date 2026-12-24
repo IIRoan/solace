@@ -25,6 +25,11 @@ describe("buildMailBodyExcerpt", () => {
     expect(buildMailBodyExcerpt({ text: " ".repeat(100_000) + "outside the indexed prefix" })).toBe("");
     expect(buildMailBodyExcerpt({ html: "<style>" + "x".repeat(100_000) + "</style><p>outside prefix</p>" })).toBe("");
   });
+  it("reads the words after a large embedded picture", () => {
+    const html = `<p>Before</p><img src="data:image/png;base64,${"A".repeat(200_000)}"><p>After</p>`;
+    expect(buildMailBodyExcerpt({ html })).toBe("Before After");
+  });
+
   it("prefers text, collapses whitespace and truncates", () => {
     expect(
       buildMailBodyExcerpt({ text: " Hello \n\n  world ", html: "<p>x</p>" }),

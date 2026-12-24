@@ -251,6 +251,11 @@ describe("parity with the MIME reader this parser replaced", () => {
       truncated: false,
       attachments: [
         {
+          filename: "image.png",
+          mimeType: "image/png",
+          content: "\u0000\u0000\u0000",
+        },
+        {
           filename: "a.txt",
           mimeType: "application/octet-stream",
           content: "one",
@@ -320,53 +325,6 @@ describe("parity with the MIME reader this parser replaced", () => {
     expect(parsed.attachments).toEqual([
       { filename, mimeType: "application/pdf", content: "pdf" },
     ]);
-  });
-
-  it("lists an attachment inside multipart/related only when the HTML cannot reference it", () => {
-    const image = (headers: string[]) =>
-      multipart("related", "r", [
-        html('<img src="cid:logo">'),
-        leaf(
-          ['Content-Type: image/png; name="logo.png"', ...headers, ...B64],
-          "iVBORw0KGgo=",
-        ),
-      ]);
-    expect(
-      read(
-        image([
-          "Content-Disposition: inline; filename=logo.png",
-          "Content-ID: <logo>",
-        ]),
-      ).attachments,
-    ).toEqual([]);
-    expect(
-      read(
-        image([
-          "Content-Disposition: attachment; filename=logo.png",
-          "Content-ID: <logo>",
-        ]),
-      ).attachments,
-    ).toEqual([]);
-    expect(
-      read(image(["Content-Disposition: attachment; filename=logo.png"]))
-        .attachments,
-    ).toHaveLength(1);
-  });
-
-  it("ignores a part with a filename but no attachment disposition", () => {
-    const parsed = read(
-      multipart("mixed", "m", [
-        leaf(
-          [
-            'Content-Type: image/png; name="inline.png"',
-            "Content-Disposition: inline",
-            ...B64,
-          ],
-          "iVBORw0KGgo=",
-        ),
-      ]),
-    );
-    expect(parsed.attachments).toEqual([]);
   });
 
   it("returns identity and quoted-printable attachments byte for byte, without an added line break", () => {
@@ -450,6 +408,11 @@ describe("parity with the MIME reader this parser replaced", () => {
     expect(sent.text).toBe("");
     expect(sent.html).toBe('<img src="cid:i1">');
     expect(sent.attachments).toEqual([
+      {
+        filename: "i.png",
+        mimeType: "image/png",
+        content: "\u0001\u0002\u0003",
+      },
       { filename: "a.txt", mimeType: "text/plain", content: "hi" },
     ]);
   });

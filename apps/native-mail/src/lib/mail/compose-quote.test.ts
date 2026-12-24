@@ -50,7 +50,7 @@ describe("reply and forward quotes", () => {
   });
 
   it("quotes the decrypted text of an encrypted message, never its armor", () => {
-    const html = buildReplyHtml(message({ bodyValues: { "1": { value: "-----BEGIN PGP MESSAGE-----" } } }), DATE_OPTIONS, "Decrypted <hi>");
+    const html = buildReplyHtml(message({ bodyValues: { "1": { value: "-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----" } } }), DATE_OPTIONS, { text: "Decrypted <hi>", html: null });
     expect(html).toContain("<div data-quoted-html><p>Decrypted &lt;hi&gt;</p></div>");
     expect(html).not.toContain("BEGIN PGP");
   });

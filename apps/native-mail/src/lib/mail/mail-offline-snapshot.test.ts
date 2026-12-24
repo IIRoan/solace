@@ -403,7 +403,7 @@ describe("snapshot guards", () => {
     });
     expect(isMailOfflineSnapshot(valid)).toBe(true);
     expect(isMailOfflineSnapshot({ ...valid, version: 1 })).toBe(false);
-    expect(isMailOfflineSnapshot({ ...valid, version: 3 })).toBe(false);
+    expect(isMailOfflineSnapshot({ ...valid, version: 4 })).toBe(false);
     expect(isMailOfflineSnapshot({ ...valid, lists: [{}] })).toBe(false);
     expect(
       isMailOfflineSnapshot({ ...valid, decrypted: [{ messageId: "a" }] }),
@@ -439,11 +439,11 @@ describe("decrypted content in the snapshot", () => {
     } satisfies MailDecryptResult;
   }
 
-  function clientWithInbox(ids: string[]) {
+  function clientWithInbox(ids: string[], type = "multipart/encrypted") {
     const queryClient = seededClient();
     queryClient.setQueryData(
       QUERY_KEYS.mailMessages("inbox"),
-      listData(ids.map((id) => message(id))),
+      listData(ids.map((id) => ({ ...message(id), bodyStructure: { type } }))),
     );
     return queryClient;
   }
@@ -476,6 +476,40 @@ describe("decrypted content in the snapshot", () => {
     ]);
   });
 
+  it("keeps the words of a body whose embedded pictures are too large to store", () => {
+    const queryClient = clientWithInbox(["pictures", "small"]);
+    const picture = (length: number) =>
+      `<p>Before</p><img alt="Beach" src="data:image/png;base64,${"A".repeat(length)}"><p>After</p>`;
+    queryClient.setQueryData(QUERY_KEYS.mailDecrypted("pictures"), decrypted("Before After", { html: picture(900_000) }));
+    queryClient.setQueryData(QUERY_KEYS.mailDecrypted("small"), decrypted("Before After", { html: picture(400) }));
+
+    const snapshot = captureMailOfflineSnapshot(queryClient, { userId: "u1", emailState: "s1" });
+
+    expect(snapshot?.decrypted).toMatchObject([
+      { messageId: "pictures", partial: false, result: { html: '<p>Before</p><img alt="Beach" src="cid:offline"><p>After</p>' } },
+      { messageId: "small", partial: false, result: { html: picture(400) } },
+    ]);
+  });
+
+  it("keeps a whole mail whose only extra part is an invitation, which is text", () => {
+    const queryClient = clientWithInbox(["invited"]);
+    const attachments = [{ name: "attachment", type: "text/calendar", content: "BEGIN:VCALENDAR", unlisted: true }];
+    queryClient.setQueryData(QUERY_KEYS.mailDecrypted("invited"), decrypted("Trail walk", { attachments }));
+    const snapshot = captureMailOfflineSnapshot(queryClient, { userId: "u1", emailState: "s1" });
+    expect(snapshot?.decrypted).toMatchObject([{ messageId: "invited", partial: false, result: { plaintext: "Trail walk", attachments } }]);
+  });
+
+  it("never hides an unencrypted body saved in full behind the preview of its signature check", () => {
+    const queryClient = clientWithInbox(["signed"], "multipart/signed");
+    queryClient.setQueryData(
+      QUERY_KEYS.mailDecrypted("signed"),
+      decrypted("hello", { attachments: [{ name: "a.pdf", content: new Uint8Array([1, 2]) }] }),
+    );
+    const snapshot = captureMailOfflineSnapshot(queryClient, { userId: "u1", emailState: "s1" });
+    expect(snapshot?.decrypted).toEqual([]);
+    expect(snapshot?.lists[0]?.messages[0]?.bodyValues).toEqual({ "1": { value: "hello" } });
+  });
+
   it("keeps only a preview for oversized bodies or ones carrying attachment bytes", () => {
     const queryClient = clientWithInbox(["big", "attached"]);
     queryClient.setQueryData(
@@ -496,8 +530,8 @@ describe("decrypted content in the snapshot", () => {
 
     const big = snapshot?.decrypted.find((entry) => entry.messageId === "big");
     expect(big?.partial).toBe(true);
-    expect(big?.result.plaintext.startsWith("Hello there")).toBe(true);
-    expect(big?.result.plaintext.length).toBeLessThanOrEqual(500);
+    expect(big?.result.plaintext).toMatch(/^Hello there/);
+    expect(big?.result.plaintext?.length).toBeLessThanOrEqual(500);
     const attached = snapshot?.decrypted.find(
       (entry) => entry.messageId === "attached",
     );

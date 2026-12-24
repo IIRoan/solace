@@ -88,7 +88,7 @@ describe("mail calendar invite parsing", () => {
     const message = { id: "mail", bodyValues: { invite: { value: ics("body") } } };
     const plaintext = ics("plaintext");
     const bytes = new TextEncoder().encode(ics("outside") + ics("attachment"));
-    const attachments = [{ content: bytes.subarray(ics("outside").length) }];
+    const attachments = [{ type: "text/calendar", content: bytes.subarray(ics("outside").length) }];
 
     expect(extractMailCalendarInvite({ message, plaintext, attachments })?.uid).toBe("body");
     expect(extractMailCalendarInvite({ plaintext, attachments })?.uid).toBe("plaintext");

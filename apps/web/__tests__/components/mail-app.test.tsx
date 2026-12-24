@@ -295,6 +295,7 @@ const mockJmapClient = {
     .fn<() => Promise<any>>()
     .mockResolvedValue(undefined),
   getBlobAsText: jest.fn<(session: unknown, blobId: string) => Promise<any>>(),
+  downloadBlob: jest.fn<() => Promise<Blob>>(),
   bulkMoveToTrash: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   bulkMoveToMailbox: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
   bulkMarkAsUnread: jest.fn<() => Promise<any>>().mockResolvedValue(undefined),
@@ -432,6 +433,7 @@ jest.mock("@/components/mail/mailbox-menu", () => ({
 jest.mock("@/components/mail/message-list", () => ({
   MessageList: ({
     messages,
+    decryptedFileIds,
     onSelect,
     onToggleFlagged,
     onMarkAsRead,
@@ -444,6 +446,7 @@ jest.mock("@/components/mail/message-list", () => ({
       subject?: string;
       keywords?: Record<string, boolean>;
     }[];
+    decryptedFileIds?: ReadonlySet<string>;
     senderListActionFor?: (message: { id: string }) => (() => void) | undefined;
     onSelect?: (id: string) => void;
     onToggleFlagged?: (id: string) => void;
@@ -460,6 +463,7 @@ jest.mock("@/components/mail/message-list", () => ({
             key={m.id}
             data-message-row={m.id}
             data-unread={m.keywords?.$seen ? "false" : "true"}
+            data-file={decryptedFileIds?.has(m.id)}
             data-starred={m.keywords?.$flagged ? "true" : "false"}
           >
             <button type="button" onClick={() => onSelect?.(m.id)}>
@@ -505,6 +509,8 @@ jest.mock("@/components/mail/message-reader", () => ({
     signatureVerificationState,
     senderKeyTrustState,
     plaintext,
+    decryptedHtml,
+    attachments,
     onReviewSigner,
     onRetryBody,
     onToggleFlagged,
@@ -518,7 +524,7 @@ jest.mock("@/components/mail/message-reader", () => ({
   }: any) =>
     message ? (
       <div data-mail-read-state={readState} data-conversation-loading={loading?.conversation ? "" : undefined}>
-        <output data-signature={signatureVerificationState} data-trust={senderKeyTrustState?.kind}>{plaintext}</output>
+        <output data-html={decryptedHtml ?? undefined} data-files={(attachments ?? message.attachments)?.map((file: any) => `${file.name}:${file.blobId}:${file.shownInline ? "shown" : file.unlisted ? "part" : file.content ? "read" : "file"}`).join()} data-signature={signatureVerificationState} data-trust={senderKeyTrustState?.kind}>{plaintext}</output>
         {onRetryBody ? <button type="button" onClick={onRetryBody}>Load body again</button> : null}
         <button type="button" onClick={onToggleFlagged}>Star message</button>
         {onReviewSigner ? <button type="button" onClick={onReviewSigner}>Review key</button> : null}
@@ -1252,6 +1258,38 @@ describe("MailApp", () => {
     expect(container.textContent).not.toContain("Load body again");
   });
 
+  it("quotes an encrypted HTML-only mail in a quick reply and marks its file in the list once opened", async () => {
+    const message = {
+      id: "html-mail",
+      subject: "HTML only",
+      from: [{ email: "bob@solace.onl" }],
+      to: [{ email: "alice@solace.onl" }],
+      receivedAt: "2026-11-13T10:00:00Z",
+      bodyValues: {},
+      bodyStructure: { type: "multipart/encrypted", subParts: [{ type: "application/pgp-encrypted" }, { type: "application/octet-stream", blobId: "ciphertext" }] },
+    };
+    mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [message], total: 1 });
+    mockJmapClient.getMessagesByIds.mockResolvedValue([message]);
+    mockJmapClient.getThreadMessages.mockResolvedValue([message]);
+    mockJmapClient.getBlobAsText.mockResolvedValue("synthetic ciphertext");
+    mockWorkerClient.decryptMessage.mockResolvedValue({
+      plaintext: null,
+      html: "<p>Lunch <b>today</b>?</p>",
+      attachments: [{ filename: "menu.jpeg", mimeType: "image/jpeg", content: new Uint8Array([1]) }],
+      hasVerifiedSignature: false,
+      signatureVerificationState: "not_signed",
+    });
+    await renderApp();
+    const button = (label: string) => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label);
+    const row = () => container.querySelector('[data-message-row="html-mail"]');
+    await waitForExpectation(() => expect(row()?.getAttribute("data-file")).toBe("false"));
+    await act(async () => button(message.subject)?.click());
+    await waitForExpectation(() => expect(row()?.getAttribute("data-file")).toBe("true"));
+    await act(async () => button("Send reply")?.click());
+    await waitForExpectation(() => expect(mockWorkerClient.encryptForRecipients).toHaveBeenCalled());
+    expect(JSON.stringify(mockWorkerClient.encryptForRecipients.mock.calls)).toContain("Lunch today?");
+  });
+
   it.each([true, false])("distinguishes an oversized signed message from a known sender's unsigned mail (signed=%s)", async (signed) => {
     const message = {
       id: "plain-mail", subject: "Known sender", from: [{ email: "known@example.test" }],
@@ -1270,7 +1308,57 @@ describe("MailApp", () => {
     const output = container.querySelector("output[data-signature]");
     expect(output?.getAttribute("data-signature")).toBe(signed ? "unverified" : "not_signed");
     expect(output?.getAttribute("data-trust")).toBe(signed ? null : "pinned");
+    expect(output?.textContent).toBe("Mailbox preview");
     expect(mockJmapClient.getBlobAsText).not.toHaveBeenCalled();
+  });
+
+  describe("unencrypted mail as the server decoded it", () => {
+    const text = "Caf\u00e9";
+    const invite = { blobId: "ics", name: "invite.ics", type: "text/calendar" };
+    const pdf = { blobId: "pdf", name: "route.pdf", type: "application/pdf" };
+    const logo = { blobId: "logo", cid: "logo", name: "logo.gif", type: "image/gif" };
+    const open = async (extra: object) => {
+      const message = {
+        id: "readable", subject: "Readable", from: [{ email: "known@example.test" }],
+        receivedAt: "2026-11-13T10:00:00Z", blobId: "original", size: 1024,
+        bodyValues: { t: { value: text }, h: { value: `<p>${text}</p><img src="cid:logo">` } },
+        textBody: [{ partId: "t", type: "text/plain" }], htmlBody: [{ partId: "h", type: "text/html" }],
+        ...extra,
+      };
+      mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [message], total: 1 });
+      mockJmapClient.getMessagesByIds.mockResolvedValue([message]);
+      mockJmapClient.getThreadMessages.mockResolvedValue([message]);
+      await renderApp();
+      const button = () => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === message.subject);
+      await waitForExpectation(() => expect(button()).toBeDefined());
+      await act(async () => button()?.click());
+      const output = () => container.querySelector<HTMLElement>("output[data-signature]");
+      await waitForExpectation(() => expect(output()?.dataset.trust).toBe("pinned"));
+      return output;
+    };
+
+    it("lists an invitation beside the mail's other files and its placed pictures", async () => {
+      mockJmapClient.getBlobAsText.mockResolvedValue("BEGIN:VCALENDAR");
+      mockJmapClient.downloadBlob.mockResolvedValue(Object.assign(new Blob(), { arrayBuffer: async () => new TextEncoder().encode("GIF89a").buffer }));
+      const output = await open({
+        attachments: [pdf, invite, logo],
+        bodyStructure: { type: "multipart/mixed", subParts: [{ blobId: "part", type: "text/calendar" }] },
+      });
+      await waitForExpectation(() =>
+        expect(output()?.dataset.files).toBe("route.pdf:pdf:file,invite.ics:ics:read,logo.gif:logo:shown,invite.ics:part:part"),
+      );
+      expect(output()?.dataset.html).toBe(`<p>${text}</p><img src="data:image/gif;base64,R0lGODlh">`);
+      expect(output()?.textContent).toBe(text);
+      expect(mockWorkerClient.decryptMessage).not.toHaveBeenCalled();
+      expect(mockJmapClient.getBlobAsText).not.toHaveBeenCalledWith(expect.anything(), "original");
+    });
+
+    it("still names a saved sender when the original cannot be read, and lists what it has", async () => {
+      mockJmapClient.getBlobAsText.mockRejectedValue(new Error("Unavailable"));
+      const output = await open({ attachments: [pdf, invite, { blobId: "key", name: "key.asc", type: "application/pgp-keys" }] });
+      expect(output()?.dataset).toMatchObject({ signature: "not_signed", files: "route.pdf:pdf:file,invite.ics:ics:file,key.asc:key:file" });
+      expect(output()?.textContent).toBe(text);
+    });
   });
 
   it.each([false, true])("checks original signed mail and rechecks after approval (blob unavailable=%s)", async (offline) => {

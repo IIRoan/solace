@@ -256,7 +256,9 @@ export function extractMailCalendarInvite(input: {
     return parseMailCalendarInviteFromIcs(plaintext, subject);
   }
 
-  for (const { content } of input.attachments ?? []) {
+  for (const { type, name, content } of input.attachments ?? []) {
+    // The invitation is sent to the server whole, so a file that merely contains a calendar is not one.
+    if (!isCalendarAttachmentMeta(type, name)) continue;
     let text: string;
     if (typeof content === "string") {
       text = content.trim();
@@ -265,9 +267,8 @@ export function extractMailCalendarInvite(input: {
     } else {
       continue;
     }
-    if (looksLikeCalendarPayload(text)) {
-      return parseMailCalendarInviteFromIcs(text, subject);
-    }
+    const invite = parseMailCalendarInviteFromIcs(text, subject);
+    if (invite) return invite;
   }
   return null;
 }

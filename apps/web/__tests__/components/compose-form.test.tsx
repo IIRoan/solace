@@ -400,7 +400,7 @@ describe("ComposeForm signatures, signing and scheduling", () => {
     const from = () => container.querySelector<HTMLButtonElement>("button[id$='-from']");
     const notice = () => document.getElementById(from()?.getAttribute("aria-describedby") ?? "")?.textContent;
     const masked = { id: "m", subject: "Order", from: [{ name: "Shop", email: "shop@example.com" }], to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.onl" }] };
-    act(() => getMailComposeBridge()?.seedReply(masked, "Hello"));
+    act(() => getMailComposeBridge()?.seedReply(masked, { text: "Hello", html: null }));
     expect(notice()).toBe("You got this at a masked address, which can't send. The recipient will see alex@solace.onl.");
     const forward = {
       ...masked,
@@ -410,9 +410,9 @@ describe("ComposeForm signatures, signing and scheduling", () => {
       "header:X-Solace-SimpleLogin:asText": "forward",
       "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
     };
-    act(() => getMailComposeBridge()?.seedReply(forward, "Hello", "reply-all"));
+    act(() => getMailComposeBridge()?.seedReply(forward, { text: "Hello", html: null }, "reply-all"));
     expect(notice()).toBe("You got this through your alias shop-alias@example.com. ben@example.com will see alex@solace.onl.");
-    act(() => getMailComposeBridge()?.seedReply(forward, "Hello"));
+    act(() => getMailComposeBridge()?.seedReply(forward, { text: "Hello", html: null }));
     expect(notice()).toBeUndefined();
     act(() => getMailComposeBridge()?.openNewCompose());
     expect(notice()).toBeUndefined();

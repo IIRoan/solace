@@ -61,5 +61,7 @@ export type MessageListRowPresentation = {
   timezone?: string;
   /** Sealed copies of pending scheduled sends, by email id. */
   scheduledSendAtById?: ReadonlyMap<string, string>;
+  /** Encrypted messages this device decrypted and found a file in. */
+  decryptedFileIds?: ReadonlySet<string>;
   mailboxActions: MessageListRowMailboxActions;
 };

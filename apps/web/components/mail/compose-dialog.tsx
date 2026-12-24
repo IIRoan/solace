@@ -428,9 +428,7 @@ export function ComposeForm({
   };
 
   useComposeQuotedInlineImages({
-    enabled:
-      !plainTextMode &&
-      (composeMode === "reply" || composeMode === "forward"),
+    enabled: !plainTextMode,
     setHtmlBody: setComposeHtmlBody,
     quotedAttachments,
     activeMailbox,

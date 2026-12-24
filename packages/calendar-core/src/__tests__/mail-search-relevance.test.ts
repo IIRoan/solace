@@ -85,6 +85,14 @@ describe("mail search relevance", () => {
     expect(scored?.snippet).toContain("private search");
   });
 
+  it("finds words in every text part", () => {
+    const parts = message("mail-1", {
+      bodyValues: { a: { value: "Before the picture" }, b: { value: "harbour walk" } },
+      textBody: [{ partId: "a" }, {}, { partId: "b" }],
+    });
+    expect(scoreMailSearchMessage(parts, "harbour")?.matchedFields).toContain("body");
+  });
+
   it("does not treat substrings like hi inside thinking as token matches", () => {
     expect(
       scoreMailSearchMessage(

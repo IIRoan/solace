@@ -69,6 +69,7 @@ import {
   vacationResponseAccountId,
   VACATION_RESPONSE_USING,
   withDraftsSeen,
+  withListedMailFiles,
   withMailSendCommand,
   type HeldSubmissionCancelResult,
   type JmapDraft,
@@ -430,7 +431,7 @@ export abstract class JmapMailClient {
     if (methodName === "Email/get" && Array.isArray(result.list)) {
       return {
         ...result,
-        list: withDraftsSeen(result.list as JmapEmailMessage[]),
+        list: withDraftsSeen(result.list as JmapEmailMessage[]).map(withListedMailFiles),
       } as T;
     }
     return result as T;

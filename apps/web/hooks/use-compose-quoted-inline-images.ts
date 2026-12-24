@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, type Dispatch, type SetStateAction } from "r
 import { createLogger } from "@workspace/logger";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 import type { JmapSession } from "@/lib/mail/types";
-import { dropInlineImagePlaceholders, replaceInlineImagePlaceholders, runTasksWithConcurrencyLimit } from "@workspace/calendar-core";
+import { finalizeQuotedImages, runTasksWithConcurrencyLimit } from "@workspace/calendar-core";
 import type { QuotedInlineAttachment } from "@/lib/mail/compose-editor-utils";
 import {
   beginQuotedInlineImageHydration,
@@ -66,12 +66,11 @@ export function useComposeQuotedInlineImages({
   activeMailbox: ActiveMailbox | null;
 }) {
   // The setter is rebuilt each render; an event keeps the downloads from restarting on every keystroke.
-  const applyLoadedImages = useEffectEvent((updates: Map<string, string>, failed: Set<string>) =>
-    setHtmlBody((current) => dropInlineImagePlaceholders(replaceInlineImagePlaceholders(current, updates), failed)),
+  const applyLoadedImages = useEffectEvent((loaded: ReadonlyMap<string, string>) =>
+    setHtmlBody((current) => finalizeQuotedImages(current, loaded)),
   );
   useEffect(() => {
     if (!enabled || !activeMailbox) return;
-    if (quotedAttachments.length === 0) return;
 
     const inlineAttachments = quotedAttachments.filter(
       (attachment): attachment is QuotedInlineAttachment & {
@@ -79,11 +78,10 @@ export function useComposeQuotedInlineImages({
         blobId: string;
       } =>
         Boolean(attachment.cid) &&
-        attachment.disposition === "inline" &&
+        attachment.disposition !== "attachment" &&
         (attachment.type || "").startsWith("image/") &&
         Boolean(attachment.blobId),
     );
-    if (inlineAttachments.length === 0) return;
 
     let cancelled = false;
     let hydrationFinished = false;
@@ -96,7 +94,6 @@ export function useComposeQuotedInlineImages({
     beginQuotedInlineImageHydration();
     void (async () => {
       const updates = new Map<string, string>();
-      const failed = new Set<string>();
       const images = await runTasksWithConcurrencyLimit(
         inlineAttachments.map((attachment) => async () => {
           if (cancelled || getComposeInlineImages().some((entry) => entry.cid === attachment.cid)) return null;
@@ -108,15 +105,11 @@ export function useComposeQuotedInlineImages({
       for (const [index, attachment] of inlineAttachments.entries()) {
         const existing = getComposeInlineImages().find((entry) => entry.cid === attachment.cid);
         const image = existing ?? images[index];
-        if (image) {
-          if (!existing) registerComposeInlineImage(image);
-          updates.set(attachment.cid, image.dataUrl);
-        } else {
-          failed.add(attachment.cid);
-        }
+        if (!image) continue;
+        if (!existing) registerComposeInlineImage(image);
+        updates.set(attachment.cid, image.dataUrl);
       }
-      if (updates.size === 0 && failed.size === 0) return;
-      applyLoadedImages(updates, failed);
+      applyLoadedImages(updates);
     })()
       .finally(finishHydration)
       .catch((error) => {

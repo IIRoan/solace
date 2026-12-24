@@ -64,4 +64,13 @@ describe("getThreadRowState", () => {
     expect(state.selectableIds).toEqual([]);
     expect(state.selected).toBe(true);
   });
+
+  it("shows a file of an encrypted message only once it was decrypted here", () => {
+    const row = conversation(message({ id: "m1", hasAttachment: true, bodyStructure: { type: "multipart/encrypted" } }));
+    const withFiles = (files?: Parameters<typeof getThreadRowState>[3]) => getThreadRowState(row, new Set(["m1"]), new Set(), files).hasAttachments;
+    expect(withFiles()).toBe(false);
+    expect(withFiles({ m1: [] })).toBe(false);
+    expect(withFiles({ m1: [{ name: "attachment", type: "text/calendar", unlisted: true }] })).toBe(false);
+    expect(withFiles({ m1: [{ name: "trail.png", type: "image/png" }] })).toBe(true);
+  });
 });
