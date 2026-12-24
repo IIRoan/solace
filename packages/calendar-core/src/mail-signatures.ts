@@ -5,6 +5,7 @@ import {
   resolveComposeSignatureIdentity,
   type SignatureSource,
 } from "./mail-signature";
+import { senderIdentityId } from "./mail-sender";
 import { encodedSize, entryNameError, entryPreview, normalizeEntries } from "./mail-settings-entries";
 import * as z from "./zod";
 
@@ -165,7 +166,7 @@ export function getMailSignatureDefaultId(
   identityId: string | null | undefined,
   kind: MailSignatureKind,
 ): string | null {
-  return defaults.find((entry) => entry.identityId === identityId)?.[kind] ?? null;
+  return defaults.find((entry) => entry.identityId === senderIdentityId(identityId ?? ""))?.[kind] ?? null;
 }
 
 export function setMailSignatureDefault(

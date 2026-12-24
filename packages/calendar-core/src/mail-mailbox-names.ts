@@ -21,8 +21,10 @@ export type MailboxNameInspection =
 export interface MailboxNameCipher {
   seal(name: string): Promise<string>;
   open(name: string): Promise<string>;
-  inspect?(name: string): Promise<MailboxNameInspection>;
-  isCurrent?(): boolean;
+  inspect(name: string): Promise<MailboxNameInspection>;
+  isCurrent(): boolean;
+  /** The same account keys for another kind of short text the mail server stores. */
+  withAad(aad: string): MailboxNameCipher;
 }
 
 export function isSealedMailboxName(name: string): boolean {
@@ -52,8 +54,10 @@ export function createMailboxNameCipher<Key>(
     currentKeyVersion?: number;
     historicalKeys?: readonly Key[];
     isCurrent?: () => boolean;
+    aad?: string;
   } = {},
 ): MailboxNameCipher {
+  const aad = options.aad ?? MAILBOX_NAME_AAD;
   const isCurrent = options.isCurrent ?? (() => true);
   function assertCurrent(): void {
     if (!isCurrent()) throw new Error("Folder encryption session ended.");
@@ -86,7 +90,7 @@ export function createMailboxNameCipher<Key>(
         .decryptJsonPayload<unknown>(
           candidate.key,
           { version: candidate.version, algorithm: "AES-GCM", iv, ciphertext },
-          MAILBOX_NAME_AAD,
+          aad,
         )
         .catch(() => null);
       assertCurrent();
@@ -98,12 +102,13 @@ export function createMailboxNameCipher<Key>(
   return {
     isCurrent,
     inspect,
+    withAad: (nextAad) => createMailboxNameCipher(e2ee, accountKey, { ...options, aad: nextAad }),
     seal: async (name) => {
       assertCurrent();
       const { iv, ciphertext } = await e2ee.encryptJsonPayload(
         accountKey,
         name,
-        MAILBOX_NAME_AAD,
+        aad,
       );
       assertCurrent();
       return `${SEALED_MAILBOX_NAME_PREFIX}${iv}.${ciphertext}`;

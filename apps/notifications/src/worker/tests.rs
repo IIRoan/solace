@@ -164,6 +164,54 @@ async fn accepted_devices_are_not_retried_and_never_trigger_fallback() {
     );
 }
 
+/// One tick with a due reminder email whose recipient Stalwart refuses with `reply`: the job's status and attempts.
+async fn refused_reminder_email(reply: &'static str) -> (String, i32) {
+    use solace_server::integrations::stalwart::fake::{FakeStalwart, Reply};
+    let (_scratch, mut worker) = offline_worker().await;
+    due_reminder(&worker.db).await;
+    let fake = FakeStalwart::start(move |request| {
+        if request.path == "/jmap/session" {
+            return Reply::json(json!({"primaryAccounts": {"urn:ietf:params:jmap:mail": "acc"}}));
+        }
+        if request.first_method() == "Mailbox/get" {
+            return Reply::json(json!({"methodResponses": [
+                ["Mailbox/get", {"list": [{"id": "d", "role": "drafts"}]}, "m"],
+                ["Identity/get", {"list": [{"id": "i", "email": "noreply@solace.test"}]}, "i"],
+            ]}));
+        }
+        Reply::json(json!({"methodResponses": [
+            ["Email/set", {"created": {"draft1": {"id": "e1"}}}, "c1"],
+            ["EmailSubmission/set", {"created": {"s1": {"id": "sub1", "undoStatus": "final"}}}, "c2"],
+            ["Email/set", {"destroyed": ["e1"]}, "c2"],
+            ["EmailSubmission/get", {"list": [{"id": "sub1", "deliveryStatus": {"ann@solace.test": {"delivered": "no", "smtpReply": reply}}}]}, "c3"],
+        ]}))
+    })
+    .await;
+    worker.mailer = Some(Mailer {
+        config: MailerConfig {
+            base_url: fake.base_url.clone(),
+            username: "noreply@solace.test".into(),
+            password: "solace-test-noreply".into(),
+            from: "noreply@solace.test".into(),
+            from_name: "Solace".into(),
+        },
+        gate: fake.gate.clone(),
+    });
+    worker.tick().await;
+    sqlx::query_as("SELECT status, attempts FROM notification_job")
+        .fetch_one(&worker.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_reminder_email_is_retried_only_while_its_recipient_may_be_accepted() {
+    let gone = refused_reminder_email("550 5.1.1 Mailbox does not exist.").await;
+    assert_eq!(gone, ("skipped".into(), 1));
+    let limited = refused_reminder_email("452 4.4.5 Rate limit exceeded, try again later.").await;
+    assert_eq!(limited, ("pending".into(), 1));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancellation_spends_no_attempts_on_work_not_started() {
     use solace_server::integrations::stalwart::fake::Reply;

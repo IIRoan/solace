@@ -10,6 +10,7 @@ import {
   EARLIER_VERSION,
   getMailSendAttemptStore,
   hasUnansweredMailSend,
+  refusedRecipientsNotice,
   UNKNOWN_SUBMISSION,
   type JmapMethodCallLike,
   type JmapRequest,
@@ -49,7 +50,8 @@ const message = {
   messageId: "original",
   fields: { to: "peer@solace.test", cc: "", bcc: "", subject: "Quarterly plans", body: "Typed just now", htmlBody: "" },
   identityId: "self",
-  replyHeaders: { inReplyTo: ["original@solace.test"], references: ["original@solace.test"] },
+  replyContext: { threadId: "conversation", inReplyTo: ["original@solace.test"], references: ["original@solace.test"] },
+  answersMasked: true,
   sendAt: null,
   draft: { draftId: "draft-final", saved: true },
   attachments: [file],
@@ -82,16 +84,17 @@ async function submit({ core, store }: Launch) {
   await store.noteOutgoingAttempt(SCOPE);
 }
 
-type Server = { online: boolean; accepted: boolean; refusesCleanup?: boolean };
+type Server = { online: boolean; accepted: boolean; refusesCleanup?: boolean; delivered?: Record<string, "yes" | "no"> };
 
 function mailbox(server: Server) {
   const destroyed: unknown[] = [];
   const request = jest.fn<ReturnType<JmapRequest>, Parameters<JmapRequest>>(async (_using, [call]) => {
     if (!server.online || !call) throw new TypeError("Network request failed");
     const [method, params, id] = call;
+    const deliveryStatus = Object.fromEntries(Object.entries(server.delivered ?? {}).map(([address, delivered]) => [address, { delivered, smtpReply: delivered === "no" ? "550 5.1.2 Unknown" : "250 2.1.5 Queued" }]));
     const reply = (result: Record<string, unknown>) => ({ methodResponses: [[method, result, id] as JmapMethodCallLike] });
     if (method === "EmailSubmission/query") return reply({ ids: server.accepted ? ["queued"] : [], total: server.accepted ? 1 : 0, position: 0 });
-    if (method === "EmailSubmission/get") return reply({ list: [{ id: "queued", emailId: "sent", undoStatus: "final", envelope: { mailFrom: { parameters: { ENVID: TOKEN } } } }] });
+    if (method === "EmailSubmission/get") return reply({ list: [{ id: "queued", emailId: "sent", undoStatus: "final", envelope: { mailFrom: { parameters: { ENVID: TOKEN } } }, deliveryStatus }] });
     if (params.destroy) {
       if (server.refusesCleanup) throw new Error("Cleanup failed");
       destroyed.push(params.destroy);
@@ -184,7 +187,7 @@ describe("a message that was being sent when the app ended", () => {
     await act(async () => openCompose({ mode: "draft", messageId: "draft-final" }));
     expect(mockSheet).toMatchObject({
       visible: true,
-      request: { mode: "reply", messageId: "original", restore: { fields: message.fields, attachments: [file], replyHeaders: message.replyHeaders, draftId: "draft-final", draftSaved: true, sendScope: SCOPE, error: UNKNOWN_SUBMISSION } },
+      request: { mode: "reply", messageId: "original", restore: { fields: message.fields, attachments: [file], replyContext: message.replyContext, answersMasked: true, draftId: "draft-final", draftSaved: true, sendScope: SCOPE, error: UNKNOWN_SUBMISSION } },
     });
     expect(hasUnansweredMailSend(SCOPE)).toBe(true);
     expect(destroyed).toEqual([]);
@@ -259,10 +262,36 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockSheet.request?.restore).toMatchObject({ fields: { body: "Changed later" }, error: EARLIER_VERSION });
   });
 
+  it.each([false, true])("comes back as not sent when the server refused everyone, edited since: %p", async (edited) => {
+    const refused = "Not sent: the mail server refused peer@solace.test. Check the address and send again.";
+    await inAnEarlierLaunch(async (app) => {
+      await submit(app);
+      if (edited) await app.store.saveOutgoingMessage({ ...message, fields: { ...message.fields, body: "Changed later" } });
+    });
+    const { destroyed } = await launch({ online: true, accepted: true, delivered: { "peer@solace.test": "no" } });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls.map(([text]) => text)).toEqual([refused]);
+    expect(hasUnansweredMailSend(SCOPE)).toBe(false);
+    expect(destroyed).toEqual([]);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    await inAnEarlierLaunch(async ({ store }) => {
+      expect(await store.loadOutgoingMessages()).toMatchObject([{ attempt: null, edited: false }]);
+    });
+    await act(async () => toastOptions().action.onPress());
+    expect(mockSheet.request?.restore).toMatchObject({ attachments: [file], draftId: "draft-final", error: refused });
+  });
+
+  it("names who was refused when the others got it", async () => {
+    await inAnEarlierLaunch(submit);
+    await launch({ online: true, accepted: true, delivered: { "peer@solace.test": "yes", "gone@solace.test": "no" } });
+    await until(() => stored().length === 0);
+    expect(mockToast.mock.calls).toEqual([["Your message was sent."], [refusedRecipientsNotice(["gone@solace.test"]), "error", { duration: null }]]);
+  });
+
   it("tries to remove the draft of an accepted message again at the next launch, without a word", async () => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);
-      await app.store.noteOutgoingAccepted(SCOPE, { emailId: "sent", threadId: null, submissionId: "queued" });
+      await app.store.noteOutgoingAccepted(SCOPE, { emailId: "sent", threadId: null, submissionId: "queued", refusedRecipients: ["gone@solace.test"] });
     });
     expect(stored()).toHaveLength(1);
     const { destroyed, request } = await launch({ online: true, accepted: false });

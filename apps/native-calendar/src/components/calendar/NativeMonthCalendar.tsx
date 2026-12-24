@@ -31,6 +31,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import {
   formatCalendarDayKey,
   formatCalendarMonthKey,
+  getCalendarWeekNumber,
   getWeekdayLabels,
   getWorkingDayShade,
   isSamePickerDay,
@@ -46,14 +47,19 @@ import { rubberBandPagerPosition } from "@/components/sidebar-mini-calendar-page
 import { getMiniCalendarSwipeTarget } from "@/components/sidebar-mini-calendar-utils";
 import { describeAgendaEvent } from "./agenda-view-utils";
 import {
-  MONTH_CHIP_HEIGHT,
   buildMonthPages,
   describeMonthDay,
   formatMonthChipTime,
   getMonthChipCapacity,
+  getMonthChipSize,
   getMonthDayChipLayout,
+  getWeekNumberWidth,
 } from "./month-view-utils";
-import { GRID_TEXT_MAX_SCALE, useCalendarTextScale } from "./use-calendar-text-scale";
+import {
+  GRID_TEXT_MAX_SCALE,
+  useCalendarTextScale,
+  useGridLineHeightScale,
+} from "./use-calendar-text-scale";
 import { useCurrentDateTime } from "./useCurrentDateTime";
 
 /** One month rendered on each side of the visible page. */
@@ -82,6 +88,9 @@ interface NativeMonthCalendarProps {
   weekStartDay: number;
   workingDays: readonly number[];
   timeFormat: TimeFormat;
+  showWeekNumbers: boolean;
+  /** Smaller event chips, so more of them fit in a day; the whole day is then the only thing to tap. */
+  compact: boolean;
   isLoading?: boolean;
   onDayPress: (date: Date) => void;
   onCreateAtDay: (date: Date) => void;
@@ -107,6 +116,8 @@ interface MonthPageProps {
   timeFormat: TimeFormat;
   timezone: string;
   workingDays: readonly number[];
+  showWeekNumbers: boolean;
+  compact: boolean;
   onDayPress: (date: Date) => void;
   onCreateAtDay: (date: Date) => void;
   onEventPress: (eventId: string) => void;
@@ -125,6 +136,8 @@ const MonthPage = memo(function MonthPage({
   timeFormat,
   timezone,
   workingDays,
+  showWeekNumbers,
+  compact,
   onDayPress,
   onCreateAtDay,
   onEventPress,
@@ -135,6 +148,7 @@ const MonthPage = memo(function MonthPage({
   const chipCapacity = getMonthChipCapacity(
     Math.floor((height - WEEKDAY_HEADER_HEIGHT) / page.weeks.length),
     textScale,
+    compact,
   );
 
   return (
@@ -145,6 +159,9 @@ const MonthPage = memo(function MonthPage({
     >
       {page.weeks.map((week) => (
         <View key={formatCalendarDayKey(week[0] ?? page.monthDate)} style={styles.weekRow}>
+          {showWeekNumbers && (
+            <WeekNumberCell weekStart={week[0] ?? page.monthDate} pageWidth={width} textScale={textScale} styles={styles} />
+          )}
           {week.map((day) => {
             const inMonth = day.getMonth() === page.monthDate.getMonth();
             const isToday = isSamePickerDay(day, today);
@@ -205,6 +222,22 @@ const MonthPage = memo(function MonthPage({
                     textScale > 1
                       ? ""
                       : formatMonthChipTime(event, day, timeFormat, timezone);
+                  const label = (
+                    <Text
+                      style={[styles.chipText, { color: colors.fg }]}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
+                    >
+                      {time ? `${time}  ${event.title}` : event.title}
+                    </Text>
+                  );
+                  if (compact) {
+                    return (
+                      <View key={event.id} style={[styles.chip, { backgroundColor: colors.bg }]}>
+                        {label}
+                      </View>
+                    );
+                  }
                   return (
                     <Pressable
                       key={event.id}
@@ -216,13 +249,7 @@ const MonthPage = memo(function MonthPage({
                         text: describeAgendaEvent(event, day, timeFormat, timezone),
                       }}
                     >
-                      <Text
-                        style={[styles.chipText, { color: colors.fg }]}
-                        numberOfLines={1}
-                        maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
-                      >
-                        {time ? `${time}  ${event.title}` : event.title}
-                      </Text>
+                      {label}
                     </Pressable>
                   );
                 })}
@@ -244,6 +271,36 @@ const MonthPage = memo(function MonthPage({
   );
 });
 
+function WeekNumberCell({
+  weekStart,
+  pageWidth,
+  textScale,
+  styles,
+}: {
+  weekStart: Date;
+  pageWidth: number;
+  textScale: number;
+  styles: MonthPageProps["styles"];
+}) {
+  const week = getCalendarWeekNumber(weekStart);
+  return (
+    <View
+      accessible
+      accessibilityLabel={`Week ${week}`}
+      style={[styles.weekNumberCell, { width: getWeekNumberWidth(pageWidth, textScale) }]}
+    >
+      <Text
+        style={styles.weekNumberText}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
+      >
+        {week}
+      </Text>
+    </View>
+  );
+}
+
 export function NativeMonthCalendar({
   selectedDate,
   events,
@@ -251,6 +308,8 @@ export function NativeMonthCalendar({
   weekStartDay,
   workingDays,
   timeFormat,
+  showWeekNumbers,
+  compact,
   isLoading = false,
   onDayPress,
   onCreateAtDay,
@@ -260,7 +319,11 @@ export function NativeMonthCalendar({
 }: NativeMonthCalendarProps) {
   const { theme } = useTheme();
   const textScale = useCalendarTextScale();
-  const styles = useMemo(() => createStyles(theme, textScale), [textScale, theme]);
+  const lineScale = useGridLineHeightScale();
+  const styles = useMemo(
+    () => createStyles(theme, textScale, lineScale, compact),
+    [compact, lineScale, textScale, theme],
+  );
   const resolvedTimezone = resolveTimezone(timezone);
   const now = useCurrentDateTime();
 
@@ -427,6 +490,17 @@ export function NativeMonthCalendar({
   return (
     <View style={styles.container}>
       <View style={styles.weekdaysRow}>
+        {showWeekNumbers && (
+          <View
+            accessible
+            accessibilityLabel="Week"
+            style={[styles.weekNumberHeader, { width: getWeekNumberWidth(pageSize.width, textScale) }]}
+          >
+            <Text style={styles.weekNumberText} maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}>
+              W
+            </Text>
+          </View>
+        )}
         {dayLabels.map((label) => (
           <View key={label} style={styles.weekdayCell}>
             <Text style={styles.weekdayText} maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}>
@@ -461,6 +535,8 @@ export function NativeMonthCalendar({
                 timeFormat={timeFormat}
                 timezone={resolvedTimezone}
                 workingDays={workingDays}
+                showWeekNumbers={showWeekNumbers}
+                compact={compact}
                 onDayPress={onDayPress}
                 onCreateAtDay={onCreateAtDay}
                 onEventPress={onEventPress}
@@ -481,7 +557,15 @@ export function NativeMonthCalendar({
   );
 }
 
-function createStyles(theme: ThemeTokens, textScale: number) {
+function createStyles(
+  theme: ThemeTokens,
+  textScale: number,
+  lineScale: number,
+  compact: boolean,
+) {
+  const chip = getMonthChipSize(compact);
+  // A compact chip is only as tall as its text.
+  const chipLineHeight = (compact ? chip.height : 13) * lineScale;
   const mutedThirty = theme.colors.mutedForeground + "4D";
 
   const view = {
@@ -497,6 +581,16 @@ function createStyles(theme: ThemeTokens, textScale: number) {
     },
     weekdayCell: {
       flex: 1,
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+    },
+    weekNumberHeader: {
+      alignItems: "center" as const,
+      justifyContent: "center" as const,
+    },
+    weekNumberCell: {
+      height: 24 * textScale,
+      marginTop: 2,
       alignItems: "center" as const,
       justifyContent: "center" as const,
     },
@@ -518,7 +612,7 @@ function createStyles(theme: ThemeTokens, textScale: number) {
       borderColor: theme.colors.border,
       paddingTop: 2,
       paddingHorizontal: 2,
-      gap: 2,
+      gap: chip.gap,
     },
     dayNumberContainer: {
       width: 24 * textScale,
@@ -538,7 +632,7 @@ function createStyles(theme: ThemeTokens, textScale: number) {
     chip: {
       borderRadius: 5,
       paddingHorizontal: 4,
-      height: MONTH_CHIP_HEIGHT * textScale,
+      height: chip.height * textScale,
       justifyContent: "center" as const,
     },
     pressed: {
@@ -562,6 +656,13 @@ function createStyles(theme: ThemeTokens, textScale: number) {
       color: theme.colors.mutedForeground,
       textAlign: "center" as const,
     },
+    weekNumberText: {
+      fontSize: 10,
+      lineHeight: 16,
+      fontVariant: ["tabular-nums"] as TextStyle["fontVariant"],
+      color: theme.colors.mutedForeground,
+      textAlign: "center" as const,
+    },
     dayNumberText: {
       fontSize: 13,
       color: theme.colors.foreground,
@@ -579,12 +680,12 @@ function createStyles(theme: ThemeTokens, textScale: number) {
     },
     chipText: {
       fontSize: 10,
-      lineHeight: 13,
+      lineHeight: chipLineHeight,
       fontWeight: "500" as TextStyle["fontWeight"],
     },
     moreText: {
       fontSize: 10,
-      lineHeight: 13,
+      lineHeight: chipLineHeight,
       color: theme.colors.mutedForeground,
       paddingHorizontal: 4,
     },

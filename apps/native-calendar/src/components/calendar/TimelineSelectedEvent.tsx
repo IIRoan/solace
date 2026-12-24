@@ -10,10 +10,11 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { KIT_HOUR_HEIGHT, kitEventMinutes, type KitResizeEdge } from "./calendar-kit-adapter";
+import { kitEventMinutes, type KitResizeEdge } from "./calendar-kit-adapter";
 import { TIMELINE_EVENT_INSET, TIMELINE_EVENT_RADIUS } from "./calendar-kit-theme";
 import { TimelineEventContent } from "./TimelineEventContent";
 import { TIMELINE_MIN_EVENT_HEIGHT_PX, timelineDisplayMinutes } from "./timeline-event-content";
+import { useTimelineTextHourHeight } from "./timeline-hour-height";
 import { useCalendarTextScale } from "./use-calendar-text-scale";
 
 const HANDLE_TARGET = 44;
@@ -35,6 +36,7 @@ export function TimelineSelectedEvent({
 }) {
   const { theme } = useTheme();
   const textScale = useCalendarTextScale();
+  const textHourHeight = useTimelineTextHourHeight();
   const minHeight = TIMELINE_MIN_EVENT_HEIGHT_PX * textScale;
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { minuteHeight, columnWidth, start } = useBody();
@@ -89,7 +91,7 @@ export function TimelineSelectedEvent({
           time={time}
           durationMinutes={timelineDisplayMinutes(
             kitEventMinutes(selectedEvent),
-            KIT_HOUR_HEIGHT / textScale,
+            textHourHeight,
           )}
           narrow={narrow}
         />

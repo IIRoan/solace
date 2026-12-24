@@ -402,6 +402,32 @@ async fn reminder_mail_is_not_pushed_but_lookalikes_are() {
 }
 
 #[tokio::test]
+async fn blocked_mail_and_mail_a_rule_marked_as_read_are_not_pushed() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let account = owner.account_id().to_owned();
+    let blocked = regular(&mut owner).await;
+    let read = regular(&mut owner).await;
+    let unread = regular(&mut owner).await;
+    let marked = owner
+        .jmap(json!([["Email/set", {
+            "accountId": account,
+            "update": {&blocked: {"keywords/$junk": true}, &read: {"keywords/$seen": true}}
+        }, "mark"]]))
+        .await;
+    assert!(method(&marked, "mark")["notUpdated"].is_null(), "{marked}");
+    let events: Vec<Value> = [&blocked, &read, &unread]
+        .map(|id| ingest(json!({"accountId": account, "id": id})))
+        .into();
+    let response = post_signed(&app, &json!({"events": events})).await;
+    assert_eq!(result(&response).enqueued_count, 1);
+    assert_eq!(
+        email_ids(&new_mail_jobs(&app, &owner.user.id).await),
+        [unread]
+    );
+}
+
+#[tokio::test]
 async fn a_deleted_delivery_never_redirects_a_push_to_a_recent_message() {
     let app = TestApp::spawn().await;
     let mut owner = mailbox(&app).await;

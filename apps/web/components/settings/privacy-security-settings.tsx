@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import {
   EVENT_ENCRYPTION_HINT,
   MAIL_ENCRYPTION_HINT,
@@ -28,6 +29,7 @@ export function PrivacySecuritySettings({
   deletingAccount = false,
   handleDeleteAccount,
   privateSearchIndexOverride,
+  olderKeys,
 }: {
   open?: boolean;
   goBack: () => void;
@@ -45,6 +47,8 @@ export function PrivacySecuritySettings({
     enable: () => void;
     disable: () => void;
   };
+  /** Mail alone can check this, because Calendar never opens the mail keys. */
+  olderKeys?: ReactNode;
 }) {
   const defaultSearchIndex = usePrivateSearchIndexControls();
   const privateSearchIndex = privateSearchIndexOverride ?? defaultSearchIndex;
@@ -106,6 +110,7 @@ export function PrivacySecuritySettings({
               : privateSearchIndex.enable
           }
         />
+        {olderKeys}
       </PaletteSection>
 
       {handleDeleteAccount ? (

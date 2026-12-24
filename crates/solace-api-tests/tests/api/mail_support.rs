@@ -323,11 +323,16 @@ impl Mailbox {
 
     /// Waits until a message with this subject is in the inbox; returns its id.
     pub async fn wait_for_inbox(&mut self, subject: &str) -> String {
-        let account = self.account_id().to_owned();
         let inbox = self.mailbox_id("inbox").await;
+        self.wait_for_mail(&inbox, subject).await
+    }
+
+    /// Waits until a message with this subject is in the mailbox with this id; returns the message's id.
+    pub async fn wait_for_mail(&mut self, mailbox: &str, subject: &str) -> String {
+        let account = self.account_id().to_owned();
         for _ in 0..100 {
             let reply = self
-                .jmap(json!([["Email/query", {"accountId": account, "filter": {"inMailbox": inbox, "subject": subject}}, "q"]]))
+                .jmap(json!([["Email/query", {"accountId": account, "filter": {"inMailbox": mailbox, "subject": subject}}, "q"]]))
                 .await;
             if let Some(id) = method(&reply, "q")["ids"][0].as_str() {
                 return id.to_owned();

@@ -27,6 +27,11 @@ const MailCommandPalette = dynamic(
   { ssr: false },
 );
 
+const SenderListDialog = dynamic(
+  () => import("@/components/mail/sender-list-dialog").then((m) => m.SenderListDialog),
+  { ssr: false },
+);
+
 // Only the first page is loaded, so the count is exact only once every message is.
 function emptyFolderConsequence(folder: string, loadedCount: number, hasMore: boolean) {
   if (hasMore) return `Every message in ${folder} is permanently deleted. You can’t undo this.`;
@@ -63,6 +68,7 @@ export function MailAppOverlays({
     attachmentPreview,
     closeAttachmentPreview,
     emptyFolderOpen,
+    senderListRequest,
     patchListChrome,
     emptyFolderLabel,
     selectedMailbox,
@@ -70,6 +76,10 @@ export function MailAppOverlays({
     hasMoreMessages,
     isOverlayLoading,
   } = controller;
+
+  const mailConnection = activeMailbox
+    ? { client: activeMailbox.client, session: activeMailbox.session }
+    : null;
 
   return (
     <>
@@ -90,11 +100,7 @@ export function MailAppOverlays({
         onCreateLabel={(name, color) => handleCreateLabel(name, color)}
         onUpdateLabel={(id, updates) => handleUpdateLabel(id, updates)}
         onDeleteLabel={(id) => handleDeleteLabel(id)}
-        mailConnection={
-          activeMailbox
-            ? { client: activeMailbox.client, session: activeMailbox.session }
-            : null
-        }
+        mailConnection={mailConnection}
         identities={activeMailbox?.pickerIdentities}
       />
 
@@ -106,14 +112,7 @@ export function MailAppOverlays({
         onClose={() => handleDismissCompose()}
         onSend={handleSendMessage}
         onImageUpload={handleComposeImageUpload}
-        activeMailbox={
-          activeMailbox
-            ? {
-                client: activeMailbox.client,
-                session: activeMailbox.session,
-              }
-            : null
-        }
+        activeMailbox={mailConnection}
         onExpand={handleExpandCompose}
         scheduling={composeScheduling}
         isBusy={isBusy}
@@ -163,6 +162,12 @@ export function MailAppOverlays({
           </Button>
         </ConfirmationDialogContent>
       </Dialog>
+
+      <SenderListDialog
+        request={senderListRequest}
+        connection={mailConnection}
+        onClose={() => patchListChrome({ senderListRequest: null })}
+      />
 
       <PageLoadingOverlay
         isLoading={isOverlayLoading}

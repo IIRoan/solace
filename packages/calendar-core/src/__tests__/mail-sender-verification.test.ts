@@ -25,9 +25,20 @@ it("matches exact normalized own primary/custom-domain aliases before directory 
   }
 });
 
+it("checks the user's own plus addresses with their own key", () => {
+  expect(
+    resolveMailSenderKeySource({
+      senderEmail: "Alice+Orders@solace.test",
+      ownAddresses: ["alice@solace.test"],
+      internalDomain: "solace.test",
+    }),
+  ).toBe("self");
+});
+
 it.each([
   ["foreign@solace.test", "directory"],
-  ["alice+unlisted@solace.test", "directory"],
+  ["alice+unlisted@example.com", "external"],
+  ["alicea+tag@solace.test", "directory"],
   ["alice@solace.test.attacker.test", "external"],
   ["friend@external.test", "external"],
   ["alice", "none"],

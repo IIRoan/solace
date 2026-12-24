@@ -62,6 +62,7 @@ function render(threadReply: boolean, to = "Maya Chen <maya@example.com>, bo@exa
         dispatch={dispatch}
         mode={threadReply ? "reply" : undefined}
         sourceMessage={null}
+        answersMasked={false}
         identities={[]}
         composeContext={{ identityId: "i", fromEmail: "sam@solace.onl", fromName: null, draftsMailboxId: "d", sentMailboxId: null }}
         onChooseIdentity={jest.fn()}
@@ -113,4 +114,48 @@ it("gives a new message editable recipients and a subject row", () => {
   expect(subject?.placeholder).toBe("What’s it about?");
   expect(container.textContent).toContain("Cc");
   expect(container.textContent).toContain("Bcc");
+});
+
+it("shows From, and why, when the address a message came to can't answer", () => {
+  const onChooseIdentity = jest.fn();
+  const show = (sourceTo: string, identityId = "i", fromEmail = "sam@solace.test", mode: "reply" | "draft" = "reply", answersMasked = false) =>
+    act(() =>
+      root.render(
+        <ComposeFields
+          to="shop@example.com"
+          cc=""
+          bcc=""
+          showCcBcc={false}
+          dispatch={dispatch}
+          mode={mode}
+          sourceMessage={{ id: "m", from: [{ name: "Shop", email: mode === "draft" ? fromEmail : "shop@example.com" }], to: [{ email: sourceTo }] }}
+          answersMasked={answersMasked}
+          identities={[{ id: "i", email: "sam@solace.test", name: "Sam" }]}
+          composeContext={{ identityId, fromEmail, fromName: "Sam", draftsMailboxId: "d", sentMailboxId: null }}
+          onChooseIdentity={onChooseIdentity}
+          onSelectIdentity={jest.fn()}
+          subject="Re: Order"
+          threadReply
+          lockedTo
+          mailboxLoading={false}
+          attachments={[]}
+          error={null}
+        />,
+      ),
+    );
+  const from = () => container.querySelector<HTMLButtonElement>('button[aria-label^="From "]');
+
+  show("sam@solace.test");
+  expect(from()).toBeNull();
+  show("sam+shop@solace.test", "i+shop", "sam+shop@solace.test");
+  expect(from()?.textContent).toContain("sam+shop@solace.test");
+  show("33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test");
+  expect(container.textContent).toContain("You got this at a masked address, which can't send. The recipient will see sam@solace.test.");
+  act(() => from()?.click());
+  expect(onChooseIdentity).toHaveBeenCalledTimes(1);
+  show("shop@example.com", "i", "sam@solace.test", "draft");
+  expect(from()?.textContent).toContain("sam@solace.test");
+  expect(container.textContent).not.toContain("masked address");
+  show("shop@example.com", "i", "sam@solace.test", "draft", true);
+  expect(container.textContent).toContain("This answers mail you got at a masked address, which can't send. The recipient will see sam@solace.test.");
 });

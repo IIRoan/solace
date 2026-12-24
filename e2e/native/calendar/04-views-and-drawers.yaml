@@ -47,6 +47,18 @@ appId: ${APP_ID}
 - assertVisible:
     text: Light
     selected: true
+- tapOn: "Show week numbers,.*"
+- extendedWaitUntil:
+    visible:
+      text: "Show week numbers,.*"
+      checked: true
+    timeout: 30000
+- tapOn: "Compact view,.*"
+- extendedWaitUntil:
+    visible:
+      text: "Compact view,.*"
+      checked: true
+    timeout: 30000
 - runFlow: ../common/back-to-settings.yaml
 - runFlow:
     file: ../common/select-settings-page.yaml
@@ -72,6 +84,39 @@ appId: ${APP_ID}
     env:
       PAGE: time-region
 - assertVisible: "Timezone, Europe/London"
+- runFlow: ../common/back-to-settings.yaml
+- runFlow: ../common/close-sheet.yaml
+- tapOn: Choose date and view
+- tapOn: Month
+- waitForAnimationToEnd
+- assertVisible: "Week [0-9]+"
+- assertVisible: "${AGENDA_DAY}, .*"
+- takeScreenshot: ${SCREENSHOT_DIR}/compact-month-with-week-numbers
+- tapOn: Choose date and view
+- tapOn: Agenda
+- waitForAnimationToEnd
+- tapOn: Settings
+- runFlow:
+    file: ../common/select-settings-page.yaml
+    env:
+      PAGE: appearance
+- tapOn: "Show week numbers,.*"
+- extendedWaitUntil:
+    visible:
+      text: "Show week numbers,.*"
+      checked: false
+    timeout: 30000
+- tapOn: "Compact view,.*"
+- extendedWaitUntil:
+    visible:
+      text: "Compact view,.*"
+      checked: false
+    timeout: 30000
+- runFlow: ../common/back-to-settings.yaml
+- runFlow:
+    file: ../common/select-settings-page.yaml
+    env:
+      PAGE: time-region
 - tapOn: "Timezone,.*"
 - tapOn: Search timezones
 - runFlow:

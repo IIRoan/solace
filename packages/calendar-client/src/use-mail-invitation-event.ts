@@ -15,9 +15,11 @@ interface OpenMessage {
 }
 
 export function useMailInvitationEvent(api: InvitationApi, {
-  enabled, messageId, uid, method, icsContent, declined, notLoadedError, lookupError, onResult,
+  enabled, unwanted, messageId, uid, method, icsContent: carried, declined, notLoadedError: notLoaded, lookupError, onResult,
 }: {
   enabled: boolean;
+  /** Opening spam changes no calendar; answering its invitation still does. */
+  unwanted: boolean;
   messageId?: string;
   uid: string | null;
   method?: string | null;
@@ -28,6 +30,8 @@ export function useMailInvitationEvent(api: InvitationApi, {
   onResult: (uid: string, result: MailInvitationEvent, failed: boolean) => void;
 }) {
   const queryClient = useQueryClient();
+  const icsContent = unwanted ? null : carried;
+  const notLoadedError = unwanted ? null : notLoaded;
   const { data: existing, isFetching } = useQuery({
     queryKey: invitationByExternalIdQueryKey(uid || "disabled"),
     queryFn: () => uid ? api.getInvitationByExternalId(uid, { syncRemote: false }) : null,

@@ -1,6 +1,6 @@
 # Repeatable transport verification
 
-Supports [#288](https://github.com/IIRoan/solace/issues/288) and [#292](https://github.com/IIRoan/solace/issues/292). Read [crypto-policy.md](crypto-policy.md) for the existing inventory and dated observations. This tooling supplies repeatable **endpoint-capability** evidence only; it does not close either issue, deploy a policy, measure an application connection or establish PQ-only security. Only ephemeral loopback TLS fixtures were probed to implement it; no outbound or production probes were run.
+Supports [#288](https://github.com/IIRoan/solace/issues/288) and [#292](https://github.com/IIRoan/solace/issues/292). Read [crypto-policy.md](crypto-policy.md) for the existing inventory and dated observations. The probe supplies repeatable **endpoint-capability** evidence only; it does not close either issue, deploy a policy, measure an application connection or establish PQ-only security. The [closure evidence](#closure-evidence-for-292) lists what has been measured on real clients and what has not.
 
 ## Authorized endpoint probes
 
@@ -47,27 +47,82 @@ CLI exit is zero only when **both** probes verify; otherwise it is nonzero. Read
 
 Keep an access-controlled evidence ledger mapping the generic report to its real endpoint, role, observation time, vantage point, trust/hostname-verification method and exact trusted probe version. A public issue can retain role, algorithms and generic outcome, with a private evidence reference and owner. Do not infer identity or coverage from the role alone. Repeat after relevant listener/client/trust changes; point-in-time evidence expires as configurations change.
 
-## Exact remaining closure evidence
+## Closure evidence for #292
 
-All rows below remain **unmeasured by this tool**, even when a corresponding endpoint report verifies. The responsible release/platform/provider owner must supply evidence; unavailable access or provider support remains an explicit open gate, not a fabricated success.
+State on 2026-12-23. The endpoint probe above supplies none of it, even when it verifies. "Measured" means a real client on a real connection; everything measured so far ran in disposable environments. In production only the TLS version and cipher of database sessions were counted, on 2026-12-04; no group has been.
 
-| Gate / owner                                                       | Required evidence before claiming completion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Application transport / application and platform owners            | Identify the deployed artifact/library/TLS provider and revision, source and destination roles and trust policy. Observe newly established connections from each real path: browser/web, API, Stalwart, notifications/APNs, database pools, object SDK, backup uploader and outbound MTA. Correlate actual negotiated group, TLS/cipher and handshake authentication with that path using supported runtime or controlled-server telemetry. Verify CA/hostname failures stop traffic and measure allowed classical fallback with synthetic traffic in an isolated environment. A forced OpenSSL probe, config group list, pooled SQL query or TLS cipher statistic without a group is insufficient.                                                                                                                                                                                                                                   |
-| Installed native / release owner                                   | For both Calendar and Mail record exact signed app version/build and native runtime, physical device OS version, networking provider and test date. Exercise shipped API/JMAP/attachment paths and the notification extension's URLSession preview path, plus reminder decryption, recovery and APNs delivery as applicable, with invented accounts. Obtain supported runtime or controlled-peer evidence of each actual connection's group, cipher and verified identity; test rejected CA/hostname and allowed classical fallback without disabling trust or certificate pinning. Include relevant older supported OS versions and cold/fresh connections. iOS 26 capability documentation, a macOS diagnostic, Hermes tests, a working binary or an OpenSSL APNs probe does not establish installed-device negotiation. If group telemetry is unavailable, the gate stays open. Do not decrypt user TLS or export session secrets. |
-| Storage / platform owner                                           | Inventory every active and retained volume, local-path log/status/state disk, PostgreSQL and object data store by role. Privately verify the live disk/volume encryption algorithm and effective key size (for XTS, distinguish aggregate key bits from per-AES-key strength), wrapping mechanism, key custody/access and rotation/recovery. Inspect K3s Secret-at-rest configuration and existing persisted coverage through approved operator procedures. Class names, base64 Secrets, `encrypted: true`, an AES application payload or a mounted volume are not proof. Emit no keys, LUKS dumps, Secret values or account content.                                                                                                                                                                                                                                                                                                 |
-| Backups / platform and storage-provider owners                     | Inventory all snapshot, database WAL/archive, object-version and external/host backup paths, including retained/detached copies. Record actual destination TLS negotiation from the real uploader, verified identity, encryption cipher/key size and wrapping/KMS algorithm, independent recovery-key custody, access/deletion policy and retention/expiry for snapshots and readers. Perform an isolated restore of synthetic data with independently retained keys and verify decryptability, integrity and the documented recovery process. A BackupTarget, absent Kubernetes Backup objects or encrypted source disk proves neither backup existence nor protection. Retire historical readers/keys only after all retained copies are covered or expiry is independently verified.                                                                                                                                               |
-| Provider authentication / provider and security owners             | Treat APNs ES256 token signing, public certificate/handshake signatures, passkey COSE registration/assertion, DKIM and recipient OpenPGP as separate algorithms from TLS exchange. Require a standardized provider-supported PQ mechanism, interoperable client/server verification and recovery, and a successful sandbox/external-verifier test before claiming replacement. No invented algorithms, unsupported settings or protocol forks. Hybrid TLS does not remove current classical signatures.                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| External delivery and management routes / mail and platform owners | Measure direct outbound SMTP negotiation and TLS policy using synthetic mail, including explicit classical/plaintext exceptions and recipient capabilities. Verify every WireGuard/Cloudflare/management route's actual mechanism, PSK custody where applicable, re-key and recovery through provider-supported evidence. Public inbound MX probes say nothing about outbound mail or management tunnels. Shared ingress/tunnels belong to private `IIRoan/zeabur`, not this tooling.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Gate / owner | Measured so far | Still required |
+| --- | --- | --- |
+| Application transport / application and platform owners | The groups of Stalwart to PostgreSQL through the gateway, the API and the worker to PostgreSQL, and a standby's replication connection, and the first TLS flight of the HTTPS clients: see [application TLS clients](crypto-policy.md#application-tls-clients) and [the CloudNativePG measurement](crypto-policy.md#direct-postgresql-tls-from-stalwart-2026-12-23). | One capture per deployed path: browser, API, worker, Stalwart and backup uploader. For the HTTPS clients also a rejected CA and hostname and the classical fallback, with synthetic traffic in an isolated environment. Record artifact, source and destination roles, negotiated group, TLS version, cipher and trust policy. The plaintext hops in the [internal paths table](crypto-policy.md#controlled-internal-paths) stay open until they carry TLS. |
+| Installed native / release owner | Nothing. | For Calendar and Mail: signed version and build, native runtime, physical device and iOS version, and the group for API, JMAP, attachment and notification-extension requests, with invented accounts. Include an iOS version before 26, a rejected CA and the classical fallback. iOS documentation, a Mac diagnostic, Hermes tests or an OpenSSL probe do not count. |
+| Storage / platform owner | Nothing. Longhorn's and K3s's documented defaults are in the [storage section](crypto-policy.md#storage-wrapping-and-backups). | Cipher and key size of every active and retained volume (XTS halves the stated key), where the wrapping key lives, and K3s Secret encryption with existing Secrets rewritten. Class names, `encrypted: true` or a mounted volume are not proof. |
+| Backups / platform and storage-provider owners | Nothing. | Group negotiated by the real uploader, recovery-key custody, deletion and retention for every backup path, and an isolated restore of synthetic data with separately kept keys. |
+| Provider authentication / provider and security owners | Published support with sources and dates: [provider table](crypto-policy.md#provider-and-native-closure-gates). | The event named in each row, then a sandbox or external-verifier test. No invented algorithms or protocol forks. |
+| External delivery and management routes / mail and platform owners | Published support of the large mail providers, same table. | Outbound SMTP negotiation with synthetic mail to controlled recipients. Actual mechanism, preshared-key custody and recovery of every WireGuard and Cloudflare route. |
 
-Evidence should include artifact/runtime identity, date, scope, verification method, generic positive/negative result and accountable owner. Keep sensitive resource identifiers and detailed operator records private. Do not store credentials, content, packet captures, TLS session keys, server private keys or raw process output in Git or issue comments. No new telemetry, TLS interception or provider workaround is authorized by this document. Do not close #292 or claim a repo-wide PQ-only transport, authentication, disk or backup guarantee until these independently owned gates are verified.
+Do not store credentials, content, packet captures, TLS session keys, private keys or raw process output in Git or issue comments. Do not close #292 or claim a repo-wide PQ-only transport, authentication, disk or backup guarantee until these gates are verified.
 
-## Offline regression checks
+## Read-only production checks
+
+**Nothing here has been run in production.** The database commands were tried against a disposable server. Each command needs the owner's authorization first. They change no setting and print no keys or content; keep the output private and publish only roles, algorithm names and outcomes.
+
+Current database sessions, for `app-database` and `mail-database`. Proves whether any client is connected without TLS right now; it does not show the group. A session that is still starting is left out, because PostgreSQL does not know yet whether it uses TLS.
 
 ```sh
-~/.local/bin/zeron-check -- bun test scripts/crypto-transport.test.ts
-~/.local/bin/zeron-check -- bunx tsc -p scripts --pretty false
-~/.local/bin/zeron-check -- bun run check:rules scripts/crypto-transport.ts scripts/crypto-transport-cli.ts scripts/crypto-transport.test.ts
+primary=$(kubectl -n solace-mail get cluster mail-database -o jsonpath='{.status.currentPrimary}')
+kubectl -n solace-mail exec "$primary" -c postgres -- psql -U postgres -Atc \
+  "SELECT coalesce(s.ssl, false), s.version, s.cipher, count(*) FROM pg_stat_activity a LEFT JOIN pg_stat_ssl s USING (pid) WHERE a.client_addr IS NOT NULL AND a.state IS DISTINCT FROM 'starting' GROUP BY 1, 2, 3"
 ```
 
-Tests use synthetic OpenSSL transcripts for expiry, missing/duplicate/contradictory output and group mismatches, plus real **local-only** child processes for deadlines, output flooding and missing executables. An ephemeral TLS fixture generates temporary public certificates and private keys with installed OpenSSL, binds only `localhost`, and exercises the actual OpenSSL client/parser: trusted CA plus hostname succeeds with TLS 1.3/X25519; wrong CA, wrong hostname and a TLS-1.2-only peer fail. Sockets/listeners close and the isolated temporary directory is removed in `finally`; no keys are committed. The fixture proves these local trust/version boundaries, not hybrid negotiation, STARTTLS interoperability, production rollout or real application-path behavior. The suite makes no outbound network connections.
+Whether the API and worker are configured to verify the database's identity. Prints only the mode. It looks only for `sslmode` in lower case, because the worker replaces any other spelling with `require`. "not set" means the driver's default (`prefer` for the API, `require` for the worker), which checks no certificate; no output means the Secret could not be read. A running pod keeps the value it started with, so check that it is newer than the Secret's last change.
+
+```sh
+kubectl -n solace-mail get secret app-postgres-url -o jsonpath='{.data.DATABASE_URL}' | base64 -d |
+  awk '{ sub(/^[^?]*/, "") } match($0, /[?&]sslmode=[a-z-]+/) { print substr($0, RSTART + 1, RLENGTH - 1); next } { print "not set" }'
+```
+
+The group one client negotiates with the database. Run it as root on the primary's node, once for each client: API, worker, both Stalwart pods and the standby. `client` is that pod's address and `server` the primary's (`kubectl -n solace-mail get pods -o wide`). `0x11ec` or 4588 is X25519MLKEM768 and `0x001d` or 29 is X25519. Version `0x0304` without a group is a retry request, whose answer follows on the next line. No line proves nothing: pooled connections show up only when they reconnect, and the filter reads IPv4 only.
+
+```sh
+hello='tcp[(tcp[12] >> 4) * 4] = 22 and tcp[(tcp[12] >> 4) * 4 + 5] = 2'
+timeout 3600 tcpdump -i any -U -w - "src host $server and dst host $client and $hello" |
+  tshark -r - -l -d tcp.port==1-65535,tls -Y 'tls.handshake.type == 2' -T fields \
+    -e tls.handshake.extensions_key_share_group -e tls.handshake.extensions.supported_version -e tls.handshake.ciphersuite
+```
+
+The `hello` filter passes only the packet with the server's side of the handshake, so no query reaches the tools, and the pipe keeps it off the disk. Do not point `tshark` at the interface itself: it writes everything it captures to a temporary file.
+
+The same command proves two other clients, each on its own node: APNs with the worker's address as `client` and `src net 17.0.0.0/8 and src port 443` instead of `src host $server`, while the worker sends a push; and backups with the Storj gateway's address as `client` and no source, during a backup. For backups add `-e ip.src` and count only addresses that belong to Storj. If no line appears during a whole backup, ask Storj what protects the upload; it may not be TLS over TCP.
+
+Volume encryption, as root on each node. Proves cipher and key size without printing a key; 256 bits with `xts` is AES-128, 512 bits is AES-256.
+
+```sh
+for map in $(dmsetup ls --target crypt | cut -f1); do cryptsetup status "$map" | grep -E 'type|cipher|keysize'; done
+```
+
+Secrets at rest, as root on the control plane. Proves whether K3s encrypts them and whether key rotation finished.
+
+```sh
+k3s secrets-encrypt status
+```
+
+Preshared keys on every WireGuard peer, as root on each node. Prints only the interface and whether a key is set.
+
+```sh
+wg show all preshared-keys | awk '{print $1, ($NF == "(none)" ? "no preshared key" : "preshared key")}'
+```
+
+Visitors to proxied hostnames: the `ClientTLSKeyExchangeGroup` field of the zone's HTTP request logs in Cloudflare. It says nothing about the hosts with DNS-only records, which [the mail README](../apps/stalwart/README.md) lists.
+
+Installed iPhone apps, on a Mac with the device attached, with a TestFlight build and an invented account. Close every other app and test Calendar and Mail one after the other: start the app cold, and in Mail open a message with an attachment. For the notification extension, close Mail from the app switcher, wait until its connections are gone and then send it a message; only the extension can answer that push.
+
+```sh
+rvictl -s <device UDID>
+sudo tcpdump -i rvi0 -U -w - 'port 443 and host api.solace.onl' |
+  tshark -r - -l -Y 'tls.handshake.type == 1 || tls.handshake.type == 2' \
+    -T fields -e tcp.stream -e udp.stream -e tls.handshake.type -e tls.handshake.extensions_server_name \
+    -e tls.handshake.extensions_key_share_group
+rvictl -x <device UDID>
+```
+
+Lines with the same first number belong to one connection; the number is in the second column for HTTP/3. Type 1 is what the phone offers, type 2 what the server chose. The capture does not name the app, so write down the action that opened each connection and repeat any that did not follow directly from one.

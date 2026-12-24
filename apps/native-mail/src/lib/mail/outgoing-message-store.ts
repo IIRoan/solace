@@ -35,7 +35,8 @@ const storedMessageSchema = z.strictObject({
     htmlBody: z.string(),
   }),
   identityId: z.string().nullable(),
-  replyHeaders: z.strictObject({ inReplyTo: z.array(z.string()).optional(), references: z.array(z.string()).optional() }).nullable(),
+  replyContext: z.strictObject({ threadId: z.string().nullable(), inReplyTo: z.array(z.string()).optional(), references: z.array(z.string()).optional() }).nullable(),
+  answersMasked: z.boolean(),
   sendAt: z.string().nullable(),
   /** Its latest copy in Drafts, and whether that copy holds the final text. */
   draft: z.strictObject({ draftId: z.string().nullable(), saved: z.boolean() }),
@@ -193,6 +194,11 @@ export function noteOutgoingEdit(sendScope: string, { draftId, ...content }: Pic
 /** Records whether the message may be out, before it is submitted and again once the server refused it. */
 export function noteOutgoingAttempt(sendScope: string): Promise<void> {
   return changeOutgoingMessage(sendScope, (message) => ({ ...message, attempt: readMailSendRecord(sendScope) }));
+}
+
+/** The server took it for nobody, so no version of it is out. */
+export function noteOutgoingRefused(sendScope: string): Promise<void> {
+  return changeOutgoingMessage(sendScope, (message) => ({ ...message, attempt: null, edited: false }));
 }
 
 /** The server took it: only the draft it leaves behind still has to go, so its content does not stay. */

@@ -3,6 +3,7 @@ import {
   MailTrustApiService,
   MailTrustClient,
   createMailTrustAnchor,
+  resealMailTrustHistory,
   resolveMailTrustRecipient,
   reviewMailTrustSender,
 } from "@workspace/calendar-client";
@@ -12,7 +13,10 @@ import {
   normalizeMailTrustAddress,
   resolveMailSenderKeySource,
 } from "@workspace/calendar-core";
-import { parseEncryptedJsonPayload } from "@workspace/e2ee";
+import {
+  getLegacyAccountKeys,
+  parseEncryptedJsonPayload,
+} from "@workspace/e2ee";
 import { httpClient } from "@/lib/api-clients";
 import { decryptJsonPayload, encryptJsonPayload } from "@/lib/e2ee-crypto";
 import {
@@ -58,9 +62,8 @@ export function configureMailTrustQueryClient(client: QueryClient): () => void {
   };
 }
 
-function clientFor(context: MailVaultVerificationContext): MailTrustClient {
+function clientFor(context: MailVaultVerificationContext, queries = queryClient): MailTrustClient {
   const session = getActiveE2eeSession();
-  const queries = queryClient;
   if (!session || context.ownerUserId !== session.userId)
     throw new Error("Mail encryption session changed.");
   if (!queries) throw new MailTrustBlockedError({ kind: "unavailable" });
@@ -92,8 +95,8 @@ function clientFor(context: MailVaultVerificationContext): MailTrustClient {
     accountId: session.userId,
     ...cipher,
     readCiphertext: () => readMailTrustAnchor(session.userId, isCurrent),
-    writeCiphertext: (value) =>
-      writeMailTrustAnchor(session.userId, value, isCurrent),
+    writeCiphertext: (value, expected) =>
+      writeMailTrustAnchor(session.userId, value, expected, isCurrent),
   });
   const client = new MailTrustClient({
     accountId: session.userId,
@@ -113,6 +116,29 @@ function clientFor(context: MailVaultVerificationContext): MailTrustClient {
   });
   active = { session, context, client };
   return client;
+}
+
+/** Whether this account ever replaced a key, so an earlier one may still be needed. */
+export function holdsOlderKeys(): boolean {
+  const session = getActiveE2eeSession();
+  return (
+    mailCryptoWorkerClient.getVerificationContext()?.hasPreviousKeys === true ||
+    (session !== null && getLegacyAccountKeys(session.accountKey).length > 0)
+  );
+}
+
+/** Runs once behind an opened mailbox; saved keys that cannot move now are tried again at the next start. */
+export async function resealSavedMailKeys(queries: QueryClient): Promise<void> {
+  const context = mailCryptoWorkerClient.getVerificationContext();
+  const session = getActiveE2eeSession();
+  if (
+    !MAIL_KEY_CONTINUITY_ENABLED ||
+    !context ||
+    !session ||
+    getLegacyAccountKeys(session.accountKey).length === 0
+  )
+    return;
+  await resealMailTrustHistory(httpClient, clientFor(context, queries));
 }
 
 export async function resolveTrustedMailRecipient(

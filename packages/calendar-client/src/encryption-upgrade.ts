@@ -6,6 +6,7 @@ const BATCH_SIZE = 4;
 
 type UpgradeApi = Pick<
   CalendarApiService,
+  | "captureSessionGuard"
   | "getEncryptionUpgrades"
   | "resealRetainedContent"
   | "ensureSealedUserSettings"
@@ -22,10 +23,12 @@ type UpgradeApi = Pick<
 
 /** Small batches keep a large backlog from flooding the API; a failed id waits for the next start. */
 async function inBatches<T>(
+  isCurrent: () => boolean,
   items: T[],
   run: (item: T) => Promise<boolean>,
 ): Promise<void> {
   for (const batch of chunkArray(items, BATCH_SIZE)) {
+    if (!isCurrent()) return;
     await Promise.all(batch.map((item) => run(item).catch(() => false)));
   }
 }
@@ -33,6 +36,7 @@ async function inBatches<T>(
 /** The name revision keeps background sealing from replacing a newer rename. */
 async function sealSubscriptionNames(
   api: UpgradeApi,
+  isCurrent: () => boolean,
   ids: string[],
 ): Promise<void> {
   if (ids.length === 0) return;
@@ -42,7 +46,7 @@ async function sealSubscriptionNames(
       subscription,
     ]),
   );
-  await inBatches(ids, async (id) => {
+  await inBatches(isCurrent, ids, async (id) => {
     const subscription = subscriptions.get(id);
     const name = subscription?.name.trim();
     const expectedNameRevision = subscription?.nameRevision;
@@ -55,6 +59,7 @@ async function sealSubscriptionNames(
 /** Re-saving a readable feed URL seals it into `encryptedUrl` and leaves the server only a placeholder. */
 async function sealSubscriptionUrls(
   api: UpgradeApi,
+  isCurrent: () => boolean,
   ids: string[],
 ): Promise<void> {
   if (ids.length === 0) return;
@@ -64,7 +69,7 @@ async function sealSubscriptionUrls(
       subscription,
     ]),
   );
-  await inBatches(ids, async (id) => {
+  await inBatches(isCurrent, ids, async (id) => {
     const subscription = subscriptions.get(id);
     const url = subscription?.encryptedUrl
       ? undefined
@@ -77,10 +82,13 @@ async function sealSubscriptionUrls(
 }
 
 /** Re-seals feed URLs sealed before they were bound to their feed; true when none is left. */
-async function bindSubscriptionUrls(api: UpgradeApi): Promise<boolean> {
+async function bindSubscriptionUrls(
+  api: UpgradeApi,
+  isCurrent: () => boolean,
+): Promise<boolean> {
   const unbound = await api.getUnboundSubscriptionUrls();
   let left = unbound.length;
-  await inBatches(unbound, async (record) => {
+  await inBatches(isCurrent, unbound, async (record) => {
     await api.bindSubscriptionUrl(record);
     left -= 1;
     return true;
@@ -92,12 +100,17 @@ async function bindSubscriptionUrls(api: UpgradeApi): Promise<boolean> {
 export async function upgradeStoredEncryption(
   api: UpgradeApi,
 ): Promise<boolean> {
+  const isCurrent = await api.captureSessionGuard();
   const report = await api.getEncryptionUpgrades();
-  const settingsSealed = report.unsealedSettings
-    ? await api.ensureSealedUserSettings().catch(() => false)
-    : false;
+  // An account that signs in meanwhile has a report of its own, so nothing here runs for it.
+  const step = async <T>(run: () => Promise<T>): Promise<T | undefined> =>
+    isCurrent() ? run().catch(() => undefined) : undefined;
+  const settingsSealed =
+    (report.unsealedSettings &&
+      (await step(() => api.ensureSealedUserSettings()))) ||
+    false;
   if (report.readableInvitations > 0) {
-    await sealReadableInvitations(api).catch(() => undefined);
+    await step(() => sealReadableInvitations(api, isCurrent));
   }
   // A re-seal also moves retired-key content to the independent current key, so each event needs only one.
   const resealed = [
@@ -107,25 +120,25 @@ export async function upgradeStoredEncryption(
       ...(report.eventsWithRetiredAccountKey ?? []),
     ]),
   ];
-  await inBatches(resealed, (id) => api.resealEventAttributes(id));
-  const urlsBound = await bindSubscriptionUrls(api).catch(() => false);
+  await inBatches(isCurrent, resealed, (id) => api.resealEventAttributes(id));
+  const urlsBound = await step(() => bindSubscriptionUrls(api, isCurrent));
   // Once nothing unbound is left, trash and feed URLs included, unbound content is refused here and on the account's other devices.
   if (
     report.eventsWithUnboundContent.length === 0 &&
     report.trashWithUnboundContent === 0 &&
     urlsBound
   ) {
-    await api.markEventContentBound().catch(() => undefined);
+    await step(() => api.markEventContentBound(isCurrent));
   }
-  await inBatches(report.eventsWithUnsealedReminders, (id) =>
+  await inBatches(isCurrent, report.eventsWithUnsealedReminders, (id) =>
     api.sealPendingReminders(id),
   );
-  await sealSubscriptionNames(api, report.subscriptionsWithReadableNames).catch(
-    () => undefined,
+  await step(() =>
+    sealSubscriptionNames(api, isCurrent, report.subscriptionsWithReadableNames),
   );
-  await sealSubscriptionUrls(api, report.subscriptionsWithReadableUrls).catch(
-    () => undefined,
+  await step(() =>
+    sealSubscriptionUrls(api, isCurrent, report.subscriptionsWithReadableUrls),
   );
-  await api.resealRetainedContent().catch(() => undefined);
+  await step(() => api.resealRetainedContent());
   return settingsSealed;
 }

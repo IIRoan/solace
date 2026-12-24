@@ -27,38 +27,14 @@ import {
 
 const log = createLogger("command-palette");
 
-export function toUpdateSettingsRequest(
-  settings: UserSettings,
-): UpdateSettingsRequest {
-  return {
-    theme: settings.theme,
-    defaultView: settings.defaultView,
-    weekStartDay: settings.weekStartDay,
-    timezone: settings.timezone,
-    timeFormat: settings.timeFormat,
-    workingHoursStart: settings.workingHoursStart,
-    workingHoursEnd: settings.workingHoursEnd,
-    workingDays: settings.workingDays,
-    emailNotifications: settings.emailNotifications,
-    pushNotifications: settings.pushNotifications,
-    browserNotifications: settings.browserNotifications,
-    reminderSound: settings.reminderSound,
-    defaultEventDuration: settings.defaultEventDuration,
-    defaultReminderMinutes: settings.defaultReminderMinutes,
-    defaultCalendarId: settings.defaultCalendarId,
-    compactView: settings.compactView,
-    showWeekNumbers: settings.showWeekNumbers,
-    showDeclinedEvents: settings.showDeclinedEvents,
-    keyboardShortcuts: settings.keyboardShortcuts,
-  };
-}
-
-export async function persistSettingsUpdate(input: {
+/** Only the changed setting is sent: a whole copy would undo what another device saved since this page loaded. */
+export async function persistSettingsUpdate<K extends keyof UserSettings>(input: {
   updateSettings: (data: UpdateSettingsRequest) => Promise<unknown>;
-  next: UserSettings;
+  key: K;
+  value: UserSettings[K];
 }): Promise<{ ok: true } | { ok: false }> {
   try {
-    await input.updateSettings(toUpdateSettingsRequest(input.next));
+    await input.updateSettings({ [input.key]: input.value });
     return { ok: true };
   } catch (err) {
     log.error("Failed to save settings", sanitizeContext({ error: err }));

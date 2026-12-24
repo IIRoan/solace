@@ -50,7 +50,7 @@ async function saveKit(security: Locator, action: string, invitePassword: string
   // The key wraps between its groups, and selecting it still gives one string.
   await shown.click();
   expect(await security.page().evaluate(() => getSelection()?.toString())).toBe(recoveryKey);
-  if (action === "New recovery kit") {
+  if (action === "New kit") {
     await expectNoSeriousViolations(security.page(), "security-recovery-kit");
   }
   await security.page().keyboard.press("Escape");
@@ -79,8 +79,8 @@ test("a replacement 256-bit recovery kit unlocks the existing account on a fresh
     page.getByRole("main").getByRole("button", { name: eventName }),
   ).toBeVisible();
   const security = await openSettingsPage(page, /^Privacy and security/);
-  const firstKey = await saveKit(security, "Recovery kit", invitePassword);
-  const recoveryKey = await saveKit(security, "New recovery kit", invitePassword);
+  const firstKey = await saveKit(security, "Create kit", invitePassword);
+  const recoveryKey = await saveKit(security, "New kit", invitePassword);
   expect(firstKey !== recoveryKey).toBe(true);
   await page.keyboard.press("Escape");
   await signOut(page);

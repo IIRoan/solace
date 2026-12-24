@@ -6,6 +6,7 @@ import {
   MAIL_UNSUBSCRIBE_LABELS,
   MAIL_UNSUBSCRIBED_KEYWORD,
   resolveMessageReplyFrom,
+  unsubscribeAddress,
   type MailKeywordEdit,
 } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
@@ -57,8 +58,7 @@ export function useMailUnsubscribeAction({
     if (!target) return;
     // Opened inside the click so no popup blocker stops it; neither page reports back, so nothing is marked done.
     if (target.type !== "mailto") {
-      const address =
-        activeMailbox.identities.find((identity) => identity.id === replyFrom?.identityId)?.email ?? "";
+      const address = unsubscribeAddress(activeMailbox.identities, message, target) ?? "";
       openPage(target.type === "one-click" ? mailUnsubscribeHandoffUrl(target.url, address) : target.url);
       return;
     }

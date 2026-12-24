@@ -52,6 +52,7 @@ export function MessageReaderMoreActionsPopover({
     onMarkAsUnread,
     onUntrash,
     onReportSpam,
+    senderListActionFor,
     onNotSpam,
     onMove,
     onSetLabel,
@@ -61,6 +62,7 @@ export function MessageReaderMoreActionsPopover({
     labels = EMPTY_ARRAY,
   } = props;
   const { isInTrash, isInSpam, canReportSpam, canNotSpam, otherMailboxes, displayHtml } = view;
+  const openSenderList = message ? senderListActionFor?.(message) : undefined;
   const canLabel = Boolean((onSetLabel && labels.length > 0) || onCreateLabel);
 
   // The label editor opens once the menu has closed, so the menu's focus return does not land on top of it.
@@ -170,6 +172,9 @@ export function MessageReaderMoreActionsPopover({
             disabled={isBusy}
             onSelect={() => onReportSpam?.()}
           />
+        ) : null}
+        {openSenderList ? (
+          <DropdownItem icon={Icon.Ban} label="Block or allow sender…" onSelect={openSenderList} />
         ) : null}
         {displayHtml ? (
           <>

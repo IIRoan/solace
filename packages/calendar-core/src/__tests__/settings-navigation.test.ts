@@ -43,7 +43,10 @@ describe("settings navigation catalog", () => {
         "signatures",
         "mail-display",
         "mail-list",
+        "mail-senders",
+        "mail-rules",
         "auto-reply",
+        "masked-addresses",
       ]),
     );
     expect(getSettingsMailItems("web").map((item) => item.id)).toEqual([
@@ -55,7 +58,10 @@ describe("settings navigation catalog", () => {
       "signatures",
       "mail-display",
       "mail-list",
+      "mail-senders",
+      "mail-rules",
       "auto-reply",
+      "masked-addresses",
     ]);
   });
 

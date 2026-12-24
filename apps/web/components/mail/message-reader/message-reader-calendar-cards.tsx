@@ -1,7 +1,7 @@
 "use client";
 
 import { CalendarDays, Loader2, Trash2 } from "lucide-react";
-import { describeMailInviteTime, resolveTimezone } from "@workspace/calendar-core";
+import { describeMailInviteTime, getInvitationAnswerNotice, resolveTimezone } from "@workspace/calendar-core";
 import { getEventColorStyles } from "@workspace/ui/components/calendar";
 import { Button } from "@workspace/ui/components/ui/button";
 import { cn } from "@workspace/ui/lib/utils";
@@ -62,7 +62,7 @@ export function MessageReaderCalendarCards({
 }
 
 export function InviteNote({ controller, cancelled }: { controller: MessageReaderController; cancelled: boolean }) {
-  const { currentCalendarInviteEvent: inviteEvent, inviteCancelled, inviteDeclined } = controller;
+  const { currentCalendarInviteEvent: inviteEvent, inviteCancelled, inviteDeclined, props } = controller;
   if (inviteEvent?.error) return <p className="text-destructive">{inviteEvent.error}</p>;
   if (inviteEvent?.loading) {
     return (
@@ -73,7 +73,9 @@ export function InviteNote({ controller, cancelled }: { controller: MessageReade
     );
   }
   if (!cancelled) {
-    return inviteDeclined ? <p>You declined, so it was removed from your calendar.</p> : null;
+    if (inviteDeclined) return <p>You declined, so it was removed from your calendar.</p>;
+    const senderNotice = getInvitationAnswerNotice(props.identities ?? [], props.message);
+    return senderNotice ? <p className="[overflow-wrap:anywhere]">{senderNotice}</p> : null;
   }
   if (inviteCancelled) return <p>Removed from your calendar.</p>;
   return (

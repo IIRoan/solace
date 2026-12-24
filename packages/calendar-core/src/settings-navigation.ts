@@ -20,7 +20,10 @@ export type SettingsMailId =
   | "signatures"
   | "mail-display"
   | "mail-list"
-  | "auto-reply";
+  | "mail-senders"
+  | "mail-rules"
+  | "auto-reply"
+  | "masked-addresses";
 
 export type SettingsSectionId = SettingsHubId | SettingsMailId;
 
@@ -125,9 +128,24 @@ export const SETTINGS_MAIL_ITEMS: readonly SettingsNavItem<SettingsMailId>[] = [
     description: "Density, mark-as-read delay, and undo toasts",
   },
   {
+    id: "mail-senders",
+    label: "Blocked and allowed",
+    description: "Senders and domains for Spam or your Inbox",
+  },
+  {
+    id: "mail-rules",
+    label: "Rules",
+    description: "Sort new mail while your devices are off",
+  },
+  {
     id: "auto-reply",
     label: "Auto-reply",
     description: "Reply automatically while you're away",
+  },
+  {
+    id: "masked-addresses",
+    label: "Masked addresses",
+    description: "Receive mail without giving out your own address",
   },
 ] as const;
 

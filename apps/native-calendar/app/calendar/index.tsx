@@ -111,6 +111,8 @@ export default function CalendarScreen() {
     [settings?.workingDays],
   );
 
+  const compact = settings?.compactView ?? false;
+
   const calendarsQuery = useCalendars();
   const calendars = calendarsQuery.data;
 
@@ -273,6 +275,7 @@ export default function CalendarScreen() {
                 workingDays={workingDays}
                 timeFormat={timeFormat}
                 defaultEventDuration={settings?.defaultEventDuration ?? 60}
+                compact={compact}
                 swipeEnabled
                 isLoading={viewLoading}
                 onEventPress={handleTimelineEventPress}
@@ -290,6 +293,8 @@ export default function CalendarScreen() {
                 weekStartDay={settings?.weekStartDay ?? 1}
                 workingDays={workingDays}
                 timeFormat={timeFormat}
+                showWeekNumbers={settings?.showWeekNumbers ?? false}
+                compact={compact}
                 isLoading={viewLoading}
                 onDayPress={handleMonthDayPress}
                 onCreateAtDay={handleMonthCreateAtDay}
@@ -302,6 +307,7 @@ export default function CalendarScreen() {
                 events={decoratedDetailEvents}
                 timezone={resolvedTimezone}
                 timeFormat={timeFormat}
+                compact={compact}
                 isLoading={viewLoading}
                 onRefresh={refresh}
                 onEventPress={handleTimelineEventPress}

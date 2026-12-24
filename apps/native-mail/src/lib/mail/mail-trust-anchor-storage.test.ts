@@ -49,6 +49,7 @@ it("wipes a native anchor even when a physical SecureStore write finishes after 
   const pending = writeMailTrustAnchor(
     "user-a",
     "SYNTHETIC-account-ciphertext",
+    null,
   );
   const rejected = expect(pending).rejects.toThrow("session changed");
   await started;
@@ -59,14 +60,19 @@ it("wipes a native anchor even when a physical SecureStore write finishes after 
   expect(mockStored).toBeNull();
 });
 it("does not expose another account's anchor and refuses work without an active scope", async () => {
-  await writeMailTrustAnchor("user-a", "SYNTHETIC-a");
+  await writeMailTrustAnchor("user-a", "SYNTHETIC-a", null);
   activateSessionData("user-b");
   expect(await readMailTrustAnchor("user-b")).toBeNull();
   await expect(readMailTrustAnchor("user-a")).rejects.toThrow(
     "session changed",
   );
   await closeSessionData();
-  await expect(writeMailTrustAnchor("user-b", "SYNTHETIC-b")).rejects.toThrow(
-    "session changed",
-  );
+  await expect(
+    writeMailTrustAnchor("user-b", "SYNTHETIC-b", null),
+  ).rejects.toThrow("session changed");
+});
+it("replaces only the mark it read", async () => {
+  expect(await writeMailTrustAnchor("user-a", "SYNTHETIC-6", null)).toBe(true);
+  expect(await writeMailTrustAnchor("user-a", "SYNTHETIC-5", null)).toBe(false);
+  expect(mockStored).toBe("SYNTHETIC-6");
 });

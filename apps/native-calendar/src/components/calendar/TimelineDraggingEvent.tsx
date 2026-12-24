@@ -2,13 +2,14 @@ import { useMemo } from "react";
 import { Platform, StyleSheet, View, type ViewStyle } from "react-native";
 import { DraggingEvent, type DraggingEventProps } from "@howljs/calendar-kit";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { KIT_HOUR_HEIGHT, kitEventMinutes } from "./calendar-kit-adapter";
+import { kitEventMinutes } from "./calendar-kit-adapter";
 import { TIMELINE_EVENT_RADIUS } from "./calendar-kit-theme";
 import { TimelineEventContent } from "./TimelineEventContent";
 import {
   TIMELINE_MIN_EVENT_HEIGHT_PX,
   timelineDisplayMinutes,
 } from "./timeline-event-content";
+import { useTimelineTextHourHeight } from "./timeline-hour-height";
 import { useCalendarTextScale } from "./use-calendar-text-scale";
 
 export function TimelineDraggingEvent({
@@ -17,6 +18,7 @@ export function TimelineDraggingEvent({
 }: DraggingEventProps & { narrow: boolean }) {
   const { theme } = useTheme();
   const textScale = useCalendarTextScale();
+  const textHourHeight = useTimelineTextHourHeight();
   const liftedStyle = useMemo<ViewStyle>(
     () => ({
       borderWidth: 0,
@@ -53,7 +55,7 @@ export function TimelineDraggingEvent({
             titleColor={event?.titleColor ?? theme.colors.primaryForeground}
             durationMinutes={timelineDisplayMinutes(
               kitEventMinutes(event),
-              KIT_HOUR_HEIGHT / textScale,
+              textHourHeight,
             )}
             narrow={narrow}
           />

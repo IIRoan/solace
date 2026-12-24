@@ -28,7 +28,7 @@ jest.mock("@workspace/native-core/components/BottomSheet", () => ({ BottomSheet:
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ useTheme: () => ({ theme: jest.requireActual<typeof import("@workspace/design-tokens")>("@workspace/design-tokens").nativeMailLightTheme }) }));
 jest.mock("@workspace/native-core/components/mail/mail-ui", () => ({ useMailSkin: () => ({ body: { fontSize: 14 }, meta: {}, borderTertiary: "synthetic", textTertiary: "synthetic" }) }));
 jest.mock("@workspace/native-core/hooks/use-keyboard", () => ({ useKeyboard: () => ({ open: false, height: { get: () => 0, set: () => undefined }, settledInset: 0 }) }));
-jest.mock("@/lib/mail/use-mail", () => ({ useMailAccount: () => ({ data: { provisioned: true } }), useMailRuntime: () => ({ data: undefined, isLoading: false }), useMailMessage: () => ({ data: null }) }));
+jest.mock("@/lib/mail/use-mail", () => ({ useMailAccount: () => ({ data: { provisioned: true } }), useMailRuntime: () => ({ data: undefined, isLoading: false }), useComposeSourceMessage: () => null }));
 jest.mock("@/hooks/use-mail-settings", () => ({ useMailComposeSettings: () => ({ settings: jest.requireActual<typeof import("@workspace/calendar-core")>("@workspace/calendar-core").DEFAULT_MAIL_COMPOSE_SETTINGS, isLoaded: true }) }));
 jest.mock("@/hooks/use-compose-identity", () => ({ useComposeIdentity: () => ({ identities: [], selectedIdentity: null, selectedIdentityId: null, composeContext: null, pickerOpen: false, setPickerOpen: jest.fn(), pick: jest.fn() }) }));
 jest.mock("@/hooks/use-compose-form", () => ({ useComposeForm: () => [jest.requireActual<typeof import("@/lib/mail/compose-form")>("@/lib/mail/compose-form").INITIAL_COMPOSE_FORM, mockDispatch] }));
@@ -106,7 +106,7 @@ it("closes at the hand-off, leaves the send running and gives the next compose i
 
   // A failed send comes back in its own scope, so sending it again can only confirm it; closing it ends that.
   const fields = { to: "other@solace.test", cc: "", bcc: "", subject: "Plans", body: "Hi", htmlBody: "" };
-  await act(async () => root.render(sheet(true, 3, { restore: { fields, attachments: [], draftId: null, sendScope: sending } })));
+  await act(async () => root.render(sheet(true, 3, { restore: { fields, attachments: [], draftId: null, replyContext: null, sendScope: sending } })));
   expect(mockScope).toBe(sending);
   expect(mockLeaveScope).toBe(sending);
   await act(async () => root.unmount());

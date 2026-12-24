@@ -9,6 +9,7 @@ import {
   formatMonthChipTime,
   getMonthChipCapacity,
   getMonthDayChipLayout,
+  getWeekNumberWidth,
 } from "./month-view-utils";
 
 const TZ = "Europe/Amsterdam";
@@ -89,9 +90,24 @@ describe("getMonthChipCapacity", () => {
     expect(getMonthChipCapacity(height, 1.4)).toBe(1);
   });
 
+  it("fits more chips in the same cell in compact view, with larger text too", () => {
+    expect([getMonthChipCapacity(113), getMonthChipCapacity(113, 1, true)]).toEqual([4, 6]);
+    expect([getMonthChipCapacity(113, 1.4), getMonthChipCapacity(113, 1.4, true)]).toEqual([3, 4]);
+  });
+
   it("returns zero for short cells", () => {
     expect(getMonthChipCapacity(0)).toBe(0);
     expect(getMonthChipCapacity(MONTH_DAY_NUMBER_HEIGHT)).toBe(0);
+  });
+});
+
+describe("getWeekNumberWidth", () => {
+  it("grows with the text and keeps every day at least 44px wide", () => {
+    expect(getWeekNumberWidth(390)).toBe(24);
+    expect(getWeekNumberWidth(390, 1.4)).toBeCloseTo(33.6);
+    for (const width of [320, 360, 375, 390, 430]) {
+      expect((width - getWeekNumberWidth(width)) / 7).toBeGreaterThanOrEqual(44);
+    }
   });
 });
 

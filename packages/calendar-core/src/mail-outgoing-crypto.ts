@@ -4,8 +4,10 @@ import {
   getEmailDomain,
   normalizeEmailAddress,
   shouldEncryptOutgoingMail,
+  solaceMailboxAddress,
   UntrustedMailDomainError,
 } from "./mail-addresses";
+import { isMaskedMailAddress } from "./mail-sender";
 import {
   runMailSendAction,
   type JmapPgpMimeCiphertext,
@@ -322,7 +324,7 @@ export async function sealOutgoingMessageBody(input: {
       sentCopyCiphertext,
     };
   }
-  const senderEmail = normalizeEmailAddress(input.senderEmail);
+  const senderEmail = solaceMailboxAddress(input.senderEmail);
   const recipientPublicKeysArmored = new Set([
     input.sealer.selfPublicKeyArmored,
   ]);
@@ -330,9 +332,14 @@ export async function sealOutgoingMessageBody(input: {
     const normalized = normalizeEmailAddress(recipient);
     if (
       getEmailDomain(normalized) !== internalDomain ||
-      normalized === senderEmail
+      solaceMailboxAddress(normalized) === senderEmail
     )
       continue;
+    // Its key would name the account behind it, which a masked address exists to hide.
+    if (isMaskedMailAddress(normalized))
+      throw new Error(
+        `${normalized} is a masked address, so Solace can't encrypt mail to it. Remove it to send this message.`,
+      );
     assertCurrent(isCurrent);
     const key = await input.getRecipientPublicKey(recipient);
     assertCurrent(isCurrent);

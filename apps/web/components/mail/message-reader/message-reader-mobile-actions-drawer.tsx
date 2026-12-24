@@ -2,6 +2,7 @@
 
 import {
   Archive,
+  Ban,
   ChevronLeft,
   ChevronRight,
   FolderInput,
@@ -61,6 +62,7 @@ export function MessageReaderMobileActionsDrawer({
     onUpdateLabel,
     onDeleteLabel,
     onReportSpam,
+    senderListActionFor,
     onNotSpam,
     onDelete,
     labels = EMPTY_ARRAY,
@@ -73,6 +75,7 @@ export function MessageReaderMobileActionsDrawer({
     isInTrash,
   } = view;
   const { message } = controller;
+  const openSenderList = message ? senderListActionFor?.(message) : undefined;
 
   const labelPopoverContent = (
     <PopoverContent
@@ -272,6 +275,19 @@ export function MessageReaderMobileActionsDrawer({
                   Not spam
                 </button>
               )}
+              {openSenderList ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    openSenderList();
+                    dispatchChrome({ type: "patch", patch: { moreActionsOpen: false } });
+                  }}
+                  className="flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm text-foreground/80 transition-colors hover:bg-hover/40 active:bg-hover/60"
+                >
+                  <Ban className="size-4 text-muted-foreground" strokeWidth={2.25} />
+                  Block or allow sender…
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {

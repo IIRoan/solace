@@ -56,6 +56,7 @@
     "./third-party-notices": "./src/third-party-notices.ts",
     "./mail-key-continuity": "./src/mail-key-continuity.ts",
     "./mail-pgp-key-inspection": "./src/mail-pgp-key-inspection.ts",
+    "./mail-key-use": "./src/mail-key-use.ts",
     "./mail-key-rotation": "./src/mail-key-rotation.ts",
     "./mail-vault-envelope": "./src/mail-vault-envelope.ts",
     "./mail-vault-kdf": "./src/mail-vault-kdf.ts"

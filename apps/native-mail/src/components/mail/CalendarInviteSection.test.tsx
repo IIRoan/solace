@@ -66,12 +66,13 @@ describe("CalendarInviteSection", () => {
     container.remove();
   });
 
-  const render = (invite: MailCalendarInvite, state: Invitation) =>
+  const render = (invite: MailCalendarInvite, state: Invitation, senderNotice: string | null = null) =>
     act(() =>
       root.render(
         <CalendarInviteSection
           invite={invite}
           invitation={state}
+          senderNotice={senderNotice}
           timezone="Europe/Amsterdam"
           timeFormat="24h"
           onRespond={onRespond}
@@ -111,5 +112,14 @@ describe("CalendarInviteSection", () => {
     render(INVITE, invitation({ inviteDeclined: true }));
     expect(labels()).toEqual([]);
     expect(container.textContent).toContain("You declined");
+  });
+
+  it("names the address the organiser will see only while an answer can still be sent", () => {
+    const notice = "If you answer No, the organiser will see alex@solace.test.";
+    render(INVITE, invitation(), notice);
+    expect(container.textContent).toContain(notice);
+
+    render(INVITE, invitation({ inviteDeclined: true }), notice);
+    expect(container.textContent).not.toContain(notice);
   });
 });

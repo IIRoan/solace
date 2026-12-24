@@ -1,6 +1,7 @@
 import type { Schema } from "@workspace/api-contracts";
 import * as z from "@workspace/calendar-core/zod";
-import { resealRetainedContent } from "./retained-content";
+import { countAccountKeyUse, resealRetainedContent } from "./retained-content";
+import type { KeyUseCount } from "./mail-key-use";
 import {
   readKeptListItems,
   sealedListItem,
@@ -21,6 +22,8 @@ import {
 } from "@workspace/e2ee";
 import {
   CLIENT_ERROR,
+  BOUND_EVENT_CONTENT_VERSION,
+  eventContentAad,
   DEFAULT_CALENDARS,
   EVENT_CONTENT_FIELDS,
   UNEXPECTED_ANSWER_MESSAGE,
@@ -757,13 +760,17 @@ export class CalendarApiService {
     }
   }
 
+  /** Turns false once this unlock ended or another account's provider took over. */
+  async captureSessionGuard(): Promise<() => boolean> {
+    const generation = this.providerGeneration;
+    const sessionCurrent = await this.e2ee.captureSessionGuard();
+    return () => generation === this.providerGeneration && sessionCurrent();
+  }
+
   /** Re-seals historical names and settings without crossing an unlock or provider change. */
   async resealRetainedContent(): Promise<void> {
-    const generation = this.providerGeneration;
     const provider = this.e2ee;
-    const sessionCurrent = await provider.captureSessionGuard();
-    const isCurrent = () =>
-      generation === this.providerGeneration && sessionCurrent();
+    const isCurrent = await this.captureSessionGuard();
     if (!isCurrent()) return;
     if (this.retainedContentRun?.isCurrent())
       return this.retainedContentRun.promise;
@@ -779,6 +786,11 @@ export class CalendarApiService {
     return entry.promise;
   }
 
+  /** Totals of what still needs the earlier account key, for `checkOlderKeyUse`. */
+  countAccountKeyUse(signal: AbortSignal): Promise<KeyUseCount> {
+    return countAccountKeyUse(this.client, this.e2ee, signal);
+  }
+
   /** The stored content opened, or null when it does not open on this device. */
   private async openStoredEvent(
     stored: CalendarEvent,
@@ -790,44 +802,60 @@ export class CalendarApiService {
   }
 
   /** Records that every event is bound to its id, so this and the account's other devices refuse unbound content. */
-  async markEventContentBound(): Promise<void> {
+  async markEventContentBound(isCurrent: () => boolean): Promise<void> {
+    if (!isCurrent()) return;
     await this.e2ee.markEventContentBound();
     if (!(await this.getUserSettings()).eventContentBound) {
-      await this.updateUserSettings({ eventContentBound: true });
+      await this.updateUserSettings({ eventContentBound: true }, isCurrent);
     }
   }
 
   /** Re-seals an event bound to its id, moving a readable colour and category inside; false when it cannot be opened here. */
   async resealEventAttributes(id: string): Promise<boolean> {
-    if (!(await this.e2ee.hasActiveSession())) return false;
-    const stored = await this.client.get("/api/events/{id}", { path: { id } });
+    const isCurrent = await this.captureSessionGuard();
+    if (!isCurrent()) return false;
+    const stored = await this.client.get("/api/events/{id}", {
+      path: { id },
+      isCurrent,
+    });
     if (typeof stored.encryptedContent !== "string") return false;
+    const version = stored.encryptionKeyVersion ?? 1;
+    if (
+      version < BOUND_EVENT_CONTENT_VERSION &&
+      (await this.e2ee.refusesUnboundContent())
+    )
+      return false;
     // An event this device cannot open is left as it is, so its title is never overwritten.
-    const opened = await this.openStoredEvent(stored);
-    if (!opened?.title.trim()) return false;
-    const shadow = await this.e2ee.attachEventEncryptionShadow(
-      {
-        title: opened.title,
-        description: opened.description ?? "",
-        location: opened.location ?? "",
-        color: opened.color ?? "",
-        categoryId: opened.categoryId ?? "",
-        invited: opened.invited,
-        attendees: opened.attendees,
-      },
-      id,
+    const content = await this.e2ee.decryptJson(
+      stored.encryptedContent,
+      eventContentAad(version, id),
     );
-    if (!shadow.encryptedContent) return false;
+    if (
+      typeof content !== "object" ||
+      content === null ||
+      !("title" in content) ||
+      typeof content.title !== "string" ||
+      !content.title.trim()
+    )
+      return false;
+    // The whole value is kept, fields this client does not know included; only a readable colour or category moves in.
+    const encryptedContent = await this.e2ee.encryptJson(
+      {
+        ...content,
+        ...(stored.color ? { color: stored.color } : {}),
+        ...(stored.categoryId ? { categoryId: stored.categoryId } : {}),
+      },
+      eventContentAad(BOUND_EVENT_CONTENT_VERSION, id),
+    );
     // The server stores it only over the ciphertext read here, so an edit made meanwhile wins.
     await this.client.post("/api/events/{id}/seal-encryption", {
       path: { id },
       body: {
-        encryptedContent: shadow.encryptedContent,
-        ...(shadow.encryptionKeyVersion
-          ? { encryptionKeyVersion: shadow.encryptionKeyVersion }
-          : {}),
+        encryptedContent,
+        encryptionKeyVersion: BOUND_EVENT_CONTENT_VERSION,
         expectedEncryptedContent: stored.encryptedContent,
       },
+      isCurrent,
     });
     return true;
   }
@@ -1176,8 +1204,10 @@ export class CalendarApiService {
 
   async getUserSettings(): Promise<UserSettings> {
     try {
+      const isCurrent = await this.captureSessionGuard();
       return await this.openUserSettings(
         await this.client.get("/api/settings"),
+        isCurrent,
       );
     } catch (error) {
       throw this.transformError(error, "Failed to fetch user settings");
@@ -1204,14 +1234,16 @@ export class CalendarApiService {
     isCurrent: () => boolean = () => true,
   ): Promise<UserSettings> {
     try {
+      const sessionCurrent = await this.captureSessionGuard();
       if (!isCurrent()) throw new Error("Settings update was cancelled.");
       const { readable, preferences } = splitUserSettingsUpdate(settings);
       if (!preferences) {
         return await this.openUserSettings(
-          await this.client.put("/api/settings", { body: readable }),
+          await this.client.put("/api/settings", { body: readable, isCurrent }),
+          sessionCurrent,
         );
       }
-      const current = await this.client.get("/api/settings");
+      const current = await this.client.get("/api/settings", { isCurrent });
       const encryptedPreferences = await this.sealUserSettings(
         current,
         preferences,
@@ -1224,7 +1256,9 @@ export class CalendarApiService {
             encryptedPreferences,
             expectedEncryptedPreferences: current.encryptedPreferences ?? null,
           },
+          isCurrent,
         }),
+        sessionCurrent,
       );
     } catch (error) {
       // Another device replaced the preferences first, so the change merges onto its version instead.
@@ -1237,18 +1271,19 @@ export class CalendarApiService {
 
   /** Seals preferences a server still holds in plaintext; true when it moved them. */
   async ensureSealedUserSettings(): Promise<boolean> {
+    const isCurrent = await this.captureSessionGuard();
     const run = this.settingsWrites.then(() =>
-      this.sealPlaintextUserSettings(),
+      this.sealPlaintextUserSettings(isCurrent),
     );
     this.settingsWrites = run.catch(() => undefined);
     return run;
   }
 
-  private async sealPlaintextUserSettings(): Promise<boolean> {
-    if (!(await this.e2ee.hasActiveSession())) {
-      return false;
-    }
-    const settings = await this.client.get("/api/settings");
+  private async sealPlaintextUserSettings(
+    isCurrent: () => boolean,
+  ): Promise<boolean> {
+    if (!isCurrent()) return false;
+    const settings = await this.client.get("/api/settings", { isCurrent });
     if (settings.encryptedPreferences) {
       return false;
     }
@@ -1262,6 +1297,7 @@ export class CalendarApiService {
           ),
           expectedEncryptedPreferences: null,
         },
+        isCurrent,
       })
       .then(
         () => true,
@@ -1272,10 +1308,10 @@ export class CalendarApiService {
       );
   }
 
-  private async openUserSettings({
-    encryptedPreferences,
-    ...settings
-  }: ApiResponse<"UserSettings">): Promise<UserSettings> {
+  private async openUserSettings(
+    { encryptedPreferences, ...settings }: ApiResponse<"UserSettings">,
+    isCurrent: () => boolean,
+  ): Promise<UserSettings> {
     const opened = encryptedPreferences
       ? await this.e2ee.decryptJson(
           encryptedPreferences,
@@ -1283,8 +1319,8 @@ export class CalendarApiService {
         )
       : null;
     const preferences = readUserSettingsPreferences(opened);
-    // Another device finished binding every event, so this one refuses unbound content too.
-    if (preferences.eventContentBound) {
+    // Another device finished binding every event, so this one refuses unbound content too; an account that took over meanwhile has its own settings.
+    if (preferences.eventContentBound && isCurrent()) {
       await this.e2ee.markEventContentBound();
     }
     return { ...settings, ...preferences };
@@ -2360,10 +2396,7 @@ export class CalendarApiService {
   /** Feeds whose URL was sealed before it was bound to the feed, with the URL opened here; none once this device refuses unbound content. */
   async getUnboundSubscriptionUrls(): Promise<UnboundSubscriptionUrl[]> {
     const provider = this.e2ee;
-    const generation = this.providerGeneration;
-    const sessionCurrent = await provider.captureSessionGuard();
-    const isCurrent = () =>
-      generation === this.providerGeneration && sessionCurrent();
+    const isCurrent = await this.captureSessionGuard();
     if (!isCurrent()) throw new Error("Account session changed.");
     const refusesUnbound = await provider.refusesUnboundContent();
     if (!isCurrent()) throw new Error("Account session changed.");
@@ -2405,12 +2438,8 @@ export class CalendarApiService {
   /** Binding changes only AAD over the exact ciphertext read, never a newer foreground URL edit. */
   async bindSubscriptionUrl(record: UnboundSubscriptionUrl): Promise<void> {
     const provider = this.e2ee;
-    const generation = this.providerGeneration;
-    const sessionCurrent = await provider.captureSessionGuard();
-    const isCurrent = () =>
-      record.isCurrent() &&
-      generation === this.providerGeneration &&
-      sessionCurrent();
+    const sessionCurrent = await this.captureSessionGuard();
+    const isCurrent = () => record.isCurrent() && sessionCurrent();
     if (!isCurrent()) throw new Error("Account session changed.");
     const opened = await provider.decryptJson(
       record.encryptedUrl,

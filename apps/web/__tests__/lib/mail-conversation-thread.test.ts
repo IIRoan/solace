@@ -51,6 +51,17 @@ describe("mail conversation threading", () => {
     );
   });
 
+  it("keeps a reply being written out of its conversation and on its own in Drafts", () => {
+    const received = createMessage("received", { threadId: "t", messageId: ["root@example.com"], mailboxIds: { inbox: true } });
+    const draft = (id: string) =>
+      createMessage(id, { threadId: "t", inReplyTo: ["root@example.com"], references: ["root@example.com"], keywords: { $draft: true, $seen: true } });
+    const drafts = [draft("d1"), draft("d2")];
+
+    expect(getConversationForMessage([received, ...drafts], "received").map((m) => m.id)).toEqual(["received"]);
+    expect(buildMailboxThreadRows([received], drafts).map((row) => row.messageIds)).toEqual([["received"]]);
+    expect(buildMailboxThreadRows(drafts, [received]).map((row) => [row.id, row.messageIds])).toEqual([["d1", ["d1"]], ["d2", ["d2"]]]);
+  });
+
   it("falls back to threadId when reply headers are missing", () => {
     const messages = [
       createMessage("first", {

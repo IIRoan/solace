@@ -1,5 +1,5 @@
 import { Loader2 } from "lucide-react";
-import type { EventReminderMailView } from "@workspace/calendar-core";
+import { isCurrentUserMailAddress, type EventReminderMailView } from "@workspace/calendar-core";
 import { buildMailPreviewSnippet } from "@/lib/mail/mail-preview";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 
@@ -48,7 +48,7 @@ export function describeThreadMessage(
 ) {
   const email = threadMessage.from?.[0]?.email ?? "";
   const name = threadMessage.from?.[0]?.name ?? undefined;
-  const isOwn = Boolean(accountEmail && email.toLowerCase() === accountEmail.toLowerCase());
+  const isOwn = isCurrentUserMailAddress(email, accountEmail);
   return {
     email,
     name,

@@ -73,7 +73,7 @@ function submitForm() {
 }
 
 async function submitPassword() {
-  await click(button("Recovery kit"));
+  await click(button("Create kit"));
   const password = document.querySelector<HTMLInputElement>(
     "input[type='password']",
   );
@@ -123,7 +123,7 @@ it("shows a new key once behind the current password, and keeps it only until sa
 });
 
 it("closes on Escape only until a kit is asked for, and on leaving the page asks first", async () => {
-  await click(button("Recovery kit"));
+  await click(button("Create kit"));
   await pressEscape();
   expect(dialog()).toBeNull();
   expect(leavingAsks()).toBe(false);
@@ -164,7 +164,7 @@ it("can be closed again after the password was refused", async () => {
 });
 
 it("asks for the password before creating anything", async () => {
-  await click(button("Recovery kit"));
+  await click(button("Create kit"));
   await submitForm();
 
   expect(mockCreate).not.toHaveBeenCalled();

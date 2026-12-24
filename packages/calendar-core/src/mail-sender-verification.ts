@@ -4,6 +4,7 @@ import {
   getEmailDomain,
   normalizeEmailAddress,
   parseRecipientString,
+  solaceMailboxAddress,
 } from "./mail-addresses";
 
 export function resolveMailSenderKeySource(input: {
@@ -18,7 +19,7 @@ export function resolveMailSenderKeySource(input: {
   if (
     input.ownAddresses.some(
       (address) =>
-        normalizeEmailAddress(parseRecipientString(address).email) === email,
+        solaceMailboxAddress(parseRecipientString(address).email) === solaceMailboxAddress(email),
     )
   ) {
     return "self";

@@ -1,0 +1,262 @@
+import type { JmapMailbox } from "./mail-jmap-types";
+import {
+  buildMailRuleSet,
+  MAIL_RULE_FOLDER_GONE,
+  MAIL_RULES_MAX,
+  readMailRules,
+  sameMailRule,
+  type MailRule,
+  type MailRuleEntry,
+  type MailRuleGuard,
+} from "./mail-rules";
+import {
+  SENDER_LISTS_MAX_ENTRIES,
+  withoutSenderEntry,
+  withSenderEntry,
+  type SenderListEntry,
+  type SenderListName,
+  type SenderLists,
+} from "./mail-sender-lists";
+import type { JmapMethodCallLike } from "./mail-server-policy";
+import * as z from "./zod";
+
+/** Everything that decides where new mail lands: sender lists first, then the auto-reply, then rules. */
+export type MailFilters = SenderLists & {
+  rules: MailRuleEntry[];
+  guards: MailRuleGuard[];
+  /** Read together with the rules, so a rule never looks broken because a folder list is old. */
+  folders: JmapMailbox[];
+  /** Another app's Sieve script is active; saving here would switch it off, so nothing is saved. */
+  otherScript: boolean;
+};
+
+export type MailFilterChange =
+  | { type: "sender"; entry: string; list: SenderListName | null }
+  | { type: "removeSender"; entry: string; list: SenderListName }
+  | { type: "saveRule"; id: null; rule: MailRule }
+  | { type: "saveRule"; id: string; rule: MailRule; opened: MailRule }
+  | { type: "enableRule"; id: string; enabled: boolean }
+  | { type: "moveRule"; id: string; to: number }
+  | { type: "deleteRule"; id: string };
+
+export const MAIL_FILTERS_USING = [
+  "urn:ietf:params:jmap:core",
+  "urn:ietf:params:jmap:mail",
+  "urn:stalwart:jmap",
+  "urn:ietf:params:jmap:sieve",
+];
+export const MAIL_FILTERS_OTHER_SCRIPT =
+  "Another app's mail filter script is active on this mailbox. Solace won't replace it. Turn it off in the app that made it to use this page.";
+
+export const MAIL_FILTERS_LOAD_FAILED = "Couldn't load your senders and rules";
+export const MAIL_FILTERS_SAVE_FAILED = "Couldn't save this change.";
+
+const NOT_SAVED = "The mail server didn't save this change.";
+const MANAGED_SCRIPT = "managed";
+const NEW_RULE_ID = "new-rule";
+const LIST_OBJECTS = { blocked: "x:BlockedSender", allowed: "x:SafeSender" } as const;
+const LIST_NAMES = ["blocked", "allowed"] as const;
+
+/** A refusal worth telling the user about; `retry` means someone else saved at the same moment. */
+export class MailFilterError extends Error {
+  readonly retry: boolean;
+  constructor(message: string, retry = false) {
+    super(message);
+    this.name = "MailFilterError";
+    this.retry = retry;
+  }
+}
+
+export function buildMailFiltersGetCalls(accountId: string): JmapMethodCallLike[] {
+  return [
+    ["x:BlockedSender/get", { accountId, ids: null }, "g1"],
+    ["x:SafeSender/get", { accountId, ids: null }, "g2"],
+    ["x:MailRule/get", { accountId, ids: null }, "g3"],
+    ["SieveScript/get", { accountId, ids: null, properties: ["name", "isActive"] }, "g4"],
+    ["Mailbox/get", { accountId, properties: ["id", "name", "role", "parentId", "sortOrder"] }, "g5"],
+  ];
+}
+
+const senderListSchema = z.object({
+  list: z.array(z.object({ id: z.string(), address: z.string() })),
+});
+const mailRulesSchema = z.object({
+  list: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      isEnabled: z.boolean(),
+      position: z.number(),
+      conditions: z.record(z.string(), z.unknown()),
+      actions: z.record(z.string(), z.unknown()),
+    }),
+  ),
+});
+const scriptsSchema = z.object({
+  list: z.array(z.object({ name: z.string().nullish(), isActive: z.boolean() })),
+});
+const foldersSchema = z.object({
+  state: z.string(),
+  list: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      role: z.string().nullish(),
+      parentId: z.string().nullish(),
+      sortOrder: z.number().optional(),
+    }),
+  ),
+});
+
+function answer<T>(schema: z.ZodType<T>, responses: readonly JmapMethodCallLike[], method: string): T {
+  const parsed = schema.safeParse(responses.find(([name]) => name === method)?.[1]);
+  if (!parsed.success) throw new MailFilterError("The mail server sent filters Solace couldn't read.");
+  return parsed.data;
+}
+
+/** The folders as stored: names of folders the user made are still sealed. */
+export function parseMailFilterFolders(responses: readonly JmapMethodCallLike[]): { state: string; list: JmapMailbox[] } {
+  return answer(foldersSchema, responses, "Mailbox/get");
+}
+
+export function parseMailFilters(responses: readonly JmapMethodCallLike[], folders: JmapMailbox[]): MailFilters {
+  const senders = (list: SenderListName): SenderListEntry[] =>
+    answer(senderListSchema, responses, `${LIST_OBJECTS[list]}/get`).list.map(({ id, address }) => ({ id, address }));
+  return {
+    blocked: senders("blocked"),
+    allowed: senders("allowed"),
+    ...readMailRules(answer(mailRulesSchema, responses, "x:MailRule/get").list),
+    folders,
+    otherScript: answer(scriptsSchema, responses, "SieveScript/get").list.some(
+      (script) => script.isActive && script.name !== MANAGED_SCRIPT,
+    ),
+  };
+}
+
+function requireRule(rules: MailRuleEntry[], id: string): number {
+  const index = rules.findIndex((entry) => entry.id === id);
+  if (index < 0) throw new MailFilterError("This rule was already deleted on another device.");
+  return index;
+}
+
+/** The filters after a change; the client sends the difference. */
+export function applyMailFilterChange(filters: MailFilters, change: MailFilterChange): MailFilters {
+  if (change.type === "sender") {
+    const next = withSenderEntry(filters, change.entry, change.list);
+    if (change.list && next[change.list].length > SENDER_LISTS_MAX_ENTRIES) {
+      throw new MailFilterError(`This list is full at ${SENDER_LISTS_MAX_ENTRIES} entries. Remove one first.`);
+    }
+    return next;
+  }
+  if (change.type === "removeSender") return withoutSenderEntry(filters, change.entry, change.list);
+  const rules = [...filters.rules];
+  if (change.type === "saveRule" && change.rule.moveTo && !filters.folders.some(({ id }) => id === change.rule.moveTo)) {
+    throw new MailFilterError(MAIL_RULE_FOLDER_GONE);
+  }
+  if (change.type === "saveRule" && change.id === null) {
+    // Saving again after an answer got lost must not add the same rule twice.
+    if (rules.some(({ enabled, rule }) => enabled && rule && sameMailRule(rule, change.rule))) return filters;
+    if (rules.length >= MAIL_RULES_MAX) throw new MailFilterError(`You can keep up to ${MAIL_RULES_MAX} rules.`);
+    rules.push({ id: NEW_RULE_ID, enabled: true, position: rules.length + 1, rule: change.rule });
+    return { ...filters, rules };
+  }
+  const index = requireRule(rules, change.id);
+  const entry = rules[index];
+  if (!entry) return filters;
+  if (change.type === "saveRule") {
+    if (!entry.rule) throw new MailFilterError("This rule was made outside Solace, so it can't be changed here.");
+    if (sameMailRule(entry.rule, change.rule)) return filters;
+    if (!sameMailRule(entry.rule, change.opened)) {
+      throw new MailFilterError("This rule was changed on another device. Close it and open it again to see that version.");
+    }
+    rules[index] = { ...entry, rule: change.rule };
+  } else if (change.type === "enableRule") {
+    rules[index] = { ...entry, enabled: change.enabled };
+  } else {
+    rules.splice(index, 1);
+    if (change.type === "moveRule") rules.splice(change.to, 0, entry);
+  }
+  return { ...filters, rules };
+}
+
+/** What a screen shows while changes are on their way; a rule's form stays open instead until the server has the rule. */
+export function withPendingMailFilterChanges(stored: MailFilters, pending: readonly MailFilterChange[]): MailFilters {
+  return pending.reduce((filters, change) => {
+    if (change.type === "saveRule") return filters;
+    try {
+      return applyMailFilterChange(filters, change);
+    } catch {
+      return filters;
+    }
+  }, stored);
+}
+
+/** The requests, sent in order, that bring the server from `current` to `next`: an entry leaves one list only once the other holds it. */
+export function buildMailFiltersSetCalls(
+  accountId: string,
+  current: MailFilters,
+  next: MailFilters,
+): JmapMethodCallLike[][] {
+  const creates: JmapMethodCallLike[] = [];
+  const destroys: JmapMethodCallLike[] = [];
+  for (const list of LIST_NAMES) {
+    const before = new Set(current[list].map(({ address }) => address));
+    const after = new Set(next[list].map(({ address }) => address));
+    const added = next[list].filter(({ address }) => !before.has(address));
+    const removed = current[list].filter(({ address }) => !after.has(address));
+    const method = `${LIST_OBJECTS[list]}/set`;
+    if (added.length > 0) {
+      const create = Object.fromEntries(added.map(({ address }, index) => [`s${index}`, { address }]));
+      creates.push([method, { accountId, create }, `c-${list}`]);
+    }
+    if (removed.length > 0) destroys.push([method, { accountId, destroy: removed.map(({ id }) => id) }, `d-${list}`]);
+  }
+  const rules = next.rules === current.rules ? null : buildMailRuleSet(current, next.rules);
+  const saveRules: JmapMethodCallLike[] = rules ? [["x:MailRule/set", { accountId, ...rules }, "r"]] : [];
+  return [creates, destroys, saveRules].filter((calls) => calls.length > 0);
+}
+
+const setErrorSchema = z.object({ type: z.string(), description: z.string().nullish() });
+const setErrorsSchema = z.record(z.string(), setErrorSchema).nullish();
+const setAnswerSchema = z.object({
+  created: z.record(z.string(), z.object({ id: z.string() })).nullish(),
+  updated: z.record(z.string(), z.unknown()).nullish(),
+  destroyed: z.array(z.string()).nullish(),
+  notCreated: setErrorsSchema,
+  notUpdated: setErrorsSchema,
+  notDestroyed: setErrorsSchema,
+});
+
+const setArgsSchema = z.object({
+  create: z.record(z.string(), z.unknown()).default({}),
+  update: z.record(z.string(), z.unknown()).default({}),
+  destroy: z.array(z.string()).default([]),
+});
+
+/** Throws unless the server confirms every single change; an entry another device already added or removed counts as done. */
+export function assertMailFiltersSet(calls: readonly JmapMethodCallLike[], responses: readonly JmapMethodCallLike[]): void {
+  for (const [method, args, callId] of calls) {
+    const parsed = setAnswerSchema.safeParse(responses.find(([name, , id]) => name === method && id === callId)?.[1]);
+    if (!parsed.success) throw new MailFilterError(NOT_SAVED);
+    const { created, updated, destroyed, notCreated, notUpdated, notDestroyed } = parsed.data;
+    const errors = [
+      ...Object.values(notCreated ?? {}).filter(({ type }) => type !== "alreadyExists"),
+      ...Object.values(notUpdated ?? {}),
+      ...Object.values(notDestroyed ?? {}).filter(({ type }) => type !== "notFound"),
+    ];
+    const error = errors[0];
+    if (!error) {
+      const asked = setArgsSchema.parse(args);
+      const confirmed =
+        Object.keys(asked.create).every((id) => id in { ...created, ...notCreated }) &&
+        Object.keys(asked.update).every((id) => id in { ...updated }) &&
+        asked.destroy.every((id) => destroyed?.includes(id) || id in { ...notDestroyed });
+      if (!confirmed) throw new MailFilterError(NOT_SAVED);
+      continue;
+    }
+    if (error.type === "forbidden") throw new MailFilterError("Another device changed your filters. Try again.", true);
+    if (error.type === "notFound") throw new MailFilterError("This rule was already deleted on another device.");
+    if (error.type === "overQuota") throw new MailFilterError("The mail server can't store more entries. Remove one first.");
+    throw new MailFilterError("The mail server refused this change.");
+  }
+}

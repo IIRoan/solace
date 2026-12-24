@@ -135,6 +135,9 @@ const jmapEmailMessageSchema = z.object({
   "header:Delivered-To:asAddresses:all": jmapOptional(
     z.array(z.array(mailAddressSchema).nullable()).optional(),
   ),
+  "header:X-Original-To:asAddresses:all": jmapOptional(
+    z.array(z.array(mailAddressSchema).nullable()).optional(),
+  ),
   "header:X-Solace-SimpleLogin:asText": jmapOptional(z.string().optional()),
   "header:X-SimpleLogin-Envelope-To:asAddresses": jmapOptional(
     z.array(mailAddressSchema).optional(),

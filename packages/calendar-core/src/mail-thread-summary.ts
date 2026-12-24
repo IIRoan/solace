@@ -1,4 +1,5 @@
 import { formatInTimeZone } from "date-fns-tz";
+import { isCurrentUserMailAddress } from "./mail-recipient";
 import { resolveTimezone } from "./timezone";
 
 type MailThreadAddress = { email?: string | null; name?: string | null };
@@ -39,11 +40,13 @@ export function getMailThreadParticipants(
     ]) {
       const email = address.email?.trim();
       if (!email) continue;
-      const key = email.toLowerCase();
+      // A plus address is the same person as the mailbox it belongs to.
+      const isSelf = isCurrentUserMailAddress(email, accountEmail);
+      const key = isSelf ? self : email.toLowerCase();
       const name = address.name?.trim() || null;
       const existing = byEmail.get(key);
       if (!existing) {
-        byEmail.set(key, { email, name, isSelf: key === self });
+        byEmail.set(key, { email, name, isSelf });
       } else if (!existing.name && name) {
         byEmail.set(key, { ...existing, name });
       }

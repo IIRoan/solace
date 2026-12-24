@@ -25,15 +25,23 @@ const kinds = [
   "appSettings",
   "mailSettings",
   "recentContacts",
+  "listItem",
+  "listShareKey",
 ] as const;
 const traversalKinds: Schema<"RetainedContent">["kind"][] = [
-  ...kinds,
+  "calendarName",
+  "categoryName",
+  "appSettings",
+  "mailSettings",
+  "recentContacts",
   "subscriptionUrl",
   "trashEvent",
   "reminderTitle",
   "reminderLead",
   "trashReminderTitle",
   "trashReminderLead",
+  "listItem",
+  "listShareKey",
 ];
 const contexts = [
   "calendar-name:v1",
@@ -41,6 +49,8 @@ const contexts = [
   "user-settings:v1",
   "mail-settings:v1",
   "recent-contacts:v1",
+  "list-item:v1:row-5",
+  "list-share-key:v1:row-6",
 ];
 
 async function setup() {
@@ -198,10 +208,10 @@ async function setup() {
 }
 
 describe("retained content resealing", () => {
-  it("moves all five kinds to the current root, preserving unknown JSON fields and their original AAD", async () => {
+  it("moves every settings, name and Lists kind to the current root, preserving unknown JSON fields and their original AAD", async () => {
     const { service, batch, put, oldKey, currentKey } = await setup();
     await service.resealRetainedContent();
-    expect(put).toHaveBeenCalledTimes(5);
+    expect(put).toHaveBeenCalledTimes(7);
     for (const [index, row] of batch.entries()) {
       const payload = parseEncryptedJsonPayload(row.encryptedContent);
       if (!payload) throw new Error("Missing payload");
@@ -219,18 +229,18 @@ describe("retained content resealing", () => {
       ).rejects.toThrow();
     }
     await service.resealRetainedContent();
-    expect(put).toHaveBeenCalledTimes(5);
+    expect(put).toHaveBeenCalledTimes(7);
   });
 
   it("resumes after an offline failure without rewriting committed rows", async () => {
     const { service, put } = await setup();
     put.mockRejectedValueOnce(new Error("offline"));
     await service.resealRetainedContent();
-    expect(put).toHaveBeenCalledTimes(5);
+    expect(put).toHaveBeenCalledTimes(7);
     await service.resealRetainedContent();
-    expect(put).toHaveBeenCalledTimes(6);
+    expect(put).toHaveBeenCalledTimes(8);
     expect(
-      (put.mock.calls[5]?.[1] as Schema<"ResealRetainedContentRequest">).id,
+      (put.mock.calls[7]?.[1] as Schema<"ResealRetainedContentRequest">).id,
     ).toBe("row-0");
   });
 
@@ -245,7 +255,7 @@ describe("retained content resealing", () => {
       return open ? open(value, aad) : null;
     });
     await service.resealRetainedContent();
-    expect(put).toHaveBeenCalledTimes(4);
+    expect(put).toHaveBeenCalledTimes(6);
     expect(batch[0]?.encryptedContent).toBe("concurrent edit");
     expect(
       parseEncryptedJsonPayload(batch[1]?.encryptedContent ?? "")?.version,
@@ -540,7 +550,7 @@ it.each(["broken", "unopenable", "invalid cursor"])(
     );
     await state.service.resealRetainedContent();
     expect(state.get.mock.calls[0]?.[0]).toBe("/api/e2ee/retained-content");
-    expect(state.put).toHaveBeenCalledTimes(5);
+    expect(state.put).toHaveBeenCalledTimes(7);
     expect(
       await state.provider.decryptJson(
         state.progress!,
@@ -592,7 +602,7 @@ it("deduplicates only a current unlock and an old finally cannot clear the new r
   releaseNew.release();
   await Promise.all([current, joined]);
   expect(state.get).toHaveBeenCalledTimes(2);
-  expect(state.put).toHaveBeenCalledTimes(5);
+  expect(state.put).toHaveBeenCalledTimes(7);
   expect(
     await state.provider.decryptJson(
       state.progress!,
@@ -631,7 +641,7 @@ it("uses a fresh reset ciphertext so a delayed absence-based worker cannot overw
   expect(state.progress).toBe(reset);
   await state.service.resealRetainedContent();
   expect(state.progress).not.toBe(reset);
-  expect(state.put).toHaveBeenCalledTimes(5);
+  expect(state.put).toHaveBeenCalledTimes(7);
 });
 
 it("stops at the pass byte budget and resumes before any unattempted large row", async () => {
@@ -816,4 +826,106 @@ it("cancels a reminder write after the unlock changes during crypto", async () =
     });
   await state.service.resealRetainedContent();
   expect(state.put).not.toHaveBeenCalled();
+});
+
+it("counts reminders by opening them and never writes or clears one no key opens", async () => {
+  const state = await setup();
+  const noteKey = async (root: CryptoKey) =>
+    importNotificationKey(
+      webcrypto as unknown as CryptoProvider,
+      await deriveNotificationKeyBytes(
+        webcrypto as unknown as CryptoProvider,
+        root,
+      ),
+    );
+  const roots = [
+    state.oldKey,
+    state.currentKey,
+    await crypto.generateAccountKey(),
+  ];
+  const reminders: Schema<"RetainedContent">[] = await Promise.all(
+    roots.map(async (root, index) => ({
+      kind: "reminderLead",
+      id: `lead-${index}`,
+      eventId: "event",
+      encryptionKeyVersion: 1,
+      encryptedContent: await encryptNotificationLead(
+        webcrypto as unknown as CryptoProvider,
+        await noteKey(root),
+        "event",
+        17,
+      ),
+    })),
+  );
+  const page = (
+    accountKeyVersion: number,
+    batch: Schema<"RetainedContent">[],
+    nextCursor: Schema<"RetainedContentCursor"> | null,
+  ) =>
+    ({
+      accountKeyVersion,
+      counts: [
+        { kind: "calendarName", total: 4, generationOne: 1, unclassified: 1 },
+        { kind: "reminderLead", total: 3, generationOne: 0, unclassified: 3 },
+        { kind: "storedReminders", total: 3, generationOne: 0, unclassified: 3 },
+      ],
+      batch,
+      nextCursor,
+    }) as never;
+  const count = () =>
+    state.service.countAccountKeyUse(new AbortController().signal);
+  state.get
+    .mockResolvedValueOnce(
+      page(2, reminders.slice(0, 2), { kind: "reminderLead", id: "lead-1" }),
+    )
+    .mockResolvedValueOnce(page(2, reminders.slice(2), null));
+
+  expect(await count()).toEqual({ total: 7, older: 2, unknown: 2 });
+  expect(state.get.mock.calls.at(-1)?.[0]).toContain("afterId=lead-1");
+
+  // Reminders added between two pages open here, which says nothing about the name and the reminder that do not.
+  const added = reminders.slice(1, 2).flatMap((reminder) => [
+    { ...reminder, id: "lead-added-1" },
+    { ...reminder, id: "lead-added-2" },
+  ]);
+  state.get
+    .mockResolvedValueOnce(
+      page(2, reminders, { kind: "reminderLead", id: "lead-2" }),
+    )
+    .mockResolvedValueOnce(page(2, added, null));
+  expect(await count()).toEqual({ total: 7, older: 2, unknown: 2 });
+
+  // One that was read moves to the trash while an unread one comes back, so the totals look the same.
+  const [, opens] = reminders;
+  if (!opens) throw new Error("Missing reminder");
+  state.get
+    .mockResolvedValueOnce(
+      page(2, reminders.slice(0, 2), { kind: "reminderLead", id: "lead-1" }),
+    )
+    .mockResolvedValueOnce(
+      page(2, [{ ...opens, kind: "trashReminderLead", id: "trash:lead-1" }], null),
+    );
+  expect(await count()).toEqual({ total: 7, older: 2, unknown: 2 });
+
+  // One no key opens is still one when it moves.
+  const [, , closed] = reminders;
+  if (!closed) throw new Error("Missing reminder");
+  state.get
+    .mockResolvedValueOnce(
+      page(2, reminders, { kind: "reminderLead", id: "lead-2" }),
+    )
+    .mockResolvedValueOnce(
+      page(2, [{ ...closed, kind: "trashReminderLead", id: "trash:lead-2" }], null),
+    );
+  expect(await count()).toEqual({ total: 7, older: 2, unknown: 2 });
+
+  state.get.mockResolvedValueOnce(page(1, [], null));
+  expect(await count()).toEqual({ total: 7, older: 0, unknown: 0 });
+  expect(state.put).not.toHaveBeenCalled();
+
+  state.get.mockImplementationOnce(async () => {
+    state.cancel();
+    return page(2, [], null);
+  });
+  await expect(count()).rejects.toThrow("Encryption session changed.");
 });

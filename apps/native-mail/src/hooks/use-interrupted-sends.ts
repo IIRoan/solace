@@ -3,6 +3,8 @@ import {
   discardMailSendAttempt,
   EARLIER_VERSION,
   getCurrentMailComposeDraftId,
+  MailRecipientsRefusedError,
+  refusedRecipientsNotice,
   UNKNOWN_SUBMISSION,
 } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
@@ -18,6 +20,7 @@ import {
   loadOutgoingMessages,
   noteOutgoingAccepted,
   noteOutgoingAttempt,
+  noteOutgoingRefused,
   removeOutgoingMessage,
   type OutgoingCopy,
 } from "@/lib/mail/outgoing-message-store";
@@ -67,7 +70,7 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
   const settle = async (message: OutgoingCopy, mailbox: MailRuntime, session: SessionDataScope) => {
     const { sendScope, attempt, edited, draft, fields, attachments } = message;
     const isCurrent = () => isSessionDataScopeCurrent(session);
-    const receipt = attempt
+    const answer = attempt
       ? await mailbox.client
           .confirmSend(mailbox.session, attempt, {
             sendScope,
@@ -81,19 +84,24 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
               removeOutgoingMessage(sendScope).catch(() => undefined);
             },
           })
-          .catch(() => null)
+          .catch((error: unknown) => (error instanceof MailRecipientsRefusedError ? error : null))
       : null;
     if (!isCurrent()) return;
+    const refused = answer instanceof MailRecipientsRefusedError ? answer.message : null;
+    const receipt = answer instanceof MailRecipientsRefusedError ? null : answer;
     if (receipt && !edited) {
       markOutgoingSent(sendScope);
       discardMailSendAttempt(sendScope);
-      if (!onlyDraftLeft(message)) toast("Your message was sent.");
+      if (!onlyDraftLeft(message)) {
+        toast("Your message was sent.");
+        if (receipt.refusedRecipients) toast(refusedRecipientsNotice(receipt.refusedRecipients), "error", { duration: null });
+      }
       await noteOutgoingAccepted(sendScope, receipt);
       return;
     }
     if (onlyDraftLeft(message)) return;
-    if (receipt) noteOutgoingAttempt(sendScope).catch(() => undefined);
-    const { sent, error } = interruption(message, receipt !== null);
+    if (answer) (refused ? noteOutgoingRefused : noteOutgoingAttempt)(sendScope).catch(() => undefined);
+    const { sent, error } = refused ? { sent: null, error: refused } : interruption(message, receipt !== null);
     holdFailedSend(
       sendScope,
       {
@@ -103,7 +111,8 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
           fields,
           attachments,
           identityId: message.identityId,
-          replyHeaders: message.replyHeaders,
+          replyContext: message.replyContext,
+          answersMasked: message.answersMasked,
           sendAt: message.sendAt,
           draftId: draft.draftId,
           draftSaved: draft.saved,
@@ -111,7 +120,7 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
           error: message.attachmentsLost ? `${error} ${ATTACHMENTS_LOST}` : error,
         },
       },
-      { sent, saved: draft.saved, hasAttachments: attachments.length > 0 },
+      { sent, refused, saved: draft.saved, hasAttachments: attachments.length > 0 },
     );
   };
 

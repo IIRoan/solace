@@ -34,6 +34,8 @@ type UseMailCalendarInvitationInput = {
   runtime: MailRuntime | null | undefined;
   userId: string | null | undefined;
   enabled?: boolean;
+  /** Spam that must not change the calendar by being opened. */
+  unwanted: boolean;
 };
 
 /** Fetches each candidate ICS blob the message did not already carry inline. */
@@ -71,6 +73,7 @@ export function useMailCalendarInvitation({
   runtime,
   userId,
   enabled = true,
+  unwanted,
 }: UseMailCalendarInvitationInput) {
   const queryClient = useQueryClient();
   const [calendarInviteEvent, setCalendarInviteEvent] =
@@ -120,6 +123,7 @@ export function useMailCalendarInvitation({
 
   useMailInvitationEvent(calendarApiService, {
     enabled,
+    unwanted,
     messageId: message?.id,
     uid: mailCalendarInviteUid,
     method: mailCalendarInvite?.method,

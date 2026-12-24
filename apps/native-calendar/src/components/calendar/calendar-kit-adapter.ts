@@ -24,6 +24,8 @@ export function toKitHourWidth(timeFormat: TimeFormat): number {
 
 /** A full day spans ~1.5 phone screens; below 56 a 30-minute event loses its stacked layout. */
 export const KIT_HOUR_HEIGHT = 56;
+/** Close to web's compact hours (85%), and still taller than a 44px touch target. */
+export const KIT_COMPACT_HOUR_HEIGHT = 48;
 const KIT_INITIAL_HOUR = 8;
 /** Keeps what just happened in view above the current time. */
 const KIT_HOURS_BEFORE_NOW = 2;

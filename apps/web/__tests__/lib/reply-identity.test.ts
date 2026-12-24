@@ -20,16 +20,8 @@ describe("resolveReplyFrom", () => {
     ).toEqual({ identityId: "primary" });
   });
 
-  it("returns a catch-all override for owned domains", () => {
-    expect(
-      resolveReplyFrom(identities, {
-        to: [{ email: "catchall@primary.solace.test", name: "Catch" }],
-      }),
-    ).toEqual({
-      identityId: "primary",
-      overrideEmail: "catchall@primary.solace.test",
-      overrideName: "Catch",
-    });
+  it("never sends from another address on the account's domain", () => {
+    expect(resolveReplyFrom(identities, { to: [{ email: "catchall@primary.solace.test", name: "Catch" }] })).toBeNull();
   });
 
   it("returns null when no identity matches", () => {

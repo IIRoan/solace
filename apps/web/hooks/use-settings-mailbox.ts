@@ -5,9 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useUnlockedUserId } from "@/hooks/use-unlocked-user-id";
 import { mailDemoApiService } from "@/lib/mail/api-service";
 import { getUnlockedMailClient } from "@/lib/mail/mail-open-prefetch";
-import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
+import { mailQueryKeys, type SettingsMailboxNeed } from "@/lib/mail/mail-query-keys";
 
-export function useSettingsMailbox(autoReply: boolean, preview: boolean) {
+export function useSettingsMailbox(need: SettingsMailboxNeed, preview: boolean) {
   // Avoid starting discovery for every Mail page crossed with the arrow keys.
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -18,7 +18,7 @@ export function useSettingsMailbox(autoReply: boolean, preview: boolean) {
   const waiting = preview && !settled;
   const userId = useUnlockedUserId();
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: mailQueryKeys.settingsMailbox(userId, autoReply),
+    queryKey: mailQueryKeys.settingsMailbox(userId, need),
     enabled: Boolean(userId) && !waiting,
     retry: false,
     gcTime: 0,
@@ -26,7 +26,7 @@ export function useSettingsMailbox(autoReply: boolean, preview: boolean) {
     queryFn: async () => {
       if (!userId || !(await mailDemoApiService.getAccountStatus()).provisioned) return null;
       const connection = await getUnlockedMailClient(userId);
-      if (autoReply) return { connection };
+      if (need === "connection") return { connection };
       const identities = await connection.client.getIdentities(connection.session);
       return { identities: identities.map(({ id, email }) => ({ id, email })) };
     },

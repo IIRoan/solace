@@ -33,6 +33,8 @@ type UseMailCalendarInvitationInput = {
   plaintext?: string | null;
   attachments?: MailAttachment[] | null;
   enabled?: boolean;
+  /** Spam that must not change the calendar by being opened. */
+  unwanted: boolean;
 };
 
 export function useMailCalendarInvitation({
@@ -40,6 +42,7 @@ export function useMailCalendarInvitation({
   plaintext,
   attachments,
   enabled = true,
+  unwanted,
 }: UseMailCalendarInvitationInput) {
   const queryClient = useQueryClient();
   const [calendarInviteEvent, setCalendarInviteEvent] =
@@ -71,6 +74,7 @@ export function useMailCalendarInvitation({
 
   useMailInvitationEvent(calendarApiService, {
     enabled,
+    unwanted,
     messageId: message?.id,
     uid: mailCalendarInviteUid,
     method: mailCalendarInvite?.method,
