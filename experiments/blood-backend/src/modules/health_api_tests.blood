@@ -1,0 +1,20 @@
+/// What monitors and browsers ask without signing in.
+namespace solace.health
+
+test "health, contact and the root answer anyone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let guest = solace.web.guest()
+        assert app.send(guest, "GET", "/api/health", "").at("/status") == "ok" && app.send(guest, "GET", "/api/test", "").at("/message") == "Backend connection working"
+        assert app.send(guest, "GET", "/.well-known/security.txt", "").text.starts_with("Contact: mailto:")
+        // No mail server answers here, and the monitor never ran.
+        assert app.send(guest, "GET", "/api/health/mail-jmap", "").at("/upstreamStatus") != "null"
+        for path in ["/api/health/mail-policy", "/api/health/mail-key-expiry"] {
+            assert app.send(guest, "GET", path, "").status == 503
+            for _ in 0..29 { let _ = app.send(guest, "GET", path, "") }
+            assert app.send(guest, "GET", path, "").status == 429 && app.send(solace.web.guest(), "GET", path, "").status == 503
+        }
+        assert app.send(guest, "GET", "/api?error=%3Cscript%3E", "").status == 302
+    }
+}

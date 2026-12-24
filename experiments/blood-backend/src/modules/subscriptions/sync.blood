@@ -13,7 +13,7 @@ pub fn sync_feed(feed: Feed, move source: Source) -> SubscriptionSyncResult need
     let log = solace.cuid()
     try {
         let _ = sql"INSERT INTO calendar_sync_log (id, subscription_id, status, started_at) VALUES ($log, ${feed.id}, 'started', $started)".exec()?
-    } catch { e => fail solace.AppError.of_sql(e) }
+    } catch { sql.Error.ForeignKeyViolation => fail solace.AppError.not_found(NOT_FOUND), e => fail solace.AppError.of_sql(e) }
     let attempt = Attempt { log, started: started.ms }
     try {
         match move source { .Url(url) => mirror(feed, url, attempt)?, .Fetched(fetched) => apply(feed, fetched, attempt)? }

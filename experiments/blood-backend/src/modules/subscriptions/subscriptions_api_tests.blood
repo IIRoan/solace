@@ -56,3 +56,34 @@ test "a deleted feed takes its events along, or leaves them as the user's own" {
         assert d.count(sql"SELECT 1 FROM calendar_subscription WHERE user_id = ${d.who.id}")? == 0
     }
 }
+
+/// One client-encrypted entry; `more` adds fields.
+priv fn entry(external: str, more: str) -> str needs { std.sys.Random } {
+    "{'id':'${solace.web.proposed_id()}','externalId':'$external','start':'2099-06-01T09:00:00.000Z','end':'2099-06-01T10:00:00.000Z','allDay':false,'timezone':'UTC','encryptedContent':'sealed','encryptionKeyVersion':2$more}"
+}
+
+test "a calendar file is imported once, its overrides under their series" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let at = "/api/subscriptions/import-ics"
+        let series = entry("series", ",'recurrence':'{\\\"frequency\\\":\\\"daily\\\",\\\"interval\\\":1}','excludedDates':['2099-06-03T09:00:00.000Z']")
+        let moved = entry("moved", ",'seriesExternalId':'series','occurrenceDate':'2099-06-02T09:00:00.000Z'")
+        // The override comes first in the file and is still linked.
+        let body = "{'calendarId':'${d.calendar}','encryptedEvents':[$moved,$series,${entry("single", "")}]}"
+        assert d.send("POST", at, body).at("/eventsCreated") == "3"
+        assert d.count(sql"SELECT 1 FROM calendar_event e JOIN calendar_event s ON s.id = e.parent_event_id WHERE e.user_id = ${d.who.id} AND e.external_id = 'moved' AND s.external_id = 'series'")? == 1
+        assert d.count(sql"SELECT 1 FROM recurrence_exception x JOIN calendar_event s ON s.id = x.parent_event_id WHERE s.user_id = ${d.who.id}")? == 2
+        let again = d.send("POST", at, body)
+        assert again.at("/eventsCreated") == "0" && again.at("/errors/2") == "An event already exists in this calendar."
+        assert d.send("POST", at, "{'calendarId':'${d.calendar}','skipExisting':true,'encryptedEvents':[${entry("single", "")}]}").at("/errors") == "null"
+        let orphan = d.send("POST", at, "{'calendarId':'${d.calendar}','encryptedEvents':[${entry("orphan", ",'seriesExternalId':'nowhere','occurrenceDate':'2099-06-02T09:00:00.000Z'")}]}")
+        assert orphan.at("/eventsCreated") == "0" && orphan.at("/errors/0") == "An occurrence could not be linked to its series."
+        let other = d.app.account()?
+        assert d.app.send(other, "POST", at, body).status == 404
+        // Devices importing one file together store it once.
+        let statuses = std.tasks.for_n_bounded<u16>(6, 6, |i| d.send("POST", at, "{'calendarId':'${d.calendar}','skipExisting':true,'encryptedEvents':[${entry("shared", "")},${entry("own $i", "")}]}").status)
+        assert statuses.count { s => s != 200 } == 0 && d.count(sql"SELECT 1 FROM calendar_event WHERE user_id = ${d.who.id} AND external_id = 'shared'")? == 1
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE user_id = ${d.who.id} AND external_id LIKE 'own %'")? == 6
+    }
+}
