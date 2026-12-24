@@ -9,12 +9,12 @@ import {
   newClientEntityId,
   type MailTrustIndex,
   type MailTrustReference,
-  normalizeEmailAddress,
   normalizeMailTrustAddress,
   observeMailTrustPin,
   parseRecipientString,
   parseMailTrustState,
   runTasksWithConcurrencyLimit,
+  solaceMailboxAddress,
   type MailTrustInspectedKey,
   type MailTrustObservedKey,
   type MailSenderVerification,
@@ -345,7 +345,7 @@ export class MailTrustClient {
   async hasSavedKey(emails: readonly string[]): Promise<boolean> {
     const addresses = new Set(
       emails.map((email) =>
-        normalizeEmailAddress(parseRecipientString(email).email),
+        solaceMailboxAddress(parseRecipientString(email).email),
       ),
     );
     const { state } = await this.open();

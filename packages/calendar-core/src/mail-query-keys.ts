@@ -12,6 +12,7 @@ export const mailKeys = {
   hiddenMailboxIds: () => [...mailKeys.all, "hiddenMailboxIds"] as const,
   syncedSettings: () => [...mailKeys.all, "syncedSettings"] as const,
   vacationResponse: () => [...mailKeys.all, "vacation-response"] as const,
+  maskedAddresses: () => [...mailKeys.all, "masked-addresses"] as const,
   filters: (userId: string | null) => [...mailKeys.all, "filters", userId] as const,
   scheduledSends: () => [...mailKeys.all, "scheduled-sends"] as const,
 };

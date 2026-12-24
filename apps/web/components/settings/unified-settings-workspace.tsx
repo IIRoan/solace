@@ -380,7 +380,8 @@ export function UnifiedSettingsWorkspace({
       view === "mail-signatures" ||
       view === "mail-senders" ||
       view === "mail-rules" ||
-      view === "mail-auto-reply"
+      view === "mail-auto-reply" ||
+      view === "mail-masked-addresses"
     ) {
       return (
         <ConnectedMailSettings

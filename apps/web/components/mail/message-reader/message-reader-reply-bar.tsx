@@ -1,7 +1,7 @@
 "use client";
 
 import { Paperclip, Reply, X } from "lucide-react";
-import { getSimpleLoginForward } from "@workspace/calendar-core";
+import { getSenderNotice } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import {
   DropdownPanel,
@@ -12,6 +12,7 @@ import type {
   MessageReaderController,
   MessageReaderViewModel,
 } from "@/components/mail/use-message-reader-controller";
+import { resolveQuickReply } from "@/lib/mail/quick-reply";
 import { cn } from "@workspace/ui/lib/utils";
 import { COMMON_EMOJI, READER_BLOCK_CLASS, READER_COLUMN_CLASS } from "./constants";
 import { ReaderActionButton, ReaderActionIcon } from "./message-reader-action-button";
@@ -41,10 +42,15 @@ export function MessageReaderReplyBar({
     autoResizeTextarea,
     isBusy,
     canReply,
-    props: { onSendReply },
+    props: { onSendReply, accountEmail, identities = [] },
   } = controller;
-  const { senderEmail, senderName } = view;
-  const simpleLoginAlias = getSimpleLoginForward(view.message)?.alias;
+  const {
+    sender,
+    to: recipients,
+    toName: replyTo,
+    seenAs: replyingAs,
+  } = resolveQuickReply(view.message, { identities, accountEmail });
+  const senderNotice = getSenderNotice({ identities, fromEmail: sender?.email, recipients, message: view.message });
 
   return (
     <div className={cn(READER_COLUMN_CLASS, "shrink-0 pt-3 pb-6 max-md:pb-[max(16px,env(safe-area-inset-bottom))]")}>
@@ -58,7 +64,7 @@ export function MessageReaderReplyBar({
         aria-hidden="true"
       />
 
-      {isReplyExpanded ? (
+      {isReplyExpanded && replyTo ? (
         <div
           ref={expandedWrapRef}
           data-field
@@ -81,18 +87,23 @@ export function MessageReaderReplyBar({
             <span className="min-w-0 truncate text-[13.5px] text-[var(--text-secondary)]">
               Reply to{" "}
               <span className="font-medium text-[var(--text-primary)]">
-                {senderName || senderEmail}
+                {replyTo}
               </span>
-              {simpleLoginAlias ? (
+              {replyingAs ? (
                 <>
                   {" "}as{" "}
                   <span className="font-medium text-[var(--text-primary)]">
-                    {simpleLoginAlias}
+                    {replyingAs}
                   </span>
                 </>
               ) : null}
             </span>
           </div>
+          {senderNotice ? (
+            <p id="reply-sender-notice" className="pb-1 text-[13px] leading-snug text-[var(--text-secondary)] [overflow-wrap:anywhere]">
+              {senderNotice}
+            </p>
+          ) : null}
           <textarea
             ref={textareaRef}
             value={replyText}
@@ -118,7 +129,8 @@ export function MessageReaderReplyBar({
             rows={3}
             style={{ minHeight: "4.5rem" }}
             className="w-full resize-none appearance-none border-0 bg-transparent py-1 text-[15.5px] max-md:text-base text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
-            aria-label={`Reply to ${senderName || senderEmail}`}
+            aria-label={`Reply to ${replyTo}${replyingAs ? ` as ${replyingAs}` : ""}`}
+            aria-describedby={senderNotice ? "reply-sender-notice" : undefined}
             disabled={isBusy || isSendingReply}
           />
           {attachedFiles.length > 0 && (
@@ -218,7 +230,7 @@ export function MessageReaderReplyBar({
           </div>
         </div>
       ) : (
-        <CollapsedReplyBar controller={controller} view={view} />
+        <CollapsedReplyBar controller={controller} view={view} replyTo={replyTo} />
       )}
     </div>
   );
@@ -227,13 +239,15 @@ export function MessageReaderReplyBar({
 function CollapsedReplyBar({
   controller,
   view,
+  replyTo,
 }: {
   controller: MessageReaderController;
   view: MessageReaderViewModel;
+  replyTo: string | null;
 }) {
   const { fileInputRef, dispatchMessageUi, isBusy, isMobile, canReply, props } = controller;
-  const { onForward, onMove, onDelete } = props;
-  const { senderEmail, senderName, otherMailboxes, isInTrash } = view;
+  const { onReply, onForward, onMove, onDelete } = props;
+  const { otherMailboxes, isInTrash } = view;
   const expandReply = () =>
     dispatchMessageUi({ type: "patch", patch: { isReplyExpanded: true } });
 
@@ -243,10 +257,10 @@ function CollapsedReplyBar({
         <button
           type="button"
           data-test="message-reply"
-          onClick={expandReply}
+          onClick={replyTo ? expandReply : onReply}
           className="h-full min-w-0 flex-1 cursor-text truncate rounded-[inherit] pl-5 text-left text-[15.5px] text-muted-foreground max-md:text-base"
         >
-          Reply to {senderName || senderEmail}…
+          {replyTo ? `Reply to ${replyTo}…` : "Reply…"}
         </button>
         <ReaderActionIcon
           disabled={!canReply}
@@ -259,6 +273,10 @@ function CollapsedReplyBar({
             aria-label="Attach file to reply"
             icon={Icon.PaperClip}
             onClick={() => {
+              if (!replyTo) {
+                onReply();
+                return;
+              }
               expandReply();
               fileInputRef.current?.click();
             }}

@@ -11,6 +11,7 @@ import {
 import { Feather } from "@expo/vector-icons";
 import {
   getErrorMessage,
+  getInvitationAnswerNotice,
   resolveReaderRemoteContent,
   splitTextLinks,
   type SimpleLoginActionMode,
@@ -47,6 +48,7 @@ type MailMessageBodyProps = {
   calendar: ReturnType<typeof useMailMessageCalendar>;
   body: MailReaderBody;
   onOpenEvent: (eventId: string) => void;
+  accountEmail: string | undefined;
   identities: JmapIdentity[];
   simpleLoginPending: boolean;
   onSimpleLoginAction: (message: JmapEmailMessage, mode: SimpleLoginActionMode) => void;
@@ -58,6 +60,7 @@ export function MailMessageBody({
   calendar,
   body,
   onOpenEvent,
+  accountEmail,
   identities,
   simpleLoginPending,
   onSimpleLoginAction,
@@ -118,6 +121,7 @@ export function MailMessageBody({
           <CalendarInviteSection
             invite={invite}
             invitation={calendarInvitation}
+            senderNotice={getInvitationAnswerNotice(accountEmail, identities, message)}
             timezone={calendar.timezone}
             timeFormat={calendar.timeFormat}
             onRespond={(status) =>

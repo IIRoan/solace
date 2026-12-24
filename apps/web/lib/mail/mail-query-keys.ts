@@ -35,6 +35,8 @@ export const mailQueryKeys = {
     [...mailKeys.syncedSettings(), userId] as const,
   vacationResponse: (userId: string | null) =>
     [...mailKeys.vacationResponse(), userId] as const,
+  maskedAddresses: (userId: string | null) =>
+    [...mailKeys.maskedAddresses(), userId] as const,
   scheduledSends: (userId: string | null) =>
     [...mailKeys.scheduledSends(), userId] as const,
 } as const;

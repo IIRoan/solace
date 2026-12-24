@@ -18,6 +18,8 @@ import {
   type JmapMethodCallLike,
   type MailServerPolicy,
 } from "./mail-server-policy";
+import { MASKED_REPLY_KEYWORD } from "./mail-reply-identity";
+import { isPlusSender } from "./mail-sender";
 import {
   assertMailSendHold,
   scheduledSendKeyword,
@@ -182,6 +184,7 @@ export type OutgoingJmapMessage = OutgoingEmailHeaders & {
   sentMailboxId?: string | null;
   textBody: string;
   htmlBody?: string;
+  /** An identity's id, or a plus sender's from `findMailSender`. */
   identityId: string;
   attachments?: JmapAttachmentInput[];
   pgpMimeCiphertext?: JmapPgpMimeCiphertext;
@@ -202,6 +205,7 @@ export type OutgoingJmapMessage = OutgoingEmailHeaders & {
   previousDraftId?: string;
   /** RFC 4865 hold: an undo window or a scheduled release. */
   hold?: MailSendHold;
+  answersMasked?: boolean;
 };
 
 export type JmapDraft = OutgoingEmailHeaders & {
@@ -211,6 +215,7 @@ export type JmapDraft = OutgoingEmailHeaders & {
   references?: string[];
   /** Copy this draft replaces; destroyed only once the new one is stored. */
   previousDraftId?: string;
+  answersMasked?: boolean;
 };
 
 /** One JMAP request through a mail client's transport. */
@@ -244,6 +249,21 @@ function holdParameters(input: OutgoingJmapMessage): Record<string, string> {
   return { HOLDUNTIL: hold.until };
 }
 
+const PLUS_IDENTITY_CREATION_ID = "from1";
+
+/** Stalwart accepts a plus address in the envelope only from an identity it verified, so one exists just for this request. */
+function plusIdentityMethodCalls(input: OutgoingJmapMessage): { create: JmapMethodCallLike[]; destroy: JmapMethodCallLike[] } {
+  if (!isPlusSender(input.identityId)) return { create: [], destroy: [] };
+  return {
+    create: [
+      ["Identity/set", { create: { [PLUS_IDENTITY_CREATION_ID]: { email: input.fromEmail.trim(), name: input.fromName?.trim() ?? "" } } }, "i1"],
+    ],
+    destroy: [
+      ["Identity/set", { "#destroy": { resultOf: "i1", name: "Identity/set", path: `/created/${PLUS_IDENTITY_CREATION_ID}/id` } }, "i2"],
+    ],
+  };
+}
+
 export function buildSendMessageMethodCalls(
   input: OutgoingJmapMessage,
   imported?: JmapPgpMimeCiphertext,
@@ -254,10 +274,12 @@ export function buildSendMessageMethodCalls(
   }
   if (input.submissionToken && !/^[a-f0-9]{32}$/.test(input.submissionToken)) throw new Error("Invalid submission reference.");
   const holdParams = holdParameters(input);
-  const scheduledKeyword =
-    input.hold && "until" in input.hold && input.submissionToken
+  const heldKeywords = {
+    ...(input.hold && "until" in input.hold && input.submissionToken
       ? { [scheduledSendKeyword(input.submissionToken)]: true }
-      : {};
+      : {}),
+    ...(input.hold && input.answersMasked ? { [MASKED_REPLY_KEYWORD]: true } : {}),
+  };
   const mailFromParams = {
     ...(input.submissionToken ? { ENVID: input.submissionToken } : {}),
     ...holdParams,
@@ -281,7 +303,7 @@ export function buildSendMessageMethodCalls(
       : {}),
     ...buildThreadHeaders(input),
   };
-  const sealedDraftKeywords = input.sentCopyCiphertext ? {} : scheduledKeyword;
+  const sealedDraftKeywords = input.sentCopyCiphertext ? {} : heldKeywords;
   const create: Record<string, unknown> = {
     draft1: {
       mailboxIds: { [input.draftsMailboxId]: true },
@@ -296,7 +318,7 @@ export function buildSendMessageMethodCalls(
     create: {
       s1: {
         emailId: "#draft1",
-        identityId: input.identityId,
+        identityId: isPlusSender(input.identityId) ? `#${PLUS_IDENTITY_CREATION_ID}` : input.identityId,
         envelope: {
           mailFrom: { email: input.fromEmail.trim(), ...(Object.keys(mailFromParams).length ? { parameters: mailFromParams } : {}) },
           rcptTo: envelopeRecipients,
@@ -311,7 +333,7 @@ export function buildSendMessageMethodCalls(
     if (input.sentMailboxId) {
       create[SENT_COPY_CREATION_ID] = {
         mailboxIds: { [input.sentMailboxId]: true },
-        keywords: { $seen: true, ...scheduledKeyword },
+        keywords: { $seen: true, ...heldKeywords },
         ...threading,
         ...headers,
         ...buildPgpMimeContentFields(input.sentCopyCiphertext),
@@ -327,7 +349,9 @@ export function buildSendMessageMethodCalls(
     };
   }
 
+  const plusIdentity = plusIdentityMethodCalls(input);
   return [
+    ...plusIdentity.create,
     imported
       ? [
           "Email/import",
@@ -348,6 +372,7 @@ export function buildSendMessageMethodCalls(
       ? [["Email/set", { create: { [SENT_COPY_CREATION_ID]: create[SENT_COPY_CREATION_ID] } }, "c3"] satisfies JmapMethodCallLike]
       : []),
     ["EmailSubmission/set", submissionParams, "c2"],
+    ...plusIdentity.destroy,
   ];
 }
 
@@ -365,7 +390,7 @@ export function buildDraftMethodCalls(input: JmapDraft): JmapMethodCallLike[] {
   const create = {
     draft1: {
       mailboxIds: { [input.draftsMailboxId]: true },
-      keywords: { $seen: true, $draft: true },
+      keywords: { $seen: true, $draft: true, ...(input.answersMasked ? { [MASKED_REPLY_KEYWORD]: true } : {}) },
       ...buildThreadHeaders(input),
       ...buildEmailHeaders(input),
       ...buildPgpMimeContentFields(input.ciphertext),
@@ -388,6 +413,10 @@ const sendEmailSetResultSchema = z.object({
 });
 const submissionRefusalSchema = z.object({
   notCreated: z.object({ s1: z.record(z.string(), z.unknown()) }),
+});
+
+const plusIdentityRefusalSchema = z.object({
+  notCreated: z.object({ [PLUS_IDENTITY_CREATION_ID]: z.record(z.string(), z.unknown()) }),
 });
 
 const draftUpdateSchema = z.object({ updated: z.record(z.string(), z.unknown()).nullish() });
@@ -916,7 +945,7 @@ function requestCalls(
     {
       ...params,
       accountId:
-        method === "EmailSubmission/set"
+        method === "EmailSubmission/set" || method === "Identity/set"
           ? context.submissionAccountId
           : context.mailAccountId,
     },
@@ -1084,6 +1113,10 @@ async function performSend(
           (id): id is string => Boolean(id),
         ),
       ).catch(context.onCleanupError);
+      if (plusIdentityRefusalSchema.safeParse(resultOf(envelope, "Identity/set")).success)
+        throw new Error(
+          `The mail server won't send from ${message.fromEmail}. Choose another From address and send again.`,
+        );
       throw (
         failure ?? new Error("Send message was not submitted for delivery.")
       );
@@ -1166,7 +1199,8 @@ export async function moveCanceledJmapCopyToDrafts(input: {
   const moved = await input.request(MAIL_CAPABILITIES, [
     ["Email/set", {
       accountId: input.mailAccountId,
-      update: { [input.copyEmailId]: { mailboxIds: { [input.draftsMailboxId]: true }, keywords: { $draft: true, $seen: true } } },
+      // Its other keywords stay, because one says that the draft answers a masked address.
+      update: { [input.copyEmailId]: { mailboxIds: { [input.draftsMailboxId]: true }, "keywords/$draft": true, "keywords/$seen": true } },
     }, "c1"],
   ]);
   assertSuccessfulJmapResponses(moved, "Move to Drafts");

@@ -1,6 +1,7 @@
 import type { Schema } from "@workspace/api-contracts";
 import {
   pinSolaceMailDomain,
+  solaceMailboxAddress,
   type MailBootstrapRequest,
   type MailDemoConfig,
 } from "@workspace/calendar-core";
@@ -190,7 +191,9 @@ export class MailApiService {
     );
   }
 
-  async getRecipientKey(email: string): Promise<Schema<"MailDirectoryKey">> {
+  /** The directory lists mailboxes, so a plus address looks up the mailbox it delivers to. */
+  async getRecipientKey(address: string): Promise<Schema<"MailDirectoryKey">> {
+    const email = solaceMailboxAddress(address);
     return parse(
       mailDirectoryKeySchema,
       await this.client.get("/api/mail/keys/{email}", { path: { email } }),

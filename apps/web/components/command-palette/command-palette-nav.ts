@@ -36,6 +36,7 @@ const PARENT_CHAINS: Partial<Record<PaletteView, PaletteView[]>> = {
   "mail-senders": ["main"],
   "mail-rules": ["main"],
   "mail-auto-reply": ["main"],
+  "mail-masked-addresses": ["main"],
   lists: ["main"],
   "lists-sharing": ["main"],
 };
@@ -82,6 +83,8 @@ export function getDialogTitle(currentView: PaletteView): string {
       return "Rules";
     case "mail-auto-reply":
       return "Auto-reply";
+    case "mail-masked-addresses":
+      return "Masked addresses";
     case "lists":
       return "Lists";
     case "lists-sharing":

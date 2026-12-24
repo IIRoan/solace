@@ -5,11 +5,18 @@ import { usePaletteBesideSheet } from "@/components/command-palette/palette-besi
 import { PaletteButton, PaletteEmptyState, PaletteView } from "@/components/command-palette/palette-ui";
 import { MailRulesPanel } from "@/components/mail/mail-rules-panel";
 import { MailSignaturesPanel } from "@/components/mail/mail-signatures-panel";
+import { MaskedAddressesPanel } from "@/components/mail/masked-addresses-panel";
 import { SenderListsPanel } from "@/components/mail/sender-lists-panel";
 import { VacationReplySettingsPanel } from "@/components/mail/vacation-reply-settings-panel";
 import { MailWritingSettings } from "./mail-writing-settings";
 
-type MailView = "mail-writing" | "mail-signatures" | "mail-senders" | "mail-rules" | "mail-auto-reply";
+type MailView =
+  | "mail-writing"
+  | "mail-signatures"
+  | "mail-senders"
+  | "mail-rules"
+  | "mail-auto-reply"
+  | "mail-masked-addresses";
 
 const titles = {
   "mail-writing": "Writing",
@@ -17,6 +24,7 @@ const titles = {
   "mail-senders": "Blocked and allowed",
   "mail-rules": "Rules",
   "mail-auto-reply": "Auto-reply",
+  "mail-masked-addresses": "Masked addresses",
 };
 
 const needs = {
@@ -25,6 +33,7 @@ const needs = {
   "mail-senders": "connection",
   "mail-rules": "connection",
   "mail-auto-reply": "connection",
+  "mail-masked-addresses": "connection",
 } as const;
 
 /** Outside Mail, open an existing mailbox only when a page needs something from it. */
@@ -63,6 +72,7 @@ export function ConnectedMailSettings({
     if (view === "mail-senders") return <SenderListsPanel key={userId} {...mailbox} />;
     if (view === "mail-rules") return <MailRulesPanel key={userId} {...mailbox} />;
     if (view === "mail-auto-reply") return <VacationReplySettingsPanel key={userId} {...mailbox} timezone={timezone} />;
+    if (view === "mail-masked-addresses") return <MaskedAddressesPanel key={userId} {...mailbox} timezone={timezone} />;
   }
   return (
     <MailNotConnected

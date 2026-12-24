@@ -16,6 +16,10 @@ import {
   buildEmailDestroyMethodCall,
   buildEmailKeywordMethodCall,
   buildEmailMoveMethodCall,
+  buildMaskedAddressCreateCalls,
+  buildMaskedAddressDestroyCall,
+  buildMaskedAddressGetCall,
+  buildMaskedAddressUpdateCall,
   buildMailFiltersGetCalls,
   buildUnreadMailboxQueryMethodCall,
   buildVacationResponseGetCall,
@@ -27,26 +31,36 @@ import {
   DEFAULT_JMAP_MAX_METHOD_CALLS,
   drainMailboxInBatches,
   encryptsOnAppend,
+  findMaskedAddressId,
   getMailSendAttemptStore,
   getPrimaryMailAccountId,
   getSubmissionAccountId,
   jmapMethodCallsHaveDependencies,
   listScheduledJmapSends,
+  MASKED_ADDRESS_DETAILS_AAD,
+  MASKED_ADDRESS_LABELS,
+  MASKED_ADDRESS_USING,
   MAIL_FILTERS_CHANGED_MEANWHILE,
   MAIL_FILTERS_OTHER_SCRIPT,
   MAIL_FILTERS_USING,
   MailFilterError,
+  MailServerError,
+  MaskedAddressError,
   moveCanceledJmapCopyToDrafts,
   onlyInMailFilterState,
   remainingMailFilterCalls,
   openMailboxNames,
   orderByIds,
+  mergeMaskedAddressDraft,
+  parseCreatedMaskedAddressId,
   parseMailFilterFolders,
   parseMailFilters,
   parseVacationResponseGet,
+  readMaskedAddresses,
   resolveMailboxSearchPageSize,
   resolveMailServerPolicy,
   saveJmapDraft,
+  sealMaskedAddressDetails,
   sendJmapMessage,
   sortMailMessagesBySearchRelevance,
   STALWART_EMAIL_POLICY_PROPERTIES,
@@ -72,6 +86,10 @@ import {
   type MailStartUse,
   type MailServerPolicy,
   type MailServerPolicyConfig,
+  type MaskedAddress,
+  type MaskedAddressDetails,
+  type MaskedAddressDraft,
+  type MaskedAddressExpiry,
   type ScheduledMailSend,
   type ScopedOutgoingJmapMessage,
   type SentJmapMessage,
@@ -737,6 +755,89 @@ export abstract class JmapMailClient {
       this.getMethodResult<{ list?: JmapIdentity[] }>(envelope, "Identity/get")
         .list ?? []
     );
+  }
+
+  private async maskedAddressCipher(): Promise<MailboxNameCipher | null> {
+    return (await this.getMailboxNameCipher())?.withAad(MASKED_ADDRESS_DETAILS_AAD) ?? null;
+  }
+
+  private async sealMaskedAddress(draft: MaskedAddressDraft, previous: MaskedAddressDetails | null) {
+    const cipher = await this.maskedAddressCipher();
+    if (!cipher) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.locked);
+    return sealMaskedAddressDetails(draft, previous, cipher);
+  }
+
+  private async setMaskedAddresses(session: JmapSession, calls: JmapMethodCallLike[]): Promise<unknown> {
+    const envelope = await this.call(session, MASKED_ADDRESS_USING, calls);
+    assertSuccessfulJmapResponses(envelope, "Masked address");
+    return this.getMethodResult<unknown>(envelope, "x:MaskedEmail/set");
+  }
+
+  private async listMaskedAddresses(session: JmapSession): Promise<unknown> {
+    const calls = [buildMaskedAddressGetCall(this.requirePrimaryAccountId(session))];
+    return this.getMethodResult<unknown>(await this.call(session, MASKED_ADDRESS_USING, calls), "x:MaskedEmail/get");
+  }
+
+  async getMaskedAddresses(session: JmapSession): Promise<MaskedAddress[]> {
+    const cipher = await this.maskedAddressCipher();
+    return readMaskedAddresses(await this.listMaskedAddresses(session), cipher);
+  }
+
+  /** Resolves to the new address's id; the address itself comes back with the list. */
+  async createMaskedAddress(
+    session: JmapSession,
+    input: MaskedAddressDraft & { expiry: MaskedAddressExpiry },
+  ): Promise<string> {
+    const hasText = Boolean(input.label.trim() || input.note.trim());
+    // Sealed even when empty: this text is how an address is recognised when the answer that it was made gets lost.
+    const sealedDetails = hasText || (await this.maskedAddressCipher()) ? await this.sealMaskedAddress(input, null) : null;
+    const calls = buildMaskedAddressCreateCalls(this.requirePrimaryAccountId(session), {
+      sealedDetails,
+      expiry: input.expiry,
+      now: Date.now(),
+    });
+    return this.setMaskedAddresses(session, calls).then(parseCreatedMaskedAddressId, async (error: unknown) => {
+      // Only the answer may be lost, and trying again would then make a second address.
+      const made = sealedDetails
+        ? await this.listMaskedAddresses(session)
+            .then((listed) => findMaskedAddressId(listed, sealedDetails))
+            .catch(() => undefined)
+        : undefined;
+      if (!made) throw error;
+      return made;
+    });
+  }
+
+  async setMaskedAddressEnabled(session: JmapSession, id: string, enabled: boolean): Promise<void> {
+    await this.setMaskedAddresses(session, [
+      buildMaskedAddressUpdateCall(this.requirePrimaryAccountId(session), id, { enabled }),
+    ]);
+  }
+
+  async updateMaskedAddressDetails(
+    session: JmapSession,
+    address: MaskedAddress,
+    draft: MaskedAddressDraft,
+  ): Promise<void> {
+    if (!address.details) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.unreadable);
+    const stored = (await this.getMaskedAddresses(session)).find(({ id }) => id === address.id);
+    if (!stored) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.deletedElsewhere);
+    if (!stored.details) throw new MaskedAddressError(MASKED_ADDRESS_LABELS.changedElsewhere);
+    const sealedDetails = await this.sealMaskedAddress(
+      mergeMaskedAddressDraft(stored.details, address.details, draft),
+      stored.details,
+    );
+    await this.setMaskedAddresses(session, [
+      buildMaskedAddressUpdateCall(this.requirePrimaryAccountId(session), address.id, { sealedDetails }),
+    ]);
+  }
+
+  async deleteMaskedAddress(session: JmapSession, id: string): Promise<void> {
+    const calls = [buildMaskedAddressDestroyCall(this.requirePrimaryAccountId(session), id)];
+    await this.setMaskedAddresses(session, calls).catch((error: unknown) => {
+      // Already deleted, by another device or by a request whose answer was lost.
+      if (!(error instanceof MailServerError && error.type === "notFound")) throw error;
+    });
   }
 
   async getVacationResponse(

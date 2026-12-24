@@ -280,6 +280,14 @@ export function isSolaceMailAddress(value: string | null | undefined): boolean {
   return domain === product.mailDomain || domain === product.testMailDomain;
 }
 
+/** The mailbox behind a Solace address: its plus addresses share one mailbox and one key. Other providers' addresses stay as they are. */
+export function solaceMailboxAddress(value: string): string {
+  const email = normalizeEmailAddress(value);
+  const plus = email.indexOf("+");
+  // Found by position, because a pattern takes quadratic time on a long run of plus signs.
+  return plus >= 0 && isSolaceMailAddress(email) ? email.slice(0, plus) + email.slice(email.indexOf("@", plus)) : email;
+}
+
 /** The mail domain encryption decisions use: a solace.onl API may name only solace.onl, other APIs also the test domain. */
 export function pinSolaceMailDomain(
   configured: string,
@@ -348,12 +356,10 @@ function createReplyCollector(input: ReplyRecipientsInput) {
   const self = new Set(
     [input.currentUserEmail, ...(input.identityEmails ?? [])]
       .filter((email): email is string => Boolean(email?.trim()))
-      .map(normalizeEmailAddress),
+      .map(solaceMailboxAddress),
   );
-  const excluded = new Set([
-    ...self,
-    ...(input.excludeEmails ?? []).map(normalizeEmailAddress),
-  ]);
+  const isSelf = (email: string) => self.has(solaceMailboxAddress(email));
+  const excluded = new Set((input.excludeEmails ?? []).map(normalizeEmailAddress));
 
   const collect = (entries: (ReplyAddress[] | null | undefined)[]): string[] => {
     const seen = new Set<string>();
@@ -362,7 +368,7 @@ function createReplyCollector(input: ReplyRecipientsInput) {
       const email = entry.email?.trim();
       if (!email) continue;
       const normalized = normalizeEmailAddress(email);
-      if (excluded.has(normalized) || seen.has(normalized)) continue;
+      if (isSelf(normalized) || excluded.has(normalized) || seen.has(normalized)) continue;
       seen.add(normalized);
       list.push(normalized);
     }
@@ -370,7 +376,7 @@ function createReplyCollector(input: ReplyRecipientsInput) {
   };
 
   const sentByUser = (input.from ?? []).some(
-    (entry) => entry.email?.trim() && self.has(normalizeEmailAddress(entry.email)),
+    (entry) => entry.email?.trim() && isSelf(entry.email),
   );
 
   /** Reply-To wins over From, as in RFC 5322 and Proton; empty for the user's own message. */

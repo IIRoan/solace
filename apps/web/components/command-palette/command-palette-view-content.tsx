@@ -249,7 +249,8 @@ export function CommandPaletteViewContent({
     currentView === "mail-signatures" ||
     currentView === "mail-senders" ||
     currentView === "mail-rules" ||
-    currentView === "mail-auto-reply"
+    currentView === "mail-auto-reply" ||
+    currentView === "mail-masked-addresses"
   ) {
     return (
       <ConnectedMailSettings

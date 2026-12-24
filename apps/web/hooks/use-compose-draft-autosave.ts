@@ -13,7 +13,9 @@ import {
   useMailComposeChrome,
 } from "@/components/mail/mail-compose-context";
 import {
+  findMailSender,
   getPrimaryMailboxId,
+  MASKED_REPLY_KEYWORD,
   resolveOutgoingComposeBodies,
   sealMailForSelf,
   splitRecipientList,
@@ -131,11 +133,10 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
       return null;
     }
 
-    const identity =
-      identities.find((entry) => entry.id === draft.identityId) ??
-      identities[0];
+    const identity = findMailSender(identities, draft.identityId) ?? identities[0];
     const fromEmail = identity?.email ?? fallbackFromEmail;
     const fromName = identity?.name ?? null;
+    const answersMasked = draft.replyContext?.answersMasked ?? false;
 
     bridge.setDraftSaveStatus("saving");
 
@@ -156,11 +157,12 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
         inReplyTo: draft.replyContext?.inReplyTo,
         references: draft.replyContext?.references,
         previousDraftId: previousDraftId ?? undefined,
+        answersMasked,
       });
 
       bridge.setDraftId(savedDraftId);
       lastSavedDataRef.current = payloadKey;
-      bridge.acknowledgeSavedDraft();
+      bridge.acknowledgeSavedDraft(draft);
       bridge.setDraftSaveStatus("saved");
       window.setTimeout(() => {
         bridge.setDraftSaveStatus("idle");
@@ -177,7 +179,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
             256,
           ),
           receivedAt: new Date().toISOString(),
-          keywords: { $draft: true },
+          keywords: { $draft: true, ...(answersMasked ? { [MASKED_REPLY_KEYWORD]: true } : {}) },
           mailboxIds: { [draftsMailboxId]: true },
           from: [{ email: fromEmail, ...(fromName ? { name: fromName } : {}) }],
           to: toAddresses.map((email) => ({ email })),

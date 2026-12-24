@@ -59,6 +59,67 @@ function createdEmails(calls: ReturnType<typeof buildSendMessageMethodCalls>) {
   return calls[0][1].create as Record<string, Record<string, unknown>>;
 }
 
+describe("sending from a plus address", () => {
+  const plus = { ...base, fromEmail: "alice+orders@solace.onl", fromName: "Alice", identityId: "identity-1+orders" };
+  const respond = (identity: Record<string, unknown>, submission: Record<string, unknown>) =>
+    jest.fn<JmapRequest>(async (_using, calls) => ({
+      methodResponses: calls.map(([method, , id]): JmapMethodCallLike => {
+        if (id === "i1") return [method, identity, id];
+        if (method === "EmailSubmission/set") return [method, submission, id];
+        return [method, id === "c1" ? { created: { draft1: { id: "email", threadId: "thread" } } } : {}, id];
+      }),
+    }));
+  const context = (request: JmapRequest, onCleanupError = jest.fn()) => ({
+    mailAccountId: "mail",
+    submissionAccountId: "submission",
+    policy: null,
+    request,
+    attempt: createMailSendAttempt(plus.fromEmail),
+    onCleanupError,
+  });
+
+  it("has the server verify the address in the same request and leaves no identity behind", async () => {
+    const request = respond({ created: { from1: { id: "new" } } }, { created: { s1: { id: "sent" } } });
+    await expect(sendJmapMessage(plus, context(request))).resolves.toMatchObject({ submissionId: "sent" });
+    const calls = request.mock.calls[0]?.[1] ?? [];
+    expect(calls.map(([method, params, id]) => [method, params.accountId, id])).toEqual([
+      ["Identity/set", "submission", "i1"],
+      ["Email/set", "mail", "c1"],
+      ["EmailSubmission/set", "submission", "c2"],
+      ["Identity/set", "submission", "i2"],
+      ["EmailSubmission/get", "submission", "c4"],
+    ]);
+    expect(calls[0]?.[1].create).toEqual({ from1: { email: "alice+orders@solace.onl", name: "Alice" } });
+    expect(calls[1]?.[1]).toMatchObject({ create: { draft1: { from: [{ name: "Alice", email: "alice+orders@solace.onl" }] } } });
+    expect(calls[2]?.[1]).toMatchObject({
+      create: { s1: { identityId: "#from1", envelope: { mailFrom: { email: "alice+orders@solace.onl" } } } },
+    });
+    expect(calls[3]?.[1]["#destroy"]).toEqual({ resultOf: "i1", name: "Identity/set", path: "/created/from1/id" });
+  });
+
+  it("keeps an accepted send when the identity could not be removed", async () => {
+    const request = respond({ created: { from1: { id: "new" } } }, { created: { s1: { id: "sent" } } });
+    const failing: JmapRequest = async (using, calls) => {
+      const envelope = await request(using, calls);
+      return { methodResponses: envelope.methodResponses?.map((entry): JmapMethodCallLike => entry[2] === "i2" ? ["error", { type: "invalidResultReference" }, "i2"] : entry) };
+    };
+    const onCleanupError = jest.fn();
+    await expect(sendJmapMessage(plus, context(failing, onCleanupError))).resolves.toMatchObject({ submissionId: "sent" });
+    expect(onCleanupError).toHaveBeenCalledTimes(1);
+  });
+
+  it("says which address was refused, sends nothing and removes the message it stored", async () => {
+    const request = respond(
+      { notCreated: { from1: { type: "invalidProperties", description: "E-mail address not configured for this account." } } },
+      { notCreated: { s1: { type: "invalidProperties" } } },
+    );
+    const refused = context(request);
+    await expect(sendJmapMessage(plus, refused)).rejects.toThrow("The mail server won't send from alice+orders@solace.onl.");
+    expect(refused.attempt.mayHaveSubmitted).toBe(false);
+    expect(request.mock.calls[1]?.[1][0]).toEqual(["Email/set", { accountId: "mail", destroy: ["email"] }, "c1"]);
+  });
+});
+
 describe("buildSendMessageMethodCalls", () => {
   it("creates the submitted email and an EmailSubmission with an explicit envelope", () => {
     const calls = buildSendMessageMethodCalls({
@@ -304,6 +365,8 @@ describe("buildDraftMethodCalls", () => {
       previousDraftId: "draft-old",
     });
 
+    const [[, masked]] = buildDraftMethodCalls({ ...base, ciphertext: { blobId: "b", size: 1 }, answersMasked: true });
+    expect(masked).toMatchObject({ create: { draft1: { keywords: { $seen: true, $draft: true, "$solace-masked-reply": true } } } });
     expect(calls).toEqual([
       [
         "Email/set",
@@ -1405,6 +1468,15 @@ describe("held sends", () => {
     });
   });
 
+  it("marks the copy of a held answer to a masked address, so canceling it warns again", () => {
+    const answer = { answersMasked: true, hold: { forSeconds: 5 } };
+    const { sent1, draft1 } = createdEmails(buildSendMessageMethodCalls({ ...external, ...answer }));
+    expect(sent1.keywords).toEqual({ $seen: true, "$solace-masked-reply": true });
+    expect(draft1.keywords).toEqual({ $seen: true, $draft: true });
+    expect(createdEmails(buildSendMessageMethodCalls({ ...internal, ...answer })).draft1.keywords).toMatchObject({ "$solace-masked-reply": true });
+    expect(createdEmails(buildSendMessageMethodCalls({ ...external, answersMasked: true })).sent1.keywords).toEqual({ $seen: true });
+  });
+
   it("throws on malformed holds", () => {
     expect(() => buildSendMessageMethodCalls({ ...external, hold: { forSeconds: 0 } })).toThrow("Invalid send time.");
     expect(() => buildSendMessageMethodCalls({ ...external, hold: { forSeconds: 1.5 } })).toThrow("Invalid send time.");
@@ -1452,7 +1524,7 @@ describe("held sends", () => {
     await expect(result).resolves.toBe("canceled");
     expect(request.mock.calls[0][1]).toEqual([["EmailSubmission/set", { accountId: "acc", update: { sub: { undoStatus: "canceled" } } }, "c1"]]);
     expect(request.mock.calls[1][1]).toEqual([["Email/set", {
-      accountId: "acc", update: { copy: { mailboxIds: { drafts: true }, keywords: { $draft: true, $seen: true } } },
+      accountId: "acc", update: { copy: { mailboxIds: { drafts: true }, "keywords/$draft": true, "keywords/$seen": true } },
     }, "c1"]]);
   });
 

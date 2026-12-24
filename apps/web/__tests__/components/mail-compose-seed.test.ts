@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { describe, expect, it } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 import { buildDraftSeed, buildForwardSeed, buildMailtoSeed, buildOpenNewComposeSeed, buildReplySeed } from "@/components/mail/mail-compose-seed";
 import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
 import { MAX_MAIL_DISPLAY_CHARACTERS } from "@workspace/calendar-core/mail-mime-limits";
@@ -32,9 +32,9 @@ it("reopens a draft with a megabyte inline image without shortening the stored H
 
 it("reopens a reply draft in the conversation it answers and a new draft in none", () => {
   const reply: JmapEmailMessage = { ...conversation, id: "draft", threadId: "thread", messageId: ["draft@solace.test"], inReplyTo: ["parent@solace.test"], references: ["root@solace.test", "parent@solace.test"] };
-  expect(buildDraftSeed(reply, identities, "primary").patch.composeReplyContext).toEqual({ threadId: "thread", inReplyTo: ["parent@solace.test"], references: ["root@solace.test", "parent@solace.test"] });
+  expect(buildDraftSeed(reply, identities, "primary").patch.composeReplyContext).toEqual({ threadId: "thread", inReplyTo: ["parent@solace.test"], references: ["root@solace.test", "parent@solace.test"], draftFrom: "sender@solace.test", answersMasked: false });
   const fresh = buildDraftSeed({ ...reply, inReplyTo: undefined, references: undefined }, identities, "primary").patch.composeReplyContext;
-  expect(fresh).toEqual({ threadId: "thread", inReplyTo: undefined, references: undefined });
+  expect(fresh).toEqual({ threadId: "thread", inReplyTo: undefined, references: undefined, draftFrom: "sender@solace.test", answersMasked: false });
 });
 
 it("bounds replies and forwards and keeps a visible shortening marker in the quote", () => {
@@ -201,5 +201,39 @@ describe("the signature a compose opens with", () => {
   it("reopens a draft as saved, without adding a signature", () => {
     const seed = buildDraftSeed(conversation, signed, "primary", { plaintext: "Draft text", html: "<p>Draft text</p>" });
     expect(seed.patch).toMatchObject({ composeBody: "Draft text", composeHtmlBody: "<p>Draft text</p>" });
+  });
+});
+
+describe("the sender a compose opens with", () => {
+  const plusMail: JmapEmailMessage = { ...conversation, to: [{ email: "me+shop@solace.test" }], cc: [] };
+  beforeEach(() => localStorage.setItem("mail:composeSettings", JSON.stringify({ autoSelectReplyIdentity: true })));
+  afterEach(() => localStorage.removeItem("mail:composeSettings"));
+
+  it("answers from the plus address the message was sent to, and forwards from the mailbox", () => {
+    const reply = buildReplySeed(plusMail, "Hello", identities, "alias", DATE_OPTIONS);
+    expect(reply).toMatchObject({ identityId: "primary+shop", patch: { composeTo: "reply@solace.test", composeCc: "" } });
+    expect(buildForwardSeed(plusMail, "Hello", identities, "alias", DATE_OPTIONS).identityId).toBe("primary");
+  });
+
+  it("keeps the chosen sender while automatic selection is off", () => {
+    localStorage.removeItem("mail:composeSettings");
+    expect(buildReplySeed(plusMail, "Hello", identities, "alias", DATE_OPTIONS).identityId).toBe("alias");
+  });
+
+  it("reopens a draft with the plus address it was saved from and remembers a sender that is gone", () => {
+    const overrides = { plaintext: "Text", html: "" };
+    const plus = buildDraftSeed({ ...conversation, from: [{ email: "Me+Shop@solace.test" }] }, identities, "alias", overrides);
+    expect(plus.identityId).toBe("primary+shop");
+    const gone = buildDraftSeed({ ...conversation, from: [{ email: "old@solace.test" }] }, identities, "alias", overrides);
+    expect(gone).toMatchObject({ identityId: "alias", patch: { composeReplyContext: { draftFrom: "old@solace.test" } } });
+  });
+
+  it("remembers that a reply, and its saved draft, answers mail from a masked address", () => {
+    const masked: JmapEmailMessage = { ...conversation, to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test" }], cc: [] };
+    const answers = (seed: ReturnType<typeof buildDraftSeed>) => seed.patch.composeReplyContext?.answersMasked;
+    expect(answers(buildReplySeed(masked, "Hello", identities, "primary", DATE_OPTIONS))).toBe(true);
+    expect(answers(buildReplySeed(conversation, "Hello", identities, "primary", DATE_OPTIONS))).toBe(false);
+    const draft: JmapEmailMessage = { ...conversation, from: [{ email: "me@solace.test" }], keywords: { $draft: true, "$solace-masked-reply": true } };
+    expect(answers(buildDraftSeed(draft, identities, "primary", { plaintext: "Text", html: "" }))).toBe(true);
   });
 });

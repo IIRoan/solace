@@ -1,5 +1,7 @@
 import { stripHtmlTags } from "./html-text";
 import { FORWARDED_MESSAGE_HEADER } from "./mail-quote";
+import { senderIdentityId } from "./mail-sender";
+
 export type SignatureSource = {
   textSignature?: string | null;
   htmlSignature?: string | null;
@@ -8,8 +10,9 @@ export type SignatureSource = {
 export function resolveComposeSignatureIdentity<
   T extends SignatureSource & { id?: string | null },
 >(identities: readonly T[], identityId: string | null | undefined): T | null {
+  const wantedId = senderIdentityId(identityId ?? "");
   const current =
-    identities.find((entry) => entry.id === identityId) ?? identities[0] ?? null;
+    identities.find((entry) => senderIdentityId(entry.id ?? "") === wantedId) ?? identities[0] ?? null;
   if (!current) return null;
   if (current.htmlSignature?.trim() || current.textSignature?.trim()) {
     return current;

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   useMutation,
   useQuery,
@@ -28,10 +29,12 @@ import {
   MAIL_UNSUBSCRIBED_KEYWORD,
   assertMailSendCurrent,
   capIdentitiesForPicker,
+  findMailSender,
   completeMailSendAttempt,
   getCurrentMailComposeDraftId,
+  unsubscribeAddress,
   resolveMailboxMessagesPageSize,
-  resolveMessageReplyFrom,
+  resolveMailCommandFrom,
   shouldEncryptOutgoingMail,
   SIMPLELOGIN_DONE_KEYWORD,
   type JmapAttachmentInput,
@@ -300,6 +303,14 @@ export function useMailMessage(
       return list.find((message) => message.id === messageId) ?? null;
     },
   });
+}
+
+/** The message compose was opened on, kept when it goes: an autosave replaces the draft on the server, so the next sync reads the old copy as gone. */
+export function useComposeSourceMessage(runtime: MailRuntime | undefined, messageId: string): JmapEmailMessage | null {
+  const loaded = useMailMessage(runtime, messageId).data ?? null;
+  const [kept, setKept] = useState(loaded);
+  if (loaded && loaded !== kept) setKept(loaded);
+  return loaded ?? kept;
 }
 
 function patchManyMessagesInCache(
@@ -768,6 +779,7 @@ export interface ComposeMessageInput {
   sentCopyCiphertext: JmapPgpMimeCiphertext | null;
   inReplyTo?: string[];
   references?: string[];
+  answersMasked?: boolean;
   hold?: MailSendHold;
 }
 
@@ -783,9 +795,7 @@ export function resolveComposeContext(
   sentMailboxId: string | null;
 } | null {
   if (!runtime) return null;
-  const identity =
-    runtime.identities.find((entry) => entry.id === identityId) ??
-    runtime.identities[0];
+  const identity = findMailSender(runtime.identities, identityId) ?? runtime.identities[0];
   if (!identity?.email) return null;
 
   const draftsMailboxId =
@@ -831,8 +841,8 @@ function setMessageKeywordInCaches(
 
 /** Lists and SimpleLogin honour a command only from the address the message was delivered to. */
 function resolveReceivingContext(runtime: MailRuntime, message: JmapEmailMessage) {
-  const replyFrom = resolveMessageReplyFrom(runtime.identities, message);
-  return replyFrom ? resolveComposeContext(runtime, replyFrom.identityId) : null;
+  const commandFrom = resolveMailCommandFrom(runtime.identities, message);
+  return commandFrom ? resolveComposeContext(runtime, commandFrom.identityId) : null;
 }
 
 /** Runs or undoes a SimpleLogin forward's alias action and keeps the message's done keyword in sync. */
@@ -936,8 +946,11 @@ export function useMailUnsubscribeAction(runtime: MailRuntime | undefined) {
         await WebBrowser.openBrowserAsync(first.url);
         return "opened";
       }
+      // The confirmation named the first way's address, so a later way may only use that same one.
+      const named = first && unsubscribeAddress(runtime.identities, message, first);
       const actions = unsubscribe.targets.filter(
-        (target): target is UnsubscribeAction => target.type !== "https",
+        (target): target is UnsubscribeAction =>
+          target.type !== "https" && unsubscribeAddress(runtime.identities, message, target) === named,
       );
       await runUnsubscribeActions(runtime, context, message, actions);
       await runtime.client
@@ -1026,6 +1039,7 @@ export async function sendComposedMessage(
     sentCopyCiphertext: input.sentCopyCiphertext,
     inReplyTo: input.inReplyTo,
     references: input.references,
+    answersMasked: input.answersMasked,
     hold: input.hold,
   });
 
