@@ -118,9 +118,11 @@ describe("masked addresses through the shared mail client", () => {
     const { client } = await withAddress();
     client.lost = "answer";
     await expect(client.createMaskedAddress(SESSION, bookshop)).resolves.toBe("m2");
+    await expect(client.createMaskedAddress(SESSION, { label: "", note: " ", expiry: "never" })).resolves.toBe("m3");
+    expect((await client.getMaskedAddresses(SESSION)).at(-1)?.details).toEqual({ label: "", note: "" });
     client.lost = "request";
     await expect(client.createMaskedAddress(SESSION, bookshop)).rejects.toThrow("Failed to fetch");
-    expect(client.stored.size).toBe(2);
+    expect(client.stored.size).toBe(3);
   });
 
   it("keeps a note and unknown keys another device stored while a label was being edited", async () => {

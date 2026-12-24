@@ -787,8 +787,9 @@ export abstract class JmapMailClient {
     session: JmapSession,
     input: MaskedAddressDraft & { expiry: MaskedAddressExpiry },
   ): Promise<string> {
-    const sealedDetails =
-      input.label.trim() || input.note.trim() ? await this.sealMaskedAddress(input, null) : null;
+    const hasText = Boolean(input.label.trim() || input.note.trim());
+    // Sealed even when empty: this text is how an address is recognised when the answer that it was made gets lost.
+    const sealedDetails = hasText || (await this.maskedAddressCipher()) ? await this.sealMaskedAddress(input, null) : null;
     const calls = buildMaskedAddressCreateCalls(this.requirePrimaryAccountId(session), {
       sealedDetails,
       expiry: input.expiry,
