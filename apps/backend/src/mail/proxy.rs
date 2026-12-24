@@ -31,6 +31,8 @@ const RATE_LIMIT: Limit = Limit {
 const MAX_REDIRECT_HOPS: usize = 5;
 /// Bodies up to this size are kept for the retry with a session-minted token after a 401; larger uploads stream once, after their token passed a session check.
 const RETRY_BUFFER_BYTES: u64 = 1024 * 1024;
+/// Stalwart's `maxUploadSize` in the deployed plan, which clients read from the session and size attachments by.
+const UPLOAD_LIMIT_BYTES: u64 = 100_000_000;
 const SLOW_UPSTREAM: Duration = Duration::from_millis(400);
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -297,7 +299,8 @@ async fn relay(state: &AppState, upstream_path: String, request: Request) -> Res
     {
         return error.into_response();
     }
-    let Some(mut outgoing) = outgoing_body(&parts.method, &parts.headers, body).await else {
+    let limit = body_limit(&state.config.stalwart_base_url, &upstream_path);
+    let Some(mut outgoing) = outgoing_body(&parts.method, limit, &parts.headers, body).await else {
         return proxy_error(
             StatusCode::PAYLOAD_TOO_LARGE,
             "Payload Too Large",
@@ -344,8 +347,22 @@ fn is_bearer(value: &str) -> bool {
         && value[6..].starts_with(char::is_whitespace)
 }
 
-/// The request body, or `None` past Vercel's limit.
-async fn outgoing_body(method: &Method, headers: &HeaderMap, body: Body) -> Option<Outgoing> {
+/// Told from the path Stalwart is asked for, so `upload/../` does not count as an upload.
+fn body_limit(upstream_base: &str, upstream_path: &str) -> u64 {
+    let uploads = format!("{}/jmap/upload/", upstream_base.trim_end_matches('/'));
+    match upstream_url(upstream_base, upstream_path, None) {
+        Ok(url) if url.starts_with(&uploads) => UPLOAD_LIMIT_BYTES,
+        _ => BODY_LIMIT_BYTES as u64,
+    }
+}
+
+/// The request body, or `None` past its limit; only an upload that names its size may be larger than what is kept in memory.
+async fn outgoing_body(
+    method: &Method,
+    limit: u64,
+    headers: &HeaderMap,
+    body: Body,
+) -> Option<Outgoing> {
     if *method == Method::GET || *method == Method::HEAD {
         return Some(Outgoing::Empty);
     }
@@ -354,7 +371,7 @@ async fn outgoing_body(method: &Method, headers: &HeaderMap, body: Body) -> Opti
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
     match length {
-        Some(length) if length > BODY_LIMIT_BYTES as u64 => None,
+        Some(length) if length > limit => None,
         Some(length) if length > RETRY_BUFFER_BYTES => Some(Outgoing::Streamed(Some(body))),
         _ => axum::body::to_bytes(body, BODY_LIMIT_BYTES)
             .await
@@ -432,8 +449,9 @@ impl Attempt<'_> {
             }
         };
         let upstream_started = Instant::now();
-        // A streamed body goes out once, so a token Stalwart refuses takes the 401 retry before the upload starts.
-        let refused = if retry_after.is_none() && matches!(outgoing, Outgoing::Streamed(Some(_))) {
+        // A streamed body goes out once, so a token Stalwart refuses takes the 401 retry before the upload starts; only one minted for that retry is new.
+        let minted = retry_after.is_some() && auth_source == AuthSource::Session;
+        let refused = if !minted && matches!(outgoing, Outgoing::Streamed(Some(_))) {
             self.refused(base, &authorization).await
         } else {
             None
@@ -885,6 +903,22 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn only_uploads_may_be_larger_than_other_requests() {
+        for (path, limit) in [
+            ("/jmap/upload/acct-1/", 100_000_000),
+            ("/jmap/upload/../", 4_500_000),
+            ("/jmap/", 4_500_000),
+        ] {
+            assert_eq!(body_limit("http://stalwart.test/", path), limit, "{path}");
+            for (length, taken) in [(limit, true), (limit + 1, false)] {
+                let headers = HeaderMap::from_iter([(header::CONTENT_LENGTH, length.into())]);
+                let body = outgoing_body(&Method::POST, limit, &headers, Body::empty()).await;
+                assert_eq!(body.is_some(), taken, "{path} {length}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn large_uploads_never_stream_on_a_token_stalwart_refuses() {
         use crate::db::scratch::ScratchDatabase;
         use crate::integrations::stalwart::fake::{FakeStalwart, Reply};
@@ -923,10 +957,22 @@ pub(super) mod tests {
         let cookie = signed.split(';').next().unwrap().to_owned();
         let size = usize::try_from(RETRY_BUFFER_BYTES).unwrap() + 512 * 1024;
 
-        let response = routes()
-            .split_for_parts()
-            .0
-            .with_state(state)
+        let app = routes().split_for_parts().0.with_state(state);
+        // Without a session no other token can be minted, so nothing is uploaded on the second try either.
+        let refused = app
+            .clone()
+            .oneshot(
+                HttpRequest::post("/api/mail/jmap/jmap/upload/acct-1/")
+                    .header(header::AUTHORIZATION, "Bearer guessed")
+                    .header(header::CONTENT_LENGTH, size)
+                    .body(Body::from(vec![7u8; size]))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+
+        let response = app
             .oneshot(
                 HttpRequest::post("/api/mail/jmap/jmap/upload/acct-1/")
                     .header(header::COOKIE, cookie)

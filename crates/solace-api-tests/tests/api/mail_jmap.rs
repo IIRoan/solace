@@ -559,6 +559,26 @@ async fn uploads_and_downloads_relay_binary_bodies_unchanged() {
 }
 
 #[tokio::test]
+async fn an_upload_may_be_larger_than_other_requests() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(6_000_000).collect();
+    let upload = session_upload(&app, &owner, &bytes, None, "application/octet-stream").await;
+    let uploaded = ok(upload
+        .expect_status(200)
+        .and_then(|response| response.value()));
+    assert_eq!(uploaded["size"], json!(bytes.len()), "{uploaded}");
+    let refused = owner
+        .user
+        .post(
+            "/api/mail/jmap/jmap/",
+            json!({"padding": "x".repeat(bytes.len())}),
+        )
+        .await;
+    assert_eq!(refused.status, 413);
+}
+
+#[tokio::test]
 async fn subject_search_finds_literal_words_in_an_encrypted_draft() {
     let app = TestApp::spawn().await;
     let mut owner = mailbox(&app).await;
