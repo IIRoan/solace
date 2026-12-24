@@ -18,6 +18,7 @@ import {
   PaletteView,
 } from "@/components/command-palette/palette-ui";
 import { DeleteAccountDialog } from "./delete-account-dialog";
+import { SignOutElsewhereRow } from "./sign-out-elsewhere-row";
 
 export function PrivacySecuritySettings({
   open = true,
@@ -83,6 +84,7 @@ export function PrivacySecuritySettings({
             handleChangePassword={handleChangePassword}
           />
         ) : null}
+        <SignOutElsewhereRow />
       </PaletteSection>
 
       {hasPasswordAccount ? (

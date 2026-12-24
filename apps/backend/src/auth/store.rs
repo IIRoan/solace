@@ -7,7 +7,7 @@ use sea_orm::{
 
 use super::api::generate_id;
 use super::cookies::SESSION_LIFETIME_SECONDS;
-use crate::db::entities::{account, passkey, session, user, verification};
+use crate::db::entities::{account, passkey, push_device, session, user, verification};
 use crate::e2ee;
 use crate::e2ee::service::PasswordKeys;
 use crate::instant;
@@ -89,7 +89,7 @@ pub async fn change_password(
         e2ee::service::store_password_keys(&transaction, &user_id, keys).await?;
     }
     if let Some(token) = current_token {
-        delete_other_user_sessions(&transaction, &user_id, token, None).await?;
+        delete_other_user_sessions(&transaction, &user_id, token).await?;
     }
     transaction.commit().await?;
     Ok(PasswordChange::Changed)
@@ -264,15 +264,31 @@ pub(super) async fn delete_other_user_sessions<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
     current_token: &str,
-    active_at: Option<time::PrimitiveDateTime>,
 ) -> Result<(), sea_orm::DbErr> {
-    let mut others = session::Entity::delete_many()
+    session::Entity::delete_many()
         .filter(session::Column::UserId.eq(user_id))
-        .filter(session::Column::Token.ne(current_token));
-    if let Some(now) = active_at {
-        others = others.filter(session::Column::ExpiresAt.gt(now));
+        .filter(session::Column::Token.ne(current_token))
+        .exec(db)
+        .await
+        .map(|_| ())
+}
+
+/// Ends every other session and its pushes; `kept_push` is the token hash of the device that asked.
+pub async fn sign_out_elsewhere(
+    db: &DatabaseConnection,
+    user_id: &str,
+    current_token: &str,
+    kept_push: Option<&str>,
+) -> Result<(), sea_orm::DbErr> {
+    let transaction = db.begin().await?;
+    delete_other_user_sessions(&transaction, user_id, current_token).await?;
+    let mut pushes =
+        push_device::Entity::delete_many().filter(push_device::Column::UserId.eq(user_id));
+    if let Some(hash) = kept_push {
+        pushes = pushes.filter(push_device::Column::TokenHash.ne(hash));
     }
-    others.exec(db).await.map(|_| ())
+    pushes.exec(&transaction).await?;
+    transaction.commit().await
 }
 
 /// The user's sessions that have not expired.

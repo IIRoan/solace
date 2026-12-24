@@ -16,6 +16,7 @@ use super::session::{self, ActiveSession};
 use super::{cookies, store};
 use crate::http::zod::{self, Schema};
 use crate::instant;
+use crate::push_devices::token_hash;
 use crate::state::AppState;
 
 /// Better Auth's `freshAge`: listing sessions needs a session younger than a day.
@@ -36,6 +37,15 @@ struct TokenBody {
 }
 
 static TOKEN: LazyLock<Schema> = LazyLock::new(|| zod::object([("token", zod::string())]));
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignOutElsewhereBody {
+    push_token: Option<String>,
+}
+
+static SIGN_OUT_ELSEWHERE: LazyLock<Schema> =
+    LazyLock::new(|| zod::object([("pushToken", zod::string().max(4096).optional())]).optional());
 
 pub async fn sign_out(
     State(state): State<AppState>,
@@ -141,6 +151,7 @@ pub async fn revoke_session(
     let outcome = async {
         let body: TokenBody = validate(&TOKEN, body.as_ref(), "body")?;
         let active = require_session(&state, &headers, &mut cookies).await?;
+        require_step_up(&state, &headers, &active).await?;
         // Another user's token is answered with success and left alone.
         if store::find_session(&state.db, &body.token)
             .await?
@@ -158,6 +169,7 @@ pub async fn revoke_sessions(State(state): State<AppState>, headers: HeaderMap) 
     let mut cookies = Vec::new();
     let outcome = async {
         let active = require_session(&state, &headers, &mut cookies).await?;
+        require_step_up(&state, &headers, &active).await?;
         store::delete_user_sessions(&state.db, &active.user.id).await?;
         Ok(json(&StatusFlag { status: true }))
     }
@@ -165,15 +177,26 @@ pub async fn revoke_sessions(State(state): State<AppState>, headers: HeaderMap) 
     hooks::with_cookies(outcome, cookies)
 }
 
-pub async fn revoke_other_sessions(State(state): State<AppState>, headers: HeaderMap) -> Response {
+/// Also stops pushes to the devices it signs out, which could still open a reminder's title.
+pub async fn revoke_other_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AuthBody(body): AuthBody,
+) -> Response {
     let mut cookies = Vec::new();
     let outcome = async {
+        let body: Option<SignOutElsewhereBody> =
+            validate(&SIGN_OUT_ELSEWHERE, body.as_ref(), "body")?;
         let active = require_session(&state, &headers, &mut cookies).await?;
-        store::delete_other_user_sessions(
+        require_step_up(&state, &headers, &active).await?;
+        let kept_push = body
+            .and_then(|body| body.push_token)
+            .map(|token| token_hash(&token));
+        store::sign_out_elsewhere(
             &state.db,
             &active.user.id,
             &active.session.token,
-            Some(instant::now()),
+            kept_push.as_deref(),
         )
         .await?;
         Ok(json(&StatusFlag { status: true }))
