@@ -10,20 +10,15 @@ import { resolveTimezone } from "@workspace/calendar-core";
 import { toast } from "@workspace/ui/lib/toast";
 
 import { calendarApiService } from "@/lib/calendar-api-service";
-import { monthFetchRange } from "./use-calendar-events-loader";
+import { eventsQueryRange } from "./use-calendar-events-loader";
 import { useSettings } from "./use-settings";
-
-const MONTH_KEY = /^\d{4}-\d{2}$/;
 
 function useTrashPlatform(): EventTrashPlatform {
   const timezone = resolveTimezone(useSettings().settings?.timezone);
   return {
     api: calendarApiService,
     notify: (message, kind) => (kind === "error" ? toast.error(message) : toast.success(message)),
-    eventsQueryRange: ([, month, zone]) =>
-      typeof month === "string" && MONTH_KEY.test(month)
-        ? monthFetchRange(month, typeof zone === "string" ? zone : timezone)
-        : null,
+    eventsQueryRange: (queryKey) => eventsQueryRange(queryKey, timezone),
   };
 }
 
@@ -41,6 +36,6 @@ export function useEventTrashUndo() {
     });
 }
 
-export function useEventTrash() {
-  return useSharedEventTrash(useTrashPlatform());
+export function useEventTrash(enabled?: boolean) {
+  return useSharedEventTrash(useTrashPlatform(), enabled);
 }

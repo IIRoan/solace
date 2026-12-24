@@ -47,7 +47,7 @@ export function useCommandPaletteController({
 }: UseCommandPaletteControllerOptions) {
   const calendarData = useSharedCalendarData();
   const { calendars } = calendarData;
-  const { trash } = useEventTrash();
+  const { trash } = useEventTrash(open);
   const listsHref = useListsHref();
   const { settings, loading, updateSettings, resetSettings } = useSettings();
   const queryClient = useQueryClient();

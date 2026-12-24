@@ -1,50 +1,39 @@
-import { describe, expect, it, jest } from "@jest/globals";
+import { describe, expect, it } from "@jest/globals";
 import { QueryClient } from "@tanstack/react-query";
 import { invalidateEventRanges } from "@/hooks/use-calendar-data";
+import { webQueryKeys } from "@/lib/query-keys";
+
+const ZONE = "Europe/Amsterdam";
+
+function refreshedBy(start: string | null, end?: string) {
+  const queryClient = new QueryClient();
+  const lists = {
+    december: webQueryKeys.monthEvents("2026-12", ZONE),
+    january: webQueryKeys.monthEvents("2027-01", ZONE),
+    february: webQueryKeys.monthEvents("2027-02", ZONE),
+    upcoming: webQueryKeys.upcomingEvents("user-1"),
+  };
+  for (const key of Object.values(lists)) queryClient.setQueryData(key, []);
+  invalidateEventRanges(queryClient, start, end, ZONE);
+  return Object.entries(lists)
+    .filter(([, key]) => queryClient.getQueryState(key)?.isInvalidated)
+    .map(([name]) => name);
+}
 
 describe("invalidateEventRanges", () => {
-  it("invalidates exactly one month key for a single-day event", () => {
-    const queryClient = new QueryClient();
-    const invalidateSpy = jest.spyOn(queryClient, "invalidateQueries");
-
-    invalidateEventRanges(
-      queryClient,
-      new Date("2026-03-15"),
-      new Date("2026-03-15"),
-    );
-
-    expect(invalidateSpy).toHaveBeenCalledTimes(1);
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["events", "2026-03"],
-    });
+  it("leaves the months an event is not in alone", () => {
+    expect(refreshedBy("2027-01-15T09:00:00Z", "2027-01-15T10:00:00Z")).toEqual(["january", "upcoming"]);
   });
 
-  it("invalidates both months for a cross-month event", () => {
-    const queryClient = new QueryClient();
-    const invalidateSpy = jest.spyOn(queryClient, "invalidateQueries");
-
-    invalidateEventRanges(
-      queryClient,
-      new Date("2026-01-30"),
-      new Date("2026-02-02"),
-    );
-
-    expect(invalidateSpy).toHaveBeenCalledTimes(2);
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["events", "2026-01"],
-    });
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["events", "2026-02"],
-    });
+  it("refreshes the neighbouring month whose padding shows the event", () => {
+    expect(refreshedBy("2027-01-02T09:00:00Z", "2027-01-02T10:00:00Z")).toEqual(["december", "january", "upcoming"]);
   });
 
-  it("falls back to broad invalidation when start is missing", () => {
-    const queryClient = new QueryClient();
-    const invalidateSpy = jest.spyOn(queryClient, "invalidateQueries");
+  it("refreshes each month a long event crosses", () => {
+    expect(refreshedBy("2026-12-20T09:00:00Z", "2027-02-10T10:00:00Z")).toEqual(["december", "january", "february", "upcoming"]);
+  });
 
-    invalidateEventRanges(queryClient, null);
-
-    expect(invalidateSpy).toHaveBeenCalledTimes(1);
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["events"] });
+  it("refreshes everything when the event's time is unknown", () => {
+    expect(refreshedBy(null)).toEqual(["december", "january", "february", "upcoming"]);
   });
 });
