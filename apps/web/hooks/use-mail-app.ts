@@ -1409,15 +1409,16 @@ export function useMailApp() {
     );
     setIsLoadingMore(true);
     setLoadMoreFailed(false);
+    let refreshes = listRefreshesRef.current;
+    const isWanted = () => refreshes === listRefreshesRef.current;
     const fetchNextPage = async () => {
-      let refreshes = listRefreshesRef.current;
       const readNext = () => {
         const list = isOpen(activeMailboxRef.current) ? activeMailboxRef.current : activeMailbox;
         refreshes = listRefreshesRef.current;
         return client.getMailboxMessagesAfter(session, mailboxId, loadedRows(list), pageSize);
       };
       // Behind a list that a refresh replaced meanwhile, this page could leave a gap or bring back mail that has left.
-      const page = await mailMoves.readSettled(readNext, () => refreshes === listRefreshesRef.current);
+      const page = await mailMoves.readSettled(readNext, isWanted);
       const current = activeMailboxRef.current;
       if (!page || !isOpen(current)) return;
       const append = ({ messages, loadedTo }: MailMailboxMessagesCache): MailMailboxMessagesCache => ({
@@ -1430,7 +1431,7 @@ export function useMailApp() {
     };
     await fetchNextPage().catch((error: unknown) => {
       log.error("Failed to load more messages", error);
-      if (!isOpen(activeMailboxRef.current)) return;
+      if (!isOpen(activeMailboxRef.current) || !isWanted()) return;
       setLoadMoreFailed(true);
       if (isOnConnectionCard("mail")) return;
       toast.error(mailErrorMessage(error, "Could not load more messages. Refresh to try again."), { id: "mail-load-more" });

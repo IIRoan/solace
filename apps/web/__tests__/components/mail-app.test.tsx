@@ -3618,6 +3618,18 @@ describe("MailApp", () => {
         expect(pagesReadBehind()).toEqual(["mail-2", "mail-1"]);
       });
 
+      it("does not say that a page failed which a refresh made obsolete", async () => {
+        await openFirstPage([row("mail-1"), row("mail-2")]);
+        const late = deferred<void>();
+        mockJmapClient.getMailboxMessagesAfter.mockReturnValueOnce(late.promise.then(() => Promise.reject(new MailServerError("serverFail"))));
+        await press("Load more");
+        await refresh();
+        mockToastError.mockClear();
+        await act(async () => late.resolve());
+        expect(mockToastError).not.toHaveBeenCalled();
+        expect(container.querySelector('[aria-label="Load more"]')?.getAttribute("data-failed")).toBe("false");
+      });
+
       it("waits after a failed page until mail answers again, and says that it stopped", async () => {
         await openFirstPage([row("mail-1"), row("mail-2")]);
         const answerAgain = () => act(async () => {

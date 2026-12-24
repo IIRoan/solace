@@ -4,6 +4,7 @@ import React, { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ListViewToken } from "react-native";
 import { QueryClient, QueryClientProvider, useInfiniteQuery, type InfiniteData } from "@tanstack/react-query";
+import { cancelMailMessageReads } from "@workspace/calendar-client";
 import { MailServerError, reportReachability } from "@workspace/calendar-core";
 import { nextMailboxPosition, type MailboxMessagesPage } from "@/lib/mail/mail-message-cache";
 import { useMailboxPagePrefetch } from "./use-mailbox-page-prefetch";
@@ -174,6 +175,30 @@ it("does not read on behind rows that could not be refreshed", async () => {
   await scrollTo(1);
   expect(list.rows).toEqual(["m2", "m3", "m4", "m5"]);
   expect(readPage.mock.calls).toEqual([[0], [0], [0], [2]]);
+});
+
+it.each(["succeeded", "failed"])("waits for a refresh that a star interrupted, when the one before %s", async (before) => {
+  folder = ["m2", "m3", "m4", "m5", "m6"];
+  if (before === "failed") {
+    readPage.mockRejectedValueOnce(new MailServerError("serverFail"));
+    await step(() => list.pull());
+    await starFirst();
+  }
+  readPage.mockImplementationOnce(() => new Promise(() => {}));
+  await step(() => list.pull());
+  await scrollTo(1);
+  // A page asked for now would still be on its way when the star is saved.
+  readPage.mockImplementation((position) => new Promise((resolve) => setTimeout(() => resolve(answer(position)), 20)));
+  let resume = async () => {};
+  await step(async () => {
+    resume = await cancelMailMessageReads(client, [["mail", "messages"]]);
+  });
+  await starFirst();
+  await act(async () => {
+    resume().catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(100);
+  });
+  expect(list.rows).toEqual(["m2", "m3", "m4", "m5"]);
 });
 
 it("says once per folder that a page failed, and nothing while the connection card says it", async () => {
