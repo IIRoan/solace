@@ -31,6 +31,8 @@ const RATE_LIMIT: Limit = Limit {
 const MAX_REDIRECT_HOPS: usize = 5;
 /// Bodies up to this size are kept for the retry with a session-minted token after a 401; larger uploads stream once, after their token passed a session check.
 const RETRY_BUFFER_BYTES: u64 = 1024 * 1024;
+/// Stalwart's `maxUploadSize` in the deployed plan, which clients read from the session and size attachments by.
+const UPLOAD_LIMIT_BYTES: u64 = 100_000_000;
 const SLOW_UPSTREAM: Duration = Duration::from_millis(400);
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -297,7 +299,9 @@ async fn relay(state: &AppState, upstream_path: String, request: Request) -> Res
     {
         return error.into_response();
     }
-    let Some(mut outgoing) = outgoing_body(&parts.method, &parts.headers, body).await else {
+    let Some(mut outgoing) =
+        outgoing_body(&parts.method, &upstream_path, &parts.headers, body).await
+    else {
         return proxy_error(
             StatusCode::PAYLOAD_TOO_LARGE,
             "Payload Too Large",
@@ -344,8 +348,13 @@ fn is_bearer(value: &str) -> bool {
         && value[6..].starts_with(char::is_whitespace)
 }
 
-/// The request body, or `None` past Vercel's limit.
-async fn outgoing_body(method: &Method, headers: &HeaderMap, body: Body) -> Option<Outgoing> {
+/// The request body, or `None` past its limit; only an upload that names its size may be larger than what is kept in memory.
+async fn outgoing_body(
+    method: &Method,
+    upstream_path: &str,
+    headers: &HeaderMap,
+    body: Body,
+) -> Option<Outgoing> {
     if *method == Method::GET || *method == Method::HEAD {
         return Some(Outgoing::Empty);
     }
@@ -353,8 +362,13 @@ async fn outgoing_body(method: &Method, headers: &HeaderMap, body: Body) -> Opti
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
+    let limit = if upstream_path.starts_with("/jmap/upload/") {
+        UPLOAD_LIMIT_BYTES
+    } else {
+        BODY_LIMIT_BYTES as u64
+    };
     match length {
-        Some(length) if length > BODY_LIMIT_BYTES as u64 => None,
+        Some(length) if length > limit => None,
         Some(length) if length > RETRY_BUFFER_BYTES => Some(Outgoing::Streamed(Some(body))),
         _ => axum::body::to_bytes(body, BODY_LIMIT_BYTES)
             .await
@@ -882,6 +896,20 @@ pub(super) mod tests {
             relayed.get(header::CONTENT_TYPE).unwrap(),
             "application/json"
         );
+    }
+
+    #[tokio::test]
+    async fn only_uploads_may_be_larger_than_other_requests() {
+        for (path, length, taken) in [
+            ("/jmap/upload/acct-1/", UPLOAD_LIMIT_BYTES, true),
+            ("/jmap/upload/acct-1/", UPLOAD_LIMIT_BYTES + 1, false),
+            ("/jmap/", BODY_LIMIT_BYTES as u64, true),
+            ("/jmap/", BODY_LIMIT_BYTES as u64 + 1, false),
+        ] {
+            let headers = HeaderMap::from_iter([(header::CONTENT_LENGTH, length.into())]);
+            let body = outgoing_body(&Method::POST, path, &headers, Body::empty()).await;
+            assert_eq!(body.is_some(), taken, "{path} {length}");
+        }
     }
 
     #[tokio::test]
