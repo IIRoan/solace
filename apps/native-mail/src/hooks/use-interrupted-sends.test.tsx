@@ -401,13 +401,32 @@ describe("a message that was being sent when the app ended", () => {
       await submit(app);
       await app.store.saveOutgoingMessage({ ...message, fields: { ...message.fields, body: "Changed later" } });
       app.core.clearMailSendAttempts();
-      await app.store.noteOutgoingAttempt(SCOPE, new Date(Date.now() + inMs).toISOString());
+      await app.store.noteOutgoingAttempt(SCOPE, { scheduledFor: new Date(Date.now() + inMs).toISOString() });
     });
     await launch({ online: true, accepted: false });
     await until(() => mockToast.mock.calls.length > 0);
     expect(mockToast.mock.calls[0]?.[0]).toBe(`An earlier version ${what}, without your last changes.`);
     await act(async () => toastOptions().action.onPress());
     expect(mockSheet.request?.restore?.error).toBe(error);
+  });
+
+  it.each([
+    ["only its send time changed and nobody looked it up yet", { sendAt: "2099-01-01T09:00:00Z" }, false],
+    ["only its send time changed", { sendAt: "2099-01-01T09:00:00Z" }, true],
+    ["nothing kept here shows what changed", {}, true],
+  ])("says its earlier version was sent when %s", async (_what, change, lookedUp) => {
+    await inAnEarlierLaunch(async (app) => {
+      await submit(app);
+      await app.store.saveOutgoingMessage({ ...message, ...change });
+      if (!lookedUp) return;
+      app.core.clearMailSendAttempts();
+      await app.store.noteOutgoingAttempt(SCOPE, { scheduledFor: null });
+    });
+    await launch({ online: true, accepted: true });
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls[0]?.[0]).toBe("An earlier version was sent, without your last changes.");
+    await act(async () => toastOptions().action.onPress());
+    expect(mockSheet.request?.restore).toMatchObject({ ...change, error: EARLIER_VERSION });
   });
 
   it("says it may have gone out when the device was too full to write its submission down, also in the launch after it was edited", async () => {
@@ -421,12 +440,12 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockSheet.request?.restore).toMatchObject({ fields: { body: "Typed after that" }, attachments: [file], error: expect.stringContaining("so it may have gone out") });
   });
 
-  it("asks the server when the device got too full only after its submission was written down", async () => {
+  it.each([false, true])("asks the server when the device got too full only after its submission was written down, unreadable by then: %p", async (locked) => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);
-      deviceState.room = 0;
+      Object.assign(deviceState, { room: 0, locked });
       await app.store.noteOutgoingAttempt(SCOPE);
-      deviceState.room = Infinity;
+      Object.assign(deviceState, { room: Infinity, locked: false });
     });
     const { request } = await launch({ online: true, accepted: true });
     await until(() => mockToast.mock.calls.length > 0);
@@ -465,6 +484,23 @@ describe("a message that was being sent when the app ended", () => {
       await until(() => mockToast.mock.calls.length > 0);
       await act(async () => toastOptions().action.onPress());
       expect(mockSheet.request).toMatchObject({ mode: "reply", restore: { fields: message.fields, draftId: "draft-final", error: expect.stringContaining("This device couldn't store your last changes") } });
+    });
+
+    it.each(["an edit", "a send"])("still offers that draft after %s neither the device nor Drafts could store", async (what) => {
+      await inAnEarlierLaunch((app) => keepOlderCopy(app));
+      await inAnEarlierLaunch(async ({ store }) => {
+        const { sendScope, fields, identityId, attachments } = newest;
+        const draft = { draftId: "draft-newest", saved: false };
+        const edited = { fields: { ...fields, body: "Typed after that" }, identityId, attachments, draft };
+        deviceState.room = 0;
+        await expect(what === "an edit" ? store.noteOutgoingEdit(sendScope, edited) : store.saveOutgoingMessage({ ...newest, ...edited })).rejects.toThrow("No space left");
+        if (what === "a send") await store.noteOutgoingDraft(sendScope, draft);
+        deviceState.room = Infinity;
+      });
+      await launch({ online: true, accepted: false });
+      await until(() => mockToast.mock.calls.length > 0);
+      await act(async () => toastOptions().action.onPress());
+      expect(mockSheet.request).toMatchObject({ mode: "draft", messageId: "draft-newest", restore: { fields: null, draftId: "draft-newest" } });
     });
 
     it("is settled quietly when that newest text was sent", async () => {
@@ -579,6 +615,17 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockSheet.request?.restore?.error).toContain("Some attachments couldn't be read on this device");
   });
 
+  it("asks before its notice deletes files that could not be read just now", async () => {
+    await inAnEarlierLaunch(({ store }) => store.saveOutgoingMessage({ ...message, draft: { draftId: "draft-final", saved: true } }));
+    const bytes = jest.spyOn(fileSystem.File.prototype, "bytes").mockRejectedValue(new Error("Device is locked"));
+    await launch({ online: true, accepted: false });
+    await until(() => mockToast.mock.calls.length > 0);
+    bytes.mockRestore();
+    toastOptions().onDismiss();
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(stored()).toHaveLength(2);
+  });
+
   it("keeps the edits and the draft of a message whose earlier version was sent, also in the launch after", async () => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);
@@ -593,7 +640,7 @@ describe("a message that was being sent when the app ended", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     await inAnEarlierLaunch(async ({ store }) => {
       const [left] = (await store.readOutgoingMessages()).messages;
-      expect(left).toMatchObject({ attempt: null, edited: true });
+      expect(left).toMatchObject({ attempt: null, earlierVersion: { scheduledFor: null } });
     });
     await act(async () => toastOptions().action.onPress());
     expect(mockSheet.request?.restore).toMatchObject({ fields: { body: "Changed later" }, error: EARLIER_VERSION });

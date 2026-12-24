@@ -3218,6 +3218,31 @@ describe("MailApp", () => {
     expect(getMailComposeBridge()?.getDraftIdRef()).toBe("sealed-copy");
   });
 
+  it("keeps a message in the full editor when its send fails, and lets the waiting one in only once it was sent", async () => {
+    await composeWithAttachment("bob@solace.onl");
+    const press = (label: string) => act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === label)?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await press("Expand compose");
+    await act(async () => {
+      const bridge = getMailComposeBridge();
+      if (bridge) bridge.restoreDraft({ ...bridge.getDraft(), subject: "Undone meanwhile" }, null);
+    });
+    mockJmapClient.sendMessage.mockRejectedValueOnce(new Error("The mail server refused it."));
+    await press("Send message");
+    await waitForExpectation(() => expect(mockToast.error).toHaveBeenCalledWith("The mail server refused it.", expect.anything()));
+    // Long enough for a waiting message to open.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    const subject = () => container.querySelector<HTMLInputElement>('input[placeholder="Subject"]')?.value;
+    expect(subject()).toBe("Attachment proof");
+    expect(getMailComposeBridge()?.getDraft()).toMatchObject({ subject: "Attachment proof", attachments: [expect.any(File)] });
+
+    await press("Send message");
+    await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(2));
+    await waitForExpectation(() => expect(subject()).toBe("Undone meanwhile"));
+  });
+
   it("stops a stale vault before encrypting or uploading compose attachments", async () => {
     const button = await composeWithAttachment("peer@example.com");
     mockWorkerClient.isVerificationContextCurrent.mockReturnValue(false);

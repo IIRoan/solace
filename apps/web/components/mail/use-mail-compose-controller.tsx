@@ -125,6 +125,7 @@ export function useMailComposeController({
   const composeActive = state.isComposeOpen || state.isFullCompose;
   // Messages coming back from an undone send never replace the one being written.
   const [waitingRestores, setWaitingRestores] = useState<RestoredDraft[]>([]);
+  const [preparingFiles, setPreparingFiles] = useState(0);
   const sendSessionIdRef = useRef<string | null>(null);
   const draftIdRef = useRef<string | null>(null);
   const baselineRef = useRef<ComposeSnapshot | null>(null);
@@ -290,11 +291,31 @@ export function useMailComposeController({
   const resetDraftRefs = () => {
     if (sendSessionIdRef.current) discardMailSendAttempt(`compose:${sendSessionIdRef.current}`);
     sendSessionIdRef.current = createMailSendSessionId();
+    setPreparingFiles(0);
     draftIdRef.current = null;
     baselineRef.current = null;
     seedTextRef.current = null;
     explicitCloseRef.current = false;
     plainSwitchTextRef.current = null;
+  };
+
+  const getComposeSessionId = () => {
+    if (!sendSessionIdRef.current) sendSessionIdRef.current = createMailSendSessionId();
+    return sendSessionIdRef.current;
+  };
+
+  const whilePreparing = async <Result,>(work: Promise<Result>): Promise<Result | null> => {
+    const composeSession = getComposeSessionId();
+    const ifCurrent = (settle: () => Result): Result | null => {
+      if (sendSessionIdRef.current !== composeSession) return null;
+      setPreparingFiles((count) => count - 1);
+      return settle();
+    };
+    setPreparingFiles((count) => count + 1);
+    return work.then(
+      (result) => ifCurrent(() => result),
+      (error: unknown) => ifCurrent(() => { throw error; }),
+    );
   };
 
   const applySeed = (seed: {
@@ -543,10 +564,7 @@ export function useMailComposeController({
   useEffect(() => {
     composeBridgeRef.current = {
       getDraft: () => draftRef.current,
-      getComposeSessionId: () => {
-        if (!sendSessionIdRef.current) sendSessionIdRef.current = createMailSendSessionId();
-        return sendSessionIdRef.current;
-      },
+      getComposeSessionId,
       resetDraft,
       clearCompose,
       openNewCompose,
@@ -628,6 +646,8 @@ export function useMailComposeController({
     setComposeAttachments: (value: SetStateAction<File[]>) => {
       patchAttachments(dispatch, value);
     },
+    preparingFiles,
+    whilePreparing,
     mailServerLimits,
     selectedIdentityId: resolvedIdentityId,
     setSelectedIdentityId: (id: string | null) => {

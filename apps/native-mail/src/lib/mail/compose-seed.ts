@@ -239,7 +239,6 @@ export function planComposeSeed({
         kind: "fields",
         draftId: sourceMessage.id,
         fields: draftFields(draftHeaders(sourceMessage), extractMessageBodies(sourceMessage), plainTextMode),
-        restoredAttachments: params.restore?.attachments,
       };
     }
   }

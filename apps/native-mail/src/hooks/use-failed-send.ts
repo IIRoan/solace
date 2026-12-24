@@ -21,8 +21,8 @@ const EARLIER_VERSION_SCHEDULED = {
   title: "An earlier version is scheduled",
 };
 
-export function earlierVersionNotice(scheduledFor: string | undefined): typeof MAY_BE_SENT {
-  return scheduledFor ? EARLIER_VERSION_SCHEDULED : EARLIER_VERSION_SENT;
+export function earlierVersionNotice(isScheduled: boolean): typeof MAY_BE_SENT {
+  return isScheduled ? EARLIER_VERSION_SCHEDULED : EARLIER_VERSION_SENT;
 }
 
 type FailedSend = { sent: typeof MAY_BE_SENT | null; /** Why the server took it for nobody. */ refused?: string | null; saved: boolean; hasAttachments: boolean };

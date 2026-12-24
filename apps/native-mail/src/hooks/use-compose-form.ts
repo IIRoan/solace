@@ -30,7 +30,8 @@ export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
   const { toast } = useToast();
   const timezone = useUserTimezone();
   const timeFormat = useUserTimeFormat();
-  const [form, dispatch] = useReducer(composeFormReducer, INITIAL_COMPOSE_FORM);
+  // Files that were brought back are there before the text is, so closing meanwhile asks before it deletes them.
+  const [form, dispatch] = useReducer(composeFormReducer, { ...INITIAL_COMPOSE_FORM, attachments: seedInput.params.restore?.attachments ?? [] });
   const { runtime, sourceMessage } = seedInput;
   const draftSizeError = sourceMessage && seedInput.params.mode === "draft" && classifyMessageEncryption(sourceMessage) === "plain"
     ? getMailDraftSizeError(extractMessageBodies(sourceMessage))
@@ -51,7 +52,7 @@ export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
 
   const finishDraftDecrypt = useEffectEvent(
     (fields: ComposeFields, decryptError: string | null) => {
-      dispatch({ type: "decrypted", fields: decryptError ? null : fields, restoredAttachments: seedInput.params.restore?.attachments });
+      dispatch({ type: "decrypted", fields: decryptError ? null : fields });
       // An editor without the body would autosave over the encrypted draft, so it closes and leaves it intact.
       if (decryptError) {
         toast(decryptError, "error");

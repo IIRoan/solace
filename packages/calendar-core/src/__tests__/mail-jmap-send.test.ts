@@ -545,7 +545,7 @@ describe("sendJmapMessage", () => {
     return { result, request, onCleanupError };
   }
 
-  it("reports a queued message as sent when its Sent copy could not be stored", async () => {
+  it("reports a queued message as sent when its Sent copy could not be stored, without naming the message that is gone by then", async () => {
     const { result, request, onCleanupError } = send([
       {
         methodResponses: [
@@ -565,7 +565,7 @@ describe("sendJmapMessage", () => {
     ]);
 
     await expect(result).resolves.toEqual({
-      emailId: "plain-1",
+      emailId: "",
       threadId: "t-1",
       submissionId: "sub-1",
     });

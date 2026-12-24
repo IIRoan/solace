@@ -47,13 +47,14 @@ const ATTACHMENTS_LOST = "Some attachments couldn't be read on this device, so a
 const OUTDATED = "This device couldn't store your last changes, so check the text and attachments before you send it.";
 const UNREADABLE = "A message was still being sent when Solace closed, and this device can't read its copy. It may have gone out, so check Sent.";
 
-function interruption({ attempt, edited, mayBeOut, earlierScheduledFor }: OutgoingCopy, receipt: SentJmapMessage | null) {
+function interruption({ attempt, edited, mayBeOut, earlierVersion }: OutgoingCopy, receipt: SentJmapMessage | null) {
   if (mayBeOut) return { sent: MAY_BE_SENT, error: MAYBE_SUBMITTED };
-  if (edited && (receipt || !attempt)) {
+  const earlier = edited && receipt ? receipt : earlierVersion;
+  if (earlier) {
     // It went out meanwhile once that time has passed.
-    const until = receipt?.scheduledFor ?? earlierScheduledFor;
-    const waits = until !== null && isMailSendHeld({ until }, Date.now());
-    return { sent: earlierVersionNotice(waits ? until : undefined), error: waits ? EARLIER_VERSION_SCHEDULED : EARLIER_VERSION };
+    const until = earlier.scheduledFor;
+    const waits = until ? isMailSendHeld({ until }, Date.now()) : false;
+    return { sent: earlierVersionNotice(waits), error: waits ? EARLIER_VERSION_SCHEDULED : EARLIER_VERSION };
   }
   return attempt ? { sent: MAY_BE_SENT, error: UNKNOWN_SUBMISSION } : { sent: null, error: NEVER_SUBMITTED };
 }
@@ -122,12 +123,12 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
     }
     if (onlyDraftLeft(message)) return;
     if (refused) noteOutgoingRefused(sendScope).catch(() => undefined);
-    else if (receipt) noteOutgoingAttempt(sendScope, receipt.scheduledFor).catch(() => undefined);
+    else if (receipt) noteOutgoingAttempt(sendScope, { scheduledFor: receipt.scheduledFor ?? null }).catch(() => undefined);
     const { sent, error } = refused ? { sent: null, error: refused } : interruption(message, receipt);
     holdFailedSend(
       sendScope,
       reopen({ draftId: draft.draftId, draftSaved: draft.saved, sendScope, error }),
-      { sent, refused, saved: draft.saved, hasAttachments: attachments.length > 0 },
+      { sent, refused, saved: draft.saved, hasAttachments: attachments.length > 0 || message.attachmentsLost },
     );
     announceRefused();
   };
