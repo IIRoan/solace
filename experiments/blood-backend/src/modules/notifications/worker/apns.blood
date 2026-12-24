@@ -1,0 +1,137 @@
+/// APNs with token auth. Alerts are generic with `mutable-content`; the notification extension fills them in on-device.
+namespace solace.notifications.worker
+
+/// The APNs limit for alert notifications.
+const MAX_PAYLOAD_BYTES: u64 = 4096
+const MAX_COLLAPSE_BYTES: u64 = 64
+const PROVIDER_TOKEN: str = "apns-provider-token"
+/// Apple accepts a provider token for an hour; it is renewed a little earlier.
+const TOKEN_SECONDS: i64 = 3000
+
+/// A push with no user content in the clear.
+pub struct Alert {
+    pub kind: str,
+    pub title: str,
+    pub body: str,
+    pub collapse_id: str,
+    pub event_id: str = "",
+    pub email_id: str = "",
+    pub account_id: str = "",
+    pub job_id: str = "",
+    pub expires_at: Option<i64> = .None,
+    pub encrypted_title: str = "",
+    pub encrypted_lead: str = "",
+    /// When the reminder was due; Apple sees about that anyway, and the extension adds the sealed lead to it.
+    pub due_at: i64 = 0,
+}
+
+/// A push did not leave this process, or Apple never answered it.
+@derive(Copy, Show)
+pub enum ApnsError { TooLarge, Unreachable, Key }
+fn ApnsError.text(e: ApnsError) -> str {
+    match e {
+        .TooLarge => "APNs payload exceeds $MAX_PAYLOAD_BYTES bytes", .Unreachable => "APNs request failed",
+        .Key => "APNs auth key is not a PKCS#8 P-256 key",
+    }
+}
+
+/// A generic reminder: the title and lead travel sealed, so the visible text names no time.
+fn reminder_alert(event_id: str, encrypted_title: str, encrypted_lead: str, due_at: i64) -> Alert {
+    Alert {
+        kind: "event_reminder", title: "Event reminder", body: "You have an upcoming event", collapse_id: collapse_id("event:", event_id),
+        event_id: event_id.clone(), encrypted_title: std.text.trim(encrypted_title), encrypted_lead: std.text.trim(encrypted_lead), due_at,
+    }
+}
+
+/// A generic new-mail alert; the extension fetches sender, subject and preview.
+fn mail_alert(count: i64, email_id: str, account_id: str) -> Alert {
+    Alert {
+        kind: "new_mail", title: "New mail", body: if count > 1 { "$count new messages" } else { "You have a new message" },
+        collapse_id: collapse_id("mail:", email_id), email_id: std.text.trim(email_id), account_id: std.text.trim(account_id),
+    }
+}
+
+/// `prefix` plus the id, cut to the bytes APNs allows.
+priv fn collapse_id(prefix: str, id: str) -> str {
+    let value = "$prefix${std.text.trim(id)}"
+    if value.len() <= MAX_COLLAPSE_BYTES { return value }
+    let end = MAX_COLLAPSE_BYTES
+    while !value.is_char_boundary(end) { end -= 1 }
+    value[0..end].clone()
+}
+
+/// The APNs body; its `body` keeps the `t`/`eid`/`mid` tap keys older app builds read.
+fn Alert.payload(a: Alert) -> std.json.Value {
+    let aps: Vec<(str, std.json.Value)> = [
+        ("alert", solace.jmap.object([("title", solace.jmap.text(a.title)), ("body", solace.jmap.text(a.body))])),
+        ("sound", solace.jmap.text("default")), ("mutable-content", std.json.Value.from_i64(1)),
+    ]
+    add(mut aps, "thread-id", a.collapse_id)
+    let reminder = a.kind == "event_reminder"
+    let tap: Vec<(str, std.json.Value)> = [("t", solace.jmap.text(if reminder { "event" } else { "mail" }))]
+    let rest: Vec<(str, std.json.Value)> = []
+    if reminder {
+        add(mut tap, "eid", a.event_id)
+        add(mut rest, "eventId", a.event_id)
+        add(mut rest, "enc", a.encrypted_title)
+        add(mut rest, "encl", a.encrypted_lead)
+        if !a.encrypted_lead.is_empty() { rest.push(("due", std.json.Value.from_i64(a.due_at))) }
+    } else {
+        add(mut tap, "mid", a.email_id)
+        add(mut rest, "notificationJobId", a.job_id)
+        add(mut rest, "emailId", a.email_id)
+        add(mut rest, "accountId", a.account_id)
+    }
+    let all: Vec<(str, std.json.Value)> = [("aps", solace.jmap.object(aps)), ("type", solace.jmap.text(a.kind)), ("body", solace.jmap.object(tap))]
+    for entry in move rest { all.push(entry) }
+    solace.jmap.object(all)
+}
+priv fn add(mut entries: Vec<(str, std.json.Value)>, key: str, value: str) { if !value.is_empty() { entries.push((key.clone(), solace.jmap.text(value))) } }
+
+/// The encoded body, without the sealed title when that would push it over the APNs limit.
+fn Alert.encode(a: Alert) -> str fails { ApnsError } {
+    let body = a.payload().encode()
+    if body.len() <= MAX_PAYLOAD_BYTES { return body }
+    let untitled = Alert { encrypted_title: "", ..a.clone() }
+    let shorter = untitled.payload().encode()
+    if shorter.len() > MAX_PAYLOAD_BYTES { fail ApnsError.TooLarge }
+    shorter
+}
+
+/// Apple's answer to one push.
+pub struct Delivery { pub status: u16, pub reason: str, pub unregistered: bool }
+
+fn alternate_environment(environment: str) -> str { if std.text.lower(std.text.trim(environment)) == "sandbox" { "production" } else { "sandbox" } }
+
+/// The ES256 provider token, reused until it nears Apple's one-hour limit.
+fn provider_token(key: AppleKey) -> str needs { native.Native, solace.Memory, std.sys.Clock } fails { ApnsError } {
+    if solace.Memory.recall(PROVIDER_TOKEN) is .Some(token) { return token }
+    let header = solace.jmap.object([("alg", solace.jmap.text("ES256")), ("kid", solace.jmap.text(key.key_id))])
+    let claims = solace.jmap.object([("iss", solace.jmap.text(key.team_id)), ("iat", std.json.Value.from_i64(solace.now().seconds()))])
+    let input = "${std.enc.base64_str(header.encode(), .UrlNoPad)}.${std.enc.base64_str(claims.encode(), .UrlNoPad)}"
+    let signature = solace.lists.signed(key.pem, input) ?? { fail ApnsError.Key }
+    let token = "$input.$signature"
+    solace.Memory.remember(PROVIDER_TOKEN, token, TOKEN_SECONDS)
+    token
+}
+
+fn send_alert(key: AppleKey, device: Device, environment: str, alert: Alert, until: u64) -> Delivery
+    needs { Apple, native.Native, solace.Memory, std.sys.Clock } fails { ApnsError } {
+    let headers: Vec<(str, str)> = [
+        ("authorization", "bearer ${provider_token(key)?}"), ("apns-topic", device.bundle_id.clone()), ("apns-push-type", "alert"), ("apns-priority", "10"),
+    ]
+    if alert.expires_at is .Some(at) { headers.push(("apns-expiration", "$at")) }
+    if !alert.collapse_id.is_empty() { headers.push(("apns-collapse-id", alert.collapse_id.clone())) }
+    let answer = Apple.post(Post { sandbox: environment == "sandbox", path: "/3/device/${device.token}", headers, body: alert.encode()?, until })?
+    let reason = solace.jmap.text_at(std.json.Value.parse(answer.body) ?? .Null, "/reason") ?? ""
+    Delivery { status: answer.status, unregistered: answer.status == 410 || std.text.lower(reason) == "unregistered", reason }
+}
+
+/// Sends to the device's environment, then once to the other on `BadDeviceToken`; returns the environment used.
+fn send_preferring(key: AppleKey, device: Device, alert: Alert, until: u64) -> (Delivery, str)
+    needs { Apple, native.Native, solace.Memory, std.sys.Clock } fails { ApnsError } {
+    let delivery = send_alert(key, device, device.environment, alert, until)?
+    if delivery.status < 400 || std.text.lower(delivery.reason) != "baddevicetoken" { return (delivery, device.environment.clone()) }
+    let environment = alternate_environment(device.environment)
+    (send_alert(key, device, environment, alert, until)?, environment)
+}

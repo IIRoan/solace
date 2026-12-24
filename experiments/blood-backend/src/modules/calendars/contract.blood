@@ -1,0 +1,95 @@
+/// `/api/calendars`: the owner's calendars.
+namespace solace.calendars
+
+@derive(contract.Dto, sql.Row)
+pub struct Calendar {
+    @contract.Dto(alias: "CalendarId") pub id: str,
+    /// Empty when the name is encrypted.
+    pub name: str,
+    pub encrypted_name: contract.Nullable<str>,
+    /// A JSON array of blind-index tokens, stored as text.
+    pub blind_index_tokens: contract.Nullable<str>,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub color: str,
+    pub kind: str,
+    pub is_public: bool,
+    pub is_visible: bool,
+    pub is_default: bool,
+    pub is_sync_only: bool,
+    pub stalwart_account_id: contract.Nullable<str>,
+    pub stalwart_calendar_id: contract.Nullable<str>,
+    pub stalwart_synced_at: contract.Nullable<solace.Instant>,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto)
+pub struct CalendarList { pub calendars: Vec<Calendar> }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct CreateCalendarRequest {
+    @contract.Dto(rule: solace.schemas.color) pub color: str,
+    pub is_default: Option<bool>,
+    @contract.Dto(rule: solace.schemas.entity_name) pub encrypted_name: str,
+    pub blind_index_tokens: Option<Vec<str>>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+}
+
+priv fn starting_set() -> contract.Rule { contract.list(CreateCalendarRequest.rule()).at_least(1).at_most(3) }
+
+/// `POST /api/calendars/defaults`: the client-encrypted starting calendars of an account that owns none yet.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct SeedDefaultCalendarsRequest {
+    @contract.Dto(rule: starting_set) pub calendars: Vec<CreateCalendarRequest>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct UpdateCalendarRequest {
+    @contract.Dto(rule: solace.schemas.color) pub color: Option<str>,
+    pub is_visible: Option<bool>,
+    pub is_default: Option<bool>,
+    @contract.Dto(rule: solace.schemas.entity_name) pub encrypted_name: Option<str>,
+    pub blind_index_tokens: Option<Vec<str>>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+}
+
+priv fn delete_action() -> contract.Rule { contract.one_of(["delete_events", "move_events"]) }
+
+/// Query of `DELETE /api/calendars/:id`; `action` is `delete_events` (default) or `move_events`.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct DeleteCalendarQuery {
+    @contract.Dto(rule: delete_action) pub action: Option<contract.Nullable<str>>,
+    @contract.Dto(alias: "CalendarId") pub target_calendar_id: Option<contract.Nullable<str>>,
+}
+
+@derive(contract.Dto)
+pub struct CalendarDeleteResult {
+    pub success: bool,
+    pub message: str,
+    @contract.Dto(alias: "CalendarId") pub deleted_calendar_id: str,
+    pub events_affected: i64,
+    pub action: str,
+}
+
+@derive(solace.web.Api)
+pub service Calendars {
+    /// The caller's calendars, default first, then by name.
+    @solace.web.get(path: "/api/calendars")
+    fn list_calendars(user: solace.web.User) -> CalendarList fails { sql.Error }
+    @solace.web.post(path: "/api/calendars")
+    fn create_calendar(user: solace.web.User, body: CreateCalendarRequest) -> Calendar fails { solace.AppError, sql.Error }
+    /// Stores the client-encrypted starting calendars when the caller owns none yet; answers the caller's calendars either way.
+    @solace.web.post(path: "/api/calendars/defaults")
+    fn seed_default_calendars(user: solace.web.User, body: SeedDefaultCalendarsRequest) -> CalendarList fails { solace.AppError, sql.Error }
+    @solace.web.put(path: "/api/calendars/{id}")
+    fn update_calendar(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateCalendarRequest) -> Calendar fails { solace.AppError, sql.Error }
+    /// Deletes an owned calendar, deleting its events (default) or moving them to another calendar.
+    @solace.web.delete(path: "/api/calendars/{id}")
+    fn delete_calendar(user: solace.web.User, path: solace.schemas.IdPath, query: DeleteCalendarQuery) -> CalendarDeleteResult fails { solace.AppError, sql.Error }
+}

@@ -1,0 +1,76 @@
+/// Who may invite whom, and revoking an invite.
+namespace solace.invites
+
+const COLUMNS: str = "id, token, email, status, expires_at, created_at, invited_by_id"
+const EXPIRY_DAYS: i64 = 7
+
+@derive(sql.Row)
+struct Stored {
+    id: str, token: str, email: str, status: InviteStatus, expires_at: solace.Instant, created_at: solace.Instant, invited_by_id: str,
+}
+
+impl sql.FromVal for InviteStatus {
+    fn from_val(v: sql.Val) -> InviteStatus fails { sql.Error } {
+        let .Text(name) = v else { fail sql.Error.Decode }
+        match name { "claimed" => .Claimed, "accepted" => .Accepted, "revoked" => .Revoked, _ => .Pending }
+    }
+}
+
+priv fn record(move row: Stored) -> Invite {
+    Invite {
+        id: row.id, token: row.token, email: row.email, status: row.status, expires_at: row.expires_at, created_at: row.created_at,
+        invited_by_id: row.invited_by_id, warnings: .None,
+    }
+}
+
+priv fn exists(query: sql.Query) -> bool needs { sql.Db } fails { sql.Error } { sql"SELECT EXISTS($query)".scalar<bool>()? }
+pub fn has_account(email: str) -> bool needs { sql.Db } fails { sql.Error } { exists(sql"SELECT 1 FROM \"user\" WHERE email = $email")? }
+
+/// The address in canonical form, when this sender may invite it.
+priv fn invitable(sender: str, given: str) -> str needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let email = solace.addresses.normalize(given)
+    if !solace.addresses.is_simple_email(email) { fail solace.AppError.validation("Please provide a valid email address.") }
+    if solace.addresses.is_reserved(email, .None) { fail solace.AppError.validation("Cannot send an invite to a reserved system email address.") }
+    if has_account(email)? { fail solace.AppError.conflict("That email address already has an account.") }
+    if exists(sql"SELECT 1 FROM invite WHERE invited_by_id = $sender AND email = $email AND status IN ('pending', 'claimed')")? {
+        fail solace.AppError.conflict("You already have an active invite for that email address.")
+    }
+    email
+}
+
+pub layer Live: Invites needs { sql.Db, solace.Settings, std.Log, solace.System } {
+    fn create_invite(user: solace.web.User, body: CreateInviteRequest) -> Invite fails { solace.AppError, sql.Error } {
+        let email = invitable(user.id, body.email)?
+        let at = solace.now()
+        let token = std.enc.base64_str(solace.random_bytes(32), .UrlNoPad)
+        let invite = record(sql"""
+            INSERT INTO invite (id, token, invited_by_id, email, status, expires_at, created_at, updated_at)
+            VALUES (${solace.cuid()}, $token, ${user.id}, $email, 'pending', ${at.plus_days(EXPIRY_DAYS)}, $at, $at)
+            RETURNING ${sql.frag(COLUMNS)}
+            """.returning_one<Stored>()?)
+        std.Log.info("Invite created", [.Str("invite_id", invite.id)])
+        let origin = solace.web.http_origin(solace.Settings.config().frontend_url) ?? { fail solace.AppError.internal("FRONTEND_URL is not a URL") }
+        let inviter = if solace.is_blank(user.name) { "Someone" } else { std.text.trim(user.name) }
+        let message = solace.email.invite(inviter, "$origin/login?invite=$token", token)
+        if !solace.email.send("invite", email, message) { invite.warnings = .Some([solace.email.delivery_warning("invite", email)]) }
+        invite
+    }
+
+    fn list_invites(user: solace.web.User) -> InviteList fails { sql.Error } {
+        let invites: Vec<Invite> = []
+        let rows = sql"SELECT ${sql.frag(COLUMNS)} FROM invite WHERE invited_by_id = ${user.id} ORDER BY created_at DESC".query_as<Stored>()?
+        for row in move rows { invites.push(record(move row)) }
+        InviteList { invites }
+    }
+
+    fn revoke_invite(user: solace.web.User, path: solace.schemas.IdPath) -> solace.auth.SuccessFlag fails { solace.AppError, sql.Error } {
+        let found = sql"SELECT ${sql.frag(COLUMNS)} FROM invite WHERE id = ${path.id}".query_opt<Stored>()? ?? { fail solace.AppError.not_found("Invite not found.") }
+        if found.invited_by_id != user.id { fail solace.AppError.forbidden("You can only revoke your own invites.") }
+        if found.status == InviteStatus.Accepted { fail solace.AppError.validation("Cannot revoke an invite that has already been accepted.") }
+        if found.status != InviteStatus.Revoked {
+            let _ = sql"UPDATE invite SET status = 'revoked', updated_at = ${solace.now()} WHERE id = ${found.id}".exec()?
+            std.Log.info("Invite revoked", [.Str("invite_id", found.id)])
+        }
+        solace.auth.SuccessFlag { success: true }
+    }
+}

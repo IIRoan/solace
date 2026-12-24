@@ -1,0 +1,85 @@
+/// Apple Maps place search and maps through the Maps Server API and Web Snapshots with the app's own key; nothing is stored or logged.
+namespace solace.lists
+
+const MAPS_URL: str = "https://maps-api.apple.com"
+const SNAPSHOT_URL: str = "https://snapshot.apple-mapkit.com"
+const APPLE_TOKEN: str = "apple-maps-token"
+/// The signed token only buys an access token, so it lives just long enough to be sent.
+const AUTH_TOKEN_SECONDS: i64 = 600
+/// Renewed this long before Apple's expiry, so no search carries a token that lapses on the way.
+const APPLE_MARGIN: i64 = 120
+/// The 5:3 map both clients show beside the results, a few streets around the place, at twice its density.
+const MAP_VIEW: str = "z=15&size=480x288&scale=2&t=mutedStandard"
+const MAP_WIDTH: u32 = 960
+const MAP_HEIGHT: u32 = 576
+const MAP_BYTES: u64 = 4_194_304
+const MAP_BUDGET: u32 = 240_000
+
+/// The base64url ES256 signature of `message` under the Maps key.
+pub fn signed(key: str, message: str) -> Option<str> needs { native.Native } {
+    let input = std.json.object()
+    input.push("key", .Str { value: key.clone() })
+    input.push("message", .Str { value: message.clone() })
+    let signature = native.Native.run("es256.sign", input.finish().encode()) ?? { return .None }
+    .Some(std.enc.base64_str(signature, .UrlNoPad))
+}
+
+/// The ES256 maps auth token Apple trades for an access token.
+pub fn auth_token(app: solace.AppleMaps) -> Option<str> needs { native.Native, std.sys.Clock } {
+    let at = std.time.wall_ns() / 1_000_000_000
+    let header = std.json.object()
+    header.push("alg", .Str { value: "ES256" })
+    header.push("kid", .Str { value: app.key_id.clone() })
+    header.push("typ", .Str { value: "JWT" })
+    let claims = std.json.object()
+    claims.push("iss", .Str { value: app.team_id.clone() })
+    claims.push("iat", std.json.Value.from_i64(at))
+    claims.push("exp", std.json.Value.from_i64(at + AUTH_TOKEN_SECONDS))
+    claims.push("scope", .Str { value: "server_api" })
+    let input = "${std.enc.base64_str(header.finish().encode(), .UrlNoPad)}.${std.enc.base64_str(claims.finish().encode(), .UrlNoPad)}"
+    let signature = signed(app.private_key, input) ?? { return .None }
+    .Some("$input.$signature")
+}
+
+/// One Maps Server API request.
+priv fn ask(path: str, bearer: str) -> Option<std.json.Value> needs { solace.fetch.Outside, solace.Memory } {
+    let authorization = "Bearer $bearer"
+    let answer = call("$MAPS_URL/v1/$path", [("accept", "application/json"), ("authorization", authorization)], .None, JSON_BYTES) ?? { return .None }
+    // Apple can end a token early; the next search buys a fresh one.
+    if answer.status == 401 { solace.Memory.forget(APPLE_TOKEN) }
+    json_of(answer)
+}
+
+/// The cached access token, or a new one.
+priv fn access_token(app: solace.AppleMaps) -> Option<str> needs { solace.fetch.Outside, solace.Memory, native.Native, std.sys.Clock } {
+    if solace.Memory.recall(APPLE_TOKEN) is .Some(token) { return .Some(token) }
+    let bearer = auth_token(app) ?? { return .None }
+    let body = ask("token", bearer) ?? { return .None }
+    let token = solace.text_at(body, "/accessToken") ?? { return .None }
+    let lifetime = solace.int_at(body, "/expiresInSeconds") ?? { return .None }
+    solace.Memory.remember(APPLE_TOKEN, token, std.num.max(lifetime, 0) - APPLE_MARGIN)
+    .Some(token)
+}
+
+/// Places for `query` from Apple's autocomplete and full search, ranked near `near` and measured from it; none when Apple answers neither.
+pub fn apple_search(app: solace.AppleMaps, query: str, near: Option<City>) -> Option<Vec<ListPlaceResult>>
+    needs { solace.fetch.Outside, solace.Memory, native.Native, std.sys.Clock, std.tasks.Tasks } {
+    let token = access_token(app) ?? { return .None }
+    let params = "q=${encoded(query)}"
+    if near is .Some(city) { params.push("&searchLocation=${std.text.fmt_f64_fixed(city.latitude, 4)},${std.text.fmt_f64_fixed(city.longitude, 4)}") }
+    let (suggested, found) = all { ask("searchAutocomplete?$params", token), ask("search?$params", token) }
+    if suggested is .None && found is .None { return .None }
+    .Some(places_in([suggested ?? .Null, found ?? .Null], near))
+}
+
+/// Apple's map around a point re-encoded as WebP with the point at its centre; none when Apple refuses.
+pub fn apple_map(app: solace.AppleMaps, latitude: f64, longitude: f64, dark: bool) -> Option<str> needs { solace.fetch.Outside, native.Native } {
+    let center = "${std.text.fmt_f64_fixed(latitude, 5)},${std.text.fmt_f64_fixed(longitude, 5)}"
+    let scheme = if dark { "dark" } else { "light" }
+    let path = "/api/v1/snapshot?center=$center&$MAP_VIEW&colorScheme=$scheme&poi=1&teamId=${app.team_id}&keyId=${app.key_id}"
+    // Apple checks an ES256 signature of the path and query, which only this key can make.
+    let signature = signed(app.private_key, path) ?? { return .None }
+    let answer = call("$SNAPSHOT_URL$path&signature=$signature", [("accept", "image/png")], .None, MAP_BYTES) ?? { return .None }
+    if !answer.is_ok() { return .None }
+    shrink(answer.body, MAP_WIDTH, MAP_HEIGHT, MAP_BUDGET)
+}

@@ -1,0 +1,278 @@
+/// Whole passes against a database of their own and a scripted Apple.
+namespace solace.notifications.worker
+
+test "due reminders become one job per channel, once" {
+    provide { std.sys.Host } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_due_reminder()?
+            assert claim_due(solace.now())? == 1
+            assert claim_due(solace.now())? == 0
+            let jobs = all_jobs()?
+            assert jobs.len() == 1
+            assert jobs[0].channel == "email" && jobs[0].status == "pending"
+            // The job keeps when the reminder was due, so a late push still shows the right start.
+            let due = sql"SELECT FLOOR(EXTRACT(EPOCH FROM notification_time))::bigint FROM event_notification WHERE id = 'n1'".scalar<i64>()?
+            assert Payload.parse(jobs[0].payload)
+                == .Some(Payload { kind: "event_reminder", event_id: "e1", schedule_id: "n1", minutes_before: .Some(15), due_at: .Some(due) })
+            assert !jobs[0].payload.contains("emailFallback")
+            assert sql"SELECT is_sent FROM event_notification WHERE id = 'n1'".scalar<bool>()?
+        }
+    }
+}
+
+test "a reminder's scheduling fields and lead are read only for its owner" {
+    provide { std.sys.Host } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_due_reminder()?
+            let _ = sql"UPDATE event_notification SET encrypted_display_title = 'sealed title', encrypted_lead = 'sealed lead'".exec()?
+            let _ = claim_due(solace.now())?
+            let job = claim_pending(1)?[0]
+            let event = load_reminder("e1", "u1")?
+            assert event.encrypted_title == "sealed title" && event.user_email == "ann@solace.test" && event.timezone == "UTC"
+            assert load_lead(job)? == "sealed lead"
+            assert (try load_reminder("e1", "u2")).is_err()
+            let stranger = job.clone()
+            stranger.user_id = "u2"
+            assert load_lead(stranger)? == ""
+        }
+    }
+}
+
+test "deleted users cannot get late delivery logs" {
+    provide { std.sys.Host } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_due_reminder()?
+            let _ = claim_due(solace.now())?
+            let job = claim_pending(1)?[0]
+            let _ = sql"DELETE FROM \"user\" WHERE id = 'u1'".exec()?
+            mark_sent(job.id)?
+            insert_log(job, "sent")?
+            assert sql"SELECT count(*) FROM notification_log".scalar<i64>()? == 0
+        }
+    }
+}
+
+test "accepted devices are not retried and never trigger the fallback" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<Post>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let worker = Worker.new(.Some(test_key()))
+    defer worker.release()
+    let replies: Vec<Reply> = [Reply { on: "/accepted" }, Reply { on: "", status: 503, reason: "ServiceUnavailable" }]
+    provide { std.sys.Host, std.Log.Null, native.Library, native.Rust } { provide { solace.SettingsOf(offline()?), solace.Remembering(memories), ScriptedApple(replies, seen) } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_due_reminder()?
+            add_device("accepted", "onl.solace.calendar")?
+            add_device("rejected", "onl.solace.calendar")?
+            add_mailbox("ann@solace.test")?
+            for _ in 0..MAX_ATTEMPTS {
+                worker.pass()
+                let _ = sql"UPDATE notification_job SET available_at = NOW() WHERE status = 'pending'".exec()?
+            }
+            assert posts_to(seen, "/accepted").len() == 1
+            assert posts_to(seen, "/rejected").len() > 1
+            let jobs = all_jobs()?
+            assert jobs.len() == 1 && jobs[0].channel == "push" && jobs[0].status == "skipped"
+            assert jobs[0].last_error == .Some("APNs rejected push: ServiceUnavailable")
+        }
+    } }
+}
+
+test "a pass that runs out of time spends no attempts on work not started" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<Post>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let worker = Worker.new(.Some(test_key()))
+    defer worker.release()
+    let replies: Vec<Reply> = [Reply { on: "", after_ms: 1_500 }]
+    provide { std.sys.Host, std.Log.Null, native.Library, native.Rust } { provide { solace.SettingsOf(offline()?), solace.Remembering(memories), ScriptedApple(replies, seen) } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_user()?
+            add_device("slow", "onl.solace.mail")?
+            let _ = sql"""
+                INSERT INTO notification_job (id, user_id, kind, channel, payload, updated_at) VALUES
+                ('first', 'u1', 'new_mail', 'push', '{"kind":"new_mail","emailId":"m1"}', NOW()),
+                ('tail', 'u1', 'new_mail', 'push', '{"kind":"new_mail","emailId":"m2"}', NOW())
+                """.exec()?
+            let reason: str = try { worker.process(std.sys.Clock.now() + 1_000_000_000)?; "" } catch { PassFailed { reason } => reason }
+            assert reason == "Notification tick timed out"
+            let attempts: Vec<i32> = [job.attempts for job in all_jobs()?]
+            attempts.sort()
+            assert attempts == [0, 1]
+            assert posts_to(seen, "").len() == 1
+        }
+    } }
+}
+
+test "a removed or replaced schedule cancels retries and the fallback" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<Post>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let worker = Worker.new(.None)
+    defer worker.release()
+    provide { std.sys.Host, std.Log.Null, native.Library, native.Rust } { provide { solace.SettingsOf(offline()?), solace.Remembering(memories), ScriptedApple([], seen) } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_due_reminder()?
+            let _ = claim_due(solace.now())?
+            let job = claim_pending(1)?[0]
+            assert reminder_current(job)?
+            let _ = sql"UPDATE event_notification SET notification_time = notification_time + interval '1 minute'".exec()?
+            assert !reminder_current(job)?
+            let skipped: bool = try { worker.deliver(job, std.u64.MAX)?; false } catch { Undelivered.Skipped => true, e => fail e }
+            assert skipped
+            let _ = sql"DELETE FROM event_notification".exec()?
+            assert !reminder_current(job)?
+            assert all_jobs()?.len() == 1
+        }
+    } }
+}
+
+test "a skipped push that stood in for the email queues it" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<Post>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let worker = Worker.new(.None)
+    defer worker.release()
+    provide { std.sys.Host, std.Log.Null, native.Library, native.Rust } { provide { solace.SettingsOf(offline()?), solace.Remembering(memories), ScriptedApple([], seen) } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_due_reminder()?
+            add_device("tok", "onl.solace.calendar")?
+            add_mailbox("Ann@solace.test")?
+            worker.pass()
+            let jobs = all_jobs()?
+            let push = jobs.filter({ j => j.channel == "push" })
+            assert push.len() == 1 && push[0].status == "skipped"
+            assert (Payload.parse(push[0].payload) ?? Payload {}).email_fallback
+            let email = jobs.filter({ j => j.channel == "email" })
+            assert email.len() == 1 && !email[0].payload.contains("emailFallback")
+            worker.pass()
+            let after = all_jobs()?
+            assert after.len() == 2 && after.filter({ j => j.status != "skipped" }).is_empty()
+        }
+    } }
+}
+
+test "claims lease valid jobs and skip invalid payloads" {
+    provide { std.sys.Host } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_user()?
+            let _ = sql"""
+                INSERT INTO notification_job (id, user_id, kind, channel, payload, updated_at) VALUES
+                ('ok', 'u1', 'new_mail', 'push', '{"kind":"new_mail","emailId":"m1"}', NOW()),
+                ('bad', 'u1', 'new_mail', 'push', '{"kind":"new_mail","preview":"secret"}', NOW())
+                """.exec()?
+            let claimed = claim_pending(50)?
+            assert claimed.len() == 1 && claimed[0].id == "ok" && claimed[0].attempts == 1
+            for row in all_jobs()? {
+                assert row.leased && row.attempts == 1
+                assert row.status == (if row.id == "bad" { "skipped" } else { "pending" })
+                assert row.last_error == (if row.id == "bad" { .Some("invalid payload") } else { .None })
+            }
+            let lease = sql"SELECT EXTRACT(EPOCH FROM available_at - claimed_at)::bigint FROM notification_job WHERE id = 'ok'".scalar<i64>()?
+            assert lease == 120
+            assert claim_pending(50)?.is_empty()
+        }
+    }
+}
+
+test "jobs past the attempt limit are skipped" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<Post>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let worker = Worker.new(.None)
+    defer worker.release()
+    provide { std.sys.Host, std.Log.Null, native.Library, native.Rust } { provide { solace.SettingsOf(offline()?), solace.Remembering(memories), ScriptedApple([], seen) } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_user()?
+            let _ = sql"""
+                INSERT INTO notification_job (id, user_id, kind, channel, payload, attempts, updated_at)
+                VALUES ('j1', 'u1', 'new_mail', 'push', '{"kind":"new_mail"}', 7, NOW())
+                """.exec()?
+            worker.pass()
+            let job = all_jobs()?[0]
+            assert job.status == "skipped" && job.attempts == 8
+        }
+    } }
+}
+
+test "health and status report the worker, and status keeps the newest fifty errors" {
+    let worker = Worker.new(.None)
+    defer worker.release()
+    provide { std.sys.Host, std.Log.Null } { provide { solace.SettingsOf(offline()?) } {
+        let (code, health) = worker.health()
+        assert code == 200
+        assert at(health, "/status") == "\"healthy\"" && at(health, "/service") == "\"notifications\""
+        assert at(health, "/push") == "false" && at(health, "/email") == "false"
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            worker.keep_error("boom")
+            let status = worker.report()
+            assert at(status, "/isRunning") == "true" && at(status, "/pendingNotifications") == "0"
+            assert at(status, "/errors/0/error") == "\"boom\""
+            assert (try status.get("lastProcessedAt")).is_err()
+            for index in 0..60 { worker.keep_error("$index") }
+            let errors = solace.jmap.items(solace.jmap.pointer(worker.report(), "/errors"))
+            assert errors.len() == KEPT_ERRORS && at(errors[0], "/error") == "\"10\""
+        }
+        worker.stop()
+        assert worker.health().0 == 503
+    } }
+}
+
+test "a stop ends the passes after the ones that run" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<Post>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let worker = Worker.new(.None)
+    defer worker.release()
+    provide { std.sys.Host, std.Log.Null, native.Library, native.Rust, std.tasks.PoolTasks } { provide { solace.SettingsOf(offline()?), solace.Remembering(memories), ScriptedApple([], seen) } {
+        let stop = std.tasks.CancelSource.new()
+        defer stop.close()
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            let started = std.sys.Clock.now()
+            scope {
+                let passes = fork { worker.run_passes(stop.token()) }
+                assert !stop.token().wait_timeout(200_000_000)
+                stop.cancel()
+                passes.join_ok()
+            }
+            assert std.sys.Clock.now() - started < 10_000_000_000
+            assert (try worker.report().get("lastProcessedAt")).is_ok()
+        }
+    } }
+}
+
+test "cleanup waits at most an hour" {
+    let hour = 3_600_000_000_000u64
+    assert until_minute(solace.Instant { ms: 0 }, 17) == 1_020_000_000_000
+    assert until_minute(solace.Instant { ms: 1_020_000 }, 17) == hour
+    assert until_minute(solace.Instant { ms: 1_019_999 }, 17) == 1_000_000
+    assert until_minute(solace.Instant { ms: 3_599_999 }, 17) == 1_020_001_000_000
+}

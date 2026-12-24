@@ -1,0 +1,68 @@
+/// Reading Stalwart's EventSource: which mailboxes moved, and when a connection has to be made again.
+namespace solace.mail
+
+const WATCHED_TYPES: [str; 3] = ["Email", "Mailbox", "Thread"]
+
+/// The watched types that moved per account in a `StateChange`, or `None` when the data is not one JSON object.
+priv fn moved_types(data: str) -> Option<Vec<(str, Vec<str>)>> {
+    let payload = std.json.Value.parse(data) ?? { return .None }
+    if !payload.is_object() { return .None }
+    let out: Vec<(str, Vec<str>)> = []
+    if solace.jmap.text_at(payload, "/@type") != .Some("StateChange") { return .Some(out) }
+    for (account_id, states) in solace.jmap.entries(solace.jmap.pointer(payload, "/changed")) {
+        let types: Vec<str> = []
+        for kind in WATCHED_TYPES { if states.get_view(kind) is .Some(_) { types.push(kind.clone()) } }
+        if !types.is_empty() { out.push((account_id.clone(), types)) }
+    }
+    .Some(out)
+}
+
+/// What a chunk of an EventSource announces; `None` when it cannot be read, which ends the connection.
+priv fn announced(mut parser: http.SseParser, chunk: [u8]) -> Option<Vec<(str, Vec<str>)>> {
+    let out: Vec<(str, Vec<str>)> = []
+    let at: u64 = 0
+    loop {
+        let .Some(event) = parser.step(chunk, mut at) ?? { return .None } else { return .Some(out) }
+        if event.event == "state" { out.append_cloned(moved_types(event.data) ?? { return .None }) }
+    }
+}
+
+/// Handles one event of the connections to Stalwart.
+pub fn Streams.hear(s: Streams, mut w: Watch, mut core: http.ClientReactorCore, move event: http.ReactorEvent) needs { solace.System, std.Log } {
+    match move event {
+        .Opened { slot, gen, response } => {
+            let (status, _, body) = response.into_parts()
+            let .Some(account_id) = w.account_at(slot, gen) else { return close_body(mut core, move body) }
+            if status >= 200 && status < 300 {
+                let _ = w.links.modify(account_id, |mut link| { link.phase = .Reading })
+                return w.read(mut core, account_id, move body)
+            }
+            close_body(mut core, move body)
+            if status == 401 && w.links.get_view(account_id) is .Some(link) && !link.refused { w.reopen(account_id, 0, true) } else { w.lost(account_id, "status $status") }
+        }
+        .OpenFailed { slot, gen, err, .. } | .ReadFailed { slot, gen, err } => {
+            let .Some(account_id) = w.account_at(slot, gen) else { return }
+            if w.take_body(account_id) is .Some(body) { close_body(mut core, move body) }
+            w.lost(account_id, solace.fetch.classify(err).text())
+        }
+        .ReadDone { slot, gen, chunk } => {
+            let .Some(account_id) = w.account_at(slot, gen) else { return }
+            let .Some(body) = w.take_body(account_id) else { return }
+            let news: Option<Vec<(str, Vec<str>)>> = .None
+            let _ = w.links.modify(account_id, |mut link| { news = announced(mut link.parser, chunk.data) })
+            let .Some(moved) = news else {
+                close_body(mut core, move body)
+                return w.lost(account_id, "unreadable event")
+            }
+            let (at, now) = (solace.now(), ticks())
+            for (moved_id, types) in moved {
+                std.Log.info("Received Stalwart mail state change", [.Str("account_id", moved_id)])
+                s.hub.with_mutex(|mut h| { h.note(moved_id, Change { types: types.clone(), at, sync: .None, live: true }, now) })
+            }
+            if !chunk.done { return w.read(mut core, account_id, move body) }
+            close_body(mut core, move body)
+            w.lost(account_id, "closed")
+        }
+        .Closed { .. } => (),
+    }
+}

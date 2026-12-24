@@ -1,0 +1,138 @@
+/// Reading Stalwart's signed telemetry, which is untrusted until its signature fits and hostile in shape even then.
+namespace solace.mail
+
+const INGEST_EVENT: str = "message-ingest.ham"
+
+/// One delivered mail; the subject is only used to find it over JMAP.
+priv struct Ingested {
+    account_id: str,
+    document_id: str,
+    recipients: Vec<str>,
+    message_id: Option<str>,
+    subject: Option<str>,
+    from: Option<str>,
+}
+
+/// Standard-alphabet base64 of the body's HMAC-SHA-256, padded or not, compared in constant time.
+priv fn signature_fits(body: str, header: Option<str>, secret: str) -> bool {
+    let given = std.text.trim(header ?? "")
+    while given.ends_with("=") { given = given[0..given.len() - 1].clone() }
+    // The lenient decoder ignores everything after a first `=`.
+    if given.is_empty() || secret.is_empty() || given.contains("=") { return false }
+    let provided = std.enc.base64_decode_vec_with(given, .StandardNoPad, .Lenient) ?? { return false }
+    std.crypto.ct_eq(provided, std.crypto.hmac_sha256(secret, body))
+}
+
+/// An absent member and a string pass; `null` passes only where the sender may say so.
+priv fn is_text(object: std.json.Value, key: str, nullable: bool) -> bool {
+    let .Some(value) = object.get_view(key) else { return true }
+    value is .Str { .. } || (nullable && value is .Null)
+}
+
+/// How many events the payload holds and the delivered mails among them, or `None` when it has another shape.
+priv fn read_payload(payload: std.json.Value) -> Option<(u64, Vec<Ingested>)> {
+    if !payload.is_object() { return .None }
+    let events = payload.get("events") ?? { return .Some((0, [])) }
+    if !events.is_array() { return .None }
+    let out: Vec<Ingested> = []
+    let all = solace.jmap.items(events)
+    for event in all {
+        let .Some(kind) = solace.jmap.text_at(event, "/type") else { return .None }
+        if !is_text(event, "id", false) || !is_text(event, "createdAt", false) { return .None }
+        if kind == INGEST_EVENT && ingested(solace.jmap.pointer(event, "/data")) is .Some(mail) { out.push(mail) }
+    }
+    .Some((all.len(), out))
+}
+
+/// The mail an event's data describes, or `None` when a field has another type or the ids are missing.
+priv fn ingested(data: std.json.Value) -> Option<Ingested> {
+    if !data.is_object() || !is_text(data, "subject", true) || !is_text(data, "messageId", true) { return .None }
+    let account_id = opaque_id(data.get("accountId") ?? { return .None }) ?? { return .None }
+    let document_id = opaque_id(data.get("documentId") ?? { return .None }) ?? { return .None }
+    let from = addresses(data, "from", false) ?? { return .None }
+    let to = addresses(data, "to", true) ?? { return .None }
+    let message_id: Option<str> = .None
+    for key in ["messageId", "message_id", "message-id", "Message-Id"] {
+        if message_id is .None { message_id = contract.non_blank((data.get(key) ?? .Null).as_str()) }
+    }
+    let recipients: Vec<str> = []
+    for raw in to {
+        let email = std.text.lower(contract.js_trim(raw))
+        if !email.is_empty() { recipients.push(email) }
+    }
+    .Some(Ingested {
+        account_id, document_id, recipients, message_id, subject: one_line((data.get("subject") ?? .Null).as_str() ?? ""),
+        from: if from.is_empty() { .None } else { sender(from[0], data) },
+    })
+}
+
+/// Telemetry ids arrive as strings or numbers.
+priv fn opaque_id(value: std.json.Value) -> Option<str> {
+    if value is .Number { .. } { return .Some(contract.number_text(value.as_f64() ?? 0.0)) }
+    contract.non_blank(value.as_str())
+}
+
+/// The addresses of a string, a list of `{ email, name? }` or, where `plain`, a list of strings; `None` for anything else.
+priv fn addresses(data: std.json.Value, key: str, plain: bool) -> Option<Vec<str>> {
+    let value = data.get(key) ?? { return .Some([]) }
+    if value.as_str() is .Some(text) { return .Some([text]) }
+    if !value.is_array() { return .None }
+    let entries = solace.jmap.items(value)
+    let texts = solace.jmap.strings(value)
+    if plain && texts.len() == entries.len() { return .Some(texts) }
+    let out: Vec<str> = []
+    for entry in entries {
+        if !is_text(entry, "name", true) { return .None }
+        out.push(solace.jmap.text_at(entry, "/email") ?? { return .None })
+    }
+    .Some(out)
+}
+
+/// The first `<address>` of a header, else all of it, in lower case; it must contain `@`.
+priv fn sender(value: str, data: std.json.Value) -> Option<str> {
+    let email = contract.js_trim(value)
+    if (data.get("from") ?? .Null).as_str() is .Some(_) { email = angle_address(email) ?? email }
+    let lowered = std.text.lower(contract.js_trim(email))
+    if lowered.contains("@") { .Some(lowered) } else { .None }
+}
+priv fn angle_address(header: str) -> Option<str> {
+    let from: u64 = 0
+    loop {
+        let open = from + (std.text.find(header[from..header.len()], "<") ?? { return .None }) + 1
+        let length = std.text.find(header[open..header.len()], ">") ?? { return .None }
+        if length > 0 { return .Some(header[open..open + length].clone()) }
+        from = open
+    }
+}
+
+/// White space collapsed to single spaces, or `None` without any words.
+priv fn one_line(subject: str) -> Option<str> {
+    let out: str = ""
+    let (at, word): (u64, u64) = (0, 0)
+    while at <= subject.len() {
+        let space = if at == subject.len() { 1 } else { contract.js_space_at(subject, at) }
+        if space == 0 {
+            at += 1
+            continue
+        }
+        if at > word {
+            if !out.is_empty() { out.push(" ") }
+            out.push(subject[word..at])
+        }
+        at += space
+        word = at
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+/// Both headers are the sender's to choose, so a reminder needs the noreply From and a reminder Message-ID on the noreply domain.
+priv fn is_reminder(from: Option<str>, message_ids: Vec<str>, noreply: str) -> bool {
+    let own = std.text.lower(contract.js_trim(noreply))
+    if own.is_empty() || from is .None || std.text.lower(contract.js_trim(from ?? "")) != own { return false }
+    let domain = own[(std.text.rfind(own, "@") ?? { return false }) + 1..own.len()]
+    for id in message_ids {
+        let parts = solace.split(bare_message_id(contract.js_trim(id)), '@')
+        if parts.len() == 2 && parts[1] == domain && parts[0].starts_with(solace.email.REMINDER_ID_PREFIX) { return true }
+    }
+    false
+}

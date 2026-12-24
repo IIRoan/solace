@@ -1,0 +1,82 @@
+namespace solace.lists
+
+const GAME: str = r#"{"name":"Example Legend: Tears","url":"https://www.igdb.com/games/example-legend-tears","summary":"An adventure\nacross the sky.",
+"first_release_date":1683849600,"total_rating":94.077,"cover":{"image_id":"co0abc"},"platforms":[{"abbreviation":"Switch"},{"abbreviation":"Switch 2"}],
+"websites":[{"type":6,"url":"https://www.twitch.tv/directory/game/example"},{"type":24,"url":"https://www.nintendo.com/store/products/example-legend-tears-switch/"},
+{"type":23,"url":"http://store.playstation.com/insecure"}],"external_games":[{"external_game_source":3,"uid":"73813"}]}"#
+const NO_STEAM: str = r#"[{"external_game_source":3,"uid":"73813"}]"#
+const SHOP: str = "https://www.nintendo.com/store/products/example-legend-tears-switch/"
+
+priv fn read(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+priv fn at(link: str) -> std.url.Url fails { std.Malformed } { std.url.parse(link)? }
+
+test "a game page becomes a play idea with its stores and a sharp cover" {
+    let Reading { preview, image_url } = igdb_reading(read(GAME)) ?? { fail unreadable() }
+    assert preview.source == .Igdb && preview.kind.value == .Some(.Play)
+    assert preview.title == "Example Legend: Tears"
+    assert preview.description.value == .Some("An adventure across the sky.")
+    assert preview.year.value == .Some(2023) && preview.score.value == .Some(9.4)
+    assert preview.media_type.value == .Some("Switch, Switch 2")
+    assert preview.related == [ListRelatedLink { label: "Nintendo eShop", url: SHOP }]
+    assert image_url == .Some("https://images.igdb.com/igdb/image/upload/t_1080p/co0abc.jpg")
+}
+
+test "a Steam game links its Steam page first even without a Steam website" {
+    let game = read(std.text.replace(GAME, NO_STEAM, r#"[{"external_game_source":1,"uid":"1145360"}]"#))
+    assert steam_id(game) == .Some("1145360")
+    let preview = (igdb_reading(game) ?? { fail unreadable() }).preview
+    assert [link.url.clone() for link in preview.related] == ["https://store.steampowered.com/app/1145360/", SHOP]
+    assert steam_id(read(std.text.replace(GAME, NO_STEAM, r#"[{"external_game_source":1,"uid":"1145360\""}]"#))) is .None
+}
+
+test "search rows name the platforms that fit and fall back to game" {
+    let names = ["PC", "PS5", "XSX", "Switch", "PS4", "XONE", "Mac", "Linux", "iOS"]
+    let many = std.text.join(["{\"abbreviation\":\"$name\"}" for name in names], ",")
+    let game = std.text.replace(GAME, r#"{"abbreviation":"Switch"},{"abbreviation":"Switch 2"}"#, many)
+    let row = igdb_row(read(game)) ?? { fail unreadable() }
+    assert row.result.site == "IGDB"
+    let media_type = row.result.media_type.value ?? ""
+    assert media_type.starts_with("PC, PS5") && media_type.len() <= 40 && !media_type.ends_with(",")
+    assert (row.poster ?? "").contains("/t_cover_small_2x/")
+    let bare = igdb_row(read(std.text.replace(game, many, ""))) ?? { fail unreadable() }
+    assert bare.result.media_type.value == .Some("Game")
+    assert igdb_row(read(std.text.replace(GAME, "www.igdb.com", "www.example.com"))) is .None
+}
+
+test "links and search words cannot reach into a query" {
+    assert igdb_slug(at("https://www.igdb.com/games/hades--1")?) == .Some("hades--1")
+    assert igdb_slug(at("https://www.igdb.com/games/Hades%22x")?) is .None
+    assert igdb_slug(at("https://www.igdb.com/companies/example")?) is .None
+    assert igdb_slug(at("https://igdb.example.com/games/example")?) is .None
+    assert quoted("the \"quoted\\\" game\n") == "the quoted game"
+    assert steam_app(at("https://store.steampowered.com/app/1145360/Hades/")?) == .Some("1145360")
+    assert steam_app(at("https://steamcommunity.com/app/1145360/")?) is .None
+}
+
+priv fn game(name: str, slug: str, steam: str) -> std.json.Value {
+    let on_steam = if steam.is_empty() { "null" } else { "[{\"external_game_source\":1,\"uid\":\"$steam\"}]" }
+    let platforms = r#"[{"abbreviation":"PC"},{"abbreviation":"Switch"}]"#
+    read("{\"name\":\"$name\",\"url\":\"https://www.igdb.com/games/$slug\",\"first_release_date\":1600000000,\"total_rating\":88.0,\"cover\":{\"image_id\":\"co1\"},\"platforms\":$platforms,\"external_games\":$on_steam}")
+}
+
+test "IGDB puts exact titles first and names games on Steam by their Steam page" {
+    let rows = igdb_rows([
+        game("Example Quest Deluxe", "example-quest-deluxe", ""), game("Example Quest", "example-quest", "10"),
+        game("Example Quest (Port)", "example-quest-port", "10"),
+    ], "example quest")
+    assert rows.len() == 2
+    assert rows[0].result.site == "Steam" && rows[0].result.title == "Example Quest" && rows[0].result.url == "https://store.steampowered.com/app/10/"
+    assert rows[1].result.site == "IGDB" && rows[1].result.url == "https://www.igdb.com/games/example-quest-deluxe"
+    assert rows[0].result.year.value == .Some(2020) && rows[0].result.score.value == .Some(8.8)
+    assert rows[0].result.media_type.value == .Some("PC, Switch")
+    assert (rows[0].poster ?? "").contains("images.igdb.com")
+}
+
+test "Steam results are games capped per site" {
+    let items = ["{\"id\":$id,\"name\":\"Example Game $id\",\"tiny_image\":\"https://shared.example.com/capsule.jpg\"}" for id in 1..7]
+    let listed = std.text.join(items, ",")
+    let rows = steam_rows(read("{\"items\":[{\"id\":9,\"name\":\"Example Game Soundtrack\"},$listed]}"))
+    assert rows.len() == PER_SOURCE
+    assert rows[0].result.kind == .Play && rows[0].result.url == "https://store.steampowered.com/app/1/"
+    assert steam_rows(read(r#"{"error":"nope"}"#)).is_empty()
+}

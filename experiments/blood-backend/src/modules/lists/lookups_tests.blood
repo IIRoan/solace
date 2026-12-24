@@ -1,0 +1,231 @@
+/// Lookups against a scripted outside world; nothing here opens a connection.
+namespace solace.lists
+
+/// The PKCS#8 wrapping of a P-256 private key, before its 32 bytes.
+const P256: str = "3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420"
+
+priv fn pem() -> str {
+    let der = std.text.from_hex("$P256${"07".repeat(32)}") ?? []
+    let text = std.enc.base64_str(der, .Standard)
+    let label = "PRIVATE KEY"
+    "-----BEGIN $label-----\n${text[0..64]}\n${text[64..text.len()]}\n-----END $label-----\n"
+}
+
+priv fn config(igdb: bool) -> solace.Config fails { solace.ConfigError, std.Malformed } {
+    let names = [("BACKEND_URL", "http://localhost"), ("FRONTEND_URL", "http://localhost"), ("EMAIL_FROM", "noreply@solace.test"),
+        ("STALWART_BASE_URL", "http://localhost"), ("DATABASE_URL", "postgres://localhost/none"), ("STALWART_DEFAULT_DOMAIN", "solace.test"),
+        (if igdb { "IGDB_CLIENT_ID" } else { "UNUSED" }, "example-client"), ("IGDB_CLIENT_SECRET", "example-secret")]
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from(names)?) } { solace.Config.from_env()? }
+}
+
+const APPLE: str = r#"{"accessToken":"access-#","expiresInSeconds":1800}"#
+
+test "one signed token buys the access token every search uses until Apple refuses it" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let app = solace.AppleMaps { team_id: "TEAM123456", key_id: "KEY1234567", private_key: pem() }
+    let answers: Vec<solace.fetch.Answer> = [
+        solace.fetch.Answer { on: "https://maps-api.apple.com/v1/token", body: APPLE },
+        solace.fetch.Answer { on: "q=refuse", with: "access-1", status: 401, body: "" },
+        solace.fetch.Answer { on: "/v1/searchAutocomplete?q=caf%C3%A9%20%26%20bar&searchLocation=52.3667,4.9000", with: "Bearer access-1", body: r#"{"results":[{"displayLines":["Suggested"],"location":{"latitude":1.0,"longitude":2.0}}]}"# },
+        solace.fetch.Answer { on: "/v1/search?q=caf%C3%A9%20%26%20bar&searchLocation=52.3667,4.9000", with: "Bearer access-1", body: r#"{"results":[{"name":"Found","coordinate":{"latitude":3.0,"longitude":4.0}}]}"# },
+        solace.fetch.Answer { on: "/v1/search?q=park", with: "Bearer access-", body: r#"{"results":[{"name":"Park","coordinate":{"latitude":3.0,"longitude":4.0}}]}"# },
+    ]
+    provide { std.sys.Clock.Test, native.Library, native.Rust, std.tasks.PoolTasks } {
+        provide { solace.Remembering(memories), solace.fetch.Scripted(answers, seen) } {
+            let first = apple_search(app, "café & bar", zone_city("Europe/Amsterdam")) ?? { fail unreadable() }
+            assert [place.name.clone() for place in first] == ["Suggested", "Found"]
+            assert apple_search(app, "park", .None) is .Some(_)
+            assert solace.fetch.times(seen, "/v1/token") == 1
+            assert apple_search(app, "refuse", .None) is .None
+            assert apple_search(app, "park", .None) is .Some(_)
+            assert solace.fetch.times(seen, "/v1/token") == 2 && solace.fetch.times(seen, "Bearer access-2") == 2
+            std.sys.Clock.Test.advance(std.time.millis(1_700_000))
+            assert apple_search(app, "park", .None) is .Some(_)
+            assert solace.fetch.times(seen, "/v1/token") == 3
+
+            let token = auth_token(app) ?? { fail unreadable() }
+            let parts = solace.split(token, '.')
+            assert std.text.from_utf8_lossy(std.enc.base64_decode_vec(parts[0], .UrlNoPad)?) == r#"{"alg":"ES256","kid":"KEY1234567","typ":"JWT"}"#
+            let claims = std.json.Value.parse_bytes(std.enc.base64_decode_vec(parts[1], .UrlNoPad)?)?
+            assert solace.text_at(claims, "/iss") == .Some("TEAM123456") && solace.text_at(claims, "/scope") == .Some("server_api")
+            assert (solace.int_at(claims, "/exp") ?? 0) - (solace.int_at(claims, "/iat") ?? 0) == 600
+            assert std.enc.base64_decode_vec(parts[2], .UrlNoPad)?.len() == 64
+            assert signed("not a key", "x") is .None
+        }
+    }
+}
+
+test "a map is asked for with a signed URL and comes back as WebP" {
+    let seen = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let app = solace.AppleMaps { team_id: "TEAM123456", key_id: "KEY1234567", private_key: pem() }
+    let path = "/api/v1/snapshot?center=52.06010,4.49430&z=15&size=480x288&scale=2&t=mutedStandard&colorScheme=dark&poi=1&teamId=TEAM123456&keyId=KEY1234567"
+    provide { native.Library, native.Rust } {
+        let signature = signed(app.private_key, path) ?? { fail unreadable() }
+        provide { solace.fetch.Scripted([solace.fetch.Answer { on: "https://snapshot.apple-mapkit.com$path&signature=$signature", body: "PNG" }], seen) } {
+            assert (apple_map(app, 52.0601, 4.4943, true) ?? "").starts_with("data:image/webp;base64,")
+            assert apple_map(app, 52.0601, 4.4943, false) is .None
+        }
+    }
+}
+
+test "one IGDB token serves every query until it is refused" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let app = solace.Igdb { client_id: "example-client", client_secret: "example-secret" }
+    let answers: Vec<solace.fetch.Answer> = [
+        solace.fetch.Answer { on: "https://id.twitch.tv/oauth2/token", with: "client_id=example-client&client_secret=example-secret&grant_type=client_credentials", body: r#"{"access_token":"token-#","expires_in":5000000}"# },
+        solace.fetch.Answer { on: "Bearer token-1 refuse", status: 401, body: "" },
+        solace.fetch.Answer { on: "https://api.igdb.com/v4/games Bearer token-", body: "[]" },
+    ]
+    provide { std.sys.Clock.Test } {
+        provide { solace.Remembering(memories), solace.fetch.Scripted(answers, seen) } {
+            assert igdb_query(app, "games", "fields name;") is .Some(_)
+            assert igdb_query(app, "games", "fields name;") is .Some(_)
+            assert solace.fetch.times(seen, "oauth2/token") == 1
+            assert igdb_query(app, "games", "refuse") is .None
+            assert igdb_query(app, "games", "fields name;") is .Some(_)
+            assert solace.fetch.times(seen, "oauth2/token") == 2 && solace.fetch.times(seen, "Bearer token-2") == 1
+        }
+    }
+}
+
+test "a token lifetime past any clock is refused instead of overflowing" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let answers: Vec<solace.fetch.Answer> = [solace.fetch.Answer { on: "oauth2/token", body: r#"{"access_token":"token","expires_in":18446744073709551615}"# }]
+    provide { std.sys.Clock.Test } {
+        provide { solace.Remembering(memories), solace.fetch.Scripted(answers, seen) } {
+            assert igdb_token(solace.Igdb { client_id: "example-client", client_secret: "example-secret" }) is .None
+        }
+    }
+}
+
+priv fn previewed(igdb: bool, answers: Vec<solace.fetch.Answer>, link: str) -> ListLinkPreview
+    needs { native.Native, std.sys.Clock, std.tasks.Tasks } fails { solace.AppError, solace.ConfigError, std.Malformed, cache.Error } {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    provide { solace.SettingsOf(config(igdb)?), solace.Remembering(memories), solace.fetch.Scripted(answers, seen) } { preview_link(link)? }
+}
+priv fn has_picture(preview: ListLinkPreview) -> bool { (preview.image.value ?? "").starts_with("data:image/webp;base64,") }
+
+test "a page is read with its image" {
+    provide { std.sys.Clock.Test, native.Library, native.Rust, std.tasks.PoolTasks } {
+        let page = r#"<html><head><meta property="og:title" content="Weeknight Curry"><meta property="og:image" content="/images/curry.png"></head></html>"#
+        let preview = previewed(false, [solace.fetch.Answer { on: "http://recipes.test/curry/", body: page }, solace.fetch.Answer { on: "http://recipes.test/images/curry.png", body: "PNG" }], " http://recipes.test/curry/ ")?
+        assert preview.title == "Weeknight Curry" && preview.source == .Web && has_picture(preview)
+    }
+}
+
+const TITLE: str = r#"{"data":{"title":{"titleText":{"text":"Example Quest"},"releaseYear":{"year":2023},"titleType":{"text":"TV Series"},"ratingsSummary":{"aggregateRating":8.9},
+"primaryImage":{"url":"https://m.media-amazon.com/poster._V1_.jpg"},"runtime":{"seconds":1440},"episodes":{"episodes":{"total":28}},"plot":{"plotText":{"plainText":"A quest."}},
+"genres":{"genres":[{"text":"Animation"}]},"countriesOfOrigin":{"countries":[{"id":"JP"}]}}}}"#
+const POSTER: str = "https://m.media-amazon.com/poster._V1_QL90_UX720_.jpg"
+
+test "an anime from IMDb is paired with its MyAnimeList entry by title and year" {
+    provide { std.sys.Clock.Test, native.Library, native.Rust, std.tasks.PoolTasks } {
+        let preview = previewed(false, [
+            solace.fetch.Answer { on: "https://caching.graphql.imdb.com/?query=", with: "tt0000001", body: TITLE }, solace.fetch.Answer { on: POSTER, body: "PNG" },
+            solace.fetch.Answer { on: "https://query.wikidata.org/sparql", body: r#"{"results":{"bindings":[]}}"# },
+            solace.fetch.Answer { on: "https://myanimelist.net/search/prefix.json?type=anime&v=1&keyword=Example%20Quest", body: r#"{"categories":[{"items":[{"id":52991,"payload":{"start_year":2023}}]}]}"# },
+        ], "https://m.imdb.com/title/tt0000001/?ref_=share")?
+        assert preview.url == "https://www.imdb.com/title/tt0000001/" && preview.anime && has_picture(preview)
+        assert preview.episodes.value == .Some(28) && preview.runtime_minutes.value == .Some(24) && preview.score.value == .Some(8.9)
+        assert preview.related == [ListRelatedLink { label: "MyAnimeList", url: "https://myanimelist.net/anime/52991" }]
+    }
+}
+
+test "an anime from MyAnimeList takes its IMDb id and poster" {
+    provide { std.sys.Clock.Test, native.Library, native.Rust, std.tasks.PoolTasks } {
+        let preview = previewed(false, [
+            solace.fetch.Answer { on: "https://myanimelist.net/anime/52991/Example_Quest", body: r#"<meta property="og:title" content="Example Quest">"# },
+            solace.fetch.Answer { on: "https://query.wikidata.org/sparql", with: "52991", body: r#"{"results":{"bindings":[{"imdb":{"value":"tt0000001"}}]}}"# },
+            solace.fetch.Answer { on: "https://caching.graphql.imdb.com/", with: "tt0000001", body: TITLE }, solace.fetch.Answer { on: POSTER, body: "PNG" },
+        ], "https://myanimelist.net/anime/52991/Example_Quest")?
+        assert preview.source == .Myanimelist && preview.anime && preview.imdb_id.value == .Some("tt0000001") && has_picture(preview)
+        assert preview.related == [ListRelatedLink { label: "IMDb", url: "https://www.imdb.com/title/tt0000001/" }]
+    }
+}
+
+test "a Steam game takes its cover, year and page from IGDB, and an igdb.com link needs the API" {
+    provide { std.sys.Clock.Test, native.Library, native.Rust, std.tasks.PoolTasks } {
+        let answers: Vec<solace.fetch.Answer> = [
+            solace.fetch.Answer { on: "https://store.steampowered.com/app/10/", body: r#"<meta property="og:title" content="Example Game on Steam"><meta property="og:image" content="https://shared.example.com/banner.jpg">"# },
+            solace.fetch.Answer { on: "https://id.twitch.tv/oauth2/token", body: r#"{"access_token":"token","expires_in":5000}"# },
+            solace.fetch.Answer { on: "https://api.igdb.com/v4/external_games", with: "uid = \"10\"", body: r#"[{"game":{"url":"https://www.igdb.com/games/example","first_release_date":1600000000,"cover":{"image_id":"co1"}}}]"# },
+            solace.fetch.Answer { on: "https://api.igdb.com/v4/games", with: "slug = \"example\"", body: r#"[{"name":"Example","url":"https://www.igdb.com/games/example"}]"# },
+            solace.fetch.Answer { on: "https://images.igdb.com/igdb/image/upload/t_1080p/co1.jpg", body: "PNG" },
+        ]
+        let steam = previewed(true, answers, "https://store.steampowered.com/app/10/")?
+        assert steam.kind.value == .Some(.Play) && steam.year.value == .Some(2020) && has_picture(steam)
+        assert steam.related == [ListRelatedLink { label: "IGDB", url: "https://www.igdb.com/games/example" }]
+        assert previewed(true, answers, "https://www.igdb.com/games/example")?.source == .Igdb
+    }
+}
+
+priv fn refusal(answers: Vec<solace.fetch.Answer>, link: str) -> str needs { native.Native, std.sys.Clock, std.tasks.Tasks } fails { cache.Error, solace.ConfigError, std.Malformed } {
+    try { let _ = previewed(false, answers, link)?; "read" } catch { solace.AppError { message, .. } => message, e => fail e }
+}
+
+test "private and unreadable links are refused with a field error" {
+    provide { std.sys.Clock.Test, native.Library, native.Rust, std.tasks.PoolTasks } {
+        assert refusal([], "https://www.igdb.com/games/example")?.contains("That page could not be read.")
+        assert refusal([], "not a link")?.contains("Paste a web link that starts with http or https.")
+        assert refusal([solace.fetch.Answer { on: "http://pages.test/", status: 404, body: "gone" }], "http://pages.test/")?.contains("That page could not be read.")
+    }
+    let refused: Vec<str> = []
+    provide { solace.System } {
+        provide { solace.fetch.Online } {
+            for link in ["http://127.0.0.1/", "ftp://files.example.com/"] {
+                let reason = try { let _ = get(link, "text/html", PAGE_BYTES, [])?; "read" } catch { solace.AppError { message, .. } => message }
+                refused.push(reason)
+            }
+        }
+    }
+    assert refused[0].contains("Links to private networks are not allowed.") && refused[1].contains("Paste a web link that starts with http or https.")
+}
+
+test "a search shows what a site answers with small posters, and nothing when it fails" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let answers: Vec<solace.fetch.Answer> = [
+        solace.fetch.Answer { on: "https://v3.sg.media-imdb.com/suggestion/x/example%20quest.json", body: r#"{"d":[{"id":"tt0000001","l":"Example Quest","qid":"movie","i":{"imageUrl":"https://m.media-amazon.com/a.jpg"}},{"id":"tt0000002","l":"Example Two","qid":"movie"}]}"# },
+        solace.fetch.Answer { on: "https://m.media-amazon.com/a.jpg", body: "PNG" },
+    ]
+    provide { std.sys.Clock.Test, native.Library, native.Rust, std.tasks.PoolTasks, solace.SettingsOf(config(false)?) } {
+        provide { solace.Remembering(memories), solace.fetch.Scripted(answers, seen) } {
+            let found = search_titles("example quest", .Imdb)
+            assert [row.title.clone() for row in found] == ["Example Quest", "Example Two"]
+            assert (found[0].image.value ?? "").starts_with("data:image/webp;base64,") && found[1].image.value is .None
+            assert search_titles("example quest", .Steam).is_empty() && search_titles("example quest", .Igdb).is_empty()
+        }
+    }
+}
+
+test "JustWatch is asked by title and country, and its silence is an error" {
+    let seen = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let request = ListWhereToWatchRequest { imdb_id: .None, title: "Example \"Quest\"", year: .None, country: "NL" }
+    let offers = r#"{"data":{"popularTitles":{"edges":[{"node":{"content":{},"offers":[{"monetizationType":"FLATRATE","package":{"technicalName":"netflix"}}]}}]}}}"#
+    let asked = r#""variables":{"country":"NL","language":"en","first":5,"filter":{"searchQuery":"Example \"Quest\""}}"#
+    provide { solace.fetch.Scripted([solace.fetch.Answer { on: "https://apis.justwatch.com/graphql", with: asked, body: offers }], seen) } {
+        assert streaming_on(request)? == [ListStreamingService.Netflix]
+    }
+    for silence in ["{}", r#"{"data":null}"#, "<html>"] {
+        let status = provide { solace.fetch.Scripted([solace.fetch.Answer { on: "justwatch", body: silence.clone() }], seen) } {
+            try { let _ = streaming_on(request)?; 200u16 } catch { solace.AppError { status, .. } => status }
+        }
+        assert status == 502
+    }
+}

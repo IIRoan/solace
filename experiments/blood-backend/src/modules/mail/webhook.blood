@@ -1,0 +1,81 @@
+/// `POST /api/internal/stalwart/webhook`: Stalwart's signed deliveries become pushes for linked mailboxes.
+namespace solace.mail
+
+const MAX_WEBHOOK_BYTES: u64 = 262_144
+
+/// `{ error, message }`, which this route answers instead of the envelope.
+priv fn webhook_refusal(status: u16, error: str, message: str) -> solace.AppError {
+    let e = plain(status, error, message)
+    e.raw = .Some(solace.jmap.object([("error", solace.jmap.text(error)), ("message", solace.jmap.text(message))]))
+    e
+}
+
+/// Counts one post; a limiter without its database lets signed mail through rather than drop its push.
+priv fn limited(store: str, key: str, per_minute: i64) needs { sql.Db, solace.Settings, std.Log, std.sys.Clock } fails { solace.AppError } {
+    try { solace.web.limit(store, key, per_minute)? } catch {
+        solace.AppError { status, message, .. } => { if status == 429 { fail webhook_refusal(429, "Too many requests", message) } }
+        _ => std.Log.warn("Rate limiter unavailable", [.Str("store", store)]),
+    }
+}
+
+/// Configuration, size, signature and only then the content, so an unsigned post learns nothing.
+priv fn verified(cx: solace.web.Context) -> std.json.Value needs { sql.Db, solace.Settings, std.Log, std.sys.Clock } fails { solace.AppError } {
+    let secret = solace.Settings.config().webhook_secret ?? { fail webhook_refusal(503, "Service unavailable", "Stalwart webhook is not configured.") }
+    // Invalid UTF-8 and a leading byte order mark are read as Stalwart's own signer reads them.
+    let text = std.text.from_utf8_lossy(cx.body)
+    if text.starts_with("\u{feff}") { text = text[3..text.len()].clone() }
+    if text.len() > MAX_WEBHOOK_BYTES { fail webhook_refusal(413, "Payload too large", "Webhook body exceeds the allowed size.") }
+    if !signature_fits(text, cx.header("x-signature"), secret) {
+        limited("stalwart-webhook-unsigned", cx.client_ip(), 30)?
+        fail webhook_refusal(401, "Unauthorized", "Invalid webhook signature.")
+    }
+    limited("stalwart-webhook-signed", "stalwart-ingest", 120)?
+    solace.strict_json(text) ?? { fail webhook_refusal(400, "Bad request", "Webhook body must be valid JSON.") }
+}
+
+pub layer Deliveries: Webhook needs { sql.Db, Process, solace.Settings, solace.System, std.Log } {
+    fn receive(mut cx: solace.web.Context) -> StalwartWebhookResult fails { solace.AppError, sql.Error } {
+        let payload = verified(cx)?
+        let (total, mails) = read_payload(payload) ?? { fail webhook_refusal(400, "Bad request", "Webhook payload is invalid.") }
+        let enqueued: i32 = 0
+        for mail in mails { if announce(mail)? { enqueued += 1 } }
+        if !mails.is_empty() { std.Log.info("Processed Stalwart mail ingest webhook", [.Uint("events", total), .Uint("mails", mails.len()), .Int("enqueued", enqueued.to_i64())]) }
+        StalwartWebhookResult { ok: true, processed_count: mails.len().to_i32(), enqueued_count: enqueued, ignored_count: (total - mails.len()).to_i32() }
+    }
+}
+
+/// By Stalwart account, else by the first linked recipient, because telemetry ids may differ from account ids.
+priv fn mailbox_for(mail: Ingested) -> Option<Owned> needs { sql.Db } fails { sql.Error } {
+    if owned_by_account(mail.account_id)? is .Some(box) { return .Some(box) }
+    for email in mail.recipients { if owned_by_email(email)? is .Some(box) { return .Some(box) } }
+    .None
+}
+
+/// Whether the mail was handed to the push outbox, which may still skip it as a duplicate or muted.
+priv fn announce(mail: Ingested) -> bool needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { sql.Error } {
+    let document = solace.log_ref(mail.document_id)
+    let .Some(box) = mailbox_for(mail)? else {
+        let account = solace.log_ref(mail.account_id)
+        std.Log.info("Skipped Stalwart mail ingest webhook for unlinked account", [.Str("account_ref", account), .Str("document_ref", document)])
+        return false
+    }
+    let noreply = solace.Settings.config().noreply_email
+    let own: Vec<str> = if mail.message_id is .Some(id) { [id.clone()] } else { [] }
+    let push_id: Option<str> = if is_reminder(mail.from, own, noreply) { .None } else { push_id_of(box, mail, noreply) }
+    let .Some(id) = push_id else {
+        std.Log.info("Skipped mail push for Solace reminder mail", [.Str("document_ref", document)])
+        return false
+    }
+    enqueue_push(box, id)?
+    true
+}
+
+/// The JMAP id to push, or `None` for a stored reminder, which only an exact match proves; a failed lookup keeps the document id.
+priv fn push_id_of(box: Owned, mail: Ingested, noreply: str) -> Option<str> needs { sql.Db, Process, solace.Settings, solace.System, std.Log } {
+    let found = try { find_ingested(box, mail)? } catch { e => {
+        warn_failed("Failed to resolve JMAP email id for Stalwart ingest webhook", box, e)
+        .None
+    } }
+    let .Some(stored) = found else { return .Some(mail.document_id.clone()) }
+    if stored.exact && is_reminder(stored.from, stored.message_ids, noreply) { .None } else { .Some(stored.id.clone()) }
+}

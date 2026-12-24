@@ -1,0 +1,97 @@
+/// One sync attempt: every one leaves a sync log and stamps the feed, and a failure is also returned.
+namespace solace.subscriptions
+
+/// Where an attempt gets its feed from; a sealed feed's URL is never stored.
+pub enum Source { Url(str), Fetched(Snapshot) }
+
+struct Attempt { log: str, started: i64 }
+priv fn Attempt.elapsed(a: Attempt) -> i32 needs { std.sys.Clock } { std.num.clamp(solace.now().ms - a.started, 0, 2_147_483_647).to_i32() }
+
+/// Mirrors a feed into its calendar.
+pub fn sync_feed(feed: Feed, move source: Source) -> SubscriptionSyncResult needs { sql.Db, Process, solace.fetch.Outside, std.sys.Clock, std.sys.Random } fails { solace.AppError } {
+    let started = solace.now()
+    let log = solace.cuid()
+    try {
+        let _ = sql"INSERT INTO calendar_sync_log (id, subscription_id, status, started_at) VALUES ($log, ${feed.id}, 'started', $started)".exec()?
+    } catch { e => fail solace.AppError.of_sql(e) }
+    let attempt = Attempt { log, started: started.ms }
+    try {
+        match move source { .Url(url) => mirror(feed, url, attempt)?, .Fetched(fetched) => apply(feed, fetched, attempt)? }
+    } catch {
+        solace.AppError { status, error, code, message, details, retry_after, anonymous, cause, raw } => {
+            fail recorded(feed, attempt, solace.AppError { status, error, code, message, details, retry_after, anonymous, cause, raw })
+        },
+        e => fail recorded(feed, attempt, solace.AppError.of_sql(e)),
+    }
+}
+
+/// The failure once the log and the feed name it, or the one of recording it.
+priv fn recorded(feed: Feed, a: Attempt, move e: solace.AppError) -> solace.AppError needs { sql.Db, std.sys.Clock } {
+    try {
+        let _ = sql"""
+            UPDATE calendar_sync_log SET status = 'error', error_message = ${e.message}, completed_at = ${solace.now()}, sync_duration_ms = ${a.elapsed()}
+            WHERE id = ${a.log}
+            """.exec()?
+        stamp(feed.id, .Some(e.message.clone()), sql"")?
+        e
+    } catch { failed => solace.AppError.of_sql(failed) }
+}
+
+/// Stamps the feed after an attempt.
+priv fn stamp(feed: str, problem: Option<str>, validators: sql.Query) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = solace.now()
+    let status: str = if problem is .Some(_) { "error" } else { "success" }
+    let _ = sql"""
+        UPDATE calendar_subscription SET last_sync_at = $at, last_sync_status = $status, last_error_message = $problem, updated_at = $at $validators
+        WHERE id = $feed
+        """.exec()?
+}
+
+priv fn finish(a: Attempt, counts: Counts, http_status: i32) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"""
+        UPDATE calendar_sync_log SET status = 'success', events_added = ${counts.added}, events_updated = ${counts.updated},
+        events_deleted = ${counts.deleted}, http_status_code = $http_status, completed_at = ${solace.now()}, sync_duration_ms = ${a.elapsed()} WHERE id = ${a.log}
+        """.exec()?
+}
+
+priv fn mirror(feed: Feed, url: str, a: Attempt) -> SubscriptionSyncResult
+    needs { sql.Db, Process, solace.fetch.Outside, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    answered(feed, fetch_feed(url, feed.etag, feed.last_modified)?, a)?
+}
+
+/// Mirrors what the feed's server answered.
+fn answered(feed: Feed, answer: http.ClientResponse, a: Attempt) -> SubscriptionSyncResult
+    needs { sql.Db, Process, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    if answer.status == 304 {
+        finish(a, Counts {}, 304)?
+        stamp(feed.id, .None, sql"")?
+        return SubscriptionSyncResult {
+            status: "success", message: .Some("Calendar not modified, no sync needed"), events_added: .None, events_updated: .None, events_deleted: .None, errors: .None,
+        }
+    }
+    if !is_success(answer.status) { fail solace.AppError.field("HTTP ${answer.status}: ${http.reason(answer.status)}", "url") }
+    apply(feed, read_answer(feed.user_id, answer)?, a)?
+}
+
+/// Mirrors a parsed feed under the feed's lock, then stamps the feed and the log.
+priv fn apply(feed: Feed, fetched: Snapshot, a: Attempt) -> SubscriptionSyncResult
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    let counts = sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            // Concurrent syncs of one feed would insert one UID twice.
+            let _ = sql"SELECT pg_advisory_xact_lock(hashtextextended(${feed.id}, 110014))".exec()?
+            let counts = reconcile(feed, fetched.events)?
+            stamp(feed.id, .None, sql", etag = ${fetched.etag}, last_modified = ${fetched.last_modified}")?
+            counts
+        }
+    })?
+    finish(a, counts, fetched.http_status)?
+    SubscriptionSyncResult {
+        status: "success",
+        message: .None,
+        events_added: .Some(counts.added.to_i64()),
+        events_updated: .Some(counts.updated.to_i64()),
+        events_deleted: .Some(counts.deleted.to_i64()),
+        errors: .None,
+    }
+}

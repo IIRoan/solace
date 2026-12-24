@@ -1,0 +1,190 @@
+/// Registration, sign-in and management of passkeys, as Better Auth's passkey plugin answers them.
+namespace solace.auth
+
+const PASSKEY_COLUMNS: str = """
+    id, name, "publicKey" AS public_key, "userId" AS user_id, "credentialID" AS credential_id, counter, "deviceType" AS device_type,
+    "backedUp" AS backed_up, transports, "createdAt" AS created_at, aaguid
+    """
+const TIMEOUT_MS: i64 = 60_000
+/// The largest counter the column holds.
+const MAX_COUNTER: i64 = 2_147_483_647
+
+priv fn user_passkeys(user_id: str) -> Vec<Passkey> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(PASSKEY_COLUMNS)} FROM passkey WHERE \"userId\" = $user_id ORDER BY \"createdAt\"".query_as<Passkey>()?
+}
+
+priv fn passkey_by_id(id: str) -> Passkey needs { sql.Db } fails { solace.AppError, sql.Error } {
+    sql"SELECT ${sql.frag(PASSKEY_COLUMNS)} FROM passkey WHERE id = $id".query_opt<Passkey>()? ?? { fail passkey_not_found(404) }
+}
+
+priv fn passkey_not_found(status: u16) -> solace.AppError { refused(status, "PASSKEY_NOT_FOUND", "Passkey not found") }
+priv fn not_allowed() -> solace.AppError {
+    refused(401, "YOU_ARE_NOT_ALLOWED_TO_REGISTER_THIS_PASSKEY", "You are not allowed to register this passkey")
+}
+priv fn registration_failed() -> solace.AppError { refused(500, "FAILED_TO_VERIFY_REGISTRATION", "Failed to verify registration") }
+priv fn authentication_failed(status: u16) -> solace.AppError { refused(status, "AUTHENTICATION_FAILED", "Authentication failed") }
+
+priv fn descriptors(passkeys: Vec<Passkey>) -> Vec<Descriptor> {
+    let out: Vec<Descriptor> = []
+    for p in passkeys {
+        let transports: Option<Vec<str>> = if p.transports.value is .Some(list) { .Some(solace.split(list, ',')) } else { .None }
+        out.push(Descriptor { id: p.credential_id.clone(), transports, kind: "public-key" })
+    }
+    out
+}
+
+priv fn random_challenge() -> str needs { std.sys.Random } { std.enc.base64_str(solace.random_bytes(32), .UrlNoPad) }
+
+/// Marks the session as having used a passkey.
+priv fn grant_step_up(mut cx: solace.web.Context, active: ActiveSession) needs { CookieJar, std.sys.Clock } {
+    cx.set_cookies.push(CookieJar.settings().step_up(active.user.id, active.session.id, solace.now().seconds()))
+}
+
+priv fn adopt_session(mut cx: solace.web.Context, active: ActiveSession) needs { CookieJar } {
+    let forgetful = is_forgetful(cx)
+    set_session_cookies(mut cx, active.session.token, forgetful)
+}
+
+/// The verification that lets the receiver of a session take its step-up.
+priv fn bridge_step_up(session_id: str) -> str { "passkey-bridge-step-up:$session_id" }
+
+pub layer PasskeysLive: Passkeys needs { sql.Db, CookieJar, native.Native, solace.Settings, std.Log, std.sys.Clock, std.sys.Random } {
+    fn registration_options(mut cx: solace.web.Context) -> RegistrationOptions fails { solace.AppError, sql.Error } {
+        let query = read_query<RegistrationQuery>(cx)?
+        let active = require_fresh_session(mut cx)?
+        require_step_up(cx, active)?
+        let user = active.user
+        let shown = if user.email.is_empty() { user.id.clone() } else { user.email.clone() }
+        let challenge = random_challenge()
+        let known = user_passkeys(user.id)?
+        issue_challenge(mut cx, Challenge {
+            ceremony: "registration", expected_challenge: challenge.clone(),
+            user_data: ChallengeUser { id: user.id.clone(), name: .Some(shown.clone()), display_name: .Some(shown.clone()) },
+            context: .Some(contract.Nullable.of(query.context.clone())),
+        })?
+        let named = query.name ?? ""
+        RegistrationOptions {
+            challenge, rp: RelyingParty { name: "Solace", id: relying_party(solace.Settings.config().passkey_origin) },
+            user: Registrant {
+                id: std.enc.base64_str(solace.random_text(32, solace.BASE36), .UrlNoPad),
+                name: if named.is_empty() { shown.clone() } else { named }, display_name: shown,
+            },
+            // ES256 and RS256; `passkey.rs` verifies the same two.
+            pub_key_cred_params: [Algorithm { alg: -7, kind: "public-key" }, Algorithm { alg: -257, kind: "public-key" }],
+            timeout: TIMEOUT_MS, attestation: "none", exclude_credentials: descriptors(known),
+            authenticator_selection: Selection {
+                resident_key: "preferred", user_verification: "preferred", authenticator_attachment: query.authenticator_attachment, require_resident_key: false,
+            },
+            extensions: Extensions { cred_props: true }, hints: [],
+        }
+    }
+
+    fn authentication_options(mut cx: solace.web.Context) -> AuthenticationOptions fails { solace.AppError, sql.Error } {
+        let found = lookup(mut cx, false)?
+        let user_id = if found.active is .Some(active) { active.user.id.clone() } else { "" }
+        let known: Vec<Passkey> = if user_id.is_empty() { [] } else { user_passkeys(user_id)? }
+        let challenge = random_challenge()
+        issue_challenge(mut cx, Challenge {
+            ceremony: "authentication", expected_challenge: challenge.clone(),
+            user_data: ChallengeUser { id: user_id, name: .None, display_name: .None }, context: .None,
+        })?
+        AuthenticationOptions {
+            rp_id: relying_party(solace.Settings.config().passkey_origin), challenge,
+            allow_credentials: if known.is_empty() { .None } else { .Some(descriptors(known)) },
+            timeout: TIMEOUT_MS, user_verification: "preferred",
+        }
+    }
+
+    fn verify_registration(mut cx: solace.web.Context) -> PasskeyCreated fails { solace.AppError, sql.Error } {
+        let body = read<RegistrationBody>(cx)?
+        let active = require_fresh_session(mut cx)?
+        require_step_up(cx, active)?
+        let challenge = consume_challenge(cx, "registration")?
+        if challenge.user_data.id != active.user.id { fail not_allowed() }
+        let origin = solace.Settings.config().passkey_origin
+        let ceremony = Ceremony { rp_id: relying_party(origin), origin, challenge: challenge.expected_challenge, response: body.response }
+        let made = try { verified<Ceremony, Registered>("passkey.register", ceremony)? } catch {
+            native.Refused { reason } => { std.Log.error("Failed to verify registration", [.Str("reason", reason)]); fail registration_failed() },
+        }
+        let name: Option<str> = match move body.name { .Some(n) => if n.is_empty() { .None } else { .Some(n) }, .None => .None }
+        let passkey = sql"""
+            INSERT INTO passkey (id, name, "publicKey", "userId", "credentialID", counter, "deviceType", "backedUp", transports, "createdAt", aaguid)
+            VALUES (${solace.generate_id()}, $name, ${made.public_key}, ${active.user.id}, ${made.credential_id},
+            ${std.num.min(made.counter, MAX_COUNTER)}::int4, ${made.device_type}, ${made.backed_up}, ${made.transports}, ${solace.now()}, ${made.aaguid})
+            RETURNING ${sql.frag(PASSKEY_COLUMNS)}
+            """.returning_one<Passkey>() ?? { std.Log.error("Failed to store a passkey", []); fail registration_failed() }
+        if body.create_session != .Some(true) {
+            grant_step_up(mut cx, active)
+            return PasskeyCreated { passkey, session: .None, user: .None }
+        }
+        let fresh = ActiveSession { session: create_session(active.user.id, false)?, user: active.user }
+        adopt_session(mut cx, fresh)
+        grant_step_up(mut cx, fresh)
+        PasskeyCreated { passkey, session: .Some(session_dto(fresh.session)), user: .Some(user_dto(fresh.user)) }
+    }
+
+    fn verify_authentication(mut cx: solace.web.Context) -> SessionWithUser fails { solace.AppError, sql.Error } {
+        let body = read<AuthenticationBody>(cx)?
+        let challenge = consume_challenge(cx, "authentication")?
+        let credential = (body.response.get("id") ?? .Null).as_str() ?? { fail passkey_not_found(401) }
+        let row = sql"SELECT ${sql.frag(PASSKEY_COLUMNS)} FROM passkey WHERE \"credentialID\" = $credential LIMIT 1".query_opt<Passkey>()? ?? { fail passkey_not_found(401) }
+        let origin = solace.Settings.config().passkey_origin
+        let ceremony = Ceremony { rp_id: relying_party(origin), origin, challenge: challenge.expected_challenge, response: body.response }
+        let assertion = Assertion { ceremony, credential_id: row.credential_id, public_key: row.public_key, counter: row.counter, backed_up: row.backed_up }
+        let proof = try { verified<Assertion, Verified>("passkey.authenticate", assertion)? } catch {
+            native.Refused { reason } => { std.Log.warn("Passkey authentication failed", [.Str("reason", reason)]); fail authentication_failed(400) },
+        }
+        let counter = proof.counter.value ?? { fail authentication_failed(401) }
+        let _ = sql"UPDATE passkey SET counter = ${std.num.min(counter, MAX_COUNTER)}::int4 WHERE id = ${row.id}".exec()?
+        let owner = user_by_id(row.user_id)? ?? { fail refused(500, "", "User not found") }
+        let fresh = ActiveSession { session: create_session(owner.id, false)?, user: owner }
+        create_verification(bridge_step_up(fresh.session.id), fresh.user.id, CHALLENGE_SECONDS)?
+        adopt_session(mut cx, fresh)
+        grant_step_up(mut cx, fresh)
+        SessionWithUser { session: session_dto(fresh.session), user: user_dto(fresh.user) }
+    }
+
+    fn list_passkeys(mut cx: solace.web.Context) -> Vec<Passkey> fails { solace.AppError, sql.Error } {
+        let active = require_session(mut cx)?
+        user_passkeys(active.user.id)?
+    }
+
+    fn delete_passkey(mut cx: solace.web.Context) -> http.Response fails { solace.AppError, sql.Error } {
+        let body = read<PasskeyBody>(cx)?
+        let active = require_session(mut cx)?
+        require_step_up(cx, active)?
+        let row = passkey_by_id(body.id)?
+        if row.user_id != active.user.id { return http.Response.empty(401) }
+        let _ = sql"DELETE FROM passkey WHERE id = ${row.id}".exec()?
+        solace.web.json(200, StatusFlag { status: true })
+    }
+
+    fn rename_passkey(mut cx: solace.web.Context) -> PasskeyUpdated fails { solace.AppError, sql.Error } {
+        let body = read<RenameBody>(cx)?
+        let active = require_session(mut cx)?
+        let row = passkey_by_id(body.id)?
+        if row.user_id != active.user.id { fail not_allowed() }
+        PasskeyUpdated {
+            passkey: sql"UPDATE passkey SET name = ${body.name} WHERE id = ${row.id} RETURNING ${sql.frag(PASSKEY_COLUMNS)}".returning_one<Passkey>()?,
+        }
+    }
+
+    fn freshen_session(mut cx: solace.web.Context) -> OkFlag fails { solace.AppError, sql.Error } {
+        let active = require_session(mut cx)?
+        let stepped_up = step_up_verified(cx, active)
+        let session = create_session(active.user.id, false) ?? { fail refused(500, "", "Unable to prepare passkey setup.") }
+        let fresh = ActiveSession { session, user: active.user }
+        adopt_session(mut cx, fresh)
+        if stepped_up { grant_step_up(mut cx, fresh) }
+        OkFlag { ok: true }
+    }
+
+    fn complete_step_up(mut cx: solace.web.Context) -> OkFlag fails { solace.AppError, sql.Error } {
+        let active = require_session(mut cx)?
+        if consume_verification(bridge_step_up(active.session.id))? is .None {
+            fail refused(403, "PASSKEY_STEP_UP_REQUIRED", "Passkey verification required.")
+        }
+        grant_step_up(mut cx, active)
+        OkFlag { ok: true }
+    }
+}

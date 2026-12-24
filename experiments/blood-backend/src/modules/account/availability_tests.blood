@@ -1,0 +1,22 @@
+namespace solace.account
+
+priv fn outcome(value: str) -> str {
+    let d = desired(value, "solace.test")
+    "${d.local_part ?? "-"} ${d.email} ${d.problem ?? "ok"}"
+}
+
+test "a handle or an address on the Solace domain is wanted" {
+    assert outcome(" Jane.Doe ") == "jane.doe jane.doe@solace.test ok"
+    assert outcome("jane@SOLACE.test") == "jane jane@solace.test ok"
+}
+
+test "anything else says why" {
+    let characters = "Use only lowercase letters, numbers, dots, underscores, and hyphens in your Solace email."
+    assert outcome("  ") == "-  Choose your @solace.test email address."
+    assert outcome("-jane") == "-jane -jane $characters"
+    assert outcome("jane_@solace.test") == "jane_ jane_@solace.test $characters"
+    assert outcome("jane@example.com") == "jane jane@example.com Use your @solace.test email address for Solace sign-up."
+    assert outcome("jane@") == "- jane@ Enter a valid @solace.test email address."
+    assert outcome("postmaster") == "postmaster postmaster@solace.test That email address is reserved."
+    assert outcome("support+security@solace.test").ends_with(characters)
+}

@@ -1,0 +1,101 @@
+/// Mail's tables: directory entries and their sealed vaults.
+namespace solace.mail
+
+/// A mailbox: its Stalwart account, its owner and the public key others encrypt to.
+@derive(sql.Row)
+pub struct Entry {
+    pub id: str,
+    pub user_id: Option<str>,
+    pub email: str,
+    pub local_part: str,
+    pub domain: str,
+    pub display_name: Option<str>,
+    pub stalwart_account_id: str,
+    pub stalwart_domain_id: str,
+    pub stalwart_public_key_id: Option<str>,
+    pub public_key_armored: str,
+    pub public_key_fingerprint: str,
+    pub key_algorithm: str,
+    pub source: str,
+    pub trust: str,
+    pub key_created_at: Option<solace.Instant>,
+}
+
+@derive(sql.Row)
+pub struct Vault {
+    pub vault_version: i32,
+    pub encrypted_vault_b64: str,
+    pub kdf: str,
+    pub kdf_salt_b64: str,
+    pub kdf_memory_kib: i32,
+    pub kdf_iterations: i32,
+    pub kdf_parallelism: i32,
+    pub wrapped_secret: str,
+    pub wrap_algorithm: Option<str>,
+}
+
+pub fn entry_by_user(user_id: str) -> Option<Entry> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM mail_directory_entry WHERE user_id = $user_id".query_opt<Entry>()?
+}
+pub fn entry_by_email(email: str) -> Option<Entry> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM mail_directory_entry WHERE email = $email".query_opt<Entry>()?
+}
+/// Any owner's: an account id already in the directory must never be adopted or deleted.
+pub fn entry_by_account(account_id: str) -> Option<Entry> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM mail_directory_entry WHERE stalwart_account_id = $account_id".query_opt<Entry>()?
+}
+
+priv fn is_approved(user_id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT mailbox_approved_at IS NOT NULL FROM \"user\" WHERE id = $user_id".scalar_opt<bool>()? ?? false
+}
+/// The generation of the account key; 1 before the account has an envelope.
+priv fn account_key_version(user_id: str) -> i32 needs { sql.Db } fails { sql.Error } { solace.e2ee.envelope_key_version(user_id)? ?? 1 }
+
+pub fn vault_of(entry_id: str) -> Option<Vault> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM mail_vault_backup WHERE directory_entry_id = $entry_id".query_opt<Vault>()?
+}
+
+/// Inserts or replaces the entry's vault.
+priv fn store_vault(entry_id: str, v: Vault) -> Vault needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let at = solace.now()
+    sql"""
+        INSERT INTO mail_vault_backup (id, directory_entry_id, vault_version, encrypted_vault_b64, kdf, kdf_salt_b64, kdf_memory_kib,
+            kdf_iterations, kdf_parallelism, wrapped_secret, wrap_algorithm, created_at, updated_at)
+        VALUES (${solace.cuid()}, $entry_id, ${v.vault_version}, ${v.encrypted_vault_b64}, ${v.kdf}, ${v.kdf_salt_b64}, ${v.kdf_memory_kib},
+            ${v.kdf_iterations}, ${v.kdf_parallelism}, ${v.wrapped_secret}, ${v.wrap_algorithm}, $at, $at)
+        ON CONFLICT (directory_entry_id) DO UPDATE SET vault_version = EXCLUDED.vault_version, encrypted_vault_b64 = EXCLUDED.encrypted_vault_b64,
+            kdf = EXCLUDED.kdf, kdf_salt_b64 = EXCLUDED.kdf_salt_b64, kdf_memory_kib = EXCLUDED.kdf_memory_kib,
+            kdf_iterations = EXCLUDED.kdf_iterations, kdf_parallelism = EXCLUDED.kdf_parallelism, wrapped_secret = EXCLUDED.wrapped_secret,
+            wrap_algorithm = EXCLUDED.wrap_algorithm, updated_at = EXCLUDED.updated_at
+        RETURNING *
+        """.returning_one<Vault>()?
+}
+
+/// Adds the entry with its vault, or nothing when its account, owner or address is taken.
+priv fn insert_entry(e: Entry, v: Vault) -> bool needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let at = solace.now()
+    let added = sql"""
+        INSERT INTO mail_directory_entry (id, user_id, email, local_part, domain, display_name, stalwart_account_id, stalwart_domain_id,
+            stalwart_public_key_id, public_key_armored, public_key_fingerprint, key_algorithm, source, trust, key_created_at, created_at, updated_at)
+        VALUES (${e.id}, ${e.user_id}, ${e.email}, ${e.local_part}, ${e.domain}, ${e.display_name}, ${e.stalwart_account_id}, ${e.stalwart_domain_id},
+            ${e.stalwart_public_key_id}, ${e.public_key_armored}, ${e.public_key_fingerprint}, ${e.key_algorithm}, ${e.source}, ${e.trust},
+            ${e.key_created_at}, $at, $at)
+        ON CONFLICT DO NOTHING
+        """.exec()?
+    if added == 0 { return false }
+    let _ = store_vault(e.id, v)?
+    true
+}
+
+/// Rewrites the entry called `e.id`, whose owner stays when it has one.
+priv fn rewrite_entry(e: Entry, v: Vault) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let _ = sql"""
+        UPDATE mail_directory_entry SET user_id = COALESCE(user_id, ${e.user_id}), email = ${e.email}, local_part = ${e.local_part}, domain = ${e.domain},
+            display_name = ${e.display_name}, stalwart_account_id = ${e.stalwart_account_id}, stalwart_domain_id = ${e.stalwart_domain_id},
+            stalwart_public_key_id = ${e.stalwart_public_key_id}, public_key_armored = ${e.public_key_armored},
+            public_key_fingerprint = ${e.public_key_fingerprint}, key_algorithm = ${e.key_algorithm}, source = ${e.source}, trust = ${e.trust},
+            key_created_at = ${e.key_created_at}, updated_at = ${solace.now()}
+        WHERE id = ${e.id}
+        """.exec()?
+    let _ = store_vault(e.id, v)?
+}

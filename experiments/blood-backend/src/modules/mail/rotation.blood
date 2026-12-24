@@ -1,0 +1,84 @@
+/// Mail key rotation: the vault holding the new key is stored before Stalwart or the directory switch to it, so a failed step resumes from it.
+namespace solace.mail
+
+const NEW_KEY_PROFILE: str = "The new mailbox key must use ML-DSA-65+Ed25519 signatures and ML-KEM-768+X25519 encryption."
+
+/// The mailbox owner acting on their own account.
+priv fn owner_of(user_id: str, mailbox: Entry) -> solace.stalwart.Admin needs { Process, solace.Settings, solace.System, std.Log } fails { solace.AppError } {
+    let secret = owner_secret(user_id, mailbox.email)?
+    let bearer = try { owner_login_or_reset(mailbox.stalwart_account_id, mailbox.email, secret)? } catch { e => fail upstream(e) }
+    solace.stalwart.Admin.owner(bearer.token)
+}
+
+/// Replaces the mailbox key; the account key must already be version 2, so the new vault secret is never sealed under the old one.
+priv fn rotate_mailbox_key(user: solace.web.User, body: MailKeyRotationRequest) -> MailSignup
+    needs { sql.Db, Process, solace.Settings, native.Native, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let lock = provisioning_lock(user.id)?
+    defer Process.unlock(lock)
+    if account_key_version(user.id)? < 2 { fail solace.AppError.conflict("Upgrade your account encryption key before your mail key.") }
+    if contract.js_trim(body.wrap_algorithm) != WRAP_ALGORITHM {
+        fail solace.AppError.field("The vault secret must be sealed to your upgraded account key.", "wrapAlgorithm")
+    }
+    let wrapped_secret = optional_text(.Some(body.wrapped_secret.clone())) ?? {
+        fail solace.AppError.field("A vault secret sealed to your account key is required.", "wrappedSecret")
+    }
+    let armored = contract.js_trim(body.public_key_armored)
+    let key = solace.openpgp.describe(armored)
+    let fingerprint = verified_fingerprint(key, body.fingerprint)?
+    if key.generation != 3 { fail solace.AppError.field(NEW_KEY_PROFILE, "publicKeyArmored") }
+    if body.vault_version != 3 { fail solace.AppError.field("The mailbox key and vault generations must match.", "vaultVersion") }
+    let email = checked_email(user.email)?
+    let encrypted = contract.js_trim(body.encrypted_vault_b64)
+    let vault = stored_vault(body.vault_version, encrypted, body.kdf, body.kdf_params, wrapped_secret, .Some(WRAP_ALGORITHM))?
+    let missing = solace.AppError.not_found("No encrypted vault backup was found for this mailbox.")
+    let mailbox = mailbox_of(user.id, email)? ?? { fail missing }
+    let current = vault_of(mailbox.id)? ?? { fail missing }
+    if body.vault_version < current.vault_version { fail solace.AppError.conflict("Mail encryption cannot downgrade its key generation.") }
+    if current.encrypted_vault_b64 != contract.js_trim(body.expected_encrypted_vault_b64) && current.encrypted_vault_b64 != encrypted { fail vault_changed() }
+    // A retry resumes with the committed directory key, never a re-armored copy, and that exact key is what must still be usable.
+    let resumes = mailbox.public_key_fingerprint.eq_ignore_ascii_case(fingerprint)
+    if resumes {
+        armored = mailbox.public_key_armored.clone()
+        if solace.openpgp.describe(armored).generation != 3 { fail solace.AppError.field(NEW_KEY_PROFILE, "publicKeyArmored") }
+    }
+    if !solace.openpgp.is_usable(armored, mailbox.email) {
+        fail solace.AppError.field("The new mailbox key must be current, unrevoked, bound to its encryption subkey and name your address.", "publicKeyArmored")
+    }
+    // Only the holder of the current key can replace it.
+    if !resumes && !solace.openpgp.certifies_rotation(armored, mailbox.public_key_armored, mailbox.email) {
+        fail solace.AppError.field("The new mailbox key must be certified by the key it replaces. Update Solace and try again.", "publicKeyArmored")
+    }
+    if solace.is_blank(mailbox.stalwart_account_id) { fail solace.AppError.conflict("Mailbox setup is incomplete. Try again.") }
+    let _ = store_vault(mailbox.id, vault)?
+
+    let owner = owner_of(user.id, mailbox)?
+    let account = mailbox.stalwart_account_id.clone()
+    let key_id = try {
+        let id = owner.ensure_public_key(account, armored)?
+        owner.enable_encryption_at_rest(account, id)?
+        id
+    } catch { e => fail upstream(e) }
+    let created_at = if resumes && mailbox.key_created_at is .Some(_) { mailbox.key_created_at } else { key.created_at }
+    let _ = sql"""
+        UPDATE mail_directory_entry SET stalwart_public_key_id = $key_id, public_key_armored = $armored, public_key_fingerprint = $fingerprint,
+            key_algorithm = ${KEY_ALGORITHM}, key_created_at = $created_at, updated_at = ${solace.now()}
+        WHERE id = ${mailbox.id}
+        """.exec()?
+    try { owner.destroy_other_public_keys(account, key_id)? } catch { _ => std.Log.warn("Replaced mailbox keys stayed registered after rotation", []) }
+    std.Log.info("Rotated mailbox key", [])
+    MailSignup {
+        email: mailbox.email.clone(), display_name: contract.Nullable.of(mailbox.display_name.clone()), stalwart_account_id: account,
+        stalwart_public_key_id: key_id, fingerprint, encryption_at_rest_enabled: true,
+    }
+}
+
+/// Turns off encrypt-on-append under the rotation lock, so a stale read can never write back a key a rotation replaced.
+priv fn stop_append_encryption(user: solace.web.User) -> solace.schemas.SuccessMessage
+    needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let lock = provisioning_lock(user.id)?
+    defer Process.unlock(lock)
+    let mailbox = mailbox_of(user.id, checked_email(user.email)?)? ?? { fail solace.AppError.not_found("No mailbox is linked to this account.") }
+    let owner = owner_of(user.id, mailbox)?
+    try { owner.disable_append_encryption(mailbox.stalwart_account_id)? } catch { e => fail upstream(e) }
+    solace.schemas.SuccessMessage { success: true, message: "Encrypt-on-append is off." }
+}

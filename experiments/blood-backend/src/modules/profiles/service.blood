@@ -1,0 +1,71 @@
+/// The picture lookup and the avatar routes.
+namespace solace.profiles
+
+const AVATAR_WRITES_PER_MINUTE: i64 = 10
+
+@derive(sql.Row)
+struct Owner { email: str, avatar_id: str }
+
+/// Normalized, deduplicated addresses of people; `mailto:` links count as their address.
+pub fn lookup_emails(given: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in given {
+        let email = std.text.lower(contract.js_trim(raw))
+        if email.starts_with("mailto:") { email = email[7..email.len()].clone() }
+        let known = false
+        for seen in out { if seen == email { known = true } }
+        if !known && email.contains("@") && !solace.addresses.is_reserved(email, .None) { out.push(email) }
+    }
+    out
+}
+
+/// An opaque id, so no email ends up in the URL.
+priv fn avatar_path(avatar_id: str) -> str { "/api/profiles/avatars/$avatar_id" }
+
+/// The smallest stored variant that still looks sharp at `pixels`.
+priv fn variant_size(pixels: i32) -> i32 {
+    for size in solace.storage.VARIANT_SIZES { if size >= pixels { return size } }
+    512
+}
+
+pub layer Live: Profiles needs { sql.Db, native.Native, solace.Settings, std.Log, solace.System } {
+    fn lookup(user: solace.web.User, body: ProfileLookupRequest) -> ProfileLookupResponse fails { sql.Error } {
+        let emails = lookup_emails(body.emails)
+        let profiles: Vec<SolaceProfile> = []
+        if emails.is_empty() { return ProfileLookupResponse { profiles } }
+        // Their own address or a mailbox alias, each under the address that matched.
+        let owners = sql"""
+            SELECT email, avatar_id FROM "user" WHERE email IN ${sql.list(emails)} AND avatar_id IS NOT NULL
+            UNION ALL
+            SELECT m.email, u.avatar_id FROM mail_directory_entry m JOIN "user" u ON u.id = m.user_id
+            WHERE m.email IN ${sql.list(emails)} AND u.avatar_id IS NOT NULL
+            """.query_as<Owner>()?
+        let avatars: Map<str, str> = Map.new()
+        for o in move owners { avatars.insert(o.email, o.avatar_id) }
+        for email in move emails {
+            if (try avatars.get(email)).ok() is .Some(id) { profiles.push(SolaceProfile { image: avatar_path(id), email }) }
+        }
+        ProfileLookupResponse { profiles }
+    }
+
+    fn uploaded_avatar(user: solace.web.User, path: AvatarIdParams, query: AvatarSizeQuery, mut cx: solace.web.Context) -> http.Response fails { solace.AppError, sql.Error } {
+        // Only ids still attached to an account resolve, so replaced pictures stop serving even if an object lingers.
+        if !sql"SELECT EXISTS(SELECT 1 FROM \"user\" WHERE avatar_id = ${path.avatar_id})".scalar<bool>()? { return http.Response.empty(404) }
+        let pixels: i32 = if query.size is .Some(size) { size.value ?? 512 } else { 512 }
+        let .Some(picture) = solace.storage.read(path.avatar_id, variant_size(pixels))? else { return http.Response.empty(404) }
+        // Ids change on every upload, so a served variant never changes.
+        cx.answer_header("cache-control", "private, max-age=86400, immutable")
+        http.Response.bytes(200, move picture).with_content_type("image/webp")
+    }
+
+    fn upload_avatar(user: solace.web.User, body: UploadAvatarRequest) -> AvatarResponse fails { solace.AppError, sql.Error } {
+        solace.web.limit("profile-avatar", user.id, AVATAR_WRITES_PER_MINUTE)?
+        AvatarResponse { image: contract.Nullable.of(.Some(upload(user.id, body.image)?)) }
+    }
+
+    fn remove_avatar(user: solace.web.User) -> AvatarResponse fails { solace.AppError, sql.Error } {
+        solace.web.limit("profile-avatar", user.id, AVATAR_WRITES_PER_MINUTE)?
+        remove(user.id)?
+        AvatarResponse { image: contract.Nullable.of(.None) }
+    }
+}

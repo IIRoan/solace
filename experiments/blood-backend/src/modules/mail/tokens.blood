@@ -1,0 +1,118 @@
+/// Mail bearers: minted with the mailbox's derived password, cached per user, and used for JMAP as the owner.
+namespace solace.mail
+
+const TOKEN_LIFETIME: i64 = 3600
+
+/// Stalwart's failure as clients see it.
+priv fn upstream(e: solace.stalwart.AdminError) -> solace.AppError { solace.AppError.upstream(503, e.text()) }
+
+priv fn provisioner() -> solace.stalwart.Admin needs { solace.Settings } { solace.stalwart.Admin.provisioner(solace.Settings.config()) }
+
+/// Trimmed, in lower case and valid by the clients' rule.
+priv fn checked_email(value: str) -> str fails { solace.AppError } {
+    let email = solace.addresses.normalize(value)
+    if !contract.is_email(email) { fail solace.AppError.field("A valid email address is required.", "email") }
+    email
+}
+
+priv fn linked_elsewhere() -> solace.AppError { solace.AppError.field("That mailbox is already linked to another Solace account.", "email") }
+
+/// The caller's mailbox, else an unowned one with their address, which becomes theirs.
+pub fn mailbox_of(user_id: str, email: str) -> Option<Entry> needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    if entry_by_user(user_id)? is .Some(own) { return .Some(own) }
+    let .Some(entry) = entry_by_email(email)? else { return .None }
+    if entry.user_id is .Some(owner) {
+        if owner != user_id { fail linked_elsewhere() }
+        return .Some(entry)
+    }
+    sql"UPDATE mail_directory_entry SET user_id = $user_id, updated_at = ${solace.now()} WHERE id = ${entry.id} RETURNING *".returning_opt<Entry>()?
+}
+
+priv fn owner_secret(user_id: str, email: str) -> str needs { solace.Settings } fails { solace.AppError } {
+    try { solace.stalwart.bridge_secret(solace.Settings.config().bridge_hmac_key, user_id, email)? } catch { e => fail solace.AppError.internal(e.text()) }
+}
+
+/// Logs in as the mailbox, after registering this backend's OAuth callback once per process.
+priv fn owner_login(email: str, secret: str) -> solace.stalwart.Bearer needs { Process, solace.Settings, solace.System } fails { solace.stalwart.AdminError } {
+    if !Process.did("oauth-redirect") {
+        provisioner().ensure_oauth_redirect(solace.stalwart.redirect_uri(solace.Settings.config()))?
+        Process.remember("oauth-redirect")
+    }
+    solace.stalwart.owner_bearer(email, secret)?
+}
+
+/// Sets the derived password only after a refused login, because every reset revokes the bearers other processes hold.
+priv fn owner_login_or_reset(account_id: str, email: str, secret: str) -> solace.stalwart.Bearer
+    needs { Process, solace.Settings, solace.System, std.Log } fails { solace.stalwart.AdminError } {
+    try { return owner_login(email, secret)? } catch {
+        solace.stalwart.AdminError.LoginRejected => std.Log.warn("Stalwart refused the mailbox login; setting its password and retrying once", [.Str("account_id", account_id)]),
+        e => fail e,
+    }
+    let step = "password:$account_id"
+    if !Process.did(step) {
+        provisioner().set_password(account_id, secret)?
+        Process.remember(step)
+    }
+    owner_login(email, secret)?
+}
+
+/// Lets a staged mailbox receive mail once its committed key is verified.
+priv fn reconcile_activation(user_id: str, mailbox: Entry, token: str) needs { solace.Settings, solace.System } fails { solace.AppError } {
+    let admin = provisioner()
+    let marker = solace.stalwart.managed_marker(user_id)
+    let account = mailbox.stalwart_account_id.clone()
+    let staged = try { admin.needs_activation(account, marker)? } catch { e => fail upstream(e) }
+    if !staged { return }
+    let key_id = mailbox.stalwart_public_key_id ?? ""
+    if key_id.is_empty() { fail solace.AppError.upstream(503, "Staged mailbox has no committed public key.") }
+    try {
+        solace.stalwart.Admin.owner(token).verify_encryption_at_rest(account, key_id)?
+        admin.activate_account(account, marker)?
+    } catch { e => fail upstream(e) }
+}
+
+/// The user's bearer, cached until a minute before it expires; callers queued behind a failed mint try their own.
+pub fn access_token_for_user(user_id: str, email: str) -> MailAccessToken
+    needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let mints = Process.mints()
+    defer mints.release()
+    let minted = mints.run_cloned(user_id.clone(), || {
+        if Process.token(user_id) is .Some(kept) { .Ok(kept) } else {
+            let token = issue_token(user_id, email)?
+            Process.keep_token(user_id, token)
+            .Ok(token)
+        }
+    }) ?? { fail solace.AppError.internal("the mail token mint was cancelled") }
+    match minted { .Ok(token) => token, .Err(_) => fail solace.AppError.internal("the mail token mint failed") }
+}
+
+priv fn issue_token(user_id: str, email: str) -> MailAccessToken
+    needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let missing = solace.AppError.field("This Solace account does not have a provisioned mailbox yet.", "email")
+    let mailbox = mailbox_of(user_id, checked_email(email)?)? ?? { fail missing }
+    if mailbox.stalwart_account_id.is_empty() { fail missing }
+    let secret = owner_secret(user_id, mailbox.email)?
+    let bearer = try { owner_login_or_reset(mailbox.stalwart_account_id, mailbox.email, secret)? } catch { e => fail upstream(e) }
+    if vault_of(mailbox.id)? is .Some(_) { reconcile_activation(user_id, mailbox, bearer.token)? }
+    let expires_in = bearer.expires_in ?? TOKEN_LIFETIME
+    MailAccessToken { access_token: bearer.token.clone(), expires_in, expires_at: bearer.expires_at ?? solace.now().seconds() + expires_in }
+}
+
+/// Forgets the user's bearer, so the next caller mints a new one.
+pub fn invalidate_access_token(user_id: str) needs { Process } { Process.drop_token(user_id, .None) }
+/// Forgets only the bearer Stalwart rejected.
+pub fn invalidate_rejected_access_token(user_id: str, rejected: str) needs { Process } { Process.drop_token(user_id, .Some(rejected.clone())) }
+
+/// One JMAP request as the mailbox owner; a 401 replaces the cached bearer once.
+pub fn owner_jmap(user_id: str, email: str, using: [str], calls: Vec<std.json.Value>) -> std.json.Value
+    needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    for retried in [false, true] {
+        let token = access_token_for_user(user_id, email)?
+        try { return solace.stalwart.Admin.owner(token.access_token).request(using, calls.clone())? } catch {
+            solace.stalwart.AdminError.Status { code } if code == 401 && !retried => invalidate_access_token(user_id),
+            solace.stalwart.AdminError.Status { code } => fail solace.AppError.internal("Stalwart JMAP request failed with status $code."),
+            e => fail solace.AppError.internal(e.text()),
+        }
+    }
+    fail solace.AppError.internal("Stalwart JMAP request failed.")
+}

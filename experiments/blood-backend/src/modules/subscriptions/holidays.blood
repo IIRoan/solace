@@ -1,0 +1,32 @@
+/// The Thunderbird holiday feeds the apps offer, which become public holiday calendars.
+namespace solace.subscriptions
+
+const HOLIDAY_FEEDS: [str; 86] = [
+    "AlbaniaHolidays", "AlgeriaHolidaysArabic", "AlgeriaHolidays", "ArgentinaHolidays", "ArmeniaHolidays", "AustraliaHolidays", "AustrianHolidays",
+    "BelgianHolidays", "BelgianHolidaysFrench", "BoliviaHolidays", "BrazilHolidays", "BulgarianHolidays", "CanadaHolidays", "CanadaHolidaysFrench",
+    "ChileHolidays", "ChinaHolidays", "ColombianHolidays", "CostaRicaHolidays", "CroatiaHolidays", "CzechHolidays", "DenmarkHolidays",
+    "DominicanRepublicHolidays", "EstoniaHolidays", "FinlandHolidays", "FinlandHolidaysSwedish", "FrenchHolidays", "GermanHolidays", "GreeceHolidays",
+    "GuyanaHolidays", "HaitiHolidays", "HongKongHolidays", "HungarianHolidays", "IcelandHolidays", "IndiaHolidays", "IndonesiaHolidays",
+    "IrelandHolidays", "IrelandHolidaysIrish", "IsraelHolidays", "ItalianHolidays", "JapanHolidays", "KazakhstanHolidaysEnglish", "KenyaHolidays",
+    "LatviaHolidays", "LebanonHolidays", "LiechtensteinHolidays", "LithuanianHolidays", "LuxembourgHolidaysFrench", "LuxembourgHolidaysGerman",
+    "MalaysiaHolidays", "MaltaHolidays", "MexicoHolidays", "MoroccoHolidays", "NamibiaHolidays", "DutchHolidays", "DutchHolidaysEnglish",
+    "DutchHolidaysFrench", "DutchHolidaysGerman", "NewZealandHolidays", "NicaraguaHolidays", "NorwegianHolidays", "PakistanHolidays", "PeruHolidays",
+    "PhilippinesHolidays", "PolishHolidays", "PortugalHolidays", "PuertoRicoHolidays", "RomaniaHolidays", "RussiaHolidays", "SingaporeHolidays",
+    "SlovakHolidays", "SlovenianHolidays", "SouthAfricaHolidays", "SouthKoreaHolidays", "SpainHolidays", "SriLankaHolidays", "SwedishHolidays",
+    "SwissHolidays", "TaiwanHolidays", "ThailandHolidays", "TrinidadandTobagoHolidays", "TurkeyHolidays", "UkraineHolidays", "UKHolidays",
+    "USHolidays", "UruguayHolidays", "VietnamHolidays",
+]
+const HOLIDAY_PREFIX: str = "https://www.thunderbird.net/media/caldata/autogen/"
+
+/// Whether the URL, without query, fragment and trailing slashes, is one of them.
+fn is_holiday_feed(raw: str) -> bool {
+    let url = std.url.parse(contract.js_trim(raw)) ?? { return false }
+    let href = url.href()
+    let end = std.num.min(std.text.find(href, "?") ?? href.len(), std.text.find(href, "#") ?? href.len())
+    while end > 0 && href.byte(end - 1) == '/' { end -= 1 }
+    let file = href[0..end]
+    if !file.starts_with(HOLIDAY_PREFIX) || !file.ends_with(".ics") || file.len() < HOLIDAY_PREFIX.len() + 4 { return false }
+    let name = file[HOLIDAY_PREFIX.len()..file.len() - 4]
+    for i in 0..HOLIDAY_FEEDS.len() { if HOLIDAY_FEEDS[i] == name { return true } }
+    false
+}

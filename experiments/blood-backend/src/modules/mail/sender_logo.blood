@@ -1,0 +1,114 @@
+/// `/api/mail/sender-logo`: a domain's BIMI logo, shown only when its mark certificate chains to a pinned mark root.
+namespace solace.mail
+
+const LOGOS_PER_MINUTE: i64 = 120
+const LOGO_DAY_SECONDS: i64 = 86_400
+const CERTIFICATE: solace.fetch.Limits = solace.fetch.Limits { max_ms: 5_000, max_bytes: 65_536, max_redirects: 2 }
+/// The exact domain, then at most two parents, so a subdomain sender finds its organisation's record.
+const MAX_LOOKUPS: u64 = 3
+
+priv fn domain_name() -> contract.Rule {
+    contract.text().at_least(4).at_most(253).matches("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$$", is_domain)
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct MailSenderLogoRequest {
+    /// A From domain whose DMARC pass the client checked; sent in the body so it never sits in a URL.
+    @contract.Dto(rule: domain_name, schema: "\"maxLength\":253,\"minLength\":4") pub domain: str,
+}
+
+/// The domain's verified BIMI logo as a small WebP `data:` URL, or null.
+@derive(contract.Dto)
+pub struct MailSenderLogo { pub logo: contract.Nullable<str> }
+
+@derive(solace.web.Api)
+pub service SenderLogos {
+    /// The client asks only after DMARC passed for exactly this domain; the domain is neither stored nor logged.
+    @solace.web.post(path: "/api/mail/sender-logo", id: "getMailSenderLogo", tag: "Mail")
+    fn get_logo(user: solace.web.User, body: MailSenderLogoRequest) -> MailSenderLogo fails { solace.AppError, sql.Error }
+}
+
+pub layer SenderLogosLive: SenderLogos needs { sql.Db, solace.Settings, solace.Memory, native.Native, solace.System } {
+    fn get_logo(user: solace.web.User, body: MailSenderLogoRequest) -> MailSenderLogo fails { solace.AppError, sql.Error } {
+        solace.web.limit("mail-sender-logo", user.id, LOGOS_PER_MINUTE)?
+        let key = "sender-logo:${body.domain}"
+        // An empty answer is remembered too: most domains have no logo.
+        let logo = solace.Memory.recall(key) ?? {
+            let found = find_logo(body.domain) ?? ""
+            solace.Memory.remember(key, found, LOGO_DAY_SECONDS)
+            found
+        }
+        MailSenderLogo { logo: contract.Nullable.of(if logo.is_empty() { .None } else { .Some(logo) }) }
+    }
+}
+
+/// Lower-case labels of at most 63 letters, digits and inner hyphens, ending in a top-level domain of letters.
+priv fn is_domain(text: str) -> bool {
+    let labels = solace.split(text, '.')
+    if labels.len() < 2 { return false }
+    for i in 0..labels.len() {
+        let label = labels[i]
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+        let last = i + 1 == labels.len()
+        if last && label.len() < 2 { return false }
+        for k in 0..label.len() {
+            let c = label.byte(k)
+            let letter = c >= 'a' && c <= 'z'
+            if !letter && (last || (c != '-' && !std.text.is_ascii_digit(c))) { return false }
+        }
+    }
+    true
+}
+
+priv fn candidates(domain: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = domain.clone()
+    while out.len() < MAX_LOOKUPS && rest.contains(".") {
+        out.push(rest.clone())
+        rest = rest[(std.text.find(rest, ".") ?? 0) + 1..rest.len()].clone()
+    }
+    out
+}
+
+/// What the native check reads; `now` in seconds since 1970.
+@derive(contract.Dto)
+struct Mark { domain: str, pem: str, now: i64 }
+
+priv fn find_logo(domain: str) -> Option<str> needs { native.Native, solace.System } {
+    for candidate in candidates(domain) {
+        let .Some(record) = bimi_record(candidate) else { continue }
+        let location = certificate_location(record)?
+        let answer = (try solace.fetch.public(http.ClientRequest.get(location), CERTIFICATE)).ok()?
+        if answer.status < 200 || answer.status > 299 { return .None }
+        let mark = Mark { domain: candidate.clone(), pem: std.text.from_utf8_lossy(answer.body), now: solace.floor_div(solace.now().ms, 1000) }
+        let logo = (try native.Native.run("mark.logo", contract.encode(mark))).ok()?
+        return .Some(std.text.from_utf8_lossy(logo))
+    }
+    .None
+}
+
+/// One `v=BIMI1` TXT record at the selector, or none when there are zero or several.
+priv fn bimi_record(domain: str) -> Option<str> needs { native.Native } {
+    let answer = (try native.Native.run("mark.txt", "default._bimi.$domain.")).ok()?
+    let records = (try std.json.Value.parse(std.text.from_utf8_lossy(answer))).ok()?
+    let .List { items } = records else { return .None }
+    let found: Option<str> = .None
+    for i in 0..items.len() {
+        let text = items.get(i).as_str() ?? ""
+        if !std.text.ascii_lower_str(std.text.trim_start(text)).starts_with("v=bimi1") { continue }
+        if found is .Some(_) { return .None }
+        found = .Some(text.clone())
+    }
+    found
+}
+
+/// The `a=` certificate; a record without one is self-asserted and shows no logo.
+priv fn certificate_location(record: str) -> Option<str> {
+    for tag in solace.split(record, ';') {
+        let at = std.text.find(tag, "=") ?? { continue }
+        let value = std.text.trim(tag[at + 1..tag.len()])
+        if std.text.ascii_lower_str(std.text.trim(tag[0..at])) == "a" && value.starts_with("https://") { return .Some(value.clone()) }
+    }
+    .None
+}

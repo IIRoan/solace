@@ -1,0 +1,115 @@
+/// Recovery kits: account keys wrapped under a user-held key, with a salted scrypt verifier of the separate HKDF proof.
+namespace solace.e2ee
+
+const AUTH_KEY_PREFIX: str = "rk2:"
+const VERIFIER_PREFIX: str = "rk2:scrypt:"
+const KIT_COLUMNS: str = "auth_key_hash, wrapped_account_key, wrapped_search_key, key_version, created_at"
+
+@derive(sql.Row)
+pub struct RecoveryKit {
+    pub auth_key_hash: str,
+    pub wrapped_account_key: str,
+    pub wrapped_search_key: str,
+    pub key_version: i32,
+    pub created_at: solace.Instant,
+}
+
+/// `rk2:` and 32 base64url bytes, as `deriveRecoveryAuthKey` in `@workspace/e2ee` writes it.
+priv fn is_recovery_key(value: str) -> bool { solace.auth.has_key_format(value, AUTH_KEY_PREFIX) }
+
+fn RecoveryKit.verifier(k: RecoveryKit) -> Option<str> { (try std.text.strip_prefix(k.auth_key_hash, VERIFIER_PREFIX)).ok() }
+
+priv fn kit_of(user_id: str) -> Option<RecoveryKit> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(KIT_COLUMNS)} FROM user_recovery_kit WHERE user_id = $user_id".query_opt<RecoveryKit>()?
+}
+
+pub fn has_wrapped_kit(user_id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT EXISTS(SELECT 1 FROM user_recovery_kit WHERE user_id = $user_id AND wrapped_account_key <> '' AND wrapped_search_key <> '')".scalar<bool>()?
+}
+
+priv fn status_of(found: Option<RecoveryKit>, generation: i32) -> RecoveryKitStatus {
+    let .Some(kit) = found else { return RecoveryKitStatus { exists: false, requires_renewal: .None, created_at: .None } }
+    if kit.key_version != 2 || kit.key_version != generation || kit.verifier() is .None {
+        return RecoveryKitStatus { exists: false, requires_renewal: .Some(true), created_at: .None }
+    }
+    RecoveryKitStatus { exists: true, requires_renewal: .None, created_at: .Some(kit.created_at) }
+}
+
+priv fn notify(user: solace.web.User, created: bool) needs { solace.Settings, std.Log, solace.System } {
+    let message = solace.email.recovery_kit_changed(solace.email.greeting(user.name), created, solace.email.sign_in_url(solace.Settings.config()))
+    let _ = solace.email.send("recovery kit notification", user.email, message)
+}
+
+/// Replaces any earlier kit; the current password proves the caller is the owner, not just a session.
+priv fn store_kit(user: solace.web.User, r: RecoveryKitRequest) -> RecoveryKitStatus
+    needs { sql.Db, solace.auth.Hasher, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    if !is_recovery_key(r.recovery_auth_key) { fail solace.AppError.field("Recovery key is malformed", "recoveryAuthKey") }
+    if !solace.auth.is_auth_key(r.current_password) { fail solace.AppError.field("Only a derived auth key is accepted", "currentPassword") }
+    let wrapped = WrappedKeys.of(r.wrapped_account_key, r.wrapped_search_key, r.key_version)?
+    let stored = solace.auth.stored_password(user.id)?
+    if stored is .None || !solace.auth.verify_password(stored, r.current_password) {
+        fail solace.AppError.field("Incorrect password", "currentPassword")
+    }
+    let verifier: str = "$VERIFIER_PREFIX${solace.auth.hash_secret(r.recovery_auth_key)}"
+    let status = sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            lock_account(user.id)?
+            if solace.auth.stored_password(user.id)? != stored { fail solace.AppError.field("Incorrect password", "currentPassword") }
+            let generation = envelope_key_version(user.id)? ?? 1
+            if wrapped.version != 2 || wrapped.version != generation {
+                fail solace.AppError.conflict("Sign in again before creating a recovery kit.")
+            }
+            let kit = sql"""
+                INSERT INTO user_recovery_kit (user_id, auth_key_hash, wrapped_account_key, wrapped_search_key, key_version, created_at)
+                VALUES (${user.id}, $verifier, ${wrapped.account}, ${wrapped.search}, ${wrapped.version}, ${solace.now()})
+                ON CONFLICT (user_id) DO UPDATE SET auth_key_hash = excluded.auth_key_hash, wrapped_account_key = excluded.wrapped_account_key,
+                wrapped_search_key = excluded.wrapped_search_key, key_version = excluded.key_version, created_at = excluded.created_at
+                RETURNING ${sql.frag(KIT_COLUMNS)}
+                """.returning_one<RecoveryKit>()?
+            status_of(.Some(kit), generation)
+        }
+    })?
+    std.Log.info("Recovery kit stored", [])
+    notify(user, true)
+    status
+}
+
+priv fn remove_kit(user: solace.web.User) -> solace.schemas.SuccessMessage
+    needs { sql.Db, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            lock_account(user.id)?
+            let kit = kit_of(user.id)?
+            if kit is .None { fail solace.AppError.not_found("Recovery kit not found") }
+            let generation = envelope_key_version(user.id)? ?? { fail solace.AppError.conflict(KEY_RECOVERY_REQUIRED) }
+            if !status_of(kit, generation).exists { fail solace.AppError.not_found("Recovery kit not found") }
+            let _ = sql"DELETE FROM user_recovery_kit WHERE user_id = ${user.id}".exec()?
+        }
+    })?
+    std.Log.info("Recovery kit removed", [])
+    notify(user, false)
+    solace.schemas.SuccessMessage { success: true, message: "Recovery kit removed" }
+}
+
+/// The account and kit an email and recovery key prove.
+pub struct Recovered { pub user: solace.auth.Account, pub kit: RecoveryKit }
+
+/// `None` for an unknown email, no kit or a wrong key alike, all after the same work.
+pub fn proven(email: str, recovery_auth_key: str, lock: bool) -> Option<Recovered>
+    needs { sql.Db, solace.auth.Hasher } fails { sql.Error } {
+    let locking = if lock { sql.frag("FOR UPDATE") } else { sql.frag("") }
+    let user = solace.auth.user_by_email(solace.addresses.normalize(email))?
+    let id: str = if user is .Some(u) { u.id.clone() } else { "" }
+    if lock { lock_account(id)? }
+    // An unknown email still runs the kit lookup and the hash, so the response time says nothing about who has an account.
+    let kit = sql"SELECT ${sql.frag(KIT_COLUMNS)} FROM user_recovery_kit WHERE user_id = $id $locking".query_opt<RecoveryKit>()?
+    // The kit may be the only remaining copy of the keys if the password envelope is absent.
+    let generation = envelope_key_version(id)? ?? 2
+    let verifier: Option<str> = if kit is .Some(k) { k.verifier() } else { .None }
+    let matches = solace.auth.verify_secret(verifier, recovery_auth_key)
+    if !matches || !is_recovery_key(recovery_auth_key) { return .None }
+    let .Some(found) = move user else { return .None }
+    let .Some(k) = move kit else { return .None }
+    if k.key_version != 2 || k.key_version != generation { return .None }
+    .Some(Recovered { user: found, kit: k })
+}

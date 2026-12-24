@@ -1,0 +1,156 @@
+/// Looking up, importing and declining mailed ICS: it becomes the attendee's copy, staged until answered.
+namespace solace.invitations
+
+const MAX_ICS_BYTES: u64 = 1_048_576
+const MAX_EVENTS: u64 = 100
+
+/// One ICS file and what the summary calls it.
+struct Source { id: str, ics: str }
+
+/// Whose copies an import writes, and where.
+struct Place { user: str, home: Home, account: Option<str> }
+
+/// How a file is imported; without a status it is staged.
+struct Import {
+    status: Option<solace.ics.Status> = .None,
+    /// The importing user's own address, whose attendee row takes `status`.
+    own: str = "",
+    calendar_id: Option<str> = .None,
+    /// What the client sealed, by UID.
+    sealed: std.SecureMap<str, InvitationEncryptionEntry>,
+}
+
+pub fn lookup(user: str, external_id: str) -> InvitationLookup needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let uid = contract.js_trim(external_id)
+    if uid.is_empty() { fail solace.AppError.field("External event id is required", "externalId") }
+    let found = copies(user, [uid])?
+    let row = found.try_pop() ?? { return InvitationLookup { event: contract.Nullable.of(.None) } }
+    InvitationLookup { event: contract.Nullable.of(.Some(solace.events.view_event(row)?)) }
+}
+
+/// Entries by trimmed UID, without blank ones.
+fn by_uid(entries: Vec<InvitationEncryptionEntry>) -> std.SecureMap<str, InvitationEncryptionEntry> needs { std.sys.Random } {
+    let out: std.SecureMap<str, InvitationEncryptionEntry> = std.SecureMap.with_key(solace.ics.random_key())
+    for given in entries {
+        let entry = given.clone()
+        entry.external_id = contract.js_trim(given.external_id)
+        entry.encrypted_content = contract.js_trim(given.encrypted_content)
+        if !entry.external_id.is_empty() && !entry.encrypted_content.is_empty() { out.insert(entry.external_id.clone(), entry) }
+    }
+    out
+}
+
+/// A decrypted invitation the client posts; a status accepts it, otherwise it is staged.
+pub fn import_ics(user: solace.web.User, body: ImportInvitationRequest) -> InvitationImportSummary
+    needs { sql.Db, solace.subscriptions.Process, std.Log, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    let entries = body.encryption ?? []
+    for entry in entries { solace.events.require_bound_content(.Some(entry.encrypted_content.clone()), entry.encryption_key_version)? }
+    let how = Import {
+        status: solace.ics.status_named(body.status ?? ""), own: own_address(user), calendar_id: body.calendar_id.clone(), sealed: by_uid(entries),
+    }
+    import_files(user.id, 1, [Source { id: "Decrypted mail invitation", ics: body.ics_content.clone() }], how)?
+}
+
+/// Imports each file on its own: parse errors and failures land in the summary, not in the answer's status.
+fn import_files(user: str, messages: u64, files: Vec<Source>, how: Import) -> InvitationImportSummary
+    needs { sql.Db, solace.subscriptions.Process, std.Log, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let summary = InvitationImportSummary { messages_scanned: messages.to_i64(), ics_parts_found: files.len().to_i64() }
+    if files.is_empty() { return summary }
+    let timezone = solace.zones.resolve(.Some(solace.notifications.preferences(user)?.timezone))
+    let target: Option<Home> = if how.status is .Some(_) { accepted_calendar(user, how.calendar_id)? } else { .Some(staging_calendar(user)?) }
+    let .Some(home) = target else {
+        summary.errors.push("No writable calendar is available for ICS mail imports.")
+        return summary
+    }
+    let account: Option<str> = if solace.mail.entry_by_user(user)? is .Some(mailbox) { .Some(mailbox.stalwart_account_id.clone()) } else { .None }
+    let place = Place { user: user.clone(), home, account }
+    for file in files {
+        let errors: Vec<str> = []
+        let (created, updated) = import_file(place, file, timezone, how, mut errors) ?? {
+            // A database's own words never reach the client.
+            errors.push("Unknown ICS import error")
+            (0, 0)
+        }
+        summary.events_created += created
+        summary.events_updated += updated
+        for error in errors { summary.errors.push("${file.id}: $error") }
+    }
+    if summary.events_created > 0 || summary.events_updated > 0 {
+        std.Log.info("Imported calendar changes from mail", [
+            .Str("calendar_id", place.home.id), .Int("events_created", summary.events_created), .Int("events_updated", summary.events_updated),
+            .Int("events_deleted", summary.events_deleted),
+        ])
+    }
+    summary
+}
+
+/// Imports one file, noting in `errors` what was left out, and counts the copies made and changed.
+priv fn import_file(place: Place, file: Source, timezone: str, how: Import, mut errors: Vec<str>) -> (i64, i64)
+    needs { sql.Db, solace.subscriptions.Process, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    if file.ics.len() > MAX_ICS_BYTES {
+        errors.push("ICS content exceeds the 1 MB size limit and was skipped.")
+        return (0, 0)
+    }
+    let parsed = solace.subscriptions.Process.parse_invitation(file.ics, timezone)
+    errors.append_cloned(parsed.errors)
+    if parsed.events.is_empty() {
+        errors.push("no valid ICS events found.")
+        return (0, 0)
+    }
+    if parsed.events.len() > MAX_EVENTS {
+        errors.push("ICS file contains ${parsed.events.len()} events which exceeds the limit of $MAX_EVENTS; skipped.")
+        return (0, 0)
+    }
+    if parsed.method == "CANCEL" { return (0, cancel(place.user, [event.uid.clone() for event in parsed.events])?) }
+    // Only the hidden staging calendar holds copies the server can read; other calendars take what the client sealed.
+    let home = place.home
+    if !solace.calendars.is_staging(home.kind, home.is_sync_only, home.is_visible, home.name) {
+        for event in parsed.events {
+            if !how.sealed.contains_str(event.uid) {
+                errors.push("This calendar requires encrypted event details; automatic server-side mail import is unavailable.")
+                return (0, 0)
+            }
+        }
+    }
+    store(place, parsed.events, how)?
+}
+
+/// Marks every copy of these UIDs cancelled and counts them.
+priv fn cancel(user: str, uids: Vec<str>) -> i64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = solace.now()
+    sql"""
+        UPDATE calendar_event SET is_cancelled = true, synced_at = $at, updated_at = $at
+        WHERE user_id = $user AND ${sql.in_list(sql.frag("external_id"), uids)} AND subscription_id IS NULL
+        """.exec()?
+}
+
+/// Replies to the organizer and keeps a hidden declined copy, so mail never stages the invitation again.
+pub fn decline_ics(user: solace.web.User, ics: str)
+    needs { sql.Db, solace.subscriptions.Process, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    if ics.len() > MAX_ICS_BYTES { fail solace.AppError.internal("ICS content exceeds the 1 MB size limit.") }
+    let timezone = solace.zones.resolve(.Some(solace.notifications.preferences(user.id)?.timezone))
+    let parsed = solace.subscriptions.Process.parse_invitation(ics, timezone)
+    if parsed.events.is_empty() { return }
+    let event = parsed.events[0].clone()
+    let own = own_address(user)
+    if !own.is_empty() {
+        if event.participants.find({ p => p.role == .Organizer }) is .Some(organizer) {
+            send_reply(Reply {
+                organizer: organizer.email.clone(), attendee: own.clone(), title: event.title.clone(), uid: event.uid.clone(), start: event.start, end: event.end,
+                all_day: event.all_day, timezone: .Some(event.timezone.clone()), status: .Declined,
+            })
+        }
+    }
+    let people = solace.subscriptions.participant_inputs(event.participants)
+    for p in mut people { if !own.is_empty() && own_form(p.email) == own { p.status = .Some("declined") } }
+    let known = copies(user.id, [event.uid.clone()])?
+    let id: str = if known.is_empty() {
+        // Only the invitation's identity and time are kept, not the declined event's text.
+        event.title = ""
+        event.description = .None
+        event.location = .None
+        solace.events.insert_event(copy_of(event, solace.cuid(), user.id, staging_calendar(user.id)?.id))?.id
+    } else { known[0].id.clone() }
+    if !known.is_empty() { stage_declined(user.id, id)? }
+    let _ = solace.events.sync_participants(id, people, .None)?
+}

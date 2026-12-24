@@ -1,0 +1,25 @@
+/// Authorizes the Stalwart admin UI's outer gate without granting a Stalwart credential.
+namespace solace.mail
+
+pub layer AdminGate: AdminAccess needs { sql.Db, solace.Settings, solace.auth.CookieJar, std.sys.Clock } {
+    fn authorize(mut cx: solace.web.Context) -> http.Response fails { solace.AppError, sql.Error } {
+        cx.answer_header("cache-control", "no-store")
+        let config = solace.Settings.config()
+        let denied = solace.AppError.not_found("Not Found")
+        let client = gateway_client(cx, config.admin_gate_key) ?? { fail denied }
+        solace.web.limit("stalwart-admin-access", client, 240)?
+        let user = solace.auth.require_user(mut cx)?
+        if !config.admin_user_ids.contains(user.id) { fail denied }
+        http.Response.empty(204)
+    }
+}
+
+/// The client address the gateway forwards, once it proved its key; a short or missing key refuses everyone.
+priv fn gateway_client(cx: solace.web.Context, key: Option<str>) -> Option<str> {
+    let expected = key ?? ""
+    let given: Vec<str> = []
+    for h in cx.headers { if h.name.eq_ignore_ascii_case("x-solace-admin-gate") { given.push(h.value.clone()) } }
+    if expected.len() < 32 || given.len() != 1 || !solace.same_secret(solace.sha256_hex(expected), solace.sha256_hex(given[0])) { return .None }
+    let ip = cx.header("x-real-ip") ?? ""
+    if solace.web.is_ip(ip) { .Some(ip) } else { .None }
+}

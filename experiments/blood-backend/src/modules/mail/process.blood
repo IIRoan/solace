@@ -1,0 +1,151 @@
+/// What mail remembers in this process, and the per-user locks that serialize provisioning across processes.
+namespace solace.mail
+
+const TOKEN_SKEW_MS: i64 = 60_000
+const LIMITS_MS: i64 = 60_000
+const PRUNE_MS: i64 = 60_000
+const LOCK_SLOTS: u64 = 2
+/// Half of `solace.main.WORKERS`: a burst of mailbox setups is refused with "busy" before it takes every worker from other requests.
+const MAX_CALLERS: i64 = 16
+const LOCK_WAIT_MS: i64 = 5_000
+const MONITOR_LOCK: i64 = 0x534f_4c41_4345_0013
+
+struct Kept {
+    tokens: Map<str, MailAccessToken>,
+    next_prune: i64,
+    steps: Map<str, bool>,
+    limits: contract.Nullable<MailServerLimits>,
+    limits_until: i64,
+    /// Requests that hold or wait for a lock.
+    callers: i64,
+}
+
+/// One per process, closed after the last request; not marked `linear`, because only plain structs are shareable.
+pub struct Memory {
+    priv kept: std.sync.Shared<std.sync.Mutex<Kept>>,
+    priv mints: std.sync.SingleFlight<str, MailAccessToken, bool>,
+    /// Waiting for a lock must not use up the connections requests run on.
+    priv locks: sql.pg.Pool,
+}
+
+pub fn Memory.open(database_url: str) -> Memory fails { sql.Error } {
+    let url = pg.Config.from_url(database_url) ?? { fail sql.Error.Usage }
+    let config = sql.pg.PoolConfig.from_pg(url)
+    config.max_size = LOCK_SLOTS
+    config.acquire_timeout_ms = 10_000
+    let locks = sql.pg.Pool.open(config)?
+    let kept = Kept { tokens: Map.new(), next_prune: 0, steps: Map.new(), limits: contract.Nullable.of(.None), limits_until: 0, callers: 0 }
+    Memory { kept: std.sync.Shared.new_mutex(kept), mints: std.sync.SingleFlight.new(), locks }
+}
+
+pub fn Memory.close(move m: Memory) needs { std.sys.Net, std.sys.Poll } {
+    let Memory { kept, mints, locks } = move m
+    std.sync.Shared.release_mutex(move kept)
+    mints.release()
+    locks.close()
+}
+
+/// A user's mailbox, against provisioning, rotation and deletion elsewhere, or the monitoring pass.
+pub enum LockOf { Mailbox { user_id: str }, Monitor }
+
+pub shareable service Process {
+    /// The user's bearer until a minute before it expires.
+    fn token(user_id: str) -> Option<MailAccessToken>
+    fn keep_token(user_id: str, token: MailAccessToken)
+    /// Forgets the user's bearer, or only `rejected`, so that a newer one stays.
+    fn drop_token(user_id: str, rejected: Option<str>)
+    /// Concurrent callers for one user mint once.
+    fn mints() -> std.sync.SingleFlight<str, MailAccessToken, bool>
+    /// Whether this process already did a step that Stalwart remembers.
+    fn did(step: str) -> bool
+    fn remember(step: str)
+    fn limits() -> Option<contract.Nullable<MailServerLimits>>
+    fn keep_limits(limits: contract.Nullable<MailServerLimits>)
+    /// Holds `what` against every other process until [[Process.unlock]]; `None` when it is held and `wait` is off.
+    fn lock(what: LockOf, wait: bool) -> Option<u64> fails { solace.AppError }
+    fn unlock(id: u64)
+}
+
+pub layer Remembered(m: Memory): Process needs { solace.System } {
+    fn token(user_id: str) -> Option<MailAccessToken> {
+        let soon = solace.floor_div(solace.now().ms + TOKEN_SKEW_MS, 1000)
+        m.kept.with_mutex(|mut k| {
+            if k.tokens.get_view(user_id) is .Some(t) && t.expires_at > soon { .Some(t.to_owned()) } else { .None }
+        })
+    }
+    fn keep_token(user_id: str, token: MailAccessToken) {
+        let now = solace.now().ms
+        m.kept.with_mutex(|mut k| {
+            if now >= k.next_prune {
+                k.tokens.retain(|_, t| { t.expires_at > now / 1000 })
+                k.next_prune = now + PRUNE_MS
+            }
+            k.tokens.insert(user_id.clone(), token.clone())
+        })
+    }
+    fn drop_token(user_id: str, rejected: Option<str>) {
+        m.kept.with_mutex(|mut k| {
+            let stays = rejected is .Some(old) && k.tokens.get_view(user_id) is .Some(t) && t.access_token != old
+            if !stays { let _ = k.tokens.remove(user_id) }
+        })
+    }
+    fn mints() -> std.sync.SingleFlight<str, MailAccessToken, bool> { m.mints.share() }
+    fn did(step: str) -> bool { m.kept.with_mutex(|mut k| { k.steps.contains(step) }) }
+    fn remember(step: str) { m.kept.with_mutex(|mut k| { k.steps.insert(step.clone(), true); () }) }
+    fn limits() -> Option<contract.Nullable<MailServerLimits>> {
+        let now = solace.now().ms
+        m.kept.with_mutex(|mut k| { if now < k.limits_until { .Some(k.limits.clone()) } else { .None } })
+    }
+    fn keep_limits(limits: contract.Nullable<MailServerLimits>) {
+        let until = solace.now().ms + LIMITS_MS
+        m.kept.with_mutex(|mut k| {
+            k.limits = limits.clone()
+            k.limits_until = until
+        })
+    }
+    fn lock(what: LockOf, wait: bool) -> Option<u64> fails { solace.AppError } {
+        if m.kept.with_mutex(|mut k| { k.callers += 1; k.callers > MAX_CALLERS }) {
+            leave(m)
+            fail busy()
+        }
+        let held = provide { sql.pg.Pooled(m.locks) } { acquire(what, wait) ?? { leave(m); fail busy() } }
+        if held is .None {
+            leave(m)
+            if wait { fail busy() }
+        }
+        held
+    }
+    fn unlock(id: u64) {
+        provide { sql.pg.Pooled(m.locks) } { sql.Db.rollback(id) ?? () }
+        leave(m)
+    }
+}
+
+priv fn leave(m: Memory) { m.kept.with_mutex(|mut k| { k.callers -= 1; () }) }
+
+priv fn busy() -> solace.AppError { solace.AppError.upstream(503, "Mailbox preparation is busy. Try again shortly.") }
+
+/// The transaction that holds the advisory lock; ending it, or losing its connection, gives the lock back.
+priv fn acquire(what: LockOf, wait: bool) -> Option<u64> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id = sql.Db.begin(.Deferred)?
+    let deadline = solace.now().ms + LOCK_WAIT_MS
+    loop {
+        if try_lock(id, what) ?? { sql.Db.rollback(id) ?? (); fail sql.Error.Busy } { return .Some(id) }
+        if !wait || solace.now().ms >= deadline { break }
+        std.time.sleep(std.time.millis(50))
+    }
+    sql.Db.rollback(id)?
+    .None
+}
+priv fn try_lock(id: u64, what: LockOf) -> bool needs { sql.Db } fails { sql.Error } {
+    let query = match what {
+        .Mailbox { user_id } => sql"SELECT pg_try_advisory_xact_lock(hashtextextended(${user_id}::text, 110013))",
+        .Monitor => sql"SELECT pg_try_advisory_xact_lock(${MONITOR_LOCK})",
+    }
+    provide { sql.InTx(id) } { query.scalar<bool>()? }
+}
+
+/// Waits a few seconds for the user's mailbox lock; the caller unlocks it.
+pub fn provisioning_lock(user_id: str) -> u64 needs { Process } fails { solace.AppError } {
+    Process.lock(.Mailbox { user_id: user_id.clone() }, true)? ?? { fail busy() }
+}

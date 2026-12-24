@@ -1,0 +1,100 @@
+/// Key envelopes are stored as the client sent them (trimmed, defaults filled in); the server never unwraps them.
+namespace solace.e2ee
+
+const LOCAL_WRAP: str = "AES-GCM-256-LOCAL-v2"
+const DEVICE_COLUMNS: str = "id, user_id, device_id, device_label, public_key, public_key_algorithm, wrapped_account_key, wrapped_search_key, wrap_algorithm, key_version, last_seen_at, created_at, updated_at"
+const CALENDAR_COLUMNS: str = "id, name, encrypted_name, blind_index_tokens, encryption_state, encryption_key_version, color, kind, is_default, is_visible, created_at, updated_at"
+const CATEGORY_COLUMNS: str = "id, name, encrypted_name, blind_index_tokens, encryption_state, encryption_key_version, color, is_active, created_at, updated_at"
+const EVENT_COLUMNS: str = "id, title, description, encrypted_content, blind_index_tokens, encryption_state, encryption_key_version, start, \"end\", timezone, all_day, location, color, calendar_id, category_id, reminder, recurrence, parent_event_id, created_at, updated_at"
+
+pub layer Live: E2ee needs { sql.Db, solace.auth.Hasher, solace.Settings, std.Log, solace.System } {
+    fn bootstrap(user: solace.web.User) -> E2eeBootstrap fails { sql.Error } {
+        let envelope = password_envelope(user.id)?
+        let recovering = envelope is .None && has_wrapped_kit(user.id)?
+        E2eeBootstrap {
+            enabled: true,
+            algorithms: E2eeAlgorithms { content: "AES-GCM-256", blind_index: "HMAC-SHA-256", wrapping: LOCAL_WRAP, password_wrapping: PASSWORD_WRAP },
+            devices: sql"SELECT ${sql.frag(DEVICE_COLUMNS)} FROM user_encryption_device WHERE user_id = ${user.id} ORDER BY last_seen_at DESC, created_at".query_as<EncryptionDevice>()?,
+            password_envelope: contract.Nullable.of(envelope),
+            recovery_kit_required: if recovering { .Some(true) } else { .None },
+            calendars: sql"SELECT ${sql.frag(CALENDAR_COLUMNS)} FROM calendar WHERE user_id = ${user.id} ORDER BY is_default DESC, name".query_as<EncryptionCalendar>()?,
+        }
+    }
+
+    fn reset_snapshot(user: solace.web.User) -> ResetSnapshot fails { sql.Error } {
+        ResetSnapshot {
+            calendars: sql"SELECT ${sql.frag(CALENDAR_COLUMNS)} FROM calendar WHERE user_id = ${user.id} AND kind = 'owned' ORDER BY is_default DESC, name".query_as<EncryptionCalendar>()?,
+            categories: sql"SELECT ${sql.frag(CATEGORY_COLUMNS)} FROM event_category WHERE user_id = ${user.id} AND is_active ORDER BY name, created_at".query_as<EncryptionCategory>()?,
+            events: sql"SELECT ${sql.frag(EVENT_COLUMNS)} FROM calendar_event WHERE user_id = ${user.id} AND NOT is_synced ORDER BY updated_at, created_at".query_as<EncryptionEvent>()?,
+        }
+    }
+
+    fn upgrades(user: solace.web.User) -> EncryptionUpgrades fails { sql.Error } { report_upgrades(user.id)? }
+
+    fn retained_content(user: solace.web.User, query: RetainedContentQuery) -> RetainedContentInventory fails { solace.AppError, sql.Error } {
+        retained_inventory(user.id, query)?
+    }
+
+    fn reseal(user: solace.web.User, body: ResealRetainedContentRequest) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error } {
+        reseal_retained(user.id, body)?
+        solace.schemas.SuccessMessage { success: true, message: "Content resealed" }
+    }
+
+    fn register_device(user: solace.web.User, body: RegisterDeviceRequest) -> EncryptionDevice fails { solace.AppError, sql.Error } {
+        let device_id = required(body.device_id, "Device ID is required", "deviceId")?
+        let public_key = required(body.public_key, "Public key is required", "publicKey")?
+        let version = checked_version(body.key_version)?
+        let local: Option<str> = .Some(LOCAL_WRAP)
+        if version != 2 || public_key != "local-device-key-v2" || body.public_key_algorithm != local || body.wrap_algorithm != local {
+            fail solace.AppError.conflict("Update Solace to register this device's encryption keys.")
+        }
+        let at = solace.now()
+        let device = sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                lock_account(user.id)?
+                let current = envelope_key_version(user.id)?
+                if (current is .None && has_wrapped_kit(user.id)?) || (current ?? version) != version {
+                    fail solace.AppError.conflict(KEY_RECOVERY_REQUIRED)
+                }
+                sql"""
+                    INSERT INTO user_encryption_device (id, user_id, device_id, device_label, public_key, public_key_algorithm,
+                    wrapped_account_key, wrapped_search_key, wrap_algorithm, key_version, last_seen_at, created_at, updated_at)
+                    VALUES (${solace.cuid()}, ${user.id}, $device_id, NULL, $public_key, $LOCAL_WRAP, '', '', $LOCAL_WRAP, $version, $at, $at, $at)
+                    ON CONFLICT (user_id, device_id) DO UPDATE SET device_label = excluded.device_label, public_key = excluded.public_key,
+                    public_key_algorithm = excluded.public_key_algorithm, wrapped_account_key = excluded.wrapped_account_key,
+                    wrapped_search_key = excluded.wrapped_search_key, wrap_algorithm = excluded.wrap_algorithm,
+                    key_version = excluded.key_version, last_seen_at = excluded.last_seen_at, updated_at = excluded.updated_at
+                    RETURNING ${sql.frag(DEVICE_COLUMNS)}
+                    """.returning_one<EncryptionDevice>()?
+            }
+        })?
+        std.Log.info("E2EE device registered", [.Str("device_row", device.id)])
+        device
+    }
+
+    fn delete_device(user: solace.web.User, path: DevicePath) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error } {
+        solace.web.limit("e2ee-devices", user.id, 30)?
+        if sql"DELETE FROM user_encryption_device WHERE user_id = ${user.id} AND device_id = ${path.device_id}".exec()? == 0 {
+            fail solace.AppError.not_found("Encryption device not found")
+        }
+        std.Log.info("E2EE device removed", [])
+        solace.schemas.SuccessMessage { success: true, message: "Encryption device removed" }
+    }
+
+    fn store_envelope(user: solace.web.User, body: PasswordEnvelopeRequest) -> PasswordEnvelope fails { solace.AppError, sql.Error } {
+        // Only an enrollment checks a password, which shares the hashing slots every sign-in needs.
+        if body.enrollment_auth_key is .Some(_) { solace.web.limit("encryption-enrollment", user.id, 5)? }
+        store_password_envelope(user, body)?
+    }
+
+    fn recovery_kit(user: solace.web.User) -> RecoveryKitStatus fails { sql.Error } {
+        status_of(kit_of(user.id)?, envelope_key_version(user.id)? ?? 2)
+    }
+
+    fn store_recovery_kit(user: solace.web.User, body: RecoveryKitRequest) -> RecoveryKitStatus fails { solace.AppError, sql.Error } {
+        solace.web.limit("recovery-kit", user.id, 5)?
+        store_kit(user, body)?
+    }
+
+    fn delete_recovery_kit(user: solace.web.User) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error } { remove_kit(user)? }
+}

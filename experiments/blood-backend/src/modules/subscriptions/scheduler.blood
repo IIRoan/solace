@@ -1,0 +1,76 @@
+/// The background sync of the `jobs` process: 5 seconds after start and then every 15 minutes, each due feed in one process.
+namespace solace.subscriptions
+
+const FIRST_RUN_MS: i64 = 5_000
+const PERIOD_MS: i64 = 900_000
+/// Feeds synced within this window are not due, whatever their own interval.
+const DUE_AFTER_MINUTES: i64 = 15
+/// A pause after every few feeds, to be gentle on calendar servers.
+const BATCH: u64 = 5
+const BATCH_PAUSE_MS: i64 = 1_000
+const KEPT_LOGS: i64 = 50
+
+/// Runs [[sync_due]] on schedule until `stop` is cancelled; a tick that comes due during a run is skipped.
+pub fn run_scheduler(stop: std.tasks.CancelToken) needs { sql.Db, Process, solace.fetch.Outside, std.Log, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let next = solace.now().ms + PERIOD_MS
+    let wait = FIRST_RUN_MS
+    while !stop.wait_timeout((wait * 1_000_000).to_u64()) {
+        sync_due()
+        while next <= solace.now().ms {
+            std.Log.warn("Skipping scheduled sync because a previous sync is still running", [])
+            next += PERIOD_MS
+        }
+        wait = std.num.max(next - solace.now().ms, 0)
+        next += PERIOD_MS
+    }
+}
+
+/// Active readable feeds, never-synced ones last; a sealed one syncs only when a client sends its URL.
+priv fn due() -> Vec<Feed> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"""
+        SELECT ${sql.frag(FEED)} FROM calendar_subscription
+        WHERE is_active AND encrypted_url IS NULL AND (last_sync_at IS NULL OR last_sync_at < ${solace.now().plus_minutes(0 - DUE_AFTER_MINUTES)}) ORDER BY last_sync_at
+        """.query_as<Feed>()?
+}
+
+/// Stamps a feed that is still due and that no other process synced since it was listed.
+fn claim(feed: Feed) -> Option<Feed> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"""
+        UPDATE calendar_subscription SET last_sync_at = ${solace.now()}
+        WHERE id = ${feed.id} AND is_active AND encrypted_url IS NULL AND last_sync_at IS NOT DISTINCT FROM ${feed.last_sync_at}::timestamp
+        RETURNING ${sql.frag(FEED)}
+        """.returning_opt<Feed>()?
+}
+
+priv fn log_failure(message: str, feed: str, e: solace.AppError) needs { std.Log } { std.Log.error(message, [.Str("subscription_id", feed), .Str("code", e.code)]) }
+
+/// Syncs every due feed whose own interval has passed, then keeps each feed's newest logs; failures are logged, never raised.
+pub fn sync_due() needs { sql.Db, Process, solace.fetch.Outside, std.Log, std.sys.Clock, std.sys.Random } {
+    let feeds = try { due()? } catch { e => {
+        let reason = solace.AppError.of_sql(e).code
+        std.Log.error("Error during scheduled sync", [.Str("code", reason)])
+        return
+    } }
+    for i in 0..feeds.len() {
+        if i > 0 && i % BATCH == 0 { std.time.sleep(std.time.millis(BATCH_PAUSE_MS)) }
+        let interval = feeds[i].sync_interval_minutes.to_i64() * 60_000
+        if feeds[i].last_sync_at is .Some(at) { if solace.now().ms - at.ms < interval { continue } }
+        let claimed = try { claim(feeds[i])? } catch { e => {
+            log_failure("Failed to claim subscription for sync", feeds[i].id, solace.AppError.of_sql(e))
+            continue
+        } }
+        let .Some(feed) = claimed else { continue }
+        let url = feed.url.clone()
+        try { let _ = sync_feed(feed, .Url(url))? } catch { e => log_failure("Failed to sync subscription", feeds[i].id, e) }
+    }
+    try {
+        let _ = sql"""
+            DELETE FROM calendar_sync_log WHERE id IN (SELECT id FROM (
+                SELECT id, row_number() OVER (PARTITION BY subscription_id ORDER BY started_at DESC) AS position FROM calendar_sync_log) AS ranked
+            WHERE position > $KEPT_LOGS)
+            """.exec()?
+    } catch { e => {
+        let reason = solace.AppError.of_sql(e).code
+        std.Log.error("Error cleaning up sync logs", [.Str("code", reason)])
+    } }
+}

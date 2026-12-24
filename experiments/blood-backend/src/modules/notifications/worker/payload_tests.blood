@@ -1,0 +1,83 @@
+/// What a job row may carry.
+namespace solace.notifications.worker
+
+test "content fields are rejected" {
+    for raw in [
+        r#"{"kind":"event_reminder","eventId":"e1","description":"x"}"#, r#"{"kind":"event_reminder","location":"x"}"#,
+        r#"{"kind":"new_mail","preview":"x"}"#, r#"{"kind":"birthday"}"#, r#"{"kind":"event_reminder","minutesBefore":"5"}"#, "not json", "[]", "5",
+    ] { assert Payload.parse(raw) is .None }
+}
+
+test "a null payload reads as empty" { assert Payload.parse("null") == .Some(Payload {}) }
+
+test "metadata and mail refs are allowed" {
+    assert Payload.parse(r#"{"kind":"event_reminder","eventId":" e1 ","minutesBefore":15}"#)
+        == .Some(Payload { kind: "event_reminder", event_id: "e1", minutes_before: .Some(15) })
+    assert Payload.parse(r#"{"kind":"new_mail","emailId":"m1","accountId":"a1","inboundCount":3}"#)
+        == .Some(Payload { kind: "new_mail", email_id: "m1", account_id: "a1", inbound_count: .Some(3) })
+}
+
+test "plaintext keys are refused" {
+    for key in ["subject", "title", "fromName"] { assert Payload.parse("{\"kind\":\"new_mail\",\"emailId\":\"m1\",\"$key\":\"Secret\"}") is .None }
+}
+
+test "refs must match the kind" {
+    assert Payload.parse(r#"{"kind":"event_reminder","emailId":"m1"}"#) is .None
+    assert Payload.parse(r#"{"kind":"event_reminder","accountId":"a1"}"#) is .None
+    assert Payload.parse(r#"{"kind":"new_mail","eventId":"e1"}"#) is .None
+    assert Payload.parse(r#"{"kind":"new_mail","emailFallback":true}"#) is .None
+    assert Payload.parse(r#"{"kind":"event_reminder","eventId":"e1","emailFallback":true}"#)
+        == .Some(Payload { kind: "event_reminder", event_id: "e1", email_fallback: true })
+}
+
+test "opaque ids are bounded" {
+    assert Payload.parse("{\"eventId\":\"${"x".repeat(129)}\"}") is .None
+    assert Payload.parse("{\"eventId\":\"${"x".repeat(128)}\"}") is .Some(_)
+}
+
+priv fn channels(email: bool, push: bool, device: bool, own_mailbox: bool) -> str {
+    std.text.join(Due { email, push, has_push_device: device, mails_to_own_mailbox: own_mailbox }.channels(), "+")
+}
+
+test "channels follow settings and devices" {
+    assert channels(true, true, true, false) == "email+push"
+    assert channels(true, true, false, false) == "email"
+    assert channels(false, true, true, false) == "push"
+    assert channels(false, false, true, true) == ""
+}
+
+test "own mailbox users get exactly one reminder" {
+    assert channels(true, true, true, true) == "push"
+    assert channels(true, true, false, true) == "email"
+    assert channels(true, false, true, true) == "email"
+}
+
+test "payloads carry opaque refs and flag the push that stands in for the email" {
+    let due = Due {
+        id: "n1", event_id: "e1", user_id: "u1", minutes_before: 15, notification_time: solace.Instant { ms: 1_700_000_000_000 },
+        email: true, push: true, has_push_device: true, mails_to_own_mailbox: true,
+    }
+    let push = due.payload("push").json()
+    assert json(push) == json(r#"{"scheduleId":"n1","kind":"event_reminder","eventId":"e1","minutesBefore":15,"dueAt":1700000000,"emailFallback":true}"#)
+    assert Payload.parse(push) == .Some(due.payload("push"))
+    assert !due.payload("email").email_fallback
+    // The push shows the start from when it was due, not from when it went out.
+    assert due.payload("email").due_at == .Some(1_700_000_000)
+    assert !(Payload { kind: "event_reminder" }.json().contains("dueAt"))
+}
+
+test "retries back off, then cap" {
+    let delays: Vec<i64> = []
+    for attempts in [0i32, 1, 2, 3, 6, 7, 8] { delays.push(retry_delay(attempts)) }
+    assert delays == [15, 15, 30, 60, 480, 900, 900]
+}
+
+test "each app receives only its own pushes" {
+    for bundle in ["onl.solace.calendar", "onl.solace.calendar.dev"] {
+        assert solace.push.receives(bundle, "event_reminder") && !solace.push.receives(bundle, "new_mail")
+    }
+    for bundle in ["onl.solace.mail", "onl.solace.mail.dev"] {
+        assert solace.push.receives(bundle, "new_mail") && !solace.push.receives(bundle, "event_reminder")
+    }
+    assert !solace.push.receives("com.example.app", "new_mail") && !solace.push.receives("onl.solace.mail", "unknown")
+}

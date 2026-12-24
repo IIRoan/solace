@@ -1,0 +1,79 @@
+/// `notification_job.payload`: opaque references only; the iOS Notification Service Extension resolves content on-device.
+namespace solace.notifications.worker
+
+const MAX_OPAQUE_ID: u64 = 128
+
+@derive(Eq, Show)
+pub struct Payload {
+    pub schedule_id: str = "",
+    pub kind: str = "",
+    pub event_id: str = "",
+    pub minutes_before: Option<i64> = .None,
+    /// When the reminder was due, in Unix seconds, so a late push still shows when the event starts.
+    pub due_at: Option<i64> = .None,
+    pub inbound_count: Option<i64> = .None,
+    pub email_id: str = "",
+    pub account_id: str = "",
+    /// A reminder push whose email was dropped; if the push ends skipped, that email is queued instead.
+    pub email_fallback: bool = false,
+}
+
+/// A field held a value of another type.
+@derive(Copy)
+priv struct WrongType {}
+
+/// The payload, or `None` when it is malformed or carries anything but opaque references.
+pub fn Payload.parse(raw: str) -> Option<Payload> {
+    let value = std.json.Value.parse(raw) ?? { return .None }
+    if value.is_null() { return .Some(Payload {}) }
+    if !value.is_object() { return .None }
+    for (key, _) in solace.jmap.entries(value) {
+        match key {
+            "scheduleId" | "kind" | "eventId" | "minutesBefore" | "dueAt" | "inboundCount" | "emailId" | "accountId" | "emailFallback" => {},
+            _ => return .None,
+        }
+    }
+    let p = try {
+        Payload {
+            schedule_id: text(value, "scheduleId")?, kind: text(value, "kind")?, event_id: text(value, "eventId")?,
+            minutes_before: number(value, "minutesBefore")?, due_at: number(value, "dueAt")?, inbound_count: number(value, "inboundCount")?,
+            email_id: text(value, "emailId")?, account_id: text(value, "accountId")?, email_fallback: flag(value, "emailFallback")?,
+        }
+    } catch { WrongType {} => return .None }
+    for size in [p.event_id.len(), p.email_id.len(), p.account_id.len(), p.schedule_id.len()] { if size > MAX_OPAQUE_ID { return .None } }
+    let fits = match p.kind {
+        "" => true,
+        "event_reminder" => p.email_id.is_empty() && p.account_id.is_empty(),
+        "new_mail" => p.event_id.is_empty() && p.schedule_id.is_empty() && p.due_at is .None && p.minutes_before is .None && !p.email_fallback,
+        _ => false,
+    }
+    if fits { .Some(p) } else { .None }
+}
+
+/// A trimmed string field; absent or null is empty.
+priv fn text(value: std.json.Value, key: str) -> str fails { WrongType } {
+    match value.get(key) ?? .Null { .Null => "", .Str { value: s } => std.text.trim(s), _ => fail WrongType {} }
+}
+priv fn number(value: std.json.Value, key: str) -> Option<i64> fails { WrongType } {
+    let found = value.get(key) ?? .Null
+    if found.is_null() { return .None }
+    .Some(found.as_i64() ?? { fail WrongType {} })
+}
+priv fn flag(value: std.json.Value, key: str) -> bool fails { WrongType } {
+    match value.get(key) ?? .Null { .Null => false, .Bool { value: b } => b, _ => fail WrongType {} }
+}
+
+/// The JSON the row holds, without what is unset.
+pub fn Payload.json(p: Payload) -> str {
+    let o = std.json.object()
+    if !p.schedule_id.is_empty() { o.push("scheduleId", .Str { value: p.schedule_id.clone() }) }
+    o.push("kind", .Str { value: p.kind.clone() })
+    if !p.event_id.is_empty() { o.push("eventId", .Str { value: p.event_id.clone() }) }
+    if p.minutes_before is .Some(n) { o.push("minutesBefore", std.json.Value.from_i64(n)) }
+    if p.due_at is .Some(n) { o.push("dueAt", std.json.Value.from_i64(n)) }
+    if p.inbound_count is .Some(n) { o.push("inboundCount", std.json.Value.from_i64(n)) }
+    if !p.email_id.is_empty() { o.push("emailId", .Str { value: p.email_id.clone() }) }
+    if !p.account_id.is_empty() { o.push("accountId", .Str { value: p.account_id.clone() }) }
+    if p.email_fallback { o.push("emailFallback", .Bool { value: true }) }
+    o.finish().encode()
+}

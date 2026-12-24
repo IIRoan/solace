@@ -1,0 +1,274 @@
+/// Sign-up, sign-in, sign-out, sessions and the profile, as Better Auth answers them.
+namespace solace.auth
+
+const INVITE_REQUIRED: str = "An invite is required to create an account."
+
+pub fn user_dto(u: Account) -> AuthUser {
+    AuthUser {
+        id: u.id.clone(), name: u.name.clone(), email: u.email.clone(), email_verified: u.email_verified,
+        image: contract.Nullable.of(u.image.clone()), created_at: u.created_at, updated_at: u.updated_at,
+    }
+}
+pub fn session_dto(s: Session) -> AuthSession {
+    AuthSession {
+        id: s.id.clone(), token: s.token.clone(), user_id: s.user_id.clone(), expires_at: s.expires_at, created_at: s.created_at,
+        updated_at: s.updated_at, ip_address: contract.Nullable.of(.None), user_agent: contract.Nullable.of(.None),
+    }
+}
+
+/// The signed token for two weeks, or for the browser session with a `dont_remember` marker.
+pub fn set_session_cookies(mut cx: solace.web.Context, token: str, forgetful: bool) needs { CookieJar } {
+    let jar = CookieJar.settings()
+    cx.set_cookies.push(jar.signed(jar.name("session_token"), token, if forgetful { .None } else { .Some(SESSION_SECONDS) }))
+    if forgetful { cx.set_cookies.push(jar.signed(jar.name("dont_remember"), "true", .None)) }
+}
+
+/// Whether the request carries a genuine `dont_remember` marker, which keeps re-issued cookies session-only.
+pub fn is_forgetful(cx: solace.web.Context) -> bool needs { CookieJar } {
+    let jar = CookieJar.settings()
+    let .Some(signed) = cookie(request_cookies(cx), jar.name("dont_remember")) else { return false }
+    jar.verify(signed) is .Some(_)
+}
+
+/// The token, the cookie cache with the chunks the request still carries, and `dont_remember`.
+pub fn expire_session_cookies(mut cx: solace.web.Context) needs { CookieJar } {
+    let jar = CookieJar.settings()
+    let data = jar.name("session_data")
+    let names: Vec<str> = [jar.name("session_token"), data.clone()]
+    for c in request_cookies(cx) { if c.name.starts_with("$data.") { names.push(c.name.clone()) } }
+    names.push(jar.name("dont_remember"))
+    for name in names { cx.set_cookies.push(jar.expired(name)) }
+}
+
+/// Sign-in, sign-up, sign-out and password changes clear the step-up cookie whatever they answer, and for browsers the legacy cookies.
+pub fn clear_stale_cookies(mut cx: solace.web.Context) needs { CookieJar, solace.Settings } {
+    let jar = CookieJar.settings()
+    cx.last_cookies.push(jar.step_up_cleared())
+    // An Expo jar keyed by name would lose the session it just received if these arrived after it.
+    if !solace.is_blank(cx.header("expo-origin") ?? "") { return }
+    let config = solace.Settings.config()
+    let host = solace.web.hostname(config.backend_url) ?? ""
+    let root = registrable_domain(host) ?? host.clone()
+    if !config.is_production || root == host { return }
+    // Cookies were once scoped to the API host; only a matching Domain clears them.
+    let names: Vec<str> = [jar.name("session_token"), jar.name("session_data"), jar.name("dont_remember"), jar.name("account_data")]
+    let base = jar.base()
+    for c in request_cookies(cx) {
+        let bare = std.text.strip_prefix(c.name, "__Secure-") ?? c.name.clone()
+        let known = false
+        for n in names { if n == c.name { known = true } }
+        if !known && (bare == base || bare.starts_with("$base.")) { names.push(c.name.clone()) }
+    }
+    let same_site = std.text.ascii_lower_str(config.same_site.text())
+    for name in names {
+        let cleared: str = "$name=; Path=/; Max-Age=0; SameSite=$same_site; HttpOnly; Secure"
+        cx.last_cookies.push("$cleared; Domain=$host")
+        cx.last_cookies.push(cleared)
+    }
+}
+
+/// The stored session or a 401; renewal cookies go out with any answer.
+pub fn require_session(mut cx: solace.web.Context) -> ActiveSession needs { sql.Db, CookieJar, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let found = lookup(mut cx, false)?
+    match move found.active { .Some(active) => active, .None => fail unauthorized() }
+}
+
+/// A session younger than a day, which changing how one signs in asks for.
+pub fn require_fresh_session(mut cx: solace.web.Context) -> ActiveSession needs { sql.Db, CookieJar, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let active = require_session(mut cx)?
+    if solace.now().ms - active.session.created_at.ms >= DAY_SECONDS * 1000 { fail refused(403, "SESSION_NOT_FRESH", "Session is not fresh") }
+    active
+}
+
+/// A genuine, unexpired step-up cookie bound to this user and session.
+pub fn step_up_verified(cx: solace.web.Context, active: ActiveSession) -> bool needs { CookieJar, std.sys.Clock } {
+    let jar = CookieJar.settings()
+    let .Some(raw) = cookie(request_cookies(cx), jar.step_up_name) else { return false }
+    jar.verified_step_up(raw, active.user.id, active.session.id, solace.now().seconds()) is .Some(_)
+}
+
+pub fn has_passkeys(user_id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT EXISTS(SELECT 1 FROM passkey WHERE \"userId\" = $user_id)".scalar<bool>()?
+}
+
+/// The guard's passkey check as Better Auth's 403.
+pub fn require_step_up(cx: solace.web.Context, active: ActiveSession) needs { sql.Db, CookieJar, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    if !step_up_verified(cx, active) && has_passkeys(active.user.id)? { fail refused(403, "PASSKEY_STEP_UP_REQUIRED", "Passkey verification required.") }
+}
+
+@derive(sql.Row)
+struct AccountRow { id: str, account_id: str, provider_id: str, user_id: str, created_at: solace.Instant, updated_at: solace.Instant, scope: Option<str> }
+
+priv fn scopes(stored: Option<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in solace.split(stored ?? "", ',') { if !solace.is_blank(part) { out.push(std.text.trim(part)) } }
+    out
+}
+
+pub layer Live: Auth needs { sql.Db, CookieJar, Hasher, solace.Settings, std.Log, solace.System } {
+    fn me(mut cx: solace.web.Context) -> MeResponse {
+        let active = (try lookup(mut cx, true)).ok().and_then { move found => found.active }
+        MeResponse { user: contract.Nullable.of(active.map { move found => user_dto(found.user) }) }
+    }
+
+    fn user_profile(mut cx: solace.web.Context) -> AuthUser fails { solace.AppError, sql.Error } {
+        let found = lookup(mut cx, true)?
+        let .Some(active) = found.active else { fail solace.AppError.unauthenticated() }
+        user_dto(active.user)
+    }
+
+    fn get_session(mut cx: solace.web.Context) -> contract.Nullable<SessionWithUser> fails { solace.AppError, sql.Error } {
+        let found = lookup(mut cx, true)?
+        cx.answer_header("cache-control", "no-store")
+        contract.Nullable.of(if found.active is .Some(a) { .Some(SessionWithUser { session: session_dto(a.session), user: user_dto(a.user) }) } else { .None })
+    }
+
+    fn error_page(mut cx: solace.web.Context) -> http.Response { render_error(mut cx) }
+
+    fn sign_up(mut cx: solace.web.Context) -> SignUpResponse fails { solace.AppError, sql.Error } {
+        // The invite gate runs before anything looks at the body, and refusing it leaves every cookie alone.
+        let wanted = solace.addresses.normalize(member(cx, "email").as_str() ?? "")
+        if wanted.is_empty() { fail refused(403, "", INVITE_REQUIRED) }
+        if solace.invites.signup_refusal(wanted)? is .Some(reason) { fail refused(403, "", reason) }
+        clear_stale_cookies(mut cx)
+        let body = read<SignUpBody>(cx)?
+        form_csrf(cx)?
+        if !contract.is_email(body.email) { fail invalid_email() }
+        require_auth_key(body.password)?
+        let email = std.text.lower(body.email)
+        if user_by_email(email)? is .Some(_) { fail refused(422, "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL", "User already exists. Use another email.") }
+        let user = create_user(email, body.name, hash_password(body.password))?
+        let forgetful = body.remember_me == .Some(false)
+        let session = create_session(user.id, forgetful)?
+        set_session_cookies(mut cx, session.token, forgetful)
+        solace.invites.mark_accepted(user.id, user.email) ?? { std.Log.error("Could not mark the invite accepted", []) }
+        SignUpResponse { token: session.token, user: user_dto(user) }
+    }
+
+    fn sign_in(mut cx: solace.web.Context) -> SignInResponse fails { solace.AppError, sql.Error } {
+        clear_stale_cookies(mut cx)
+        let body = read<SignInBody>(cx)?
+        form_csrf(cx)?
+        if !contract.is_email(body.email) { fail invalid_email() }
+        require_auth_key(body.password)?
+        let found = user_by_email(std.text.lower(body.email))?
+        let stored: Option<str> = if found is .Some(u) { stored_password(u.id)? } else { .None }
+        // An unknown address hashes too, so it takes as long as a wrong password.
+        if !verify_password(stored, body.password) { fail invalid_login() }
+        let .Some(user) = found else { fail invalid_login() }
+        let forgetful = body.remember_me == .Some(false)
+        let session = create_session(user.id, forgetful)?
+        set_session_cookies(mut cx, session.token, forgetful)
+        if body.callback_url is .Some(url) { cx.answer_header("location", url) }
+        SignInResponse { redirect: body.callback_url is .Some(_), token: session.token, user: user_dto(user) }
+    }
+
+    fn sign_out(mut cx: solace.web.Context) -> SuccessFlag fails { solace.AppError } {
+        clear_stale_cookies(mut cx)
+        if cx.parsed is .Some(_) { let _ = read<SignOutBody>(cx)? }
+        let jar = CookieJar.settings()
+        if cookie(request_cookies(cx), jar.name("session_token")) is .Some(signed) {
+            if jar.verify(signed) is .Some(token) {
+                let _ = sql"DELETE FROM session WHERE token = $token".exec() ?? { std.Log.error("Failed to delete session from database", []); 0 }
+            }
+        }
+        expire_session_cookies(mut cx)
+        SuccessFlag { success: true }
+    }
+
+    fn list_sessions(mut cx: solace.web.Context) -> Vec<AuthSession> fails { solace.AppError, sql.Error } {
+        let active = require_fresh_session(mut cx)?
+        let out: Vec<AuthSession> = []
+        for s in sql"SELECT ${sql.frag(SESSION_COLUMNS)} FROM session WHERE user_id = ${active.user.id} AND expires_at > ${solace.now()} ORDER BY created_at".query_as<Session>()? {
+            out.push(session_dto(s))
+        }
+        out
+    }
+
+    fn list_accounts(mut cx: solace.web.Context) -> Vec<LinkedAccount> fails { solace.AppError, sql.Error } {
+        let active = require_session(mut cx)?
+        let out: Vec<LinkedAccount> = []
+        let rows = sql"SELECT id, account_id, provider_id, user_id, created_at, updated_at, scope FROM account WHERE user_id = ${active.user.id} ORDER BY created_at".query_as<AccountRow>()?
+        for a in move rows {
+            out.push(LinkedAccount { scopes: scopes(a.scope), id: a.id, account_id: a.account_id, provider_id: a.provider_id, user_id: a.user_id, created_at: a.created_at, updated_at: a.updated_at })
+        }
+        out
+    }
+
+    fn revoke_session(mut cx: solace.web.Context) -> StatusFlag fails { solace.AppError, sql.Error } {
+        let body = read<TokenBody>(cx)?
+        let active = require_session(mut cx)?
+        // Another user's token is answered with success and left alone.
+        let _ = sql"DELETE FROM session WHERE token = ${body.token} AND user_id = ${active.user.id}".exec()?
+        StatusFlag { status: true }
+    }
+
+    fn revoke_sessions(mut cx: solace.web.Context) -> StatusFlag fails { solace.AppError, sql.Error } {
+        let active = require_session(mut cx)?
+        let _ = sql"DELETE FROM session WHERE user_id = ${active.user.id}".exec()?
+        StatusFlag { status: true }
+    }
+
+    fn revoke_other_sessions(mut cx: solace.web.Context) -> StatusFlag fails { solace.AppError, sql.Error } {
+        let active = require_session(mut cx)?
+        let _ = sql"DELETE FROM session WHERE user_id = ${active.user.id} AND token <> ${active.session.token} AND expires_at > ${solace.now()}".exec()?
+        StatusFlag { status: true }
+    }
+
+    fn verify_password_route(mut cx: solace.web.Context) -> StatusFlag fails { solace.AppError, sql.Error } {
+        let body = read<PasswordBody>(cx)?
+        let active = require_session(mut cx)?
+        require_auth_key(body.password)?
+        let stored = stored_password(active.user.id)?
+        if stored is .None || !verify_password(stored, body.password) { fail invalid_password() }
+        StatusFlag { status: true }
+    }
+
+    fn change_password(mut cx: solace.web.Context) -> ChangePasswordResponse fails { solace.AppError, sql.Error } {
+        clear_stale_cookies(mut cx)
+        let body = read<ChangePasswordBody>(cx)?
+        let active = require_session(mut cx)?
+        change_password_of(cx, active, body)?
+    }
+
+    fn recovery_start(body: RecoveryStartRequest) -> RecoveryEnvelope fails { solace.AppError, sql.Error } {
+        let .Some(found) = solace.e2ee.proven(body.email, body.recovery_auth_key, false)? else { fail invalid_kit() }
+        RecoveryEnvelope { wrapped_account_key: found.kit.wrapped_account_key.clone(), wrapped_search_key: found.kit.wrapped_search_key.clone(), key_version: found.kit.key_version }
+    }
+
+    fn recovery_complete(mut cx: solace.web.Context, body: RecoveryCompleteRequest) -> StatusFlag fails { solace.AppError, sql.Error } {
+        let user = recover(body)?
+        // The owner hears of it, and an attacker holding the kit cannot hide it.
+        let message = solace.email.account_recovered(solace.email.greeting(user.name), solace.email.sign_in_url(solace.Settings.config()))
+        let _ = solace.email.send("recovery kit notification", user.email, message)
+        // Every session just ended, this browser's included.
+        expire_session_cookies(mut cx)
+        StatusFlag { status: true }
+    }
+
+    fn update_user(mut cx: solace.web.Context) -> StatusFlag fails { solace.AppError, sql.Error } {
+        let _ = read<AnyObject>(cx)?
+        let active = require_session(mut cx)?
+        match member(cx, "email") {
+            .Null | .Bool { value: false } | .Str { value: "" } => {},
+            _ => fail refused(400, "EMAIL_CAN_NOT_BE_UPDATED", "Email can not be updated"),
+        }
+        let .Some(body) = cx.parsed else { fail broken() }
+        if (try body.get("image")).ok() is .Some(_) { fail refused(400, "", "Profile pictures are changed through /api/profiles/me/avatar") }
+        let given = body.get("name") ?? { fail refused(400, "", "No fields to update") }
+        let name = given.as_str() ?? { fail broken() }
+        let _ = sql"UPDATE \"user\" SET name = $name, updated_at = ${solace.now()} WHERE id = ${active.user.id}".exec()?
+        let forgetful = is_forgetful(cx)
+        set_session_cookies(mut cx, active.session.token, forgetful)
+        StatusFlag { status: true }
+    }
+
+    fn delete_user(mut cx: solace.web.Context) -> http.Response fails { solace.AppError, sql.Error } {
+        let _ = require_session(mut cx)?
+        http.Response.empty(404)
+    }
+}
+
+/// Any JSON object.
+@derive(contract.Dto, Copy)
+struct AnyObject {}

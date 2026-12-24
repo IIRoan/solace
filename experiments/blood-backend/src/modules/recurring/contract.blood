@@ -1,0 +1,147 @@
+/// `/api/recurring`: rule validation, and scoped edits and deletes of recurring series.
+namespace solace.recurring
+
+priv fn frequency() -> contract.Rule { contract.one_of(["daily", "weekly", "monthly", "yearly"]) }
+priv fn interval() -> contract.Rule { contract.integer().gte(1.0).lte(999.0) }
+priv fn occurrences() -> contract.Rule { contract.integer().gte(1.0).lte(contract.I32_MAX) }
+priv fn numbers(low: f64, high: f64) -> contract.Rule { contract.list(contract.integer().gte(low).lte(high)) }
+priv fn week_days() -> contract.Rule { numbers(0.0, 6.0) }
+priv fn month_days() -> contract.Rule { numbers(1.0, 31.0) }
+priv fn months() -> contract.Rule { numbers(1.0, 12.0) }
+priv fn scope() -> contract.Rule { contract.one_of(["this_only", "this_and_future", "all"]) }
+
+/// The JSON object stored (as text) in `calendar_event.recurrence`.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RecurrenceRule {
+    /// `daily`, `weekly`, `monthly` or `yearly`.
+    @contract.Dto(rule: frequency) pub frequency: str,
+    @contract.Dto(rule: interval) pub interval: i32,
+    @contract.Dto(rule: occurrences) pub count: Option<i32>,
+    pub until: Option<str>,
+    @contract.Dto(rule: solace.schemas.timezone) pub timezone: Option<str>,
+    /// 0 is Sunday.
+    @contract.Dto(rule: week_days) pub by_week_day: Option<Vec<i32>>,
+    @contract.Dto(rule: month_days) pub by_month_day: Option<Vec<i32>>,
+    @contract.Dto(rule: months) pub by_month: Option<Vec<i32>>,
+}
+
+/// A rule object, or the JSON text of one as events store it.
+@derive(contract.Dto)
+pub enum RecurrenceRuleInput { Json { value: str }, Rule { value: RecurrenceRule } }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ValidateRecurrenceRequest { pub rule: RecurrenceRuleInput }
+
+@derive(contract.Dto)
+pub struct RecurrenceValidation {
+    pub valid: bool,
+    pub errors: Vec<str>,
+    pub description: contract.Nullable<str>,
+    /// The parsed rule as the input held it, extra keys included and an unreadable `until` as null; absent when it could not be parsed.
+    @contract.Dto(schema: "\"type\":\"object\"") pub rule: Option<std.json.Value>,
+}
+
+@derive(contract.Dto)
+pub struct RecurrencePattern { pub rule: RecurrenceRule, pub description: str }
+
+/// The patterns by name.
+pub struct NamedPatterns { pub list: Vec<(str, RecurrencePattern)> }
+impl contract.Dto for NamedPatterns {
+    fn shape(mut doc: contract.Doc) -> std.json.Value {
+        let o = std.json.object()
+        o.push("type", .Str { value: "object" })
+        o.push("additionalProperties", contract.Dto<RecurrencePattern>.shape(mut doc))
+        o.push("propertyNames", contract.Dto<str>.shape(mut doc))
+        o.finish()
+    }
+    fn rule() -> contract.Rule { .Any }
+    /// Only ever written.
+    fn read(_v: Option<view std.json.Value>) -> NamedPatterns fails { contract.Mismatch } { fail contract.Mismatch {} }
+    fn write(x: Self, mut out: std.bytes.Bytes) {
+        out.push_str("{")
+        for i in 0..x.list.len() {
+            if i > 0 { out.push_str(",") }
+            std.json.push_str(mut out, x.list[i].0)
+            out.push_str(":")
+            contract.Dto<RecurrencePattern>.write(x.list[i].1, mut out)
+        }
+        out.push_str("}")
+    }
+}
+
+@derive(contract.Dto)
+pub struct RecurrencePatterns { pub patterns: NamedPatterns }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true, refine: solace.schemas.invitation_needs_ciphertext)
+pub struct RecurringUpdates {
+    pub start: Option<str>,
+    pub end: Option<str>,
+    pub all_day: Option<bool>,
+    @contract.Dto(rule: solace.schemas.color) pub color: Option<str>,
+    /// Any number; stored truncated to whole minutes.
+    pub reminder: Option<f64>,
+    pub recurrence: Option<str>,
+    @contract.Dto(alias: "CalendarId") pub calendar_id: Option<str>,
+    /// An empty id clears the category.
+    pub category_id: Option<str>,
+    @contract.Dto(rule: solace.schemas.timezone) pub timezone: Option<str>,
+    @contract.Dto(rule: solace.schemas.participants) pub participants: Option<Vec<solace.schemas.ParticipantInput>>,
+    pub invitation_content: Option<solace.schemas.InvitationContent>,
+    /// Colour and category travel inside `encryptedContent`, so the stored plaintext copies are cleared.
+    pub attributes_encrypted: Option<bool>,
+    @contract.Dto(rule: solace.schemas.event_content) pub encrypted_content: Option<str>,
+    pub blind_index_tokens: Option<Vec<str>>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct EditRecurringRequest {
+    /// `this_only`, `this_and_future` or `all`.
+    @contract.Dto(rule: scope) pub edit_scope: str,
+    /// The occurrence instant; required for `this_only` and `this_and_future`.
+    pub occurrence_date: Option<str>,
+    /// The row id a `this_only` or `this_and_future` child takes, which its new content is bound to.
+    @contract.Dto(alias: "EventId", rule: solace.schemas.client_id) pub new_event_id: Option<str>,
+    pub updates: RecurringUpdates,
+}
+
+/// Query of `DELETE /api/recurring/event/:id`.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct DeleteRecurringQuery {
+    /// `this_only`, `this_and_future` or `all`.
+    @contract.Dto(rule: scope) pub delete_scope: str,
+    /// The occurrence instant; required for `this_only` and `this_and_future`.
+    pub occurrence_date: Option<contract.Nullable<str>>,
+}
+
+@derive(contract.Dto)
+pub struct RecurringDeleted {
+    pub success: bool,
+    pub message: str,
+    @contract.Dto(alias: "EventId") pub deleted_event_id: str,
+    /// `delete_occurrence`, `delete_future` or `delete_all`.
+    pub action: str,
+    /// Set when `delete_all` moved the series to the trash.
+    @contract.Dto(alias: "TrashedEventId") pub trash_id: Option<str>,
+}
+
+@derive(solace.web.Api)
+pub service Recurring {
+    /// Validates a rule object or rule text and describes it.
+    @solace.web.post(path: "/api/recurring/validate")
+    fn validate_recurrence_rule(user: solace.web.User, body: ValidateRecurrenceRequest) -> RecurrenceValidation
+    /// Edits one occurrence (detached), this and future occurrences (a split), or the whole series.
+    @solace.web.put(path: "/api/recurring/event/{id}")
+    fn edit_recurring_event(user: solace.web.User, path: solace.schemas.IdPath, body: EditRecurringRequest) -> solace.events.Event fails { solace.AppError, sql.Error }
+    /// Deletes one occurrence (an exception), this and future occurrences (ends the rule), or the series with its children.
+    @solace.web.delete(path: "/api/recurring/event/{id}")
+    fn delete_recurring_event(user: solace.web.User, path: solace.schemas.IdPath, query: DeleteRecurringQuery) -> RecurringDeleted fails { solace.AppError, sql.Error }
+    /// The six fixed patterns the editors offer.
+    @solace.web.get(path: "/api/recurring/patterns")
+    fn list_recurrence_patterns(user: solace.web.User) -> RecurrencePatterns
+}

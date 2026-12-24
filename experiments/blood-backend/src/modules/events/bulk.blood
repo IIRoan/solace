@@ -1,0 +1,109 @@
+/// Moving, deleting and duplicating several events at once.
+namespace solace.events
+
+priv fn done(action: str, count: i64, verb: str, move created: Option<Vec<Event>>) -> BulkEventResult {
+    BulkEventResult { success: true, message: "Successfully $verb $count events", events_processed: count, action: action.clone(), created_events: created }
+}
+
+/// The caller's own target, refused when a subscription manages it, that may hold these events.
+priv fn bulk_target(user: str, id: str, events: Vec<EventRow>, read_only: str) -> EventCalendar needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let target = find_calendar(user, id)? ?? { fail solace.AppError.field("Target calendar not found or access denied", "targetCalendarId") }
+    if !is_writable(target) { fail solace.AppError.field(read_only, "targetCalendarId") }
+    for e in events { refuse_plaintext(target, e.encrypted_content)? }
+    target
+}
+
+priv fn bulk(user: solace.web.User, body: BulkEventRequest) -> BulkEventResult
+    needs { sql.Db, solace.subscriptions.Process, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    let events = find_events(user.id, body.event_ids)?
+    if events.len() != body.event_ids.len() { fail solace.AppError.field("Some events not found or access denied", "eventIds") }
+    // Counts, not titles: an error message must not carry user content.
+    let synced = events.count { e => e.is_synced }
+    if synced > 0 { fail solace.AppError.validation("Cannot modify synced events. Synced events are read-only ($synced selected).") }
+    let relations = relations_of(events, false, [])?
+    let standing = events.count { e => !e.is_cancelled && is_attendee(user.id, relations.participants_of(e.id)) }
+    if standing > 0 && body.action != "delete" {
+        fail solace.AppError.validation("Imported invitation events are read-only for attendees ($standing selected).")
+    }
+    let target = filled(body.target_calendar_id)
+    if body.action == "move" {
+        let id = target ?? { fail solace.AppError.field("Target calendar ID is required for move operation", "targetCalendarId") }
+        let calendar = bulk_target(user.id, id, events, "Cannot move events to a read-only calendar.")?
+        let moved = sql"""
+            UPDATE calendar_event SET calendar_id = ${calendar.id}, updated_at = ${solace.now()}
+            WHERE ${sql.in_list(sql.frag("id"), body.event_ids)} AND user_id = ${user.id}
+            """.exec()?
+        return done("move", moved, "moved", .None)
+    }
+    if body.action == "delete" { return done("delete", delete_many(user, events, relations)?, "deleted", .None) }
+    if target is .Some(id) {
+        let calendar = bulk_target(user.id, id, events, "Cannot copy events to a read-only calendar.")?
+        relations.calendars.insert(calendar.id.clone(), calendar)
+    }
+    let created = duplicate(user, events, relations, target)?
+    done("duplicate", created.len().to_i64(), "duplicated", .Some(created))
+}
+
+priv fn delete_many(user: solace.web.User, events: Vec<EventRow>, relations: Relations) -> i64
+    needs { sql.Db, solace.subscriptions.Process, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    let deleted: i64 = 0
+    let cancelled: Vec<str> = []
+    let trashable: Vec<str> = []
+    for e in events {
+        if !is_attendee_invitation(user.id, e, relations.participants_of(e.id)) {
+            trashable.push(e.id.clone())
+        } else if e.is_cancelled {
+            cancelled.push(e.id.clone())
+        } else {
+            let _ = solace.invitations.respond(user, e.id, .Declined)?
+            deleted += 1
+        }
+    }
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            if !cancelled.is_empty() { deleted += erase_events(user.id, .None, cancelled)? }
+            if !trashable.is_empty() { let _ = trash_events(user.id, trashable)? }
+        }
+    })?
+    deleted + trashable.len().to_i64()
+}
+
+priv fn duplicate(user: solace.web.User, events: Vec<EventRow>, relations: Relations, target: Option<str>) -> Vec<Event>
+    needs { sql.Db, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    // Sealed content opens only under its own row id, so a copy needs new ciphertext from the client.
+    for e in events { if !is_blank(e.encrypted_content) { fail solace.AppError.validation("Duplicate this event in the app.") } }
+    let preferences = solace.notifications.preferences(user.id)?
+    let created: Vec<Event> = []
+    for e in events {
+        let row = EventRow.new(solace.cuid(), user.id, target ?? e.calendar_id, e.start, e.end)
+        row.title = if e.encryption_state == "encrypted" { e.title.clone() } else { "${e.title} (Copy)" }
+        row.description = e.description.clone()
+        row.encrypted_content = e.encrypted_content.clone()
+        row.encryption_state = e.encryption_state.clone()
+        row.encryption_key_version = e.encryption_key_version
+        row.all_day = e.all_day
+        row.location = e.location.clone()
+        row.color = e.color.clone()
+        row.is_private = e.is_private
+        row.reminder = e.reminder
+        row.category_id = e.category_id.clone()
+        let copy = insert_event(row)?
+        let guests: Vec<solace.schemas.ParticipantInput> = []
+        for p in relations.participants_of(e.id) {
+            if p.role == "organizer" { continue }
+            let name = if p.display_name is .Some(_) { p.display_name.clone() } else { p.user_name.clone() }
+            guests.push(solace.schemas.ParticipantInput { email: p.email.clone(), display_name: name, role: .Some("attendee"), status: .Some(p.status.clone()) })
+        }
+        let synced = sync_participants(copy.id, guests, .Some(user.clone()))?
+        let minutes = copy.reminder ?? 0
+        if minutes > 0 && preferences.reminds {
+            solace.notifications.insert_reminder(copy.id, "email", copy.start, minutes, copy.timezone, solace.notifications.Sealed {}) ?? {
+                std.Log.error("Failed to create notifications for a duplicated event", [.Str("event_id", copy.id)])
+            }
+        }
+        let event = relations.event(copy)?
+        event.participants = .Some(synced.participants)
+        created.push(event)
+    }
+    created
+}

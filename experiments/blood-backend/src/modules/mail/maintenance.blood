@@ -1,0 +1,156 @@
+/// Bounded metadata checks, and removal of day-old mailbox stages that never got a directory entry.
+namespace solace.mail
+
+const STAGED_HOURS: i64 = 24
+const PASS_ENTRIES: u64 = 100
+const PASS_MS: i64 = 590_000
+const CLEANUP_MS: i64 = 120_000
+
+pub struct Report {
+    pub staged_deleted: i64 = 0,
+    pub checked: i64 = 0,
+    pub drifted: i64 = 0,
+    pub near_expiry: i64 = 0,
+    pub incomplete: bool = false,
+    pub next_cursor: Option<str> = .None,
+    pub cycle_complete: bool = false,
+}
+
+@derive(Copy, Eq)
+enum Finding { Sound, Drift, ExpiredKey, Unavailable }
+
+/// The user id in an account's marker, if Solace wrote it.
+priv fn marker_owner(account: std.json.Value, prefix: str) -> Option<str> {
+    let text = solace.jmap.text_at(account, "/description") ?? ""
+    if !text.starts_with(prefix) { return .None }
+    let owner = text[prefix.len()..text.len()].clone()
+    if owner.is_empty() || owner.len() > 200 { return .None }
+    for i in 0..owner.len() {
+        let c = owner.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' { return .None }
+    }
+    .Some(owner)
+}
+priv fn staged_owner(account: std.json.Value) -> Option<str> { marker_owner(account, solace.stalwart.STAGED) }
+priv fn created_ms(account: std.json.Value) -> Option<i64> { solace.Instant.parse(solace.jmap.text_at(account, "/createdAt") ?? "").map({ move t => t.ms }) }
+
+/// Staged, still denied mail and created before `cutoff`.
+pub fn is_old_stage(account: std.json.Value, cutoff: i64) -> bool {
+    staged_owner(account) is .Some(_) && solace.stalwart.receiving_denied(account) && (created_ms(account) ?? cutoff) < cutoff
+}
+/// Activated, or staged without being a denied stage younger than `cutoff`; without a directory entry it is an orphan.
+pub fn may_be_orphan(account: std.json.Value, cutoff: i64) -> bool {
+    if marker_owner(account, solace.stalwart.ACTIVATED) is .Some(_) { return true }
+    staged_owner(account) is .Some(_) && !(solace.stalwart.receiving_denied(account) && (created_ms(account) ?? cutoff - 1) >= cutoff)
+}
+
+priv fn mailbox_lock(user_id: str) -> Option<u64> needs { Process } fails { solace.AppError } { Process.lock(.Mailbox { user_id: user_id.clone() }, false)? }
+
+/// Cleans up old stages, then checks the next hundred directory entries.
+priv fn check_mailboxes(mut report: Report) needs { sql.Db, Process, solace.Settings, native.Native, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let started = solace.now().ms
+    let cleaned: Option<()> = try clean_stages(mut report)
+    if cleaned is .None { report.incomplete = true }
+    let after = report.next_cursor ?? ""
+    let entries = sql"SELECT * FROM mail_directory_entry WHERE id > $after ORDER BY id LIMIT ${PASS_ENTRIES + 1}".query_as<Entry>()?
+    report.cycle_complete = entries.len() <= PASS_ENTRIES
+    for i in 0..std.num.min(entries.len(), PASS_ENTRIES) {
+        let entry = entries[i]
+        if entry.user_id is .Some(user_id) {
+            let held: Option<u64> = if solace.now().ms - started >= PASS_MS { .None } else { mailbox_lock(user_id)? }
+            let .Some(lock) = held else {
+                report.incomplete = true
+                report.cycle_complete = false
+                return
+            }
+            let expiring = false
+            let finding = check_mailbox(user_id, entry.id, mut expiring)
+            Process.unlock(lock)
+            report.checked += 1
+            if expiring || finding == .ExpiredKey { report.near_expiry += 1 }
+            if finding == .Drift || finding == .ExpiredKey { report.drifted += 1 }
+            if finding == .Unavailable {
+                report.incomplete = true
+                report.cycle_complete = false
+                return
+            }
+        }
+        report.next_cursor = .Some(entry.id.clone())
+    }
+}
+
+priv fn check_mailbox(user_id: str, entry_id: str, mut expiring: bool) -> Finding needs { sql.Db, Process, solace.Settings, native.Native, solace.System } {
+    let current = entry_by_user(user_id) ?? { return .Unavailable }
+    let .Some(mailbox) = current else { return .Sound }
+    if mailbox.id != entry_id { return .Sound }
+    try { verify_mailbox(user_id, mailbox, mut expiring)?; .Sound } catch {
+        solace.stalwart.AdminError.PolicyDrift | solace.stalwart.AdminError.LoginRejected | solace.stalwart.AdminError.OwnerAuthRefused => .Drift,
+        solace.stalwart.AdminError.ExpiredKey => .ExpiredKey,
+        solace.stalwart.AdminError.Unreachable | solace.stalwart.AdminError.NotJson | solace.stalwart.AdminError.Status { .. } | solace.stalwart.AdminError.MissingMethod { .. } | solace.stalwart.AdminError.Failed { .. } => .Unavailable,
+    }
+}
+
+/// The account, its registered key and encryption at rest still are what the directory committed.
+priv fn verify_mailbox(user_id: str, mailbox: Entry, mut expiring: bool) needs { Process, solace.Settings, native.Native, solace.System } fails { solace.stalwart.AdminError } {
+    let account = mailbox.stalwart_account_id.clone()
+    provisioner().verify_binding(account, mailbox.local_part, mailbox.stalwart_domain_id)?
+    let secret = solace.stalwart.bridge_secret(solace.Settings.config().bridge_hmac_key, user_id, mailbox.email)?
+    let owner = solace.stalwart.Admin.owner(owner_login(mailbox.email, secret)?.token)
+    let key_id = mailbox.stalwart_public_key_id ?? { fail solace.stalwart.AdminError.PolicyDrift }
+    expiring = owner.verify_mailbox_key(account, key_id, mailbox.public_key_fingerprint)?
+    owner.verify_encryption_at_rest(account, key_id)?
+}
+
+/// Deletes at most a hundred old denied stages and counts accounts of ours the directory does not know.
+priv fn clean_stages(mut report: Report) needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let started = solace.now()
+    let cutoff = started.plus_minutes(0 - STAGED_HOURS * 60).ms
+    let accounts = try { provisioner().managed_account_metadata()? } catch { e => fail solace.AppError.internal(e.text()) }
+    let ids: Vec<str> = []
+    for a in accounts { if solace.jmap.text_at(a, "/id") is .Some(id) { ids.push(id) } }
+    if ids.len() != accounts.len() { report.incomplete = true }
+    let known = Map.new<str, bool>()
+    for id in sql"SELECT stalwart_account_id FROM mail_directory_entry WHERE stalwart_account_id IN (SELECT jsonb_array_elements_text(${solace.jmap.texts(ids).encode()}::jsonb))".query_as<AccountId>()? {
+        known.insert(id.stalwart_account_id.clone(), true)
+    }
+    let tried: u64 = 0
+    for account in accounts {
+        let id = solace.jmap.text_at(account, "/id") ?? { continue }
+        let orphan = may_be_orphan(account, cutoff) && !known.contains(id)
+        let deleted = false
+        if is_old_stage(account, cutoff) {
+            if tried < PASS_ENTRIES && solace.now().ms - started.ms < CLEANUP_MS {
+                tried += 1
+                deleted = clean_stage(staged_owner(account) ?? "", id, cutoff, mut report) ?? { report.incomplete = true; false }
+            } else {
+                report.incomplete = true
+            }
+        }
+        if orphan && !deleted { report.drifted += 1 }
+    }
+}
+@derive(sql.Row)
+struct AccountId { stalwart_account_id: str }
+
+/// Deletes one stage after reading it again under its owner's lock and proving that its mailbox is empty.
+priv fn clean_stage(owner: str, account_id: str, cutoff: i64, mut report: Report) -> bool
+    needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let .Some(lock) = mailbox_lock(owner)? else {
+        report.incomplete = true
+        return false
+    }
+    defer Process.unlock(lock)
+    if entry_by_account(account_id)? is .Some(_) { return false }
+    let admin = provisioner()
+    try {
+        let .Some(latest) = admin.managed_stage(account_id, solace.stalwart.managed_marker(owner))? else { return false }
+        if !is_old_stage(latest, cutoff) { return false }
+        let email = solace.jmap.text_at(latest, "/emailAddress") ?? { report.incomplete = true; return false }
+        let secret = solace.stalwart.bridge_secret(solace.Settings.config().bridge_hmac_key, owner, email)?
+        admin.set_password(account_id, secret)?
+        if !solace.stalwart.Admin.owner(owner_login(email, secret)?.token).mailbox_is_empty(account_id)? { return false }
+        admin.delete_account(account_id)?
+    } catch { e => fail solace.AppError.internal(e.text()) }
+    report.staged_deleted += 1
+    true
+}

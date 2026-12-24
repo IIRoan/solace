@@ -1,0 +1,107 @@
+/// What the worker's tests share: a database of their own, a scripted Apple and sample rows.
+namespace solace.notifications.worker
+
+/// A migrated database for one test, because a pass claims every row it finds.
+priv struct Scratch { name: str, home: sql.pg.Pool, pool: sql.pg.Pool }
+
+priv fn open_pool(url: str) -> sql.pg.Pool needs { std.sys.Host } fails { sql.Error } {
+    let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url) ?? { fail sql.Error.Usage })
+    config.max_size = 4
+    sql.pg.Pool.open(config)?
+}
+priv fn new_scratch() -> Scratch needs { std.sys.Host } fails { sql.Error } {
+    let url = std.sys.Env.var("TEST_DATABASE_URL") ?? ""
+    let at = std.text.find(url, "/solace_test_blood") ?? { fail sql.Error.Usage }
+    let end = std.text.find(url, "?") ?? url.len()
+    let name = "${url[at + 1..end]}_${std.text.to_hex(solace.random_bytes(6))}"
+    let home = open_pool(url)?
+    provide { sql.pg.Pooled(home) } { let _ = sql"CREATE DATABASE ${sql.ident(name)}".exec()? } catch { e => { home.close(); fail e } }
+    let pool = open_pool("${url[0..at + 1]}$name${url[end..url.len()]}") ?? { home.close(); fail sql.Error.Usage }
+    provide { sql.pg.Pooled(pool) } { let _ = solace.database.migrate("migrations") ?? 0 }
+    Scratch { name, home, pool }
+}
+priv fn drop_scratch(move s: Scratch) needs { std.sys.Host } {
+    let Scratch { name, home, pool } = move s
+    pool.close()
+    provide { sql.pg.Pooled(home) } { let _ = sql"DROP DATABASE ${sql.ident(name)} WITH (FORCE)".exec() ?? 0 }
+    home.close()
+}
+
+/// Settings with a web app and nothing else, so mail and push stay off.
+priv fn offline() -> solace.Config fails { solace.ConfigError, std.Malformed } { config_of([("FRONTEND_URL", "https://solace.onl")])? }
+priv fn config_of(pairs: [(str, str)]) -> solace.Config fails { solace.ConfigError, std.Malformed } {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from(pairs)?) } { mail_config()? }
+}
+
+/// The P-256 key whose secret is 32 sevens; it opens nothing.
+priv fn test_key() -> AppleKey {
+    let der = std.text.from_hex("3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420${"07".repeat(32)}") ?? []
+    let text = std.enc.base64_str(der, .Standard)
+    AppleKey { key_id: "KEY123", team_id: "TEAM45", pem: armored("${text[0..64]}\n${text[64..text.len()]}") }
+}
+
+/// Answers posts whose `environment/path` holds `on`; the first match counts, and a post nothing matches finds nobody.
+priv struct Reply { on: str, status: u16 = 200, reason: str = "", after_ms: i64 = 0 }
+
+priv layer ScriptedApple(replies: Vec<Reply>, seen: std.sync.Shared<std.sync.Mutex<Vec<Post>>>): Apple needs { std.sys.Clock } {
+    fn post(post: Post) -> Answer fails { ApnsError } {
+        std.sync.Shared.with_mutex(seen, { mut posts => posts.push(post.clone()) })
+        for reply in replies {
+            if !line_of(post).contains(reply.on) { continue }
+            if reply.after_ms > 0 { std.time.sleep(std.time.millis(reply.after_ms)) }
+            return Answer { status: reply.status, body: if reply.reason.is_empty() { "" } else { "{\"reason\":\"${reply.reason}\"}" } }
+        }
+        fail ApnsError.Unreachable
+    }
+}
+priv fn line_of(post: Post) -> str { "${if post.sandbox { "sandbox" } else { "production" }}${post.path}" }
+priv fn posts_to(seen: std.sync.Shared<std.sync.Mutex<Vec<Post>>>, on: str) -> Vec<Post> {
+    std.sync.Shared.with_mutex(seen, { mut posts => posts.filter({ p => line_of(p).contains(on) }) })
+}
+priv fn header(post: Post, name: str) -> str {
+    for (key, value) in post.headers { if key == name { return value.clone() } }
+    ""
+}
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+priv fn at(value: std.json.Value, path: str) -> str { solace.jmap.pointer(value, path).encode() }
+
+/// User `u1` (ann@solace.test).
+priv fn add_user() needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO \"user\" (id, name, email, updated_at) VALUES ('u1', 'Ann', 'ann@solace.test', NOW())".exec()?
+}
+/// User `u1` with event `e1` and its reminder `n1`, due a minute ago.
+priv fn add_due_reminder() needs { sql.Db } fails { sql.Error } {
+    add_user()?
+    let _ = sql"INSERT INTO calendar (id, name, color, user_id, updated_at) VALUES ('c1', 'x', '#000', 'u1', NOW())".exec()?
+    let _ = sql"""
+        INSERT INTO calendar_event (id, title, start, "end", user_id, calendar_id, updated_at)
+        VALUES ('e1', 'x', timezone('UTC', NOW()) + interval '15 minutes', timezone('UTC', NOW()) + interval '75 minutes', 'u1', 'c1', NOW())
+        """.exec()?
+    let _ = sql"""
+        INSERT INTO event_notification (id, event_id, notification_type, minutes_before, notification_time, notification_date_local, created_at, updated_at)
+        VALUES ('n1', 'e1', 'push', 15, timezone('UTC', NOW()) - interval '1 minute', '2026-01-01', timezone('UTC', NOW()) - interval '1 hour', NOW())
+        """.exec()?
+}
+/// A device of `u1` whose hash is `hash-` and its token.
+priv fn add_device(token: str, bundle: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        INSERT INTO push_device (id, user_id, platform, bundle_id, environment, token, token_hash, updated_at)
+        VALUES (${"d-$token"}, 'u1', 'ios', $bundle, 'production', $token, ${"hash-$token"}, NOW())
+        """.exec()?
+}
+/// Makes the account email of `u1` their own Solace mailbox.
+priv fn add_mailbox(email: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        INSERT INTO mail_directory_entry (id, user_id, email, local_part, domain, stalwart_account_id, stalwart_domain_id, public_key_armored, public_key_fingerprint, updated_at)
+        VALUES ('m1', 'u1', $email, 'ann', 'solace.test', 'a', 'd', 'k', 'f', NOW())
+        """.exec()?
+}
+
+@derive(sql.Row)
+priv struct JobRow { id: str, channel: str, status: str, payload: str, attempts: i32, last_error: Option<str>, leased: bool }
+priv fn all_jobs() -> Vec<JobRow> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT id, channel, status, payload::text AS payload, attempts, last_error, available_at > timezone('UTC', NOW()) AS leased
+        FROM notification_job ORDER BY created_at, channel, id
+        """.query_as<JobRow>()?
+}

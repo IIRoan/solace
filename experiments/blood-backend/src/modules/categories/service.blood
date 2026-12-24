@@ -1,0 +1,71 @@
+/// Active categories with usage counts, and create, update and delete with the shared name and colour rules.
+namespace solace.categories
+
+const COLUMNS: str = "id, name, encrypted_name, blind_index_tokens, encryption_state, encryption_key_version, color, is_active, user_id, created_at, updated_at"
+
+@derive(sql.Row)
+struct Usage { category_id: str, uses: i64 }
+
+/// The caller's category, or the field error clients show.
+priv fn owned(user: str, id: str) -> Category needs { sql.Db } fails { solace.AppError, sql.Error } {
+    sql"SELECT ${sql.frag(COLUMNS)} FROM event_category WHERE id = $id AND user_id = $user".query_opt<Category>()? ?? {
+        fail solace.AppError.field("Category not found or access denied", "categoryId")
+    }
+}
+
+pub layer Live: Categories needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    fn list_categories(user: solace.web.User) -> CategoryList fails { sql.Error } {
+        let found = sql"SELECT ${sql.frag(COLUMNS)} FROM event_category WHERE user_id = ${user.id} AND is_active ORDER BY name".query_as<Category>()?
+        let uses = sql"""
+            SELECT category_id, count(*) AS uses FROM calendar_event
+            WHERE category_id IN (SELECT id FROM event_category WHERE user_id = ${user.id} AND is_active) GROUP BY category_id
+            """.query_as<Usage>()?
+        let counts: Map<str, i64> = Map.new()
+        for u in move uses { counts.insert(u.category_id, u.uses) }
+        let categories: Vec<ListedCategory> = []
+        for c in move found {
+            let usage_count = counts.get(c.id) ?? 0
+            categories.push(ListedCategory { category: c, usage_count })
+        }
+        CategoryList { categories }
+    }
+
+    fn create_category(user: solace.web.User, body: CreateCategoryRequest) -> Category fails { solace.AppError, sql.Error } {
+        let name = solace.SealedName.of("category", .Some(body.encrypted_name.clone()), body.encryption_key_version)?
+        solace.check_color(body.color)?
+        let at = solace.now()
+        let sealed = name ?? { fail solace.AppError.internal("a category without a name") }
+        sql"""
+            INSERT INTO event_category (id, name, encrypted_name, encryption_state, encryption_key_version, color, user_id, created_at, updated_at)
+            VALUES (${solace.cuid()}, '', ${sealed.encrypted_name}, 'encrypted', ${sealed.key_version}, ${body.color}, ${user.id}, $at, $at)
+            RETURNING ${sql.frag(COLUMNS)}
+            """.returning_one<Category>()?
+    }
+
+    fn update_category(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateCategoryRequest) -> Category fails { solace.AppError, sql.Error } {
+        let name = solace.SealedName.of("category", body.encrypted_name, body.encryption_key_version)?
+        let row = owned(user.id, path.id)?
+        if body.color is .Some(color) {
+            solace.check_color(color)?
+            row.color = color.clone()
+        }
+        if name is .Some(sealed) {
+            row.name = ""
+            row.encrypted_name = contract.Nullable.of(.Some(sealed.encrypted_name.clone()))
+            row.encryption_state = "encrypted"
+            row.encryption_key_version = sealed.key_version
+        }
+        sql"""
+            UPDATE event_category SET name = ${row.name}, encrypted_name = ${row.encrypted_name.value}, encryption_state = ${row.encryption_state},
+            encryption_key_version = ${row.encryption_key_version}, color = ${row.color}, updated_at = ${solace.now()}
+            WHERE id = ${row.id} RETURNING ${sql.frag(COLUMNS)}
+            """.returning_one<Category>()?
+    }
+
+    fn delete_category(user: solace.web.User, path: solace.schemas.IdPath) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error } {
+        let row = owned(user.id, path.id)?
+        let _ = sql"UPDATE calendar_event SET category_id = NULL, updated_at = ${solace.now()} WHERE category_id = ${row.id} AND user_id = ${user.id}".exec()?
+        let _ = sql"DELETE FROM event_category WHERE id = ${row.id}".exec()?
+        solace.schemas.SuccessMessage { success: true, message: "Category deleted successfully" }
+    }
+}

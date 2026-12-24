@@ -1,0 +1,87 @@
+/// `/api/mail/sync`, `/api/realtime/mail` and Stalwart's webhook: how a mailbox's changes reach its owner.
+namespace solace.mail
+
+priv fn account_text() -> contract.Rule { contract.text().at_least(1).at_most(128) }
+
+/// `GET /api/mail/sync` query.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct MailSyncQuery {
+    @contract.Dto(rule: account_text, alias: "MailAccountId") pub account_id: str,
+}
+
+/// One JMAP type's changes; `records` are Stalwart's objects passed through.
+@derive(contract.Dto)
+pub struct MailSyncCollection {
+    pub old_state: contract.Nullable<str>,
+    pub new_state: str,
+    pub created: Vec<str>,
+    pub updated: Vec<str>,
+    pub destroyed: Vec<str>,
+    pub records: Vec<std.json.Value>,
+}
+
+/// What invitation auto-filing did with the ICS parts it found; also the answer of `POST /api/events/invitations/import-ics`.
+@derive(contract.Dto)
+pub struct MailCalendarImportSummary {
+    @contract.Dto(schema: "\"minimum\":0") pub messages_scanned: i32,
+    @contract.Dto(schema: "\"minimum\":0") pub ics_parts_found: i32,
+    @contract.Dto(schema: "\"minimum\":0") pub events_created: i32,
+    @contract.Dto(schema: "\"minimum\":0") pub events_updated: i32,
+    @contract.Dto(schema: "\"minimum\":0") pub events_deleted: i32,
+    pub errors: Vec<str>,
+}
+
+/// `GET /api/mail/sync`: JMAP deltas since the stored state, plus the invitation import they triggered.
+@derive(contract.Dto)
+pub struct MailSyncResult {
+    @contract.Dto(alias: "MailAccountId") pub account_id: str,
+    /// True when this call stored the first JMAP state for the mailbox.
+    pub initialized: bool,
+    pub changed_types: Vec<str>,
+    pub email: MailSyncCollection,
+    pub mailbox: MailSyncCollection,
+    pub thread: MailSyncCollection,
+    pub calendar_import: MailCalendarImportSummary,
+}
+
+/// The `mail.changed` server-sent event of `GET /api/realtime/mail`.
+@derive(contract.Dto)
+pub struct MailChangedEvent {
+    /// Always `mail.changed`.
+    pub r#type: str,
+    @contract.Dto(alias: "MailAccountId") pub account_id: str,
+    pub changed_types: Vec<str>,
+    pub received_at: solace.Instant,
+    pub sync: Option<contract.Nullable<MailSyncResult>>,
+}
+
+/// `POST /api/internal/stalwart/webhook`; `enqueuedCount` counts events handed to the push outbox, duplicates included.
+@derive(contract.Dto, Copy)
+pub struct StalwartWebhookResult {
+    pub ok: bool,
+    @contract.Dto(schema: "\"minimum\":0") pub processed_count: i32,
+    @contract.Dto(schema: "\"minimum\":0") pub enqueued_count: i32,
+    @contract.Dto(schema: "\"minimum\":0") pub ignored_count: i32,
+}
+
+/// The webhook's refusals, which are not the API envelope.
+@derive(contract.Dto)
+pub struct StalwartWebhookError { pub error: str, pub message: str }
+
+@derive(solace.web.Api)
+pub service Updates {
+    /// JMAP Email, Mailbox and Thread changes for the caller's own mailbox, read with server-side credentials.
+    @solace.web.get(path: "/api/mail/sync", id: "syncMail")
+    fn sync(user: solace.web.User, query: MailSyncQuery) -> MailSyncResult fails { solace.AppError, sql.Error }
+    /// Signals that the caller's mailbox changed, with the synced deltas.
+    @solace.web.get(path: "/api/realtime/mail", id: "streamMailEvents", media: "text/event-stream")
+    fn stream(user: solace.web.User, mut cx: solace.web.Context) -> http.Response fails { sql.Error }
+}
+
+@derive(solace.web.Api)
+pub service Webhook {
+    /// Accepts signed Stalwart `message-ingest.ham` events and queues native pushes for linked Solace mailboxes.
+    @solace.web.post(path: "/api/internal/stalwart/webhook", id: "receiveStalwartWebhook", tag: "Internal", errors: "400:StalwartWebhookError, 401:StalwartWebhookError, 413:StalwartWebhookError, 429:StalwartWebhookError, 503:StalwartWebhookError")
+    fn receive(mut cx: solace.web.Context) -> StalwartWebhookResult fails { solace.AppError, sql.Error }
+}

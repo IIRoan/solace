@@ -1,0 +1,43 @@
+/// The guard before every signed-in route.
+namespace solace.auth
+
+@derive(sql.Row, Copy)
+struct Facts { has_passkeys: bool, deletion_pending: bool, key_version: i32 }
+
+/// The session user, or a 401, or a 403 when the account has a passkey this session has not used.
+pub fn require_user(mut cx: solace.web.Context) -> solace.web.User
+    needs { sql.Db, CookieJar, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    // A failed lookup is no session, except an unreachable database: a 401 there would sign clients out during a failover.
+    let found = try { lookup(mut cx, true)? } catch {
+        e => fail if e == sql.Error.Connection || e == sql.Error.Timeout { solace.AppError.unavailable() } else { solace.AppError.unauthenticated() },
+    }
+    let .Some(active) = found.active else { fail solace.AppError.unauthenticated() }
+    let user = solace.web.User { id: active.user.id.clone(), email: active.user.email.clone(), name: active.user.name.clone() }
+    let facts = sql"""
+        SELECT EXISTS(SELECT 1 FROM passkey WHERE "userId" = ${user.id}) AS has_passkeys,
+        EXISTS(SELECT 1 FROM account_deletion WHERE user_id = ${user.id}) AS deletion_pending,
+        COALESCE((SELECT key_version FROM user_encryption_password WHERE user_id = ${user.id}), 1) AS key_version
+        """.query_one<Facts>()?
+    let verified = (found.step_up_expires ?? 0) > solace.now().seconds()
+    if !verified && facts.has_passkeys { fail solace.AppError.step_up_required() }
+    if facts.deletion_pending && !(cx.method == "DELETE" && cx.path == "/api/account") {
+        fail solace.AppError.conflict("Account deletion is pending. Retry deleting your account.")
+    }
+    check_protocol(cx, facts.key_version)?
+    user
+}
+
+priv fn version_header(cx: solace.web.Context, name: str) -> i32 { std.num.parse_i32(cx.header(name) ?? "0") ?? 0 }
+
+/// A migrated account requires clients that understand both key generations.
+pub fn check_protocol(cx: solace.web.Context, version: i32) fails { solace.AppError } {
+    let writing = cx.method != "GET" && cx.method != "HEAD" && cx.method != "OPTIONS"
+    let issuing = cx.path == "/api/mail/oauth/access-token"
+    if cx.method == "DELETE" && cx.path == "/api/push/devices" { return }
+    if (!writing && !issuing && !cx.path.starts_with("/api/e2ee/")) || version < 2 { return }
+    if version_header(cx, "x-solace-encryption-version") < 2 { fail solace.AppError.conflict("Update Solace to open this account's encryption format.") }
+    let unlocking = cx.path == "/api/e2ee/password" || cx.path == "/api/e2ee/device" || cx.path.starts_with("/api/e2ee/devices/")
+    if (writing || issuing) && !unlocking && version_header(cx, "x-solace-account-key-version") < version {
+        fail solace.AppError.conflict("Sign in again to update this device's encryption keys.")
+    }
+}

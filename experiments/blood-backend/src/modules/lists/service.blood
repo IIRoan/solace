@@ -1,0 +1,176 @@
+/// Sealed ideas, the caller's own and their shared list's, behind the per-account Lists grant.
+namespace solace.lists
+
+const ITEM_COLUMNS: str = "id, encrypted_content, encryption_key_version, share_id, created_at, updated_at"
+
+/// `solace grant-lists`: turns Lists on for one account; a second grant keeps the first.
+pub fn grant_access(user_id: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"INSERT INTO list_access (user_id, granted_at) VALUES ($user_id, ${solace.now()}) ON CONFLICT (user_id) DO NOTHING".exec()?
+}
+
+priv fn enabled(user_id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT EXISTS(SELECT 1 FROM list_access WHERE user_id = $user_id)".scalar<bool>()?
+}
+
+pub fn require_access(user: solace.web.User) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    if !enabled(user.id)? { fail solace.AppError.forbidden("Lists are not enabled for this account") }
+}
+
+/// An absent and a null `shareId` or settings blob mean the same.
+priv fn given(field: Option<contract.Nullable<str>>) -> Option<str> {
+    let .Some(present) = field else { return .None }
+    present.value.clone()
+}
+
+priv fn done(message: str) -> solace.schemas.SuccessMessage { solace.schemas.SuccessMessage { success: true, message: message.clone() } }
+priv fn changed() -> solace.AppError { solace.AppError.conflict("This idea changed; reload and try again") }
+
+@derive(sql.Row)
+struct Version { id: str, updated_at: solace.Instant }
+
+@derive(sql.Row)
+struct Editable { updated_at: solace.Instant, share_id: Option<str> }
+
+/// Where a write may put an idea: null keeps it the caller's own, or the caller's shared list while it lasts.
+priv fn destination(user_id: str, share_id: Option<str>) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let .Some(wanted) = share_id else { return }
+    let member = membership(user_id)? ?? { fail share_not_found() }
+    if member.share_id != wanted { fail share_not_found() }
+    writable(wanted)?
+}
+
+/// Item writes take the list's row shared and membership changes take it exclusively, so nothing is written after a list ends.
+priv fn writable(share_id: str) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let ended = sql"SELECT ended_at IS NOT NULL FROM list_share WHERE id = $share_id FOR SHARE".scalar_opt<bool>()? ?? { fail share_not_found() }
+    if ended { fail share_ended() }
+}
+
+/// The version of an idea the caller may change, read without its ciphertext; one in an ended list stays as it is until the members leave.
+priv fn editable(user_id: str, id: str) -> Editable needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let shared: Option<str> = if membership(user_id)? is .Some(m) { .Some(m.share_id.clone()) } else { .None }
+    let row = sql"SELECT updated_at, share_id FROM list_item WHERE id = $id AND (user_id = $user_id OR share_id = $shared)".query_opt<Editable>()? ?? {
+        fail solace.AppError.not_found("Idea not found")
+    }
+    if row.share_id is .Some(share) { writable(share)? }
+    row
+}
+
+pub layer Live: Lists needs { sql.Db, solace.Settings, std.sys.Clock } {
+    fn access(user: solace.web.User) -> ListsAccess fails { sql.Error } { ListsAccess { enabled: enabled(user.id)? } }
+
+    /// Pictures make a board megabytes, so only ideas the device lacks at their current version are read and sent sealed.
+    fn sync(user: solace.web.User, body: ListItemSyncRequest) -> ListItemList fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        let known: Map<str, str> = Map.new()
+        for v in body.known { known.insert(v.id.clone(), v.updated_at.clone()) }
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                solace.read_snapshot()?
+                let member = membership(user.id)?
+                let shared: Option<str> = if member is .Some(m) { .Some(m.share_id.clone()) } else { .None }
+                let versions = sql"SELECT id, updated_at FROM list_item WHERE user_id = ${user.id} OR share_id = $shared ORDER BY created_at, id".query_as<Version>()?
+                let ids: Vec<str> = []
+                let stale: Vec<str> = []
+                for v in move versions {
+                    if (known.get(v.id) ?? "") != v.updated_at.iso() { stale.push(v.id.clone()) }
+                    ids.push(v.id)
+                }
+                let items: Vec<ListItem> = if stale.is_empty() { [] } else {
+                    sql"SELECT ${sql.frag(ITEM_COLUMNS)} FROM list_item WHERE id IN ${sql.list(stale)} ORDER BY created_at, id".query_as<ListItem>()?
+                }
+                let share: Option<ListShare> = if member is .Some(m) { .Some(view_share(m)?) } else { .None }
+                ListItemList { ids, items, share: contract.Nullable.of(share) }
+            }
+        })?
+    }
+
+    /// A taken id answers 409 through the unique-violation mapping.
+    fn create_item(user: solace.web.User, body: CreateListItemRequest) -> ListItem fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        let share_id = given(body.share_id)
+        let at = solace.now()
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                destination(user.id, share_id)?
+                // A shared idea belongs to the list, so it outlives the member who wrote it.
+                let owner: Option<str> = if share_id is .None { .Some(user.id.clone()) } else { .None }
+                sql"""
+                    INSERT INTO list_item (id, user_id, share_id, encrypted_content, encryption_key_version, created_at, updated_at)
+                    VALUES (${body.id}, $owner, $share_id, ${body.encrypted_content}, ${body.encryption_key_version}, $at, $at)
+                    RETURNING ${sql.frag(ITEM_COLUMNS)}
+                    """.returning_one<ListItem>()?
+            }
+        })?
+    }
+
+    fn update_item(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateListItemRequest) -> ListItem fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        let share_id = given(body.share_id)
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                let row = editable(user.id, path.id)?
+                if row.updated_at.iso() != body.expected_updated_at { fail changed() }
+                if row.share_id != share_id { destination(user.id, share_id)? }
+                let owner: Option<str> = if share_id is .None { .Some(user.id.clone()) } else { .None }
+                // Sync compares versions by `updated_at`, so a second write in the same millisecond must still move it.
+                let at = solace.Instant { ms: std.num.max(solace.now().ms, row.updated_at.ms + 1) }
+                sql"""
+                    UPDATE list_item SET user_id = $owner, share_id = $share_id, encrypted_content = ${body.encrypted_content},
+                    encryption_key_version = ${body.encryption_key_version}, updated_at = $at
+                    WHERE id = ${path.id} AND updated_at = ${row.updated_at} RETURNING ${sql.frag(ITEM_COLUMNS)}
+                    """.query_opt<ListItem>()? ?? { fail changed() }
+            }
+        })?
+    }
+
+    fn delete_item(user: solace.web.User, path: solace.schemas.IdPath) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                let _ = editable(user.id, path.id)?
+                let _ = sql"DELETE FROM list_item WHERE id = ${path.id}".exec()?
+            }
+        })?
+        done("Idea deleted")
+    }
+
+    fn create_share(user: solace.web.User, body: CreateListShareRequest) -> ListShare fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        start_share(user.id, body)?
+    }
+
+    fn leave_share(user: solace.web.User) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        leave_ended(user.id)?
+        done("Left the shared list")
+    }
+
+    fn end_share(user: solace.web.User) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        stop_sharing(user.id)?
+        done("Sharing ended")
+    }
+
+    fn update_share_settings(user: solace.web.User, body: UpdateListShareSettingsRequest) -> () fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        replace_settings(user.id, body.encrypted_settings, given(body.expected_encrypted_settings))?
+    }
+
+    fn create_invite(user: solace.web.User, body: CreateListShareInviteRequest) -> ListShareInviteCreated fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        solace.web.limit("list-share-invite", user.id, 10)?
+        invite(user.id, body)?
+    }
+
+    fn read_invite(user: solace.web.User, path: solace.schemas.IdPath) -> ListShareInvite fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        solace.web.limit("list-share-invite-open", user.id, 30)?
+        shown_invite(path.id)?
+    }
+
+    fn accept_invite(user: solace.web.User, path: solace.schemas.IdPath, body: JoinListShareRequest) -> ListShare fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        solace.web.limit("list-share-invite-open", user.id, 30)?
+        join(user.id, path.id, body)?
+    }
+}

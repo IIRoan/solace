@@ -1,0 +1,71 @@
+/// The sealed private-key vault: what may be stored, and what may replace a stored one.
+namespace solace.mail
+
+/// The vault secret is sealed under the version 2 account key.
+const WRAP_ALGORITHM: str = "e2ee-account-key-v2"
+
+/// JavaScript-trimmed, unless nothing is left.
+priv fn optional_text(value: Option<str>) -> Option<str> { contract.non_blank(value).map({ move s => contract.js_trim(s) }) }
+
+priv fn vault_changed() -> solace.AppError { solace.AppError.conflict("The mail vault changed on another device. Reload it and try again.") }
+
+/// The stored form of a vault, after the rules the request schema cannot express.
+pub fn stored_vault(version: i32, encrypted: str, kdf: str, params: MailVaultKdfParams, wrapped_secret: str, wrap_algorithm: Option<str>) -> Vault fails { solace.AppError } {
+    if version >= 2 && wrap_algorithm != .Some(WRAP_ALGORITHM) {
+        fail solace.AppError.field("The upgraded vault must stay sealed to your upgraded account key.", "wrapAlgorithm")
+    }
+    let name = std.text.lower(contract.js_trim(kdf))
+    if name != "argon2id" { fail solace.AppError.field("Mail vault backups must use Argon2id.", "kdf") }
+    let salt = contract.js_trim(params.salt_b64)
+    if salt.is_empty() { fail solace.AppError.field("Vault salt is required.", "kdfParams.saltB64") }
+    Vault {
+        vault_version: version, encrypted_vault_b64: encrypted.clone(), kdf: name, kdf_salt_b64: salt, kdf_memory_kib: params.memory_kib,
+        kdf_iterations: params.iterations, kdf_parallelism: params.parallelism, wrapped_secret: wrapped_secret.clone(), wrap_algorithm: wrap_algorithm.clone(),
+    }
+}
+
+/// A version 2 vault holds keys older apps cannot open, so only a client that read it may replace it, and never with an older version.
+pub fn check_vault_replacement(current: Option<Vault>, version: i32, expected: Option<str>) fails { solace.AppError } {
+    if expected is .Some(text) && !(current is .Some(v) && v.encrypted_vault_b64 == contract.js_trim(text)) { fail vault_changed() }
+    if current is .Some(v) && v.vault_version >= 2 && (expected is .None || version < v.vault_version) {
+        fail solace.AppError.conflict("This mail vault was upgraded by a newer version of Solace. Update the app to change it.")
+    }
+}
+
+priv fn vault_record(email: str, v: Vault) -> MailVaultBackup {
+    MailVaultBackup {
+        email: email.clone(), vault_version: v.vault_version, encrypted_vault_b64: v.encrypted_vault_b64.clone(), kdf: v.kdf.clone(),
+        kdf_params: MailVaultKdfParams { salt_b64: v.kdf_salt_b64.clone(), memory_kib: v.kdf_memory_kib, iterations: v.kdf_iterations, parallelism: v.kdf_parallelism },
+        wrapped_secret: v.wrapped_secret.clone(), wrap_algorithm: contract.Nullable.of(v.wrap_algorithm.clone()),
+    }
+}
+
+priv fn read_vault_backup(user: solace.web.User) -> MailVaultBackup needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let missing = solace.AppError.not_found("No encrypted vault backup was found for this mailbox.")
+    let mailbox = mailbox_of(user.id, checked_email(user.email)?)? ?? { fail missing }
+    vault_record(mailbox.email, vault_of(mailbox.id)? ?? { fail missing })
+}
+
+/// Replaces the vault; an omitted seal keeps the stored one, and a vault without a seal is never written.
+priv fn replace_vault_backup(user: solace.web.User, body: MailVaultBackupRequest) -> MailVaultBackup
+    needs { sql.Db, Process, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    let lock = provisioning_lock(user.id)?
+    defer Process.unlock(lock)
+    let mailbox = mailbox_of(user.id, checked_email(user.email)?)? ?? { fail solace.AppError.not_found("No encrypted vault backup was stored for that mailbox.") }
+    let encrypted = contract.js_trim(body.encrypted_vault_b64)
+    if encrypted.is_empty() { fail solace.AppError.field("An encrypted vault backup is required.", "encryptedVaultB64") }
+    let current = vault_of(mailbox.id)?
+    check_vault_replacement(current, body.vault_version, body.expected_encrypted_vault_b64)?
+    let secret = optional_text(body.wrapped_secret)
+    let algorithm = given(body.wrap_algorithm)
+    if current is .Some(v) {
+        if secret is .None { secret = .Some(v.wrapped_secret.clone()) }
+        if algorithm is .None { algorithm = v.wrap_algorithm.clone() }
+    }
+    let sealed = secret ?? { fail solace.AppError.field("A vault secret sealed to your account key is required.", "wrappedSecret") }
+    let vault = stored_vault(body.vault_version, encrypted, body.kdf, body.kdf_params, sealed, algorithm)?
+    vault_record(mailbox.email, store_vault(mailbox.id, vault)?)
+}
+
+/// An omitted and a null member both say nothing.
+priv fn given(value: Option<contract.Nullable<str>>) -> Option<str> { match value { .Some(n) => n.value.clone(), .None => .None } }

@@ -1,0 +1,55 @@
+/// Session lifecycle against `TEST_DATABASE_URL`, with a clock the test sets.
+namespace solace.auth
+
+const START: i64 = 1_800_000_000_000
+const DAY: i64 = 86_400_000
+
+/// A clock that stands still.
+layer At(ms: i64): std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { (ms * 1_000_000).to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: ms * 1_000_000 } }
+    ..
+}
+
+priv fn asking(cookie: str) -> solace.web.Context {
+    let headers: Vec<solace.web.Pair> = [solace.web.Pair { name: "cookie", value: cookie.clone() }]
+    solace.web.Context { method: "GET", path: "/api/categories", query: "", headers, params: [], body: [], request_id: "test" }
+}
+
+/// The status the guard answers for this cookie at `ms`, and how many cookies it sets.
+priv fn answer(ms: i64, cookie: str) -> (i64, u64) needs { sql.Db, CookieJar, std.sys.Clock } fails { sql.Error } {
+    provide { At(ms) } {
+        let cx = asking(cookie)
+        let status = try { let _ = require_user(mut cx)?; 200 } catch { solace.AppError { status, .. } => status.to_i64(), e => fail e }
+        (status, cx.set_cookies.len())
+    }
+}
+
+test "a session is renewed daily, ends after fourteen idle days and never opens with another signature" {
+    provide { std.sys.Host } {
+        let url = std.sys.Env.var("TEST_DATABASE_URL") ?? ""
+        assert url.contains("/solace_test_blood")
+        let pool = sql.pg.Pool.open(sql.pg.PoolConfig.from_pg(pg.Config.from_url(url) ?? { fail sql.Error.Usage }))?
+        defer pool.close()
+        let jar = Cookies {
+            secret: "a synthetic secret of this test", prefix: "solace", step_up_name: "solace.step-up", secure: false, same_site: .Lax, domain: "", step_up_domain: .None, production: false,
+        }
+        provide { sql.pg.Pooled(pool), CookieJarOf(jar) } {
+            solace.database.migrate("migrations")?
+            sql"DELETE FROM \"user\" WHERE id = 'visitor'".exec()?
+            sql"INSERT INTO \"user\"(id, name, email, email_verified, created_at, updated_at) VALUES ('visitor', 'Test', 'visitor@solace.test', true, now(), now())".exec()?
+            let session = provide { At(START) } { create_session("visitor", false)? }
+            let name = jar.name("session_token")
+            let cookie = solace.split(jar.signed(name, session.token, .None), ';')[0].clone()
+            assert answer(START + 1000, cookie)? == (200, 0)
+            // A day later the same cookie is accepted and renewed; the renewal moves the end.
+            assert answer(START + DAY + 1000, cookie)? == (200, 1)
+            assert answer(START + 14 * DAY + 2000, cookie)?.0 == 200
+            assert answer(START + 28 * DAY + 3000, cookie)?.0 == 401
+            assert sql"SELECT count(*) FROM session WHERE user_id = 'visitor'".scalar<i64>()? == 0
+            let forged = "$name=${session.token}.c2lnbmF0dXJl"
+            assert answer(START + 1000, forged)?.0 == 401
+            assert answer(START + 1000, "")?.0 == 401
+        }
+    }
+}

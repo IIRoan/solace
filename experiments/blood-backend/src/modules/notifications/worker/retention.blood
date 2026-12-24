@@ -1,0 +1,63 @@
+/// Hourly deletes of ephemeral rows in bounded batches that never block the job claimer; logs carry counts only.
+namespace solace.notifications.worker
+
+/// Rows deleted per statement.
+const BATCH_SIZE: i64 = 500
+/// Batches per rule per run; leftovers go next run.
+const MAX_BATCHES: u64 = 200
+
+/// Rows of `table` whose `aged` time is more than `days` ago go.
+pub struct Rule { pub name: str, pub days: i64, pub table: str, pub aged: str }
+
+/// Every cleanup; pending notification jobs, leased ones included, are never selected.
+const RULES: [Rule; 11] = [
+    // Expired Better Auth sessions and verification values are unusable.
+    Rule { name: "session", days: 1, table: "session", aged: "expires_at" },
+    Rule { name: "verification", days: 1, table: "verification", aged: "expires_at" },
+    // Accepted invites stay: they are the inviter's history.
+    Rule { name: "invite_expired", days: 30, table: "invite", aged: "status = 'pending' AND expires_at" },
+    Rule { name: "invite_revoked", days: 30, table: "invite", aged: "status = 'revoked' AND updated_at" },
+    Rule { name: "invite_abandoned_claim", days: 30, table: "invite", aged: "status = 'claimed' AND claimed_at" },
+    // Sent jobs are also the new-mail push dedupe window.
+    Rule { name: "notification_job_sent", days: 7, table: "notification_job", aged: "status = 'sent' AND updated_at" },
+    Rule { name: "notification_job_dead", days: 30, table: "notification_job", aged: "status NOT IN ('pending', 'sent') AND updated_at" },
+    Rule { name: "notification_log", days: 30, table: "notification_log", aged: "created_at" },
+    // An expired invite link opens nothing.
+    Rule { name: "list_share_invite", days: 0, table: "list_share_invite", aged: "expires_at" },
+    // The app re-registers its device on launch.
+    Rule { name: "push_device", days: 180, table: "push_device", aged: "last_seen_at" },
+    // Deleted events can be restored for 30 days.
+    Rule { name: "event_trash", days: solace.events.RETENTION_DAYS, table: "event_trash", aged: "trashed_at" },
+]
+
+pub struct Cleaned { pub deleted: Vec<(str, i64)>, pub errors: Vec<str>, pub cut_short: bool = false }
+
+/// When a cleanup must stop: at `until` on the monotonic clock, or when the process does.
+@derive(Copy)
+pub struct Limits { pub batch: i64 = BATCH_SIZE, pub batches: u64 = MAX_BATCHES, pub until: u64 }
+
+/// Deleted rows per rule, and an error per failed rule; a failing rule does not stop the others.
+fn clean(rules: [Rule], now: solace.Instant, limits: Limits, stop: std.tasks.CancelToken) -> Cleaned needs { sql.Db, std.sys.Clock, std.tasks.Tasks } {
+    let out = Cleaned { deleted: [], errors: [] }
+    for rule in rules {
+        let total: i64 = 0
+        for _ in 0..limits.batches {
+            if stop.is_cancelled() || std.sys.Clock.now() >= limits.until {
+                out.cut_short = true
+                return out
+            }
+            let gone = try { delete_batch(rule, now.plus_days(0 - rule.days), limits.batch)? } catch {
+                e => { out.errors.push("retention ${rule.name}: $e"); break },
+            }
+            total += gone
+            if gone < limits.batch { break }
+        }
+        out.deleted.push((rule.name.clone(), total))
+    }
+    out
+}
+
+priv fn delete_batch(rule: Rule, cutoff: solace.Instant, batch: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    let table = sql.ident(rule.table)
+    sql"DELETE FROM $table WHERE id IN (SELECT id FROM $table WHERE ${sql.frag(rule.aged)} < $cutoff LIMIT $batch FOR UPDATE SKIP LOCKED)".exec()?
+}

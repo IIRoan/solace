@@ -1,0 +1,90 @@
+/// Fetching a feed over the checked client and reading it in its owner's zone.
+namespace solace.subscriptions
+
+const LIMITS: solace.fetch.Limits = solace.fetch.Limits { max_ms: 10_000, max_bytes: 15_728_640, max_redirects: 5 }
+const MAX_PARTICIPANTS: u64 = 200
+
+/// A feed that parsed whole, with the validators and status of the answer that carried it.
+pub struct Snapshot {
+    pub events: Vec<solace.ics.ParsedEvent>,
+    pub etag: Option<str>,
+    pub last_modified: Option<str>,
+    pub http_status: i32,
+}
+
+fn fetch_message(f: solace.fetch.Failure) -> str {
+    match f {
+        .PrivateNetworkHost => "URLs pointing to internal or private networks are not allowed",
+        .UnsupportedScheme => "Only HTTP, HTTPS and webcal URLs are supported",
+        .InvalidUrl => "Calendar URL is invalid",
+        .TooManyRedirects => "Too many redirects while fetching calendar URL",
+        .RedirectWithoutLocation => "Calendar server returned a redirect without a location",
+        .Timeout => "Calendar request timed out after 10 seconds",
+        .ResponseTooLarge => "Calendar is larger than 15 MB",
+        .RequestFailed => "Could not connect to the calendar server",
+    }
+}
+
+/// A browser-like request, conditional when the last full fetch left validators.
+fn fetch_feed(url: str, etag: Option<str>, last_modified: Option<str>) -> http.ClientResponse needs { solace.fetch.Outside } fails { solace.AppError } {
+    let request = http.ClientRequest.get(url)
+    let headers: Vec<(str, Option<str>)> = [
+        ("user-agent", .Some(solace.fetch.BROWSER_USER_AGENT)),
+        ("accept", .Some("text/calendar,text/plain,*/*")),
+        ("accept-language", .Some("en-US,en;q=0.9")),
+        ("cache-control", .Some("no-cache")),
+        ("if-none-match", etag.clone()),
+        ("if-modified-since", last_modified.clone()),
+    ]
+    for (name, given) in headers {
+        let value = given ?? ""
+        // A stored validator that is no valid header value is left out.
+        if !value.is_empty() { request.headers.set(name, value) ?? () }
+    }
+    try { solace.fetch.Outside.send(move request, LIMITS)? } catch { f => fail solace.AppError.field(fetch_message(f), "url") }
+}
+
+fn is_success(status: u16) -> bool { status >= 200 && status < 300 }
+
+/// Why a feed that answers with an error status cannot be subscribed to.
+fn refusal(status: u16) -> solace.AppError {
+    if status == 404 { return solace.AppError.not_found("Calendar not found at the provided URL. Please check the URL and try again.") }
+    let message = if status >= 500 {
+        "The calendar server is currently unavailable ($status). Please try again later or contact the calendar provider."
+    } else if status == 401 || status == 403 {
+        "Access denied to the calendar. The calendar may be private or require authentication."
+    } else {
+        "Failed to fetch calendar: $status ${http.reason(status)}"
+    }
+    solace.AppError.field(message, "url")
+}
+
+/// UTF-8 with replacement characters, without a byte-order mark.
+fn feed_text(body: [u8]) -> str {
+    let marked = body.len() >= 3 && body[0] == 0xef && body[1] == 0xbb && body[2] == 0xbf
+    std.text.from_utf8_lossy(if marked { body[3..body.len()] } else { body })
+}
+
+/// The owner's zone for floating and all-day times; the first read creates their settings.
+fn owner_timezone(user: str) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let stored = sql"SELECT timezone FROM user_settings WHERE user_id = $user"
+    let timezone = if stored.scalar_opt<str>()? is .Some(found) { found } else { solace.settings.ensured(user)?.timezone }
+    solace.ics.trimmed_text(timezone) ?? solace.DEFAULT_TIMEZONE
+}
+
+/// Reads a successful answer; a feed with any error is refused whole.
+fn read_answer(user: str, answer: http.ClientResponse) -> Snapshot
+    needs { sql.Db, Process, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    let parsed = Process.parse_feed(feed_text(answer.body), owner_timezone(user)?)
+    if !parsed.complete || !parsed.errors.is_empty() { fail solace.AppError.field("The calendar feed is invalid", "url") }
+    let events = parsed.events
+    for event in mut events { event.participants.truncate(MAX_PARTICIPANTS) }
+    Snapshot { events, etag: answer.headers.get("etag"), last_modified: answer.headers.get("last-modified"), http_status: answer.status.to_i32() }
+}
+
+/// Fetches and reads a feed once, so a subscription is only created for one that answers.
+fn probe(user: str, url: str) -> Snapshot needs { sql.Db, Process, solace.fetch.Outside, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    let answer = fetch_feed(url, .None, .None)?
+    if !is_success(answer.status) { fail refusal(answer.status) }
+    read_answer(user, answer)?
+}

@@ -1,0 +1,170 @@
+/// `/api/notifications/event/:eventId`: per-event reminder schedules the notifications worker sends.
+namespace solace.notifications
+
+const SEALED: str = "^v1\\.[A-Za-z0-9_-]{16}\\.[A-Za-z0-9_-]{23,}$$"
+const MAX_REMINDERS: u64 = 20
+
+priv fn is_base64_url(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '-' || b == '_') { return false }
+    }
+    true
+}
+
+/// `v1.<iv>.<ciphertext>` under the notification key, as a reminder's title and lead are sealed.
+fn is_sealed(text: str) -> bool {
+    let parts = solace.split(text, '.')
+    parts.len() == 3 && parts[0] == "v1" && parts[1].len() == 16 && parts[2].len() >= 23 && is_base64_url(parts[1]) && is_base64_url(parts[2])
+}
+
+priv fn sealed() -> contract.Rule { contract.text().at_most(1200).matches(SEALED, is_sealed) }
+priv fn kind() -> contract.Rule { contract.one_of(["browser", "email"]) }
+priv fn minutes() -> contract.Rule { contract.integer().gte(0.0).lte(43200.0) }
+priv fn settings() -> contract.Rule { contract.list(contract.Dto<NotificationSetting>.rule()).at_most(MAX_REMINDERS) }
+priv fn leads() -> contract.Rule { contract.list(contract.Dto<SealedReminderLead>.rule()).at_most(MAX_REMINDERS) }
+priv fn title() -> contract.Rule { contract.text().at_most(255) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct NotificationSetting {
+    /// `email` or `browser`.
+    @contract.Dto(rule: kind) pub notification_type: str,
+    @contract.Dto(rule: minutes) pub minutes_before: i32,
+    pub is_enabled: bool,
+    /// `minutes_before` sealed under the notification key, so a push shows the start time without carrying it; omitted keeps a stored one.
+    @contract.Dto(rule: sealed) pub encrypted_lead: Option<contract.Nullable<str>>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct UpdateEventNotificationsRequest {
+    @contract.Dto(rule: settings) pub notifications: Vec<NotificationSetting>,
+    /// `v1.<iv>.<ciphertext>` under the notification key; omitted keeps the stored one, `null` clears it.
+    @contract.Dto(rule: sealed) pub encrypted_display_title: Option<contract.Nullable<str>>,
+    /// Binaries built before 2026-09-15 still send it; accepted and dropped, never stored.
+    @contract.Dto(rule: title, schema: "\"deprecated\":true") pub display_title: Option<contract.Nullable<str>>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct SealedReminderLead {
+    @contract.Dto(rule: minutes) pub minutes_before: i32,
+    /// `minutes_before` sealed under the notification key.
+    @contract.Dto(rule: sealed) pub encrypted_lead: str,
+}
+
+/// Seals what an event's pending reminders lack, without rescheduling them.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct SealEventRemindersRequest {
+    /// `v1.<iv>.<ciphertext>` under the notification key; omitted keeps the stored one.
+    @contract.Dto(rule: sealed) pub encrypted_display_title: Option<str>,
+    @contract.Dto(rule: leads) pub leads: Vec<SealedReminderLead>,
+}
+
+@derive(contract.Dto, Copy)
+pub struct SealedReminders {
+    /// Pending reminders that took a sealed title or lead.
+    pub updated: i64,
+}
+
+@derive(contract.Dto)
+pub struct EventNotification {
+    @contract.Dto(alias: "NotificationId") pub id: str,
+    @contract.Dto(alias: "EventId") pub event_id: str,
+    pub notification_type: str,
+    pub minutes_before: i32,
+    pub notification_time: solace.Instant,
+    /// Wall-clock `YYYY-MM-DDTHH:mm:ss` in `notificationTimezone`.
+    pub notification_date_local: str,
+    pub notification_timezone: str,
+    pub is_enabled: bool,
+    pub is_sent: bool,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto)
+pub struct EventNotificationList {
+    @contract.Dto(alias: "EventId") pub event_id: str,
+    pub notifications: Vec<EventNotification>,
+    pub count: i64,
+}
+
+@derive(contract.Dto)
+pub struct EventNotifications { pub success: bool, pub data: EventNotificationList }
+
+@derive(contract.Dto)
+pub struct CreatedNotification {
+    @contract.Dto(alias: "NotificationId") pub id: str,
+    /// The notification type.
+    @contract.Dto(name: "type") pub kind: str,
+    pub minutes_before: i32,
+    pub notification_time: solace.Instant,
+    pub notification_date_local: str,
+    pub notification_timezone: str,
+    pub is_enabled: bool,
+}
+
+@derive(contract.Dto)
+pub struct SkippedNotification {
+    pub notification_type: str,
+    pub minutes_before: i32,
+    /// `disabled`, `notification_time_in_past` or `event_in_past`.
+    pub reason: str,
+}
+
+@derive(contract.Dto)
+pub struct NotificationUpdateDetails {
+    pub created_notifications: Vec<CreatedNotification>,
+    pub skipped_configurations: Vec<SkippedNotification>,
+}
+
+@derive(contract.Dto)
+pub struct NotificationUpdateData {
+    @contract.Dto(alias: "EventId") pub event_id: str,
+    pub created: i64,
+    pub skipped: i64,
+    pub details: NotificationUpdateDetails,
+}
+
+@derive(contract.Dto)
+pub struct NotificationUpdateResult {
+    pub success: bool,
+    pub message: str,
+    /// Absent for recurring instances and synced events, which have no reminders.
+    pub data: Option<NotificationUpdateData>,
+}
+
+@derive(contract.Dto)
+pub struct NotificationDeleteData {
+    @contract.Dto(alias: "EventId") pub event_id: str,
+    pub deleted_count: i64,
+}
+
+@derive(contract.Dto)
+pub struct NotificationDeleteResult {
+    pub success: bool,
+    pub message: str,
+    pub data: Option<contract.Nullable<NotificationDeleteData>>,
+    /// Only on the no-op answer for recurring instances and synced events.
+    pub deleted_count: Option<contract.Nullable<i64>>,
+}
+
+@derive(contract.Dto)
+pub struct ReminderPath { pub event_id: str }
+
+@derive(solace.web.Api)
+pub service Notifications {
+    @solace.web.get(path: "/api/notifications/event/{eventId}")
+    fn get_event_notifications(user: solace.web.User, path: ReminderPath, mut cx: solace.web.Context) -> EventNotifications fails { solace.AppError, sql.Error }
+    /// Replaces the event's reminders; the earliest enabled email reminder becomes the event's `reminder`.
+    @solace.web.put(path: "/api/notifications/event/{eventId}")
+    fn set_event_notifications(user: solace.web.User, path: ReminderPath, body: UpdateEventNotificationsRequest, mut cx: solace.web.Context) -> NotificationUpdateResult fails { solace.AppError, sql.Error }
+    @solace.web.delete(path: "/api/notifications/event/{eventId}")
+    fn delete_event_notifications(user: solace.web.User, path: ReminderPath, mut cx: solace.web.Context) -> NotificationDeleteResult fails { solace.AppError, sql.Error }
+    /// Seals what the event's pending reminders lack, without rescheduling them, as a client upgrading stored encryption does.
+    @solace.web.put(path: "/api/notifications/event/{eventId}/sealed")
+    fn seal_event_reminders(user: solace.web.User, path: ReminderPath, body: SealEventRemindersRequest, mut cx: solace.web.Context) -> SealedReminders fails { solace.AppError, sql.Error }
+}

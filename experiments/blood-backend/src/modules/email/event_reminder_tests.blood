@@ -1,0 +1,76 @@
+/// The reminder mail: wording, the user's zone, and that it never names the event.
+namespace solace.email
+
+priv fn moment(value: str) -> solace.Instant { solace.Instant.parse(value) ?? solace.Instant { ms: 0 } }
+priv fn event(start: str, end: str, timezone: str) -> ReminderEvent {
+    ReminderEvent { id: "evt1", start: moment(start), end: moment(end), all_day: false, timezone: timezone.clone() }
+}
+priv fn all_day(start: str, end: str) -> ReminderEvent { ReminderEvent { all_day: true, ..event(start, end, "UTC") } }
+priv fn lasting(end: str) -> str { duration_text(event("2026-01-01T10:00:00Z", end, "UTC")) }
+
+test "lead times read naturally" {
+    assert lead_text(0) == "Your event is starting now"
+    assert lead_text(1) == "Your event starts in 1 minute"
+    assert lead_text(60) == "Your event starts in 1 hour"
+    assert lead_text(90) == "Your event starts in 1h 30m"
+    assert lead_text(120) == "Your event starts in 2 hours"
+}
+
+test "durations round to minutes" {
+    assert lasting("2026-01-01T11:30:00Z") == "1h 30m"
+    assert lasting("2026-01-01T12:00:00Z") == "2h"
+    assert lasting("2026-01-01T10:45:00Z") == "45m"
+    assert lasting("2026-01-01T10:00:00Z") == ""
+    assert lasting("2026-01-01T09:00:00Z") == ""
+    // The time already says all day.
+    assert duration_text(all_day("2026-01-01T10:00:00Z", "2026-01-02T10:00:00Z")) == ""
+}
+
+test "details follow the user's zone" { provide { std.sys.Host } {
+    let timed = reminder_details(event("2026-07-15T13:30:00Z", "2026-07-15T14:15:00Z", "Europe/Amsterdam"), 30, "https://solace.onl")
+    assert timed.date == "Wednesday, Jul 15"
+    assert timed.time == "3:30 PM – 4:15 PM"
+    assert timed.lead == "Your event starts in 30 minutes"
+    assert timed.duration == "45m"
+    assert timed.summary == "You have an event at 3:30 PM. Open Solace to view the details."
+    assert timed.event_url() == "https://solace.onl/calendar?eventId=evt1"
+    let unknown_zone = reminder_details(event("2026-07-15T13:30:00Z", "2026-07-15T13:30:00Z", "Mars/Base"), 5, "https://solace.onl")
+    assert unknown_zone.time == "1:30 PM"
+    let whole_day = reminder_details(all_day("2026-07-15T00:00:00Z", "2026-07-16T00:00:00Z"), 0, "https://solace.onl")
+    assert whole_day.time == "All day"
+    assert whole_day.summary == "You have an all-day event on Wednesday, Jul 15. Open Solace to view the details."
+    assert whole_day.lead == "Your event is starting now"
+} }
+
+test "the template renders every field and drops an empty duration" { provide { std.sys.Host } {
+    let timed = reminder_details(ReminderEvent { id: "evt<1>", ..event("2026-07-15T13:30:00Z", "2026-07-15T14:30:00Z", "UTC") }, 15, "https://solace.onl")
+    let html = timed.html()
+    assert !html.contains("{{")
+    assert html.contains("<title>Event reminder</title>")
+    assert html.contains(">Your event starts in 15 minutes</h1>")
+    // The event id stays out of the body.
+    assert !html.contains("evt&lt;1&gt;")
+    assert html.contains(LOGO_URL)
+    assert html.contains(">Wednesday, Jul 15 &middot; 1:30 PM – 2:30 PM &middot; 1h</p>")
+    assert html.contains("href=\"https://solace.onl/settings\"") && html.contains("href=\"https://solace.onl/privacy\"")
+    assert std.text.trim(html).starts_with("<!DOCTYPE")
+    timed.duration = ""
+    let bare = timed.html()
+    assert bare.contains(">Wednesday, Jul 15 &middot; 1:30 PM – 2:30 PM</p>")
+    assert !bare.contains("{{")
+    assert std.text.trim(bare).ends_with("</html>")
+} }
+
+test "plain text lists only what is set" { provide { std.sys.Host } {
+    let timed = reminder_details(event("2026-07-15T13:30:00Z", "2026-07-15T14:30:00Z", "UTC"), 15, "https://solace.onl/")
+    let text = timed.text()
+    assert text.starts_with("Your event starts in 15 minutes\n\nYou have an event at 1:30 PM.")
+    assert text.contains("Duration: 1h\n")
+    assert text.contains("Event ID: evt1\n")
+    assert text.contains("Settings: https://solace.onl/settings\n")
+    timed.duration = ""
+    timed.event_id = ""
+    let bare = timed.text()
+    assert !bare.contains("Duration:")
+    assert !bare.contains("Event ID:")
+} }

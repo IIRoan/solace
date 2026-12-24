@@ -1,0 +1,24 @@
+namespace solace.mail
+
+test "only a lower-case domain name is asked for" {
+    for name in ["shop.example", "a-b.shop.example", "x1.io"] { assert is_domain(name) }
+    for name in ["", "localhost", "Shop.Example", "-a.example", "a..example", "shop.example.", "127.0.0.1", "a.b", "shop.example/logo"] { assert !is_domain(name) }
+}
+
+test "lookups climb at most two parents and never to a bare top-level domain" {
+    assert std.text.join(candidates("em.mail.shop.example"), " ") == "em.mail.shop.example mail.shop.example shop.example"
+    assert std.text.join(candidates("shop.example"), " ") == "shop.example"
+}
+
+test "a record needs an https certificate" {
+    assert certificate_location("v=BIMI1; l=https://x.example/l.svg; a=https://x.example/c.pem") == .Some("https://x.example/c.pem")
+    assert certificate_location("v=BIMI1; l=https://x.example/l.svg; a=;") is .None
+    assert certificate_location("v=BIMI1; a=http://x.example/c.pem") is .None
+}
+
+test "a certificate that is no verified mark is refused" {
+    let refused = provide { native.Library, native.Rust } {
+        try { let _ = native.Native.run("mark.logo", "{\"domain\":\"shop.example\",\"pem\":\"\",\"now\":0}")?; "" } catch { native.Refused { reason } => reason }
+    }
+    assert refused == "not a verified mark"
+}

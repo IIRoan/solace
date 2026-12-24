@@ -1,0 +1,145 @@
+/// Writing the copies of one parsed invitation file.
+namespace solace.invitations
+
+/// A readable copy of an invitation, dated when it is stored.
+fn copy_of(parsed: solace.ics.ParsedEvent, id: str, user: str, calendar: str) -> solace.events.EventRow needs { std.sys.Clock } {
+    let row = solace.events.EventRow.new(id, user, calendar, solace.Instant { ms: parsed.start }, solace.Instant { ms: parsed.end })
+    row.title = parsed.title.clone()
+    row.description = parsed.description.clone()
+    row.location = parsed.location.clone()
+    row.all_day = parsed.all_day
+    row.recurrence = solace.subscriptions.stored_rule(parsed)
+    row.timezone = solace.zones.resolve(.Some(parsed.timezone.clone()))
+    row.external_id = .Some(parsed.uid.clone())
+    row.synced_at = .Some(solace.now())
+    row
+}
+
+priv fn schedule_of(copy: solace.events.EventRow) -> sql.Query {
+    sql"""
+        start = ${copy.start}, "end" = ${copy.end}, all_day = ${copy.all_day}, recurrence = ${copy.recurrence}, timezone = ${copy.timezone},
+        is_cancelled = false, synced_at = ${copy.synced_at}
+        """
+}
+/// The text, and the ciphertext that replaces it when the client sealed this copy.
+priv fn content_of(copy: solace.events.EventRow) -> sql.Query {
+    let text = sql"title = ${copy.title}, description = ${copy.description}, location = ${copy.location}"
+    if copy.encrypted_content is .None { return text }
+    sql"""
+        $text, encrypted_content = ${copy.encrypted_content}, blind_index_tokens = NULL, encryption_state = ${copy.encryption_state},
+        encryption_key_version = ${copy.encryption_key_version}
+        """
+}
+
+/// Whether the user's own attendee row says declined.
+priv fn has_declined(user: str, people: Vec<solace.events.ParticipantRow>) -> bool {
+    for p in people { if p.user_id == .Some(user.clone()) && p.role != "organizer" { return p.status == "declined" } }
+    false
+}
+
+/// The user's own answer on the copy.
+priv fn set_answer(event_id: str, how: Import) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(status) = how.status else { return }
+    if how.own.is_empty() { return }
+    let _ = sql"""
+        UPDATE event_participant SET status = ${status.name()}, updated_at = ${solace.now()} WHERE event_id = $event_id AND lower(email) = ${how.own}
+        """.exec()?
+}
+
+priv fn differs(row: solace.events.EventRow, parsed: solace.ics.ParsedEvent) -> bool {
+    solace.ics.is_modified(solace.ics.StoredEvent {
+        title: row.title.clone(), description: row.description.clone(), start: row.start.ms, end: row.end.ms, all_day: row.all_day,
+        location: row.location.clone(), recurrence: row.recurrence.clone(), timezone: row.timezone.clone(),
+    }, parsed)
+}
+priv fn people_differ(rows: Vec<solace.events.ParticipantRow>, parsed: solace.ics.ParsedEvent) -> bool {
+    let stored = rows.map { p =>
+        solace.ics.StoredParticipant { email: p.email.clone(), display_name: p.display_name.clone(), role: p.role.clone(), status: p.status.clone() }
+    }
+    solace.ics.participants_differ(stored, parsed.participants)
+}
+
+/// Stores a UID the user has no copy of. The copy takes the id its content is bound to; content bound to any other id stays out.
+priv fn add(place: Place, parsed: solace.ics.ParsedEvent, how: Import) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let row = copy_of(parsed, solace.cuid(), place.user, place.home.id)
+    if how.sealed.get_view_str(parsed.uid) is .Some(entry) {
+        if solace.schemas.is_client_id(entry.event_id) {
+            row.id = entry.event_id.clone()
+            row.seal(entry.encrypted_content, entry.encryption_key_version)
+        }
+    }
+    let _ = solace.events.insert_event(row)?
+    let people = solace.subscriptions.participant_inputs(parsed.participants)
+    if !people.is_empty() { let _ = solace.events.sync_participants(row.id, people, .None)? }
+    set_answer(row.id, how)?
+}
+
+/// Brings a stored copy up to date, moves it to the import's calendar and answers whether anything was written.
+priv fn change(place: Place, row: solace.events.EventRow, people: Vec<solace.events.ParticipantRow>, parsed: solace.ics.ParsedEvent, how: Import) -> bool
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    if how.status is .None && has_declined(place.user, people) { return false }
+    let is_sealed = row.encryption_state == "encrypted"
+    let changed = differs(row, parsed)
+    let next = copy_of(parsed, row.id, place.user, place.home.id)
+    let seals = false
+    // Content bound to another row id would not open on this copy, so the copy stays readable for the sweep.
+    if how.sealed.get_view_str(parsed.uid) is .Some(entry) {
+        if entry.event_id == row.id && !is_sealed {
+            next.seal(entry.encrypted_content, entry.encryption_key_version)
+            seals = true
+        }
+    }
+    let writes = changed || seals || how.status is .Some(_) || row.calendar_id != place.home.id
+    if writes {
+        let at = solace.now()
+        let synced_at: Option<solace.Instant> = if row.stalwart_event_id is .Some(_) { .Some(at) } else { .None }
+        let sets: Vec<sql.Query> = [sql"""
+            calendar_id = ${place.home.id}, stalwart_account_id = ${place.account}, stalwart_calendar_id = ${place.home.stalwart_calendar_id},
+            stalwart_synced_at = $synced_at, stalwart_uid = ${parsed.uid}, updated_at = $at
+            """]
+        if changed { sets.push(schedule_of(next)) }
+        if (changed || seals) && !is_sealed { sets.push(content_of(next)) }
+        let _ = sql"UPDATE calendar_event ${sql.set_all(sets)} WHERE id = ${row.id}".exec()?
+    }
+    let regroups = people_differ(people, parsed)
+    if regroups { let _ = solace.events.sync_participants(row.id, solace.subscriptions.participant_inputs(parsed.participants), .None)? }
+    set_answer(row.id, how)?
+    writes || regroups
+}
+
+/// New UIDs become copies, changed ones are rewritten and moved, and declined copies stay put unless answered again. Counts both.
+fn store(place: Place, events: Vec<solace.ics.ParsedEvent>, how: Import) -> (i64, i64) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let known: std.SecureMap<str, solace.events.EventRow> = std.SecureMap.with_key(solace.ics.random_key())
+    let ids: Vec<str> = []
+    for row in move copies(place.user, [e.uid.clone() for e in events])? {
+        ids.push(row.id.clone())
+        known.insert(row.external_id.clone() ?? "", row)
+    }
+    let people: Map<str, Vec<solace.events.ParticipantRow>> = Map.new()
+    for p in move solace.events.participant_rows(ids)? {
+        let group = people.remove(p.event_id) ?? []
+        let id = p.event_id.clone()
+        group.push(p)
+        people.insert(id, group)
+    }
+    let (created, updated): (i64, i64) = (0, 0)
+    for parsed in events {
+        if known.get_view_str(parsed.uid) is .Some(row) {
+            if change(place, row, people.get_cloned(row.id) ?? [], parsed, how)? { updated += 1 }
+        } else {
+            add(place, parsed, how)?
+            created += 1
+        }
+    }
+    let uids: Vec<str> = []
+    for e in events {
+        uids.push(e.uid.clone())
+        uids.push(e.source_uid.clone())
+    }
+    let rows = sql"""
+        SELECT ${sql.frag(solace.subscriptions.EVENT_COLUMNS)} FROM calendar_event
+        WHERE user_id = ${place.user} AND ${sql.in_list(sql.frag("external_id"), uids)} AND subscription_id IS NULL
+        """.query_as<solace.subscriptions.EventRow>()?
+    solace.subscriptions.link_series(solace.subscriptions.rows_by_uid(rows), events)?
+    (created, updated)
+}

@@ -1,0 +1,94 @@
+/// ICS file imports the client parsed and encrypted; only ciphertext and keyed ids are stored.
+namespace solace.subscriptions
+
+@derive(sql.Row)
+struct ImportTarget { kind: str, is_sync_only: bool }
+@derive(sql.Row)
+struct Imported { external_id: str, id: str, recurs: bool }
+
+/// Locks the caller's own calendar, so devices importing together never store one keyed id twice.
+priv fn lock_target(user: str, calendar: str) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let target = sql"SELECT kind, is_sync_only FROM calendar WHERE id = $calendar AND user_id = $user FOR NO KEY UPDATE".query_opt<ImportTarget>()? ?? {
+        fail solace.AppError.not_found("Calendar not found or not owned by user")
+    }
+    if target.kind != "owned" || target.is_sync_only { fail solace.AppError.field("Cannot import events into a read-only calendar.", "calendarId") }
+}
+
+/// Stores one entry with its people and exceptions, under `parent` when it is an override.
+priv fn store(user: str, calendar: str, entry: EncryptedIcsEvent, parent: Option<str>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let row = solace.events.EventRow.new(entry.id, user, calendar, entry.start, entry.end)
+    row.seal(entry.encrypted_content, entry.encryption_key_version)
+    row.external_id = .Some(entry.external_id.clone())
+    row.all_day = entry.all_day
+    row.timezone = entry.timezone.clone()
+    row.recurrence = if parent is .Some(_) { .None } else { entry.recurrence.clone() }
+    row.parent_event_id = parent.clone()
+    let _ = solace.events.insert_event(row)?
+    let people = entry.participants.clone() ?? []
+    if !people.is_empty() { let _ = solace.events.sync_participants(entry.id, people, .None)? }
+    let excluded = entry.excluded_dates.clone() ?? []
+    insert_exceptions([Exception { parent_event_id: entry.id.clone(), exception_date: at, kind: "deleted", modified_event_id: .None } for at in excluded])?
+    let .Some(series) = parent else { return }
+    let .Some(date) = entry.occurrence_date else { return }
+    let at = solace.now()
+    let _ = sql"""
+        INSERT INTO recurrence_exception (id, parent_event_id, exception_date, type, modified_event_id, created_at, updated_at)
+        VALUES (${solace.cuid()}, $series, $date, 'modified', ${entry.id}, $at, $at)
+        ON CONFLICT (parent_event_id, exception_date) DO UPDATE SET modified_event_id = EXCLUDED.modified_event_id, type = EXCLUDED.type,
+        updated_at = EXCLUDED.updated_at
+        """.exec()?
+}
+
+/// Series are stored before their overrides, all in one transaction.
+fn import_events(user: str, body: EncryptedIcsImportRequest) -> ImportIcsResponse
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    let entries = body.encrypted_events
+    let named: Vec<str> = []
+    let order: Vec<u64> = []
+    let overrides: Vec<u64> = []
+    for i in 0..entries.len() {
+        solace.events.require_bound_content(.Some(entries[i].encrypted_content.clone()), entries[i].encryption_key_version)?
+        let rule = entries[i].recurrence.clone() ?? ""
+        if !rule.is_empty() { solace.events.check_recurrence(rule)? }
+        named.push(entries[i].external_id.clone())
+        if entries[i].series_external_id is .Some(series) { named.push(series.clone()); overrides.push(i) } else { order.push(i) }
+    }
+    order.append_move(overrides)
+    let errors: Vec<str> = []
+    let created: i64 = 0
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            lock_target(user, body.calendar_id)?
+            // A series may have arrived in an earlier request, so the calendar is asked for every id this one names.
+            let existing: Set<str> = Set.new()
+            let series: Map<str, str> = Map.new()
+            for row in move sql"""
+                SELECT external_id, id, recurrence IS NOT NULL AS recurs FROM calendar_event
+                WHERE user_id = $user AND calendar_id = ${body.calendar_id} AND ${sql.in_list(sql.frag("external_id"), named)} AND NOT is_synced
+                """.query_as<Imported>()? {
+                if row.recurs { series.insert(row.external_id.clone(), row.id) }
+                let _ = existing.insert(row.external_id)
+            }
+            for i in order {
+                let entry = entries[i]
+                if existing.contains(entry.external_id) {
+                    if !(body.skip_existing ?? false) { errors.push("An event already exists in this calendar.") }
+                    continue
+                }
+                let parent: Option<str> = .None
+                if entry.series_external_id is .Some(name) {
+                    parent = series.get_cloned(name)
+                    if parent is .None {
+                        errors.push("An occurrence could not be linked to its series.")
+                        continue
+                    }
+                }
+                store(user, body.calendar_id, entry, parent)?
+                let _ = existing.insert(entry.external_id.clone())
+                if parent is .None && entry.recurrence is .Some(_) { series.insert(entry.external_id.clone(), entry.id.clone()) }
+                created += 1
+            }
+        }
+    })?
+    ImportIcsResponse { success: true, events_created: created, events_total: entries.len().to_i64(), errors: if errors.is_empty() { .None } else { .Some(errors) } }
+}

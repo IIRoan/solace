@@ -1,0 +1,13 @@
+/// The per-account lock that keeps provisioning, key rotation and account deletion apart.
+namespace solace.mail
+
+const WAIT_SECONDS: i64 = 5
+
+/// Takes the lock for the rest of the enclosing transaction, in the key space every API process shares.
+pub fn lock_provisioning(user_id: str) needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let deadline = solace.now().plus_seconds(WAIT_SECONDS)
+    while !sql"SELECT pg_try_advisory_xact_lock(hashtextextended($user_id, 110013))".scalar<bool>()? {
+        if solace.now().is_after(deadline) { fail solace.AppError.upstream(503, "Mailbox preparation is busy. Try again shortly.") }
+        std.time.sleep(std.time.millis(50))
+    }
+}

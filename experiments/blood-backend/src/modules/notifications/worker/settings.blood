@@ -1,0 +1,67 @@
+/// The worker's settings, read once at boot.
+namespace solace.notifications.worker
+
+const DEFAULT_PORT: u16 = 4002
+
+/// How the worker proves itself to Apple.
+pub struct AppleKey { pub key_id: str, pub team_id: str, pub pem: str }
+
+/// The names of what the push settings lack.
+pub struct Incomplete { pub missing: Vec<str> }
+
+/// `PORT`, 4002 when unset.
+fn port() -> u16 needs { std.sys.Env } fails { solace.ConfigError } {
+    let given = solace.trimmed("PORT") ?? { return DEFAULT_PORT }
+    std.num.parse_u16(given) ?? { fail solace.ConfigError { reason: "PORT \"$given\" is not a port" } }
+}
+
+/// `EMAIL_FROM` (or its older names) as a bare address, read as the API reads it.
+fn sender_address() -> Option<str> needs { std.sys.Env } {
+    solace.sender_address(solace.trimmed("EMAIL_FROM") ?? solace.trimmed("EMAIL_FROM_ADDRESS") ?? solace.trimmed("FROM_EMAIL") ?? { return .None })
+}
+
+/// The noreply mailer, or `None` while its Stalwart URL, credentials or sender are missing.
+fn mailer() -> Option<solace.Mailer> needs { std.sys.Env } {
+    .Some(solace.Mailer {
+        base_url: solace.email.without_slash(solace.trimmed("STALWART_JMAP_URL") ?? solace.trimmed("STALWART_BASE_URL") ?? { return .None }),
+        username: solace.trimmed("STALWART_JMAP_USERNAME") ?? { return .None },
+        password: solace.set("STALWART_JMAP_PASSWORD") ?? { return .None },
+        from: sender_address() ?? { return .None },
+        from_name: solace.trimmed("EMAIL_FROM_NAME") ?? "Solace",
+    })
+}
+
+/// The APNs key, or the names of what is missing.
+fn apple_key() -> AppleKey needs { std.sys.Env, std.sys.Fs } fails { Incomplete } {
+    let file = solace.trimmed("APNS_AUTH_KEY_FILE")
+    let raw = solace.trimmed("APNS_AUTH_KEY") ?? if file is .Some(path) { std.sys.Fs.read_text(path) ?? "" } else { "" }
+    let pem = armored(raw)
+    let (key_id, team_id) = (solace.trimmed("APNS_KEY_ID") ?? "", solace.trimmed("APNS_TEAM_ID") ?? "")
+    let missing: Vec<str> = []
+    if key_id.is_empty() { missing.push("APNS_KEY_ID") }
+    if team_id.is_empty() { missing.push("APNS_TEAM_ID") }
+    if pem.is_empty() { missing.push(if file is .Some(_) { "APNS_AUTH_KEY_FILE" } else { "APNS_AUTH_KEY" }) }
+    if !missing.is_empty() { fail Incomplete { missing } }
+    AppleKey { key_id, team_id, pem }
+}
+
+/// An APNs `.p8` key as PEM; a bare base64 body gets its PKCS#8 armor.
+priv fn armored(raw: str) -> str {
+    let key = std.text.trim(raw)
+    if key.is_empty() || key.contains("BEGIN") { return key }
+    "-----BEGIN PRIVATE KEY-----\n$key\n-----END PRIVATE KEY-----"
+}
+
+/// What the shared mail code reads, as this process sets it: links go to the web app and the gate key to the mailer's own server.
+fn mail_config() -> solace.Config needs { std.sys.Env } fails { solace.ConfigError } {
+    let frontend_url = solace.trimmed("FRONTEND_URL") ?? solace.trimmed("NEXT_PUBLIC_APP_URL") ?? { fail solace.ConfigError { reason: "FRONTEND_URL must be set" } }
+    let own = mailer()
+    solace.Config {
+        port: port()?, frontend_url, stalwart_base_url: if own is .Some(m) { m.base_url.clone() } else { "" },
+        noreply_email: if own is .Some(m) { m.from.clone() } else { "" }, mailer: own, gate_key: solace.trimmed("STALWART_GATE_KEY"),
+        is_production: solace.trimmed("NODE_ENV") == .Some("production"), database_url: solace.trimmed("DATABASE_URL") ?? "", pool_size: 10,
+        backend_url: "", app_url: .None, same_site: .Lax, cookie_prefix: .None, mobile_callback_url: "", trusted_origins: [], passkey_origin: "", auth_secret: "",
+        mail_domain: "", provision_token: "", webhook_secret: .None, admin_user_ids: [], admin_gate_key: .None, mail_receipt_polling: false,
+        calendar_sync: false, mail_maintenance: false, bridge_hmac_key: .None, avatar_bucket: .None, igdb: .None, apple_maps: .None,
+    }
+}

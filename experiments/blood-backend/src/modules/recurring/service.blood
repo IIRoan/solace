@@ -1,0 +1,215 @@
+/// Series edits and deletes: one occurrence detaches, a split ends the old half a day early, and `all` edits the series row.
+namespace solace.recurring
+
+const NOT_FOUND: str = "Recurring event not found or access denied"
+
+priv fn pattern(name: str, frequency: str, interval: i32, by_week_day: Option<Vec<i32>>, description: str) -> (str, RecurrencePattern) {
+    let rule = RecurrenceRule { frequency: frequency.clone(), interval, count: .None, until: .None, timezone: .None, by_week_day: by_week_day.clone(), by_month_day: .None, by_month: .None }
+    (name.clone(), RecurrencePattern { rule, description: description.clone() })
+}
+
+/// The owner's event with a recurrence rule.
+priv fn find_series(user: str, id: str) -> solace.events.EventRow needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let row = solace.events.find_event(user, id)? ?? { fail solace.AppError.validation(NOT_FOUND) }
+    if row.recurrence is .None { fail solace.AppError.validation(NOT_FOUND) }
+    row
+}
+
+/// Holds the series row for the transaction, so trashing the series cannot miss or drop the child created in it.
+priv fn lock_series(user: str, id: str) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let held = sql"SELECT id FROM calendar_event WHERE id = $id AND user_id = $user FOR UPDATE".scalar_opt<str>()?
+    if held is .None { fail solace.AppError.validation(NOT_FOUND) }
+}
+
+/// The occurrence a scope needs; the instant is `None` for text that is not a date.
+priv fn occurrence(date: Option<str>, scope: str, operation: str) -> Option<solace.Instant> fails { solace.AppError } {
+    let text = solace.events.filled(date) ?? { fail solace.AppError.field("Occurrence date is required for '$scope' $operation", "occurrenceDate") }
+    solace.Instant.parse(text)
+}
+
+priv fn stored(at: Option<solace.Instant>) -> solace.Instant fails { solace.AppError } { at ?? { fail solace.AppError.internal("Invalid Date") } }
+
+/// The instant an edit sends, or `kept` when it sends none.
+priv fn sent_or(text: Option<str>, kept: Option<solace.Instant>) -> Option<solace.Instant> {
+    if solace.events.filled(text) is .Some(given) { solace.Instant.parse(given) } else { kept }
+}
+
+/// Whole minutes for the column: a fraction is dropped and anything wider refused.
+priv fn whole_minutes(minutes: f64) -> i32 fails { solace.AppError } {
+    let whole = std.f64.trunc(minutes)
+    if !(whole >= std.i32.MIN.to_i64().to_f64() && whole <= std.i32.MAX.to_i64().to_f64()) { fail solace.AppError.internal("reminder out of range") }
+    whole.to_i64().to_i32()
+}
+
+/// New ciphertext that carries colour and category replaces their plaintext copies.
+priv fn seals_attributes(u: RecurringUpdates) -> bool { (u.attributes_encrypted ?? false) && !solace.events.is_blank(u.encrypted_content) }
+
+/// Applies the fields the edit sends; content only when it edits content.
+priv fn apply(mut row: solace.events.EventRow, u: RecurringUpdates, calendar: str) fails { solace.AppError } {
+    row.calendar_id = calendar.clone()
+    row.all_day = u.all_day ?? row.all_day
+    if u.timezone is .Some(zone) { row.timezone = zone.clone() }
+    if u.color is .Some(color) { row.color = .Some(color.clone()) }
+    if u.reminder is .Some(minutes) { row.reminder = .Some(whole_minutes(minutes)?) }
+    if u.recurrence is .Some(rule) { row.recurrence = .Some(rule.clone()) }
+    if u.category_id is .Some(_) { row.category_id = solace.events.filled(u.category_id) }
+    if seals_attributes(u) {
+        row.color = .None
+        row.category_id = .None
+    }
+    if !solace.events.is_blank(u.encrypted_content) { row.seal(u.encrypted_content ?? "", u.encryption_key_version) }
+}
+
+/// A child of the series at `date`, keeping the series' duration unless the edit sets an end.
+priv fn child(series: solace.events.EventRow, body: EditRecurringRequest, calendar: str, date: Option<solace.Instant>, repeats: bool) -> solace.events.EventRow
+    fails { solace.AppError } {
+    let u = body.updates
+    // Series content opens only under the series id, so a child row needs its own id and ciphertext bound to it.
+    let id = body.new_event_id ?? ""
+    if id.is_empty() || solace.events.is_blank(u.encrypted_content) { fail solace.AppError.conflict("Update the app to edit one occurrence of this event.") }
+    let start = sent_or(u.start, date)
+    let length = std.num.max(series.end.ms - series.start.ms, 0)
+    let end = sent_or(u.end, if start is .Some(at) { .Some(solace.Instant { ms: at.ms + length }) } else { .None })
+    let row = solace.events.EventRow.new(id, series.user_id, calendar, stored(start)?, stored(end)?)
+    row.parent_event_id = .Some(series.id.clone())
+    row.all_day = series.all_day
+    row.timezone = series.timezone.clone()
+    row.color = series.color.clone()
+    row.reminder = series.reminder
+    row.category_id = series.category_id.clone()
+    row.recurrence = series.recurrence.clone()
+    apply(mut row, u, calendar)?
+    if !repeats { row.recurrence = .None }
+    row
+}
+
+/// Ends the stored rule the day before the split, when it is readable.
+priv fn split(series: solace.events.EventRow, date: Option<solace.Instant>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let rule = split_rule(series.recurrence, date) ?? { return }
+    let _ = sql"UPDATE calendar_event SET recurrence = $rule, updated_at = ${solace.now()} WHERE id = ${series.id}".exec()?
+}
+
+/// Writes the edit and returns the row it leaves: the detached occurrence, the new half or the series.
+priv fn write(user: str, series: solace.events.EventRow, body: EditRecurringRequest, calendar: str) -> solace.events.EventRow
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    if body.edit_scope == "all" {
+        return sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                lock_series(user, series.id)?
+                let row = find_series(user, series.id)?
+                apply(mut row, body.updates, calendar)?
+                row.start = stored(sent_or(body.updates.start, .Some(row.start)))?
+                row.end = stored(sent_or(body.updates.end, .Some(row.end)))?
+                solace.events.update_event_row(row, row.updated_at)? ?? { fail solace.AppError.validation(NOT_FOUND) }
+            }
+        })?
+    }
+    let date = occurrence(body.occurrence_date, body.edit_scope, "edit")?
+    let detaches = body.edit_scope == "this_only"
+    let row = child(series, body, calendar, date, !detaches)?
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            lock_series(user, series.id)?
+            if !detaches { split(series, date)? }
+            let made = solace.events.insert_event(row)?
+            if detaches {
+                let at = solace.now()
+                let _ = sql"""
+                    INSERT INTO recurrence_exception (id, parent_event_id, exception_date, type, modified_event_id, created_at, updated_at)
+                    VALUES (${solace.cuid()}, ${series.id}, ${stored(date)?}, 'modified', ${made.id}, $at, $at)
+                    """.exec()?
+            }
+            made
+        }
+    })?
+}
+
+/// The series' own guests, whom a child inherits unless the edit names others.
+priv fn inherited(people: Vec<solace.events.ParticipantRow>) -> Vec<solace.schemas.ParticipantInput> {
+    people.map { row =>
+        let p = solace.events.participant_of(row)
+        solace.schemas.ParticipantInput { email: p.email, display_name: .Some(p.display_name), role: .Some(p.role), status: .Some(p.status) }
+    }
+}
+
+priv fn edit(user: solace.web.User, id: str, body: EditRecurringRequest) -> solace.events.Event
+    needs { sql.Db, solace.subscriptions.Process, native.Native, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    let series = find_series(user.id, id)?
+    let people = solace.events.participant_rows([id.clone()])?
+    solace.events.check_editable(user.id, series, people)?
+    let u = body.updates
+    solace.events.require_bound_content(u.encrypted_content, u.encryption_key_version)?
+    if solace.events.filled(u.recurrence) is .Some(rule) { solace.events.check_recurrence(rule)? }
+    let calendar = if solace.events.filled(u.calendar_id) is .Some(wanted) {
+        let target = solace.events.own_calendar(user.id, wanted)?
+        solace.events.check_writable(target, "Cannot move events to a read-only calendar.")?
+        target
+    } else { solace.events.find_calendar(user.id, series.calendar_id)? ?? { fail solace.AppError.validation(NOT_FOUND) } }
+    let category: Option<solace.events.EventCategory> = .None
+    if !seals_attributes(u) { if solace.events.filled(u.category_id) is .Some(wanted) { category = .Some(solace.events.own_category(user.id, wanted)?) } }
+    solace.events.refuse_plaintext(calendar, if solace.events.is_blank(u.encrypted_content) { series.encrypted_content.clone() } else { u.encrypted_content.clone() })?
+    let row = write(user.id, series, body, calendar.id)?
+    let event = solace.events.view_beside(row.clone(), calendar, category)?
+    // A whole-series edit that names nobody leaves the guests alone and out of its answer.
+    if body.edit_scope == "all" && u.participants is .None { return event }
+    let invitation = solace.invitations.invitation_event(row, u.invitation_content)?
+    let synced = solace.events.sync_participants(row.id, u.participants ?? inherited(people), .Some(user.clone()))?
+    if u.participants is .Some(_) {
+        let warnings = solace.invitations.send_requests(row.id, synced, event.calendar.name, invitation)
+        if !warnings.is_empty() { event.warnings = .Some(warnings) }
+    }
+    event.participants = .Some(synced.participants)
+    event
+}
+
+priv fn deleted(id: str, message: str, action: str, trash_id: Option<str>) -> RecurringDeleted {
+    RecurringDeleted { success: true, message: message.clone(), deleted_event_id: id.clone(), action: action.clone(), trash_id: trash_id.clone() }
+}
+
+priv fn delete(user: str, id: str, query: DeleteRecurringQuery) -> RecurringDeleted needs { sql.Db, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    let series = find_series(user, id)?
+    solace.events.refuse_synced(series, "delete")?
+    if query.delete_scope == "this_only" {
+        let date = stored(occurrence(contract.sent(query.occurrence_date), "this_only", "delete")?)?
+        let at = solace.now()
+        let _ = sql"""
+            INSERT INTO recurrence_exception (id, parent_event_id, exception_date, type, created_at, updated_at)
+            VALUES (${solace.cuid()}, $id, $date, 'deleted', $at, $at)
+            ON CONFLICT (parent_event_id, exception_date) DO UPDATE SET type = 'deleted', updated_at = EXCLUDED.updated_at
+            WHERE recurrence_exception.type <> 'deleted'
+            """.exec()?
+        return deleted(id, "Single occurrence deleted successfully", "delete_occurrence", .None)
+    }
+    if query.delete_scope == "this_and_future" {
+        split(series, occurrence(contract.sent(query.occurrence_date), "this_and_future", "delete")?)?
+        return deleted(id, "Future occurrences deleted successfully", "delete_future", .None)
+    }
+    let invited = solace.events.is_attendee_invitation(user, series, solace.events.participant_rows([id.clone()])?)
+    let entries: Vec<str> = sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            if invited {
+                let _ = sql"DELETE FROM recurrence_exception WHERE parent_event_id = $id".exec()?
+                let _ = sql"DELETE FROM calendar_event WHERE parent_event_id = $id AND user_id = $user".exec()?
+                let _ = sql"DELETE FROM calendar_event WHERE id = $id AND user_id = $user".exec()?
+                []
+            } else { solace.events.trash_events(user, [id.clone()])? }
+        }
+    })?
+    deleted(id, "Entire recurring series deleted successfully", "delete_all", entries.try_pop())
+}
+
+pub layer Live: Recurring needs { sql.Db, solace.subscriptions.Process, native.Native, solace.Settings, std.Log, solace.System } {
+    fn validate_recurrence_rule(user: solace.web.User, body: ValidateRecurrenceRequest) -> RecurrenceValidation { validate(body.rule) }
+    fn edit_recurring_event(user: solace.web.User, path: solace.schemas.IdPath, body: EditRecurringRequest) -> solace.events.Event fails { solace.AppError, sql.Error } { edit(user, path.id, body)? }
+    fn delete_recurring_event(user: solace.web.User, path: solace.schemas.IdPath, query: DeleteRecurringQuery) -> RecurringDeleted fails { solace.AppError, sql.Error } { delete(user.id, path.id, query)? }
+    fn list_recurrence_patterns(user: solace.web.User) -> RecurrencePatterns {
+        RecurrencePatterns { patterns: NamedPatterns { list: [
+            pattern("biweekly", "weekly", 2, .None, "Every 2 weeks"),
+            pattern("daily", "daily", 1, .None, "Daily"),
+            pattern("monthly", "monthly", 1, .None, "Monthly"),
+            pattern("weekdays", "weekly", 1, .Some([1, 2, 3, 4, 5]), "Every weekday"),
+            pattern("weekly", "weekly", 1, .None, "Weekly"),
+            pattern("yearly", "yearly", 1, .None, "Yearly"),
+        ] } }
+    }
+}

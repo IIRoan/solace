@@ -1,0 +1,43 @@
+/// The Lists lookups for accounts with Lists, each behind its own limit.
+namespace solace.lists
+
+pub layer LookupsLive: ListLookups
+    needs { sql.Db, solace.Settings, std.sys.Clock, solace.Memory, solace.fetch.Outside, native.Native, std.tasks.Tasks } {
+    fn preview(user: solace.web.User, body: ListLinkPreviewRequest) -> ListLinkPreview fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        solace.web.limit("list-link-preview", user.id, 30)?
+        preview_link(body.url)?
+    }
+
+    fn search(user: solace.web.User, body: ListSearchRequest) -> ListSearchResults fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        solace.web.limit("list-search", user.id, 360)?
+        ListSearchResults { results: search_titles(body.query, body.source) }
+    }
+
+    fn places(user: solace.web.User, body: ListPlaceSearchRequest) -> ListPlaceSearchResults fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        solace.web.limit("list-places", user.id, 60)?
+        let unavailable = solace.AppError.upstream(503, "Place search is not available right now.")
+        let .Some(app) = solace.Settings.config().apple_maps else { fail unavailable }
+        // The server's own address would rank places near the data centre, so the account's zone stands in for where the user is.
+        let zone = sql"SELECT timezone FROM user_settings WHERE user_id = ${user.id}".scalar_opt<str>()?
+        let near = zone_city(solace.zones.resolve(zone))
+        let results = apple_search(app, body.query, near) ?? { fail unavailable }
+        ListPlaceSearchResults { results, near: contract.Nullable.of(near.map({ move city => city.name })) }
+    }
+
+    fn place_map(user: solace.web.User, body: ListPlaceMapRequest) -> ListPlaceMap fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        solace.web.limit("list-place-map", user.id, 60)?
+        let unavailable = solace.AppError.upstream(503, "The map is not available right now.")
+        let .Some(app) = solace.Settings.config().apple_maps else { fail unavailable }
+        ListPlaceMap { image: apple_map(app, body.latitude, body.longitude, body.color_scheme == .Dark) ?? { fail unavailable } }
+    }
+
+    fn where_to_watch(user: solace.web.User, body: ListWhereToWatchRequest) -> ListWhereToWatch fails { solace.AppError, sql.Error } {
+        require_access(user)?
+        solace.web.limit("list-where-to-watch", user.id, 60)?
+        ListWhereToWatch { services: streaming_on(body)? }
+    }
+}

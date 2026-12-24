@@ -1,0 +1,64 @@
+namespace solace.mail
+
+const WEBHOOK_SECRET: str = "solace-test-webhook-secret"
+
+priv fn signed(body: str) -> str { std.enc.base64_str(std.crypto.hmac_sha256(WEBHOOK_SECRET, body), .Standard) }
+priv fn fits(body: str, header: str) -> bool { signature_fits(body, .Some(header.clone()), WEBHOOK_SECRET) }
+priv fn payload(text: str) -> Option<(u64, Vec<Ingested>)> { read_payload(std.json.Value.parse(text) ?? { return .None }) }
+/// The one mail of a delivery with this `data`.
+priv fn delivered(data: str) -> Option<Ingested> {
+    let (_, mails) = payload("{\"events\":[{\"type\":\"message-ingest.ham\",\"data\":$data}]}")?
+    if mails.len() == 1 { .Some(mails[0].clone()) } else { .None }
+}
+
+priv fn from_reminder(from: str, id: str) -> bool { is_reminder(.Some(from.clone()), [id.clone()], "noreply@solace.test") }
+
+test "only the body's own signature in the standard alphabet is accepted" {
+    let body = "{\"events\":[]}"
+    let good = signed(body)
+    assert fits(body, good) && fits(body, "  $good ") && fits(body, std.text.replace(good, "=", ""))
+    assert !fits(body, "${good}AAAA") && !fits(body, good[0..good.len() - 4]) && !fits(body, "not base64!") && !fits(body, "") && !fits(body, "=")
+    assert !fits(body, signed("{}")) && !fits("$body ", good)
+    assert !signature_fits(body, .None, WEBHOOK_SECRET) && !signature_fits(body, .Some(good.clone()), "other") && !signature_fits(body, .Some(good), "")
+}
+
+test "url-safe digits are refused" {
+    for i in 0..64 {
+        let body = "body $i"
+        let good = signed(body)
+        let url_safe = std.text.replace(std.text.replace(good, "+", "-"), "/", "_")
+        assert fits(body, good) && fits(body, url_safe) == (url_safe == good)
+    }
+}
+
+test "a payload of another shape is refused, and other events are only counted" {
+    assert payload("[]") is .None && payload("{\"events\":\"x\"}") is .None && payload("{\"events\":[{}]}") is .None
+    assert payload("{\"events\":[{\"type\":\"x\",\"id\":null}]}") is .None && payload("{\"events\":[1]}") is .None
+    assert payload("{}") is .Some((0, _))
+    let (total, mails) = payload("{\"events\":[{\"type\":\"auth.success\"},{\"type\":\"message-ingest.ham\"},{\"type\":\"message-ingest.ham\",\"data\":{\"accountId\":\"a\",\"documentId\":\"d\"}}]}") ?? { return assert false }
+    assert total == 3 && mails.len() == 1 && mails[0].document_id == "d"
+}
+
+test "a mail needs both ids, as text or numbers, and fields of the known types" {
+    let mail = delivered("{\"accountId\":7,\"documentId\":42}") ?? { return assert false }
+    assert mail.account_id == "7" && mail.document_id == "42" && mail.recipients.is_empty() && mail.from is .None
+    assert delivered("{\"accountId\":\" \",\"documentId\":\"d\"}") is .None && delivered("{\"accountId\":\"a\"}") is .None
+    assert delivered("{\"accountId\":\"a\",\"documentId\":[]}") is .None && delivered("{\"accountId\":\"a\",\"documentId\":\"d\",\"subject\":4}") is .None
+    assert delivered("{\"accountId\":\"a\",\"documentId\":\"d\",\"from\":7}") is .None && delivered("{\"accountId\":\"a\",\"documentId\":\"d\",\"to\":[7]}") is .None
+}
+
+test "addresses and subjects are normalized" {
+    let mail = delivered("{\"accountId\":\"a\",\"documentId\":\"d\",\"to\":[\" Ada@Solace.test \",\"\"],\"from\":\"Bo <Bo@Example.com>\",\"message-id\":\"<m@example.com>\",\"subject\":\" Crème\\n\\t brûlée \"}") ?? { return assert false }
+    assert mail.recipients == ["ada@solace.test"] && mail.from == .Some("bo@example.com") && mail.message_id == .Some("<m@example.com>")
+    assert mail.subject == .Some("Crème brûlée")
+    let listed = delivered("{\"accountId\":\"a\",\"documentId\":\"d\",\"from\":[{\"email\":\"Bo@Example.com\",\"name\":null}],\"to\":[{\"email\":\"ada@solace.test\"}]}") ?? { return assert false }
+    assert listed.from == .Some("bo@example.com") && listed.recipients == ["ada@solace.test"]
+}
+
+test "a reminder is proven by both the noreply sender and its message id" {
+    assert from_reminder("NoReply@solace.test", "<solace-reminder.1@solace.test>")
+    assert !from_reminder("eve@example.com", "<solace-reminder.1@solace.test>") && !from_reminder("", "<solace-reminder.1@solace.test>")
+    assert !from_reminder("noreply@solace.test", "<solace-reminder.1@example.com>") && !from_reminder("noreply@solace.test", "<invite.1@solace.test>")
+    assert !is_reminder(.Some("noreply@solace.test"), [], "noreply@solace.test") && !is_reminder(.None, ["<solace-reminder.1@solace.test>"], "noreply@solace.test")
+    assert !is_reminder(.Some(""), ["<solace-reminder.1@solace.test>"], "")
+}

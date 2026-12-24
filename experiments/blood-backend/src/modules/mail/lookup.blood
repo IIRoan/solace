@@ -1,0 +1,56 @@
+/// Finds the mail Stalwart's webhook speaks of, whose document id is not always the JMAP id.
+namespace solace.mail
+
+const LOOKUP_WINDOW_MS: i64 = 120_000
+const LOOKUP_PROPERTIES: [str; 8] = ["id", "threadId", "mailboxIds", "from", "subject", "receivedAt", "keywords", "messageId"]
+
+/// An email the webhook announced; `exact` is off when only its subject, sender or time matched.
+priv struct Found { id: str, message_ids: Vec<str>, from: Option<str>, exact: bool }
+
+priv fn found_in(email: std.json.Value, exact: bool) -> Option<Found> {
+    let id = solace.jmap.text_at(email, "/id") ?? ""
+    if id.is_empty() { return .None }
+    .Some(Found { id, message_ids: solace.jmap.strings(solace.jmap.pointer(email, "/messageId")), from: solace.jmap.text_at(email, "/from/0/email"), exact })
+}
+
+/// A Message-ID without its angle brackets, in lower case.
+priv fn bare_message_id(value: str) -> str {
+    let id = std.text.trim(value)
+    if id.starts_with("<") { id = id[1..id.len()].clone() }
+    if id.ends_with(">") { id = id[0..id.len() - 1].clone() }
+    std.text.lower(id)
+}
+
+priv fn has_message_id(email: std.json.Value, wanted: str) -> bool {
+    for id in solace.jmap.strings(solace.jmap.pointer(email, "/messageId")) { if bare_message_id(id) == wanted { return true } }
+    false
+}
+
+priv fn same_text(value: Option<str>, wanted: str) -> bool { value is .Some(v) && solace.addresses.normalize(v) == wanted }
+
+/// The announced document, then the Message-ID, the subject, and the latest delivery.
+priv fn find_ingested(box: Owned, event: Ingested) -> Option<Found> needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError } {
+    let direct = objects(box, "Email", [event.document_id.clone()], LOOKUP_PROPERTIES)?
+    if !direct.is_empty() && found_in(direct[0], true) is .Some(found) { return .Some(found) }
+    let wanted = bare_message_id(event.message_id ?? "")
+    if !wanted.is_empty() {
+        for email in objects(box, "Email", recent_ids(box, 20)?, LOOKUP_PROPERTIES)? { if has_message_id(email, wanted) { return found_in(email, true) } }
+    }
+    if event.subject is .Some(subject) {
+        let query: Vec<(str, std.json.Value)> = [("filter", solace.jmap.object([("text", solace.jmap.text(subject))])), ("sort", by_newest()), ("limit", std.json.Value.from_i64(5))]
+        let ids = solace.jmap.strings(solace.jmap.pointer(mail_call(box, "Email/query", query)?, "/ids"))
+        if !ids.is_empty() {
+            let named = objects(box, "Email", ids, ["id", "subject", "receivedAt", "messageId"])?
+            let lowered = std.text.lower(subject)
+            for email in named { if same_text(solace.jmap.text_at(email, "/subject"), lowered) { return found_in(email, false) } }
+            return if named.is_empty() { .None } else { found_in(named[0], false) }
+        }
+    }
+    let cutoff = solace.now().ms - LOOKUP_WINDOW_MS
+    let latest = objects(box, "Email", recent_ids(box, 10)?, LOOKUP_PROPERTIES)?
+    latest.retain(|email| received_at(email) is .Some(at) && at.ms >= cutoff)
+    if latest.is_empty() { return .None }
+    for email in latest { if !wanted.is_empty() && has_message_id(email, wanted) { return found_in(email, false) } }
+    if event.from is .Some(from) { for email in latest { if same_text(solace.jmap.text_at(email, "/from/0/email"), from) { return found_in(email, false) } } }
+    found_in(latest[0], false)
+}

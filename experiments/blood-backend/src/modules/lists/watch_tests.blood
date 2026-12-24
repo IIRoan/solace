@@ -1,0 +1,68 @@
+namespace solace.lists
+
+test "IMDb keeps films and series with their type, year and a small poster" {
+    let rows = imdb_rows(read(r#"{"d":[
+        {"id":"tt0000001","l":"Example Quest","y":2023,"qid":"tvSeries","i":{"imageUrl":"https://m.media-amazon.com/images/M/poster._V1_.jpg"}},
+        {"id":"tt0000002","l":"Example Quest (Live)","y":2026,"qid":"musicVideo"},
+        {"id":"nm0000003","l":"Example Person","qid":"movie"},
+        {"id":"tt0000004","l":"Example Film","y":1999,"qid":"movie"}]}"#))
+    assert rows.len() == 2
+    let first = rows[0].result.clone()
+    assert first.url == "https://www.imdb.com/title/tt0000001/" && first.kind == .Watch && first.site == "IMDb"
+    assert first.media_type.value == .Some("TV series") && first.year.value == .Some(2023)
+    assert rows[0].poster == .Some("https://m.media-amazon.com/images/M/poster._V1_QL75_UX96_.jpg")
+    assert rows[1].result.media_type.value == .Some("Film")
+}
+
+test "MyAnimeList reads score, year and films" {
+    let rows = mal_rows(read(r#"{"categories":[{"type":"anime","items":[
+        {"id":52991,"name":"Example Quest","image_url":"https://cdn.myanimelist.net/r/116x180/images/anime/1.jpg","payload":{"media_type":"TV","start_year":2023,"score":"9.24"}},
+        {"id":199,"name":"Example Film","payload":{"media_type":"Movie","start_year":2001,"score":"N/A"}}]}]}"#))
+    let first = rows[0].result.clone()
+    assert first.url == "https://myanimelist.net/anime/52991" && first.media_type.value == .Some("Anime")
+    assert first.year.value == .Some(2023) && first.score.value == .Some(9.24) && rows[0].poster is .Some(_)
+    assert rows[1].result.media_type.value == .Some("Anime film") && rows[1].result.score.value is .None
+}
+
+test "searches trust only an entry from the title's year" {
+    let mal = read(r#"{"categories":[{"type":"anime","items":[{"id":59978,"name":"Example Quest 2nd Season","payload":{"start_year":2026}},{"id":52991,"name":"Example Quest","payload":{"start_year":2023}}]}]}"#)
+    assert mal_pick(mal, 2023) == .Some("https://myanimelist.net/anime/52991")
+    assert mal_pick(mal, 2019) is .None
+    let imdb = read(r#"{"d":[{"id":"tt0000003","l":"Example Quest (Live)","y":2023,"qid":"musicVideo"},{"id":"tt0000001","l":"Example Quest","y":2023,"qid":"tvSeries"}]}"#)
+    assert imdb_pick(imdb, 2023) == .Some("tt0000001")
+    assert imdb_pick(imdb, 2019) is .None
+    assert imdb_pick(read(r#"{"d":[{"id":"nm0000002","y":2023,"qid":"movie"}]}"#), 2023) is .None
+}
+
+priv fn edge(year: i32, id: str) -> str { "{\"node\":{\"content\":{\"originalReleaseYear\":$year,\"externalIds\":{\"imdbId\":\"$id\"}},\"offers\":[]}}" }
+priv fn picked(imdb_id: Option<str>, year: Option<i32>) -> Option<str> {
+    let edges = std.text.join([edge(2001, "tt0000002"), edge(2023, "tt0000003"), edge(2023, "tt0000001")], ",")
+    justwatch_pick(read("{\"data\":{\"popularTitles\":{\"edges\":[$edges]}}}"), imdb_id, year).and_then({ move node => solace.text_at(node, "/content/externalIds/imdbId") })
+}
+
+test "JustWatch picks by IMDb id, then year, then the first" {
+    assert picked(.Some("tt0000001"), .Some(2001)) == .Some("tt0000001")
+    assert picked(.Some("tt0000009"), .Some(2023)) == .Some("tt0000003")
+    assert picked(.None, .Some(2023)) == .Some("tt0000003")
+    assert picked(.None, .None) == .Some("tt0000002")
+    assert picked(.None, .Some(1999)) is .None
+    assert justwatch_pick(read(r#"{"data":null}"#), .None, .None) is .None
+}
+
+test "only included offers from the three services count" {
+    let node = read(r#"{"offers":[
+        {"monetizationType":"FLATRATE","package":{"technicalName":"crunchyroll"}},{"monetizationType":"FLATRATE","package":{"technicalName":"amazoncrunchyroll"}},
+        {"monetizationType":"FLATRATE","package":{"technicalName":"netflix"}},{"monetizationType":"ADS","package":{"technicalName":"netflixbasicwithads"}},
+        {"monetizationType":"FLATRATE","package":{"technicalName":"videoland"}},{"monetizationType":"RENT","package":{"technicalName":"amazonprimevideo"}},
+        {"monetizationType":"BUY","package":{"technicalName":"amazon"}}]}"#)
+    assert services_in(node) == [ListStreamingService.Netflix, ListStreamingService.Crunchyroll]
+    assert services_in(read(r#"{"offers":[{"monetizationType":"FREE","package":{"technicalName":"amazonprimevideo"}}]}"#)) == [ListStreamingService.PrimeVideo]
+    assert services_in(read("{}")).is_empty()
+}
+
+test "ids and countries are checked before they reach a query" {
+    assert is_imdb_id("tt0000001") && !is_imdb_id("tt1\" } ?x ?y ?z { ")
+    assert is_mal_id("52991") && !is_mal_id("1 . ?a ?b ?c")
+    assert is_country("NL") && !is_country("nl")
+    assert captured(MAL_ANIME_PATH, "/anime/52991/Example_Quest") == .Some("52991")
+}

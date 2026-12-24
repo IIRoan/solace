@@ -1,0 +1,261 @@
+/// `GET /api/mail/sync`: a mailbox's JMAP changes since the states stored for it, read as its owner.
+namespace solace.mail
+
+const CAPABILITIES: [str; 2] = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"]
+const RECENT_INBOUND_MS: i64 = 300_000
+const MAX_CHANGE_PAGES: u64 = 25
+const HEADER_PROPERTIES: [str; 9] = [
+    "id", "threadId", "mailboxIds", "from", "subject", "receivedAt", "keywords", "header:Authentication-Results:asText:all", "header:X-Solace-SimpleLogin:asText",
+]
+/// A synced body can open without another Email/get, with the original blob and the server's checks.
+const FULL_PROPERTIES: [str; 19] = [
+    "id", "blobId", "size", "threadId", "mailboxIds", "from", "subject", "receivedAt", "keywords", "to", "cc", "bcc", "header:Authentication-Results:asText:all",
+    "header:X-Solace-SimpleLogin:asText", "bodyStructure", "bodyValues", "textBody", "htmlBody", "attachments",
+]
+const MAILBOX_PROPERTIES: [str; 5] = ["id", "name", "role", "parentId", "sortOrder"]
+const THREAD_PROPERTIES: [str; 2] = ["id", "emailIds"]
+
+priv struct Changes { old_state: str, new_state: str, created: Vec<str>, updated: Vec<str>, destroyed: Vec<str> }
+
+/// One method call as the mailbox's owner, answering its result.
+priv fn mail_call(box: Owned, method: str, arguments: Vec<(str, std.json.Value)>) -> std.json.Value
+    needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError } {
+    let all: Vec<(str, std.json.Value)> = [("accountId", solace.jmap.text(box.account_id))]
+    all.append_cloned(arguments)
+    let envelope = try { owner_jmap(box.user_id, box.email, CAPABILITIES, [solace.jmap.call(method, solace.jmap.object(all), "c1")])? } catch {
+        solace.AppError { message, cause, .. } => fail solace.AppError.internal(if cause.is_empty() { message } else { cause }),
+        e => fail solace.AppError.internal("database: $e"),
+    }
+    if solace.jmap.result(envelope, method) is .Some(found) { return found }
+    let .Some(problem) = solace.jmap.result(envelope, "error") else { fail solace.AppError.internal("Stalwart JMAP response did not include $method.") }
+    let kind = solace.jmap.text_at(problem, "/type") ?? "error"
+    fail solace.AppError.internal("Stalwart JMAP $method failed ($kind).")
+}
+
+/// Without blanks and repeats, in order of first occurrence.
+priv fn unique(values: Vec<str>) -> Vec<str> {
+    let seen = Map.new<str, bool>()
+    let out: Vec<str> = []
+    for value in values {
+        if value.is_empty() || seen.contains(value) { continue }
+        seen.insert(value.clone(), true)
+        out.push(value.clone())
+    }
+    out
+}
+
+priv fn both(a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    let all = a.clone()
+    all.append_cloned(b)
+    unique(all)
+}
+
+priv fn received_at(record: std.json.Value) -> Option<solace.Instant> {
+    let .Some(text) = solace.jmap.text_at(record, "/receivedAt") else { return .None }
+    solace.Instant.parse(text)
+}
+
+priv fn newest_first(mut records: Vec<std.json.Value>) {
+    let never = solace.Instant { ms: 0 }
+    records.sort_by_key(|r| 0 - (received_at(r) ?? never).ms)
+}
+
+priv fn ids_of(records: Vec<std.json.Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in records { if solace.jmap.text_at(r, "/id") is .Some(id) { out.push(id) } }
+    out
+}
+
+priv fn collection(changes: Changes, records: Vec<std.json.Value>) -> MailSyncCollection {
+    MailSyncCollection {
+        old_state: contract.Nullable.of(.Some(changes.old_state.clone())), new_state: changes.new_state.clone(),
+        created: unique(changes.created), updated: unique(changes.updated), destroyed: unique(changes.destroyed), records: records.clone(),
+    }
+}
+/// What a first sync reports for one type: no earlier state, and only these records.
+priv fn first_collection(state: str, created: Vec<str>, records: Vec<std.json.Value>) -> MailSyncCollection {
+    MailSyncCollection { old_state: contract.Nullable.of(.None), new_state: state.clone(), created: unique(created), updated: [], destroyed: [], records: records.clone() }
+}
+priv fn MailSyncCollection.is_unchanged(c: MailSyncCollection) -> bool { c.created.is_empty() && c.updated.is_empty() && c.destroyed.is_empty() }
+
+/// Every page of `{kind}/changes`, at most 25.
+priv fn collect_changes(box: Owned, kind: str, since: str) -> Changes
+    needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError } {
+    let all = Changes { old_state: "", new_state: since.clone(), created: [], updated: [], destroyed: [] }
+    for _ in 0..MAX_CHANGE_PAGES {
+        let page = mail_call(box, "$kind/changes", [("sinceState", solace.jmap.text(all.new_state)), ("maxChanges", std.json.Value.from_i64(200))])?
+        all.old_state = solace.jmap.text_at(page, "/oldState") ?? ""
+        all.new_state = solace.jmap.text_at(page, "/newState") ?? ""
+        all.created.append_cloned(solace.jmap.strings(solace.jmap.pointer(page, "/created")))
+        all.updated.append_cloned(solace.jmap.strings(solace.jmap.pointer(page, "/updated")))
+        all.destroyed.append_cloned(solace.jmap.strings(solace.jmap.pointer(page, "/destroyed")))
+        if solace.jmap.pointer(page, "/hasMoreChanges").as_bool() != .Some(true) { return all }
+    }
+    fail solace.AppError.internal("Mail sync exceeded change pagination limit for $kind.")
+}
+
+priv fn objects(box: Owned, kind: str, ids: Vec<str>, properties: [str]) -> Vec<std.json.Value>
+    needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError } {
+    if ids.is_empty() { return [] }
+    solace.jmap.items(solace.jmap.pointer(mail_call(box, "$kind/get", [("ids", solace.jmap.texts(ids)), ("properties", solace.jmap.texts(properties))])?, "/list"))
+}
+
+/// Whole messages with their bodies, or only their headers when that fails.
+priv fn emails(box: Owned, ids: Vec<str>) -> Vec<std.json.Value> needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError } {
+    if ids.is_empty() { return [] }
+    let on = solace.jmap.flag(true)
+    try {
+        let found = mail_call(box, "Email/get", [
+            ("ids", solace.jmap.texts(ids)), ("properties", solace.jmap.texts(FULL_PROPERTIES)),
+            ("fetchTextBodyValues", on.clone()), ("fetchHTMLBodyValues", on.clone()), ("fetchAllBodyValues", on),
+        ])?
+        return solace.jmap.items(solace.jmap.pointer(found, "/list"))
+    } catch { e => warn_failed("Full email fetch failed; retrying headers only", box, e) }
+    objects(box, "Email", ids, HEADER_PROPERTIES)?
+}
+
+priv fn warn_failed(what: str, box: Owned, e: solace.AppError) needs { std.Log } {
+    let reason = e.reason()
+    std.Log.warn(what, [.Str("account_id", box.account_id), .Str("reason", reason)])
+}
+
+priv fn recent_ids(box: Owned, limit: i64) -> Vec<str> needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError } {
+    solace.jmap.strings(solace.jmap.pointer(mail_call(box, "Email/query", [("sort", by_newest()), ("limit", std.json.Value.from_i64(limit))])?, "/ids"))
+}
+priv fn by_newest() -> std.json.Value {
+    contract.json_list([solace.jmap.object([("property", solace.jmap.text("receivedAt")), ("isAscending", solace.jmap.flag(false))])])
+}
+
+priv fn email_changes(box: Owned, since: str) -> MailSyncCollection
+    needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError } {
+    let changes = collect_changes(box, "Email", since)?
+    let records = emails(box, both(changes.created, changes.updated))?
+    let found = ids_of(records)
+    let missing: Vec<str> = []
+    for id in unique(changes.created) { if !found.contains(id) { missing.push(id.clone()) } }
+    try { records.append_cloned(objects(box, "Email", missing, HEADER_PROPERTIES)?) } catch { e => warn_failed("Header backup fetch failed for created mail", box, e) }
+    newest_first(mut records)
+    collection(changes, records)
+}
+
+/// Mailbox or Thread changes, with the records of those created or updated.
+priv fn object_changes(box: Owned, kind: str, properties: [str], since: str) -> MailSyncCollection
+    needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError } {
+    let changes = collect_changes(box, kind, since)?
+    collection(changes, objects(box, kind, both(changes.created, changes.updated), properties)?)
+}
+
+priv fn state_of(answer: std.json.Value) -> str { solace.jmap.text_at(answer, "/state") ?? "" }
+
+/// Stores today's states and reports only mail of the last five minutes.
+priv fn initialize(box: Owned) -> MailSyncResult
+    needs { sql.Db, Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } fails { solace.AppError, sql.Error } {
+    let none = contract.json_list([])
+    let (mailboxes, email, thread) = all {
+        mail_call(box, "Mailbox/get", [("properties", solace.jmap.texts(MAILBOX_PROPERTIES))])?,
+        mail_call(box, "Email/get", [("ids", none.clone()), ("properties", solace.jmap.texts(["id"]))])?,
+        mail_call(box, "Thread/get", [("ids", none.clone()), ("properties", solace.jmap.texts(THREAD_PROPERTIES))])?,
+    }
+    let (email_state, mailbox_state, thread_state) = (state_of(email), state_of(mailboxes), state_of(thread))
+    store_states(box, email_state, mailbox_state, thread_state)?
+    let recent = emails(box, recent_ids(box, 50)?)?
+    let calendar_import = ingest(box.user_id, recent)
+    let since = solace.now().ms - RECENT_INBOUND_MS
+    recent.retain(|r| received_at(r) is .Some(at) && at.ms >= since)
+    MailSyncResult {
+        account_id: box.account_id.clone(), initialized: true, changed_types: if recent.is_empty() { [] } else { ["Email"] },
+        email: first_collection(email_state, ids_of(recent), recent),
+        mailbox: first_collection(mailbox_state, [], solace.jmap.items(solace.jmap.pointer(mailboxes, "/list"))),
+        thread: first_collection(thread_state, [], []),
+        calendar_import,
+    }
+}
+
+/// The mailboxes new mail lies in that the changes did not name.
+priv fn unnamed_mailboxes(email: MailSyncCollection, mailbox: MailSyncCollection) -> Vec<str> {
+    let known = ids_of(mailbox.records)
+    let out: Vec<str> = []
+    for record in email.records {
+        for (id, held) in solace.jmap.entries(solace.jmap.pointer(record, "/mailboxIds")) { if held.as_bool() == .Some(true) && !known.contains(id) { out.push(id.clone()) } }
+    }
+    unique(out)
+}
+
+/// The first sync stores the states; later ones answer what changed and move them on.
+priv fn sync_mailbox(box: Owned) -> MailSyncResult
+    needs { sql.Db, Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } fails { solace.AppError, sql.Error } {
+    let stored = sync_state(box.entry_id)? ?? {
+        let first = initialize(box)?
+        std.Log.info("Initialized mail sync state", [.Str("account_id", box.account_id)])
+        return first
+    }
+    let (email, mailbox, thread) = try {
+        all {
+            email_changes(box, stored.email_state)?,
+            object_changes(box, "Mailbox", MAILBOX_PROPERTIES, stored.mailbox_state)?,
+            object_changes(box, "Thread", THREAD_PROPERTIES, stored.thread_state ?? stored.email_state)?,
+        }
+    } catch { e => {
+        warn_failed("Mail sync changes failed; reinitializing JMAP state", box, e)
+        return initialize(box)?
+    } }
+    advance_states(stored.id, email.new_state, mailbox.new_state, thread.new_state)?
+    try { mailbox.records.append_cloned(objects(box, "Mailbox", unnamed_mailboxes(email, mailbox), MAILBOX_PROPERTIES)?) } catch {
+        e => warn_failed("Failed to hydrate mailboxes for inbound detection", box, e),
+    }
+    let changed_types: Vec<str> = []
+    if !email.is_unchanged() { changed_types.push("Email") }
+    if !mailbox.is_unchanged() { changed_types.push("Mailbox") }
+    if !thread.is_unchanged() { changed_types.push("Thread") }
+    let calendar_import = ingest(box.user_id, email.records)
+    std.Log.info("Mail sync completed", [.Str("account_id", box.account_id)])
+    MailSyncResult { account_id: box.account_id.clone(), initialized: false, changed_types, email, mailbox, thread, calendar_import }
+}
+
+/// The caller's own mailbox, synced.
+priv fn sync_for_user(user_id: str, given: str) -> MailSyncResult
+    needs { sql.Db, Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } fails { solace.AppError, sql.Error } {
+    let account_id = std.text.trim(given)
+    if account_id.is_empty() { fail solace.AppError.field("A mail accountId is required.", "accountId") }
+    let box = owned_by_account(account_id)? ?? { fail not_yours() }
+    if box.user_id != user_id { fail not_yours() }
+    sync_mailbox(box)?
+}
+priv fn not_yours() -> solace.AppError { solace.AppError.forbidden("You are not authorized to sync that mailbox.") }
+
+/// Whether `kind` moved past `since`; a failed check says so, which forces a sync.
+priv fn has_moved(box: Owned, kind: str, since: str) -> bool needs { sql.Db, Process, solace.Settings, solace.System, std.Log } {
+    let page = try { mail_call(box, "$kind/changes", [("sinceState", solace.jmap.text(since)), ("maxChanges", std.json.Value.from_i64(1))])? } catch {
+        e => { warn_failed("JMAP changes check failed; forcing sync", box, e); return true }
+    }
+    if solace.jmap.pointer(page, "/hasMoreChanges").as_bool() == .Some(true) { return true }
+    for key in ["/created", "/updated", "/destroyed"] { if !solace.jmap.items(solace.jmap.pointer(page, key)).is_empty() { return true } }
+    false
+}
+
+/// The types that moved past the stored states, which stay as they are.
+priv fn detect_changes(box: Owned) -> Vec<str> needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { sql.Error } {
+    let stored = sync_state(box.entry_id)? ?? { return ["Email", "Mailbox"] }
+    let out: Vec<str> = []
+    if has_moved(box, "Email", stored.email_state) { out.push("Email") }
+    if has_moved(box, "Mailbox", stored.mailbox_state) { out.push("Mailbox") }
+    out
+}
+
+/// Syncs every linked mailbox that changed, answering each with its changed types; one failure doesn't stop the rest.
+priv fn sync_changed_mailboxes() -> Vec<(Vec<str>, MailSyncResult)>
+    needs { sql.Db, Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } fails { sql.Error } {
+    let out: Vec<(Vec<str>, MailSyncResult)> = []
+    for box in every_owned()? {
+        try {
+            let changed = detect_changes(box)?
+            if changed.is_empty() { continue }
+            let synced = sync_mailbox(box)?
+            out.push((if synced.changed_types.is_empty() { changed } else { synced.changed_types.clone() }, synced))
+        } catch {
+            solace.AppError { message, cause, .. } => warn_failed("Receipt-time mail sync failed", box, solace.AppError.internal(if cause.is_empty() { message } else { cause })),
+            e => warn_failed("Receipt-time mail sync failed", box, solace.AppError.of_sql(e)),
+        }
+    }
+    out
+}

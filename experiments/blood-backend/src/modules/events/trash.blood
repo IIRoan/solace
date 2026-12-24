@@ -1,0 +1,193 @@
+/// Deleted events kept as JSON copies of their rows for 30 days, restored under the same ids and ciphertext.
+namespace solace.events
+
+/// The worker purges entries older than this.
+const RETENTION_DAYS: i64 = 30
+/// A full trash cannot make one response unbounded.
+const TRASH_LIMIT: i64 = 500
+const NOT_IN_TRASH: str = "Trashed event not found"
+
+@derive(sql.Row)
+struct Related { id: str, parent_event_id: Option<str> }
+
+/// A trash entry to write: a root event and the locked rows that go with it.
+@derive(contract.Dto)
+struct Family { event_id: str, trash_id: str, ids: Vec<str> }
+
+/// Moves the owner's events, each with its children, into the trash and deletes them; a selected child of a selected series goes with its series. The new entries' ids.
+pub fn trash_events(user: str, chosen: Vec<str>) -> Vec<str> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    // A racing delete or update waits here, so a second delete finds the rows gone and trashes nothing.
+    let selected = sql"""
+        SELECT id, parent_event_id FROM calendar_event WHERE user_id = $user AND ${sql.in_list(sql.frag("id"), chosen)} ORDER BY id FOR UPDATE
+        """.query_as<Related>()?
+    let families: Map<str, Vec<str>> = Map.new()
+    for e in selected {
+        let with_series = if e.parent_event_id is .Some(parent) { chosen.contains(parent) } else { false }
+        if !with_series { families.push_entry(e.id.clone(), e.id.clone()) }
+    }
+    if families.is_empty() { return [] }
+    // A new child locks its series first, so with the roots held this family is complete.
+    let children = sql"""
+        SELECT id, parent_event_id FROM calendar_event WHERE user_id = $user AND ${sql.in_list(sql.frag("parent_event_id"), families.keys())} ORDER BY id FOR UPDATE
+        """.query_as<Related>()?
+    for e in move children { if e.parent_event_id is .Some(parent) { families.push_entry(parent.clone(), e.id) } }
+    let entries: Vec<Family> = []
+    let gone: Vec<str> = []
+    for root in move families.keys() {
+        let ids = families.lookup(root) ?? []
+        gone.append_cloned(ids)
+        entries.push(Family { event_id: root, trash_id: solace.cuid(), ids })
+    }
+    // Participants keep only their address, role and status.
+    let _ = sql"""
+        INSERT INTO event_trash (id, user_id, event_id, calendar_id, trashed_at, rows)
+        SELECT r."trashId", e.user_id, e.id, e.calendar_id, ${solace.now()}, jsonb_build_object(
+            'events', coalesce((SELECT jsonb_agg(to_jsonb(x)) FROM calendar_event x WHERE x.id = ANY(r."ids")), '[]'::jsonb),
+            'exceptions', coalesce((SELECT jsonb_agg(to_jsonb(x)) FROM recurrence_exception x WHERE x.parent_event_id = ANY(r."ids") OR x.modified_event_id = ANY(r."ids")), '[]'::jsonb),
+            'reminders', coalesce((SELECT jsonb_agg(to_jsonb(n)) FROM event_notification n WHERE n.event_id = ANY(r."ids")), '[]'::jsonb),
+            'participants', coalesce((SELECT jsonb_agg(jsonb_build_object('eventId', p.event_id, 'email', coalesce(nullif(p.email, ''), u.email), 'role', p.role, 'status', p.status))
+                FROM event_participant p LEFT JOIN "user" u ON u.id = p.user_id WHERE p.event_id = ANY(r."ids")), '[]'::jsonb))
+        FROM jsonb_to_recordset(${contract.encode(entries)}::jsonb) AS r("eventId" text, "trashId" text, "ids" text[])
+        JOIN calendar_event e ON e.id = r."eventId" AND e.user_id = $user
+        """.exec()?
+    // Exactly the rows saved above are deleted.
+    let _ = solace.notifications.delete_reminders(gone)?
+    delete_notification_logs(.Some(user.clone()), gone)?
+    let _ = delete_events(user, gone)?
+    entries.map { f => f.trash_id.clone() }
+}
+
+@derive(sql.Row)
+struct Entry {
+    id: str,
+    event_id: str,
+    calendar_id: str,
+    trashed_at: solace.Instant,
+    title: str,
+    encrypted_content: Option<str>,
+    encryption_state: str,
+    encryption_key_version: i32,
+    start: solace.Instant,
+    end: solace.Instant,
+    all_day: bool,
+    timezone: str,
+    recurrence: Option<str>,
+}
+
+/// Owned and not managed by a subscription.
+pub fn is_writable(c: EventCalendar) -> bool { c.kind == "owned" && !c.is_sync_only }
+
+/// The caller's newest trash entries, newest first, read back by Postgres from the stored copies.
+priv fn trashed(user: str) -> TrashedEventList needs { sql.Db } fails { sql.Error } {
+    let entries = sql"""
+        SELECT t.id, t.event_id, t.calendar_id, t.trashed_at, e.title, e.encrypted_content, e.encryption_state, e.encryption_key_version,
+        e.start, e."end", e.all_day, e.timezone, e.recurrence
+        FROM event_trash t CROSS JOIN LATERAL jsonb_populate_record(NULL::calendar_event,
+            (SELECT row FROM jsonb_array_elements(t.rows -> 'events') AS row WHERE row ->> 'id' = t.event_id LIMIT 1)) AS e
+        WHERE t.user_id = $user ORDER BY t.trashed_at DESC, t.id LIMIT $TRASH_LIMIT
+        """.query_as<Entry>()?
+    let writable: Set<str> = Set.new()
+    for c in owned_calendars(user)? { if is_writable(c) { writable.insert(c.id.clone()) } }
+    let events: Vec<TrashedEvent> = []
+    for e in move entries {
+        events.push(TrashedEvent {
+            calendar_missing: !writable.contains(e.calendar_id),
+            id: e.id,
+            event_id: e.event_id,
+            calendar_id: e.calendar_id,
+            title: e.title,
+            encrypted_content: contract.Nullable.of(e.encrypted_content),
+            encryption_state: e.encryption_state,
+            encryption_key_version: e.encryption_key_version,
+            start: e.start,
+            end: e.end,
+            all_day: e.all_day,
+            timezone: e.timezone,
+            recurrence: contract.Nullable.of(e.recurrence),
+            trashed_at: e.trashed_at,
+            purge_at: e.trashed_at.plus_days(RETENTION_DAYS),
+        })
+    }
+    TrashedEventList { events }
+}
+
+/// The original calendar while it is the owner's and writable, the hidden invitations one included; else the default one, else the first writable one.
+priv fn restore_target(user: str, original: str) -> str needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let fallback: Option<str> = .None
+    // Owned calendars come default first.
+    for c in owned_calendars(user)? {
+        if !is_writable(c) { continue }
+        if c.id == original { return c.id.clone() }
+        if fallback is .None && !solace.calendars.is_staging(c.kind, c.is_sync_only, c.is_visible, c.name) { fallback = .Some(c.id.clone()) }
+    }
+    fallback ?? { fail solace.AppError.conflict("No calendar to restore into") }
+}
+
+@derive(sql.Row)
+struct Column { name: str }
+
+/// Reinserts rows saved with `to_jsonb`: keys the table lost are ignored and columns it gained take their defaults.
+priv fn reinsert(table: str, rows: sql.Query, tail: sql.Query) needs { sql.Db } fails { sql.Error } {
+    let present = sql"""
+        SELECT a.attname::text AS name FROM pg_attribute a WHERE a.attrelid = $table::regclass AND a.attnum > 0 AND NOT a.attisdropped
+        AND a.attname::text IN (SELECT jsonb_object_keys(r) FROM jsonb_array_elements($rows) r) ORDER BY a.attnum
+        """.query_as<Column>()?
+    if present.is_empty() { return }
+    let columns = sql.join_queries(present.map { c => sql.ident(c.name) }.view_of(), ", ")
+    let _ = sql"""
+        INSERT INTO ${sql.ident(table)} ($columns) SELECT $columns FROM jsonb_populate_recordset(NULL::${sql.ident(table)}, $rows) $tail
+        """.exec()?
+}
+
+@derive(sql.Row)
+struct Locked { event_id: str, calendar_id: str }
+@derive(sql.Row)
+struct Guest { event_id: str, email: str, role: Option<str>, status: Option<str> }
+
+/// The events of an entry in their new calendar, without a category the owner no longer has.
+priv fn restored_events(id: str, user: str, calendar: str) -> sql.Query needs { std.sys.Clock } {
+    sql"""
+        (SELECT coalesce(jsonb_agg(e || jsonb_build_object('calendar_id', $calendar::text, 'updated_at', ${solace.now()}::timestamp,
+            'category_id', (SELECT c.id FROM event_category c WHERE c.user_id = $user AND c.id = e ->> 'category_id'))), '[]'::jsonb)
+        FROM event_trash t, jsonb_array_elements(t.rows -> 'events') e WHERE t.id = $id)
+        """
+}
+priv fn saved(id: str, key: str) -> sql.Query { sql"(SELECT coalesce(t.rows -> $key::text, '[]'::jsonb) FROM event_trash t WHERE t.id = $id)" }
+
+/// Restores an entry under its original ids and ciphertext; future unsent reminders and participants come back, no mail is sent.
+priv fn restore(user: str, id: str) -> Event needs { sql.Db, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let entry = sql"SELECT event_id, calendar_id FROM event_trash WHERE id = $id AND user_id = $user FOR UPDATE".query_opt<Locked>()? ?? {
+                fail solace.AppError.not_found(NOT_IN_TRASH)
+            }
+            let target = restore_target(user, entry.calendar_id)?
+            // A row that came back another way meanwhile is a unique violation, which answers 409.
+            reinsert("calendar_event", restored_events(id, user, target), sql"")?
+            // An exception relinks a restored occurrence over the series' current one; one whose series or occurrence is gone stays out.
+            reinsert("recurrence_exception", saved(id, "exceptions"), sql"""
+                WHERE parent_event_id IN (SELECT id FROM calendar_event WHERE user_id = $user)
+                AND (modified_event_id IS NULL OR modified_event_id IN (SELECT id FROM calendar_event WHERE user_id = $user))
+                ON CONFLICT (parent_event_id, exception_date) DO UPDATE SET type = EXCLUDED.type,
+                modified_event_id = EXCLUDED.modified_event_id, updated_at = now() AT TIME ZONE 'UTC'
+                """)?
+            reinsert("event_notification", saved(id, "reminders"), sql"WHERE NOT is_sent AND notification_time > (now() AT TIME ZONE 'UTC')")?
+            let guests: Map<str, Vec<solace.schemas.ParticipantInput>> = Map.new()
+            let kept = sql"""
+                SELECT r ->> 'eventId' AS event_id, r ->> 'email' AS email, r ->> 'role' AS role, r ->> 'status' AS status
+                FROM jsonb_array_elements(${saved(id, "participants")}) r WHERE r ->> 'eventId' IS NOT NULL AND r ->> 'email' IS NOT NULL
+                """.query_as<Guest>()?
+            for g in move kept {
+                guests.push_entry(g.event_id, solace.schemas.ParticipantInput { email: g.email, display_name: .None, role: g.role, status: g.status })
+            }
+            for event_id in guests.keys() { let _ = sync_participants(event_id, guests.lookup(event_id) ?? [], .None)? }
+            let _ = sql"DELETE FROM event_trash WHERE id = $id".exec()?
+            view_event(find_event(user, entry.event_id)? ?? { fail solace.AppError.internal("restored event missing") })?
+        }
+    })?
+}
+
+priv fn purge(user: str, id: str) -> solace.schemas.SuccessMessage needs { sql.Db } fails { solace.AppError, sql.Error } {
+    if sql"DELETE FROM event_trash WHERE id = $id AND user_id = $user".exec()? == 0 { fail solace.AppError.not_found(NOT_IN_TRASH) }
+    solace.schemas.SuccessMessage { success: true, message: "Event deleted permanently" }
+}

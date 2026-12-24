@@ -1,0 +1,203 @@
+/// What Better Auth runs before an endpoint: rate limit, Expo origin, media type and body, then origin and redirect checks.
+namespace solace.auth
+
+/// Seconds and requests allowed in them.
+@derive(Copy)
+struct Window { seconds: i64, max: i64 }
+
+priv fn allow(seconds: i64, max: i64) -> Option<Window> { .Some(Window { seconds, max }) }
+
+priv fn window(path: str) -> Option<Window> {
+    match path {
+        // Session checks write nothing.
+        "/get-session" => return .None,
+        "/passkey/generate-authenticate-options" | "/passkey/verify-authentication" | "/passkey/generate-register-options"
+            | "/passkey/verify-registration" | "/one-time-token/verify" => return allow(60, 10),
+        "/request-password-reset" | "/forget-password" | "/send-verification-email" | "/change-email" | "/delete-user" => return allow(900, 3),
+        "/reset-password" | "/change-password" | "/verify-password" | "/delete-user/callback" | "/recovery/complete" => return allow(900, 5),
+        "/verify-email" | "/recovery/start" => return allow(900, 10),
+        _ => {},
+    }
+    let parts = solace.split(path, '/')
+    if parts.len() == 3 && !parts[2].is_empty() {
+        if parts[1] == "sign-in" { return allow(60, 5) }
+        if parts[1] == "sign-up" { return allow(3600, 5) }
+        if parts[1] == "reset-password" { return allow(900, 10) }
+    }
+    if path.starts_with("/sign-in") || path.starts_with("/sign-up") || path.starts_with("/change-password") || path.starts_with("/change-email") { return allow(10, 3) }
+    if path.starts_with("/forget-password") { return allow(60, 3) }
+    allow(60, 100)
+}
+
+/// A header holding exactly one address counts (IPv6 cut to its /64), else loopback outside production.
+priv fn limit_address(cx: solace.web.Context, production: bool) -> str {
+    for name in ["x-real-ip", "x-forwarded-for"] {
+        let .Some(raw) = cx.header(name) else { continue }
+        let entries: Vec<str> = []
+        for part in solace.split(raw, ',') { if !solace.is_blank(part) { entries.push(std.text.trim(part)) } }
+        if entries.len() != 1 { continue }
+        let address = std.sys.IpAddr.parse(entries[0]) ?? { continue }
+        return network_of(address)
+    }
+    if production { "no-trusted-ip" } else { "127.0.0.1" }
+}
+
+priv fn network_of(address: std.sys.IpAddr) -> str {
+    let .V6(v6) = address else { return address.text() }
+    let b = v6.octets()
+    // An IPv4-mapped address counts as the IPv4 one.
+    let text = v6.text()
+    if text.starts_with("::ffff:") && text.contains(".") { return text[7..text.len()].clone() }
+    let hex = std.enc.hex_str(b[0..8])
+    "${hex[0..4]}:${hex[4..8]}:${hex[8..12]}:${hex[12..16]}:0000:0000:0000:0000"
+}
+
+/// Refuses, or leaves the parsed body in the context.
+pub fn prepare(mut cx: solace.web.Context) needs { sql.Db, CookieJar, solace.Settings, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let config = solace.Settings.config()
+    let path = cx.path["/api/auth".len()..cx.path.len()].clone()
+    if window(path) is .Some(rule) {
+        let key = solace.keyed_hash(config.auth_secret, "${limit_address(cx, config.is_production)}|$path")
+        if solace.web.consume(key, rule.max, rule.seconds, true)? is .Some(wait) {
+            cx.answer_header("x-retry-after", "$wait")
+            fail refused(429, "", "Too many requests. Please try again later.")
+        }
+    }
+    // Native apps send their scheme as `expo-origin`, which is judged as the Origin.
+    if cx.header("origin") is .None {
+        if cx.header("expo-origin") is .Some(value) { cx.headers.push(solace.web.Pair { name: "origin", value }) }
+    }
+    if cx.method == "GET" || cx.method == "HEAD" || cx.method == "OPTIONS" { return }
+    if cx.body.len() > solace.web.BODY_LIMIT { fail refused(413, "BAD_REQUEST", "Request body too large") }
+    cx.parsed = parse(cx, path == "/sign-in/email" || path == "/sign-up/email")?
+    check_origin(cx, config)?
+    // This route's body is checked before its handler runs, and a refused one clears the cookies too.
+    if path == "/recovery/complete" { clear_stale_cookies(mut cx) }
+}
+
+priv fn parse(cx: solace.web.Context, allows_form: bool) -> Option<std.json.Value> fails { solace.AppError } {
+    if cx.body.is_empty() { return .None }
+    let media = cx.media_type()
+    if media == "application/json" {
+        return .Some(solace.strict_json(std.bytes.to_str(cx.body) ?? "") ?? { fail refused(400, "BAD_REQUEST", "Invalid JSON in request body") })
+    }
+    if allows_form && media == "application/x-www-form-urlencoded" { return .Some(solace.web.form_value(std.text.from_utf8_lossy(cx.body))) }
+    let allowed = if allows_form { "application/x-www-form-urlencoded, application/json" } else { "application/json" }
+    fail refused(415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type \"$media\" is not allowed. Allowed types: $allowed")
+}
+
+/// The body member, or null.
+priv fn member(cx: solace.web.Context, name: str) -> std.json.Value {
+    if cx.parsed is .Some(body) { return body.get(name) ?? .Null }
+    .Null
+}
+
+/// With cookies the Origin must be trusted; redirect targets must be trusted origins or safe relative paths.
+priv fn check_origin(cx: solace.web.Context, config: solace.Config) fails { solace.AppError } {
+    if cx.header("cookie") is .Some(_) { require_trusted_origin(cx, config)? }
+    let callback = member(cx, "callbackURL")
+    if callback is .Null { callback = solace.web.form_value(cx.query).get("callbackURL") ?? .Null }
+    let targets = [
+        (callback, "callbackURL", "INVALID_CALLBACK_URL"),
+        (member(cx, "redirectTo"), "redirectURL", "INVALID_REDIRECT_URL"),
+        (member(cx, "errorCallbackURL"), "errorCallbackURL", "INVALID_ERROR_CALLBACK_URL"),
+        (member(cx, "newUserCallbackURL"), "newUserCallbackURL", "INVALID_NEW_USER_CALLBACK_URL"),
+    ]
+    let trusted = trusted_origins(config, .None, .None)
+    for (value, label, code) in targets {
+        match value {
+            .Null | .Bool { value: false } | .Str { value: "" } => {},
+            .Number { .. } if value.as_i64() == .Some(0) => {},
+            .Str { value: url } => if !matches_any(url, trusted, true) { fail refused(403, code, "Invalid $label") },
+            _ => fail refused(400, "", "Invalid $label: expected a string"),
+        }
+    }
+}
+
+/// The Origin, or the Referer without one, must match a trusted origin.
+priv fn require_trusted_origin(cx: solace.web.Context, config: solace.Config) fails { solace.AppError } {
+    let origin = cx.header("origin")
+    let candidate = origin.clone() ?? cx.header("referer") ?? ""
+    if candidate.is_empty() || candidate == "null" { fail refused(403, "MISSING_OR_NULL_ORIGIN", "Missing or null Origin") }
+    let host = solace.web.hostname("http://${cx.header("host") ?? ""}")
+    if !matches_any(candidate, trusted_origins(config, origin, host), false) { fail refused(403, "INVALID_ORIGIN", "Invalid origin") }
+}
+
+/// Sign-in and sign-up refuse cross-site navigations, and check the origin when the browser says where it came from.
+priv fn form_csrf(cx: solace.web.Context) needs { solace.Settings } fails { solace.AppError } {
+    let config = solace.Settings.config()
+    if cx.header("cookie") is .Some(_) { return require_trusted_origin(cx, config)? }
+    let site = std.text.trim(cx.header("sec-fetch-site") ?? "")
+    let mode = std.text.trim(cx.header("sec-fetch-mode") ?? "")
+    let from_browser = !site.is_empty() || !mode.is_empty() || !solace.is_blank(cx.header("sec-fetch-dest") ?? "")
+    if site == "cross-site" && mode == "navigate" {
+        fail refused(403, "CROSS_SITE_NAVIGATION_LOGIN_BLOCKED", "Cross-site navigation login blocked. This request appears to be a CSRF attack.")
+    }
+    if from_browser || cx.header("origin") is .Some(_) || cx.header("referer") is .Some(_) { require_trusted_origin(cx, config)? }
+}
+
+/// The trusted origins, plus Expo's development scheme outside production.
+priv fn trusted_origins(config: solace.Config, origin: Option<str>, host: Option<str>) -> Vec<str> {
+    let trusted = solace.web.Origins.new(config).for_auth(origin, host)
+    if !config.is_production { trusted.push("exp://") }
+    trusted
+}
+
+priv fn matches_any(url: str, patterns: Vec<str>, allow_relative: bool) -> bool {
+    for p in patterns { if matches_origin(url, p, allow_relative) { return true } }
+    false
+}
+
+/// Better Auth's `matchesOriginPattern` for the patterns Solace configures, which hold no wildcards.
+pub fn matches_origin(url: str, pattern: str, allow_relative: bool) -> bool {
+    if url.starts_with("/") { return allow_relative && is_safe_relative(url) }
+    let parsed = std.url.parse(url) ?? { return false }
+    if parsed.scheme == "http" || parsed.scheme == "https" { return parsed.origin() == pattern }
+    let .Some(actual) = AppLink.of(url) else { return false }
+    let .Some(expected) = AppLink.of(pattern) else { return false }
+    if actual.scheme != expected.scheme || (!expected.authority.is_empty() && actual.authority != expected.authority) { return false }
+    expected.path.is_empty() || actual.path == expected.path || actual.path.starts_with("${expected.path}/")
+}
+
+priv struct AppLink { scheme: str, authority: str, path: str }
+
+priv fn has_control(s: str) -> bool {
+    for c in s.chars() { if c < '\u{20}' || (c >= '\u{7f}' && c < '\u{a0}') { return true } }
+    false
+}
+
+/// The text before any of `marks`.
+priv fn before(s: str, marks: str) -> str {
+    // Compares bytes, because slicing inside a character ends the process.
+    for i in 0..s.len() { for j in 0..marks.len() { if s.byte(i) == marks.byte(j) { return s[0..i].clone() } } }
+    s.clone()
+}
+
+/// `scheme://authority/path` without URL parsing, its path decoded and resolved.
+priv fn AppLink.of(value: str) -> Option<AppLink> {
+    if has_control(value) { return .None }
+    let colon = std.text.find(value, ":") ?? { return .None }
+    if colon == 0 { return .None }
+    let rest = value[colon + 1..value.len()].clone()
+    let authority: str = ""
+    if rest.starts_with("//") {
+        authority = before(rest[2..rest.len()].clone(), "/?#")
+        rest = rest[2 + authority.len()..rest.len()].clone()
+    }
+    let decoded: str = ""
+    std.enc.push_percent_decode_lossy(mut decoded, before(rest, "?#"))
+    let segments: Vec<str> = []
+    for segment in solace.split(decoded, '/') {
+        if segment == ".." { let _ = segments.pop() ?? "" } else if segment != "." && !segment.is_empty() { segments.push(segment.clone()) }
+    }
+    let path = if segments.is_empty() { "" } else { "/${std.text.join(segments, "/")}" }
+    .Some(AppLink { scheme: std.text.lower(value[0..colon]), authority: std.text.lower(authority), path })
+}
+
+priv fn is_safe_relative(value: str) -> bool {
+    if value.starts_with("//") || value.contains("\\") || has_control(value) { return false }
+    let path = std.text.ascii_lower_str(before(value, "?#"))
+    if path.contains("%2f") || path.contains("%5c") { return false }
+    let joined = std.url.parse("https://better-auth.invalid$value") ?? { return false }
+    joined.origin() == "https://better-auth.invalid"
+}

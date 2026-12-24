@@ -1,0 +1,80 @@
+namespace solace.mail
+
+const STALWART: str = "https://mail.example.com"
+
+priv fn refusal_of(path: str) -> str { refused_url(try upstream_url(STALWART, path, "")) }
+priv fn refused_url(result: Result<str, solace.AppError>) -> str { match result { .Ok(url) => url.clone(), .Err(e) => "${e.status} ${e.message}" } }
+
+test "only a Bearer scheme is relayed" {
+    for good in ["Bearer x", "bearer x", "BEARER\tx"] { assert is_bearer(good) }
+    for bad in ["", "Bearer", "Bearerx", "Basic dXNlcjpwYXNz", " Bearer x"] { assert !is_bearer(bad) }
+}
+
+test "proxied paths are decoded once and named after what they reach" {
+    assert upstream_path("/api/mail/jmap/.well-known/jmap") == "/.well-known/jmap"
+    assert upstream_path("/api/mail/jmap/jmap") == "/jmap/" && upstream_path("/api/mail/jmap/jmap/") == "/jmap/"
+    assert upstream_path("/api/mail/jmap/jmap/download/a/b/x%2Fy%2520z.eml") == "/jmap/download/a/b/x/y%20z.eml"
+    assert operation_of("/jmap/upload/a/") == "blob-upload" && operation_of("/jmap/download/a/b/c") == "blob-download"
+    assert operation_of("/.well-known/jmap") == "discovery" && operation_of("/jmap/") == "jmap-api" && operation_of("/other") == "other"
+}
+
+test "upstream URLs stay on the mail server's origin and the JMAP allowlist" {
+    assert upstream_url(STALWART, "/jmap/", "types=Email")? == "$STALWART/jmap/?types=Email"
+    for path in ["/.well-known/jmap", "/jmap/", "/jmap/session", "/jmap/upload/account-1/", "/jmap/download/account-1/blob-1/file.eml", "/jmap/eventsource/"] {
+        assert refusal_of(path) == "$STALWART$path"
+    }
+    assert refusal_of("/jmap//upload//a/") == "$STALWART/jmap/upload/a/"
+    assert refusal_of("/jmap/download/a/b/a file.eml") == "$STALWART/jmap/download/a/b/a%20file.eml"
+    assert refusal_of("/jmap/download/a/b/100%.txt") == "$STALWART/jmap/download/a/b/100%25.txt" && refusal_of("/jmap/download/a/b/%2") == "$STALWART/jmap/download/a/b/%252"
+    for path in [
+        "/jmap/%2e%2e%2f%2e%2e%2fapi/store/setting", "/jmap/../../api/store/setting", "/jmap/upload/../../admin", "/jmap/%2e%2e/admin", "/admin",
+        "/jmap/sessions", "/jmap/uploads/x", "/jmap/upload\\..\\admin", "//evil.example/jmap/", "/jmap/upload/..\\..\\admin",
+    ] { assert refusal_of(path) == "400 Proxy path is not allowed." }
+}
+
+test "redirects are followed only inside the same allowlist" {
+    let from = "$STALWART/.well-known/jmap"
+    assert redirect_url(STALWART, from, "/jmap/session")? == "$STALWART/jmap/session"
+    assert redirect_url(STALWART, from, "$STALWART/jmap/?a=b")? == "$STALWART/jmap/?a=b"
+    assert refused_url(try redirect_url(STALWART, from, "https://evil.example/jmap/")) == "400 Redirect target is not allowed."
+    assert refused_url(try redirect_url(STALWART, from, "http://mail.example.com/jmap/")) == "400 Redirect target is not allowed."
+    assert refused_url(try redirect_url(STALWART, from, "/admin")) == "400 Proxy path is not allowed."
+}
+
+priv fn deployment(base: str) -> solace.Config {
+    solace.Config {
+        port: 4001, backend_url: "", frontend_url: "", app_url: .None, is_production: true, same_site: .Lax, cookie_prefix: .None, mobile_callback_url: "",
+        trusted_origins: [], passkey_origin: "", auth_secret: "", database_url: "", pool_size: 1, stalwart_base_url: base.clone(), mail_domain: "solace.test",
+        provision_token: "", noreply_email: "", mailer: .None, webhook_secret: .None, gate_key: .Some("server-key"), admin_user_ids: [], admin_gate_key: .None,
+        mail_receipt_polling: false, calendar_sync: false, mail_maintenance: false, bridge_hmac_key: .None, avatar_bucket: .None, igdb: .None, apple_maps: .None,
+    }
+}
+
+test "only the bearer, two content headers and the server's own gate key go upstream" {
+    let headers: Vec<solace.web.Pair> = []
+    for (name, value) in [
+        ("accept", "application/json"), ("content-type", "message/rfc822"), ("cookie", "session=1"), ("x-solace-gate", "forged"), ("x-forwarded-for", "192.0.2.1"),
+        ("origin", "https://solace.example"), ("host", "api.example.com"), ("authorization", "Bearer client"),
+    ] { headers.push(solace.web.Pair { name: name.clone(), value: value.clone() }) }
+    let cx = solace.web.Context { method: "POST", path: "", query: "", headers, params: [], body: [], request_id: "" }
+    let request = upstream_request(deployment(STALWART), cx, .Post, "$STALWART/jmap/", "Bearer minted")?
+    let sent: Vec<str> = []
+    for h in request.headers.entries() { sent.push("${h.name}=${std.text.from_utf8_lossy(h.value)}") }
+    sent.sort()
+    assert sent == ["X-Solace-Gate=server-key", "accept=application/json", "authorization=Bearer minted", "content-type=message/rfc822"]
+    let elsewhere = upstream_request(deployment("https://other.example"), cx, .Post, "$STALWART/jmap/", "Bearer minted")?
+    assert !elsewhere.headers.contains("x-solace-gate")
+}
+
+test "method names survive partial calls, and only pure reads may be repeated" {
+    assert method_calls("{\"methodCalls\":[[\"Email/get\",{\"ids\":[\"a\"]},\"1\"],[\"Email/set\",{},\"2\"]]}") == ["Email/get", "Email/set"]
+    assert method_calls("{\"methodCalls\":[null,[\"Email/get\"],[],[\"Email/set\",{},\"2\"]]}") == ["Email/get", "Email/set"]
+    assert method_calls("not json").is_empty() && method_calls("{}").is_empty()
+    assert only_reads(["Email/get", "Email/query", "Email/changes", "Email/queryChanges"])
+    assert !only_reads([]) && !only_reads(["Email/get", "Email/set"]) && !only_reads(["EmailSubmission/set"]) && !only_reads(["Email/import"])
+}
+
+test "the timing header escapes what the client named" {
+    let line = server_timing(Timings { auth: 1_250_000, session: 40_000, token: 0, upstream: 12_000_000 }, 13_960_000, .Session, true, "a\"b\\c")
+    assert line == "auth;dur=1.3, session;dur=0.0, token;dur=0.0, upstream;dur=12.0, total;dur=14.0, auth_source;desc=\"session\", retry;desc=\"1\", op;desc=\"a\\\"b\\\\c\""
+}

@@ -1,0 +1,185 @@
+/// `GET /api/realtime/mail`: `mail.changed` events for the caller's own mailbox, fed by its Stalwart EventSource.
+///
+/// The server's own thread writes every stream from the hub, one thread watches Stalwart and the clock, and a few run what may block.
+namespace solace.mail
+
+/// Work that waits for the database or Stalwart.
+priv enum Job {
+    /// Prepares a mailbox's EventSource request, with a new bearer when Stalwart refused the last one.
+    Open { box: Owned, refused: bool },
+    /// Tells a mailbox's listeners what its burst of changes came to.
+    Flush { account_id: str },
+    /// Looks for changes in every linked mailbox.
+    Poll,
+}
+
+/// A prepared EventSource request, or none when it could not be made.
+priv struct Opening { account_id: str, request: Option<http.PreparedOpen> }
+
+/// Every open stream of this process, closed after the last request.
+pub struct Streams {
+    priv hub: std.sync.Shared<std.sync.Mutex<Hub>>,
+    priv jobs: std.sync.Channel<Job>,
+    priv openings: std.sync.Channel<Opening>,
+    /// The client [[Streams.watch]] takes over, which only a channel can hand to its thread.
+    priv client: std.sync.Channel<http.ClientReactorCore>,
+    priv server: http.ServerHandle,
+    priv watcher: std.sys.Waker,
+}
+
+/// The streams of a server, which [[Streams.run]] feeds.
+pub fn Streams.open(server: http.ServerHandle) -> Streams needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let core = http.ClientReactorCore.open(event_source_client())?
+    let watcher = try { core.waker(std.sys.WAKE_TOKEN)? } catch { e => {
+        core.shutdown()
+        fail e
+    } }
+    let client: std.sync.Channel<http.ClientReactorCore> = std.sync.Channel.new(1)
+    match client.try_send(move core) {
+        .Ok(_) => (),
+        .Err(.Full { item }) | .Err(.Closed { item }) => item.shutdown(),
+    }
+    Streams { hub: std.sync.Shared.new_mutex(Hub.new()), jobs: std.sync.Channel.new(0), openings: std.sync.Channel.new(0), client, server: server.share(), watcher }
+}
+
+pub fn Streams.release(move s: Streams) needs { std.sys.Net, std.sys.Poll } {
+    let Streams { hub, jobs, openings, client, server, watcher } = move s
+    std.sync.Shared.release_mutex(move hub)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.close_drain(move openings) { move o => drop_opening(move o) }
+    std.sync.Channel.close_drain(move client) { move core => core.shutdown() }
+    server.release()
+    watcher.release()
+}
+
+/// Opens the stream of a connection.
+pub fn Streams.join(s: Streams, connection: u64, listener: Listener) {
+    s.hub.with_mutex(|mut h| { if !h.stopped { h.listeners.insert(connection, listener.clone()) } })
+    s.watcher.wake()
+}
+
+/// Forgets a connection; the last listener's EventSource closes with it.
+pub fn Streams.leave(s: Streams, connection: u64) {
+    if s.hub.with_mutex(|mut h| { h.listeners.remove(connection) is .Some(_) }) { s.watcher.wake() }
+}
+
+/// What a connection's stream says next; a stopping server ends them all, so that it can drain.
+pub fn Streams.take(s: Streams, connection: u64, mut out: std.bytes.Bytes) -> http.PullStep {
+    if s.server.is_stopping() { return .Done }
+    s.hub.with_mutex(|mut h| { h.take(connection, mut out) })
+}
+
+/// Ends every stream and lets [[Streams.run]] return.
+pub fn Streams.stop(s: Streams) {
+    s.hub.with_mutex(|mut h| {
+        h = Hub.new()
+        h.stopped = true
+    })
+    s.jobs.close()
+    s.watcher.wake()
+}
+
+/// Feeds the streams until [[Streams.stop]]; receipt polling is for deployments whose Stalwart sends no webhook.
+pub fn Streams.run(s: Streams, db: sql.pg.Pool)
+    needs { Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } {
+    if solace.Settings.config().mail_receipt_polling { s.hub.with_mutex(|mut h| { h.poll_at = 0 }) }
+    let _ = all { s.watch(), s.work(db), s.work(db), s.work(db), s.work(db) }
+}
+
+/// Runs jobs until the queue closes.
+fn Streams.work(s: Streams, db: sql.pg.Pool)
+    needs { Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } {
+    loop {
+        let job = s.jobs.recv() ?? { return }
+        provide { sql.pg.Pooled(db) } {
+            match job {
+                .Open { box, refused } => {
+                    match s.openings.send(prepare(box, refused)) {
+                        .Ok(_) => (),
+                        .Err(.Closed { item }) | .Err(.Full { item }) => drop_opening(move item),
+                    }
+                }
+                .Flush { account_id } => {
+                    s.flush(account_id)
+                    let now = ticks()
+                    s.hub.with_mutex(|mut h| { h.settle(account_id, now) })
+                }
+                .Poll => {
+                    let started = ticks()
+                    s.poll()
+                    let next = std.num.max(started + RECEIPT_POLL_MS, ticks())
+                    s.hub.with_mutex(|mut h| { if !h.stopped { h.poll_at = next } })
+                }
+            }
+        }
+        s.watcher.wake()
+    }
+}
+
+/// One event per burst, with the freshest deltas; without them when they cannot be read.
+fn Streams.flush(s: Streams, account_id: str)
+    needs { sql.Db, Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } {
+    let change = s.hub.with_mutex(|mut h| { h.pending.remove(account_id) }) ?? { return }
+    let told = try { with_deltas(account_id, change)? } catch {
+        solace.AppError { message, cause, .. } => { warn_flush(account_id, solace.AppError.internal(if cause.is_empty() { message } else { cause })); .Some(change.without_deltas()) }
+        e => { warn_flush(account_id, solace.AppError.of_sql(e)); .Some(change.without_deltas()) }
+    }
+    if told is .Some(news) && s.hub.with_mutex(|mut h| { h.tell(account_id, news.frame(account_id)) }) { s.server.wake() }
+}
+priv fn warn_flush(account_id: str, e: solace.AppError) needs { std.Log } {
+    let reason = e.reason()
+    std.Log.warn("Mail realtime flush failed", [.Str("account_id", account_id), .Str("reason", reason)])
+}
+
+fn Change.without_deltas(c: Change) -> Change { Change { types: c.types.clone(), at: c.at, sync: .None, live: false } }
+
+/// The change with what a sync finds now; `None` for a mailbox that lost its owner.
+priv fn with_deltas(account_id: str, change: Change) -> Option<Change>
+    needs { sql.Db, Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } fails { solace.AppError, sql.Error } {
+    let known = change.sync.clone()
+    let types: Vec<str> = if known is .Some(sync) && !sync.changed_types.is_empty() { sync.changed_types.clone() } else { change.types.clone() }
+    if change.live {
+        if owned_by_account(account_id)? is .Some(box) {
+            let fresh = sync_mailbox(box)?
+            types = if fresh.changed_types.is_empty() { change.types.clone() } else { fresh.changed_types.clone() }
+            known = coalesce(known, .Some(fresh))
+        } else if known is .None { return .None }
+    }
+    .Some(Change { types, at: change.at, sync: known, live: false })
+}
+
+/// The change as a server-sent event.
+fn Change.frame(c: Change, account_id: str) -> str {
+    let event = MailChangedEvent {
+        r#type: "mail.changed", account_id: account_id.clone(), changed_types: c.types.clone(), received_at: c.at,
+        sync: if c.sync is .Some(sync) { .Some(contract.Nullable.of(.Some(sync.clone()))) } else { .None },
+    }
+    "event: mail.changed\ndata: ${contract.encode(event)}\n\n"
+}
+
+/// Notes what changed in every linked mailbox, whoever listens.
+fn Streams.poll(s: Streams) needs { sql.Db, Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } {
+    let synced = try { sync_changed_mailboxes()? } catch { e => {
+        let reason = "$e"
+        std.Log.warn("Receipt-time mail polling failed", [.Str("reason", reason)])
+        return
+    } }
+    let (at, now) = (solace.now(), ticks())
+    for (types, sync) in synced {
+        s.hub.with_mutex(|mut h| { h.note(sync.account_id, Change { types: types.clone(), at, sync: .Some(sync.clone()), live: false }, now) })
+    }
+}
+
+pub layer UpdatesLive: Updates needs { sql.Db, Process, solace.subscriptions.Process, solace.Settings, solace.System, std.Log, std.tasks.Tasks } {
+    fn sync(user: solace.web.User, query: MailSyncQuery) -> MailSyncResult fails { solace.AppError, sql.Error } { sync_for_user(user.id, query.account_id)? }
+    /// The server's thread writes the stream after this worker is done, from what the listener is told.
+    fn stream(user: solace.web.User, mut cx: solace.web.Context) -> http.Response fails { sql.Error } {
+        let box = owned_by_user(user.id)?
+        let user_ref = solace.log_ref(user.id)
+        std.Log.info("Mail SSE client connected", [.Str("user_ref", user_ref), .Bool("mailbox", box is .Some(_))])
+        cx.listener = .Some(Listener.new(box))
+        cx.answer_header("cache-control", "no-cache, no-transform")
+        cx.answer_header("x-accel-buffering", "no")
+        http.Response.empty(200).with_content_type("text/event-stream")
+    }
+}

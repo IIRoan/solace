@@ -1,0 +1,51 @@
+/// The public sign-up helpers, the auth status and the delete route.
+namespace solace.account
+
+/// Each answer says whether an address has an account, so the public lookup is budgeted per client.
+const LOOKUPS_PER_MINUTE: i64 = 60
+const INVITE_REQUESTS_PER_MINUTE: i64 = 30
+
+/// The public invite routes answer an exhausted budget in their own shape: `flag` false and the reason.
+priv fn limit_invite_requests(cx: solace.web.Context, action: str, flag: str) needs { sql.Db, solace.Settings, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    try { solace.web.limit("account-invite-public", "$action:${cx.client_ip()}", INVITE_REQUESTS_PER_MINUTE)? } catch {
+        solace.AppError { message, .. } => {
+            let body = std.json.object()
+            body.push(flag, .Bool { value: false })
+            body.push("reason", .Str { value: message })
+            fail solace.AppError { status: 429, error: "", code: "", message: "", anonymous: true, raw: .Some(body.finish()) }
+        },
+        e => fail e,
+    }
+}
+
+pub layer Live: Account needs { sql.Db, solace.auth.CookieJar, solace.Settings, std.Log, solace.System } {
+    fn signup_config() -> SignupConfig { SignupConfig { default_email_domain: solace.Settings.config().mail_domain } }
+
+    fn email_availability(query: EmailAvailabilityQuery, mut cx: solace.web.Context) -> EmailAvailability fails { solace.AppError, sql.Error } {
+        solace.web.limit("account-email-availability", cx.client_ip(), LOOKUPS_PER_MINUTE)?
+        availability(query.email, solace.addresses.normalize(solace.Settings.config().mail_domain))?
+    }
+
+    fn auth_status(mut cx: solace.web.Context) -> AuthStatus fails { sql.Error } {
+        cx.answer_header("cache-control", "no-store, max-age=0")
+        let found = solace.auth.lookup(mut cx, true)?
+        let .Some(active) = found.active else { return AuthStatus { authenticated: false, has_passkeys: false, requires_passkey_step_up: false } }
+        let has_passkeys = solace.auth.has_passkeys(active.user.id)?
+        AuthStatus { authenticated: true, has_passkeys, requires_passkey_step_up: has_passkeys && !solace.auth.step_up_verified(cx, active) }
+    }
+
+    fn validate_invite(query: InviteTokenQuery, mut cx: solace.web.Context) -> solace.invites.InviteValidation fails { solace.AppError, sql.Error } {
+        limit_invite_requests(cx, "validate", "valid")?
+        solace.invites.validate(query.token)?
+    }
+
+    fn claim_invite(body: ClaimInviteRequest, mut cx: solace.web.Context) -> solace.invites.InviteClaimResult fails { solace.AppError, sql.Error } {
+        limit_invite_requests(cx, "claim", "success")?
+        solace.invites.claim(body.token, body.chosen_email)?
+    }
+
+    fn delete_account(user: solace.web.User) -> DeleteAccountResponse fails { solace.AppError, sql.Error } {
+        delete(user.id)?
+        DeleteAccountResponse { success: true, message: "Account deleted successfully", deleted_user_id: user.id.clone() }
+    }
+}

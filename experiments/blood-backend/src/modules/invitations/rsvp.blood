@@ -1,0 +1,48 @@
+/// An attendee's answer to an invitation copy: the reply to the organizer, and the hidden tombstone a decline leaves.
+namespace solace.invitations
+
+const NO_EVENT: str = "Event not found or access denied"
+const NO_CALENDAR: str = "No writable calendar is available. Create a calendar before accepting invitations."
+/// A sealed event still gets its reply a readable subject.
+const SEALED_TITLE: str = "Invitation"
+
+/// Sets the caller's attendee status, replies to the organizer and moves the copy.
+pub fn respond(user: solace.web.User, event_id: str, status: solace.ics.Status) -> RsvpResult
+    needs { sql.Db, solace.subscriptions.Process, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let own = own_address(user)
+    let row = solace.events.find_event(user.id, event_id)? ?? { fail solace.AppError.validation(NO_EVENT) }
+    if row.subscription_id is .Some(_) { fail solace.AppError.validation(NO_EVENT) }
+    let people = solace.events.participant_rows([row.id.clone()])?
+    let at = people.find_index { p => p.role != "organizer" && (p.user_id == .Some(user.id.clone()) || (!own.is_empty() && own_form(p.email) == own)) } ?? {
+        fail solace.AppError.field("This event does not have an attendee invitation for your account.", "eventId")
+    }
+    if status != .Declined {
+        // Clients seed their own calendars, so an account can have none to accept into.
+        let target = accepted_calendar(user.id, .None)? ?? { fail solace.AppError.validation(NO_CALENDAR) }
+        if row.calendar_id != target.id {
+            let _ = sql"UPDATE calendar_event SET calendar_id = ${target.id}, updated_at = ${solace.now()} WHERE id = ${row.id} AND user_id = ${user.id}".exec()?
+        }
+    }
+    let _ = sql"UPDATE event_participant SET status = ${status.name()}, updated_at = ${solace.now()} WHERE id = ${people[at].id}".exec()?
+    let organizer = people.find { p => p.role == "organizer" }
+    if organizer is .Some(o) {
+        if !o.email.is_empty() && !own.is_empty() {
+            send_reply(Reply {
+                organizer: o.email.clone(), attendee: own, attendee_name: people[at].display_name.clone(),
+                title: if row.title.is_empty() { SEALED_TITLE } else { row.title.clone() }, uid: solace.ics.export_uid(row.id, row.external_id),
+                start: row.start.ms, end: row.end.ms, all_day: row.all_day, timezone: .Some(row.timezone.clone()), status,
+            })
+        }
+    }
+    if status == .Declined {
+        let _ = solace.notifications.delete_reminders([row.id.clone()])?
+        solace.events.delete_notification_logs(.None, [row.id.clone()])?
+        stage_declined(user.id, row.id)?
+        return .Deleted(RsvpDeleted { deleted: true })
+    }
+    .Event(solace.events.view_event(solace.events.find_event(user.id, event_id)? ?? { fail solace.AppError.validation(NO_EVENT) })?)
+}
+
+/// An address as attendee rows are matched against it.
+fn own_form(email: str) -> str { std.text.lower(contract.js_trim(email)) }
+fn own_address(user: solace.web.User) -> str { own_form(user.email) }

@@ -1,0 +1,52 @@
+/// Where an account's time zone is, which stands in for where the user is.
+namespace solace.lists
+
+/// The mean radius of the Earth in kilometres, for distances along its surface.
+const EARTH_KM: f64 = 6371.0088
+
+/// A time zone's principal city and where it is.
+pub struct City { pub name: str, pub latitude: f64, pub longitude: f64 }
+
+/// The principal city of an IANA zone, such as Amsterdam for `Europe/Amsterdam`; none for zones without one, such as `UTC`.
+pub fn zone_city(zone: str) -> Option<City> {
+    let wanted = std.text.lower(zone)
+    for line in solace.split(ZONES, '\n') {
+        let columns = solace.split(line, ' ')
+        if columns.len() != 2 || std.text.lower(columns[1]) != wanted { continue }
+        let (latitude, longitude) = iso6709(columns[0]) ?? { return .None }
+        let names = solace.split(columns[1], '/')
+        return .Some(City { name: std.text.replace(names[names.len() - 1], "_", " "), latitude, longitude })
+    }
+    .None
+}
+
+/// ISO 6709 `±DDMM[SS]±DDDMM[SS]`, as zone.tab writes coordinates, in decimal degrees.
+priv fn iso6709(text: str) -> Option<(f64, f64)> {
+    for i in 1..text.len() {
+        if text.byte(i) != '+' && text.byte(i) != '-' { continue }
+        let latitude = degrees(text[0..i], 2) ?? { return .None }
+        let longitude = degrees(text[i..text.len()], 3) ?? { return .None }
+        return .Some((latitude, longitude))
+    }
+    .None
+}
+
+priv fn degrees(part: str, width: u64) -> Option<f64> {
+    let digits = part[1..part.len()]
+    if !all_digits(digits) || (digits.len() != width + 2 && digits.len() != width + 4) { return .None }
+    let whole = std.num.parse_f64(digits[0..width]) ?? { return .None }
+    let minutes = std.num.parse_f64(digits[width..width + 2]) ?? { return .None }
+    let seconds = if digits.len() == width + 4 { std.num.parse_f64(digits[width + 2..width + 4]) ?? 0.0 } else { 0.0 }
+    let value = whole + minutes / 60.0 + seconds / 3600.0
+    .Some(if part.starts_with("-") { 0.0 - value } else { value })
+}
+
+priv fn radians(degrees: f64) -> f64 { degrees * std.f64.PI / 180.0 }
+
+/// The great-circle distance from a city to a coordinate.
+pub fn kilometres(from: City, latitude: f64, longitude: f64) -> f64 {
+    let (start, end) = (radians(from.latitude), radians(latitude))
+    let (up, across) = (std.f64.sin((end - start) / 2.0), std.f64.sin(radians(longitude - from.longitude) / 2.0))
+    let a = up * up + std.f64.cos(start) * std.f64.cos(end) * across * across
+    2.0 * EARTH_KM * std.f64.asin(std.f64.min(std.f64.sqrt(a), 1.0))
+}
