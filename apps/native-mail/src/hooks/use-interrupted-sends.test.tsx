@@ -486,21 +486,27 @@ describe("a message that was being sent when the app ended", () => {
       expect(mockSheet.request).toMatchObject({ mode: "reply", restore: { fields: message.fields, draftId: "draft-final", error: expect.stringContaining("This device couldn't store your last changes") } });
     });
 
-    it.each(["an edit", "a send"])("still offers that draft after %s neither the device nor Drafts could store", async (what) => {
+    it.each([
+      ["an edit", "draft-newest", 0],
+      ["a send", "draft-newest", 0],
+      ["a send", "draft-newest", Infinity],
+      ["an edit during the save that replaced it", "draft-replaced", 0],
+    ])("still offers that draft after %s that was not stored whole (%s, room for the older text: %p)", async (what, draftId, room) => {
       await inAnEarlierLaunch((app) => keepOlderCopy(app));
       await inAnEarlierLaunch(async ({ store }) => {
         const { sendScope, fields, identityId, attachments } = newest;
-        const draft = { draftId: "draft-newest", saved: false };
+        const draft = { draftId, saved: false };
         const edited = { fields: { ...fields, body: "Typed after that" }, identityId, attachments, draft };
         deviceState.room = 0;
-        await expect(what === "an edit" ? store.noteOutgoingEdit(sendScope, edited) : store.saveOutgoingMessage({ ...newest, ...edited })).rejects.toThrow("No space left");
+        await expect(what === "a send" ? store.saveOutgoingMessage({ ...newest, ...edited }) : store.noteOutgoingEdit(sendScope, edited)).rejects.toThrow("No space left");
+        deviceState.room = room;
         if (what === "a send") await store.noteOutgoingDraft(sendScope, draft);
         deviceState.room = Infinity;
       });
       await launch({ online: true, accepted: false });
       await until(() => mockToast.mock.calls.length > 0);
       await act(async () => toastOptions().action.onPress());
-      expect(mockSheet.request).toMatchObject({ mode: "draft", messageId: "draft-newest", restore: { fields: null, draftId: "draft-newest" } });
+      expect(mockSheet.request).toMatchObject({ mode: "draft", messageId: draftId, restore: { fields: null, draftId } });
     });
 
     it("is settled quietly when that newest text was sent", async () => {

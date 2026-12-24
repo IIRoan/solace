@@ -91,9 +91,15 @@ function writeMarker(name: string, marker: "unrecorded" | "reported" | `outdated
   return FileSystem.writeAsStringAsync(`${MAIL_OUTGOING_DIRECTORY}${name}.${marker}`, "");
 }
 
+/** The draft to open again. One that is newer than the stored text stays that one without the last edit, under the id of the copy that replaced it. */
+function draftToOpen(draft: StoredMessage["draft"], previous: StoredMessage | null): StoredMessage["draft"] {
+  if (!previous?.outdated || draft.saved) return draft;
+  return { draftId: draft.draftId ?? previous.draft.draftId, saved: previous.draft.saved };
+}
+
 /** The stored text is older than what compose showed; the marker names the draft that has the newest, or at least a newer one. */
 async function markOutdated(name: string, draft: StoredMessage["draft"], previous: StoredMessage | null): Promise<void> {
-  const { draftId, saved } = previous?.outdated && !draft.saved ? previous.draft : draft;
+  const { draftId, saved } = draftToOpen(draft, previous);
   await deleteFiles((entry) => entry.startsWith(`${name}.outdated.`));
   await writeMarker(name, `outdated.${saved && draftId ? draftId : ""}`);
 }
@@ -249,7 +255,7 @@ async function changeOutgoingMessage(sendScope: string, change: (message: Stored
 
 export async function noteOutgoingDraft(sendScope: string, draft: StoredMessage["draft"]): Promise<void> {
   const name = fileName(sendScope);
-  await changeOutgoingMessage(sendScope, (message) => ({ ...message, draft })).catch(() =>
+  await changeOutgoingMessage(sendScope, (message) => ({ ...message, draft: draftToOpen(draft, message) })).catch(() =>
     inStore(async (userId) => {
       const message = await readMessage(userId, name);
       if (message?.outdated) await markOutdated(name, draft, message);
