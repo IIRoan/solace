@@ -391,7 +391,8 @@ export function ShadcnAutocomleteTimePicker({
           id={timePickerContentId}
           responsive
           responsiveHeight="300px"
-          className="max-h-[300px]"
+          className={cn("max-h-[300px]", contentClassName)}
+          overlayClassName={contentClassName}
         >
           <DrawerTitle className="sr-only">Select time</DrawerTitle>
           <div className="flex flex-col items-center flex-1 overflow-y-auto pt-4">

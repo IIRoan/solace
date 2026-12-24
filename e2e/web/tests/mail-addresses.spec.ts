@@ -55,6 +55,40 @@ test("a reply goes out from the plus address the message was sent to", async ({ 
   }
 });
 
+async function composeOnPhone(page: Page, address: string) {
+  const { email, password } = readFixture();
+  await independentClient(page.context(), address);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, email, password, "/mail");
+  await page.getByRole("button", { name: "Compose" }).click();
+  return page.getByRole("dialog", { name: "New mail" });
+}
+
+test("the From menu takes taps and typing in the compose drawer of a phone", async ({ page }) => {
+  const compose = await composeOnPhone(page, "192.0.2.224");
+  const from = compose.getByRole("button", { name: "From" });
+  await from.click();
+  const tag = page.getByRole("textbox", { name: "Plus address" });
+  await tag.click();
+  await tag.pressSequentially("phone");
+  await page.getByRole("button", { name: "Use", exact: true }).click();
+  await expect(from).toContainText(readFixture().email.replace("@", "+phone@"));
+});
+
+test("the time drawer of a phone opens above the schedule menu, which then sets the time", async ({ page }) => {
+  const compose = await composeOnPhone(page, "192.0.2.225");
+  await compose.getByRole("button", { name: "Schedule send" }).click();
+  await page.getByRole("button", { name: /^Day,/ }).click();
+  await page.getByRole("button", { name: /^Today/ }).press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: /^Time,/ }).click();
+  // The menu lets clicks through while the drawer is open, so without this a time it covers would still take one.
+  await page.addStyleTag({ content: '[data-slot="popover-content"] { pointer-events: auto !important; }' });
+  await page.getByRole("dialog", { name: "Select time" }).getByRole("button", { name: "10:15", exact: true }).click();
+  await page.getByRole("button", { name: "Set time" }).click();
+  await expect(compose.getByRole("button", { name: /^Scheduled for .* 10:15/ })).toBeVisible();
+});
+
 test("a masked address is made, turned off and deleted without its label leaving the browser readable", async ({ page }) => {
   const { email, password } = readFixture();
   const readable: string[] = [];

@@ -54,6 +54,8 @@ type DrawerContentProps = React.ComponentProps<
   responsive?: boolean;
   responsiveHeight?: string;
   keyboardAware?: boolean;
+  /** The layer `className` moves the drawer to, so its backdrop covers what it opened from. */
+  overlayClassName?: string;
 };
 
 function DrawerContent({
@@ -62,6 +64,7 @@ function DrawerContent({
   responsive = false,
   responsiveHeight = "92dvh",
   keyboardAware = true,
+  overlayClassName,
   style,
   ...props
 }: DrawerContentProps) {
@@ -73,7 +76,7 @@ function DrawerContent({
 
   return (
     <DrawerPortal data-slot="drawer-portal">
-      <DrawerOverlay />
+      <DrawerOverlay className={overlayClassName} />
       <DrawerPrimitive.Content
         forceMount
         data-slot="drawer-content"
