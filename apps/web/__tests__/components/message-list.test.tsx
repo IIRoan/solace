@@ -195,6 +195,42 @@ describe("MessageList", () => {
     }
   });
 
+  it("asks for a page that failed again only once the user scrolls", () => {
+    // Like a real one, it reports the size as soon as it starts.
+    globalThis.ResizeObserver = class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe() { this.report([], this); }
+      disconnect() {}
+      unobserve() {}
+    };
+    jest.useFakeTimers();
+    try {
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+      const renderedRoot = root;
+      const onLoadMore = jest.fn();
+      const render = (state: { isLoadingMore?: boolean; loadMoreFailed?: boolean }) => act(() => {
+        renderedRoot.render(
+          <MessageList messages={[message]} selectedMessageId={null} timeFormat="24h" onSelect={jest.fn()} hasMore onLoadMore={onLoadMore} {...state} />,
+        );
+      });
+      const wait = () => act(() => { jest.advanceTimersByTime(1_000); });
+      render({});
+      wait();
+      expect(onLoadMore).toHaveBeenCalledTimes(1);
+      render({ isLoadingMore: true });
+      render({ loadMoreFailed: true });
+      wait();
+      expect(onLoadMore).toHaveBeenCalledTimes(1);
+      container.querySelector("[data-mail-list-scroll]")?.dispatchEvent(new Event("scroll"));
+      wait();
+      expect(onLoadMore).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("avoids nested buttons while keeping row and selection controls interactive", () => {
     const onSelect = jest.fn();
 

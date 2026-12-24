@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   discardMailSendAttempt,
   EARLIER_VERSION,
@@ -36,11 +37,15 @@ import {
   type OutgoingCopy,
 } from "@/lib/mail/outgoing-message-store";
 import { forgetOutgoingMessage, markOutgoingSent } from "@/lib/mail/outgoing-messages";
+import { runUnsavedMailWork } from "@/lib/mail/unsaved-mail-work";
+import { waitForVaultUnlock } from "@/lib/mail/vault-unlock-gate";
 import { useMailCompose } from "@/providers/MailComposeProvider";
 import { earlierVersionNotice, MAY_BE_SENT, useFailedSend } from "./use-failed-send";
 import { useHeldSendToast } from "./use-held-send-toast";
 
 const log = createLogger("native-interrupted-sends");
+/** Without a connection a device never unlocks, and the user should still hear about the message. */
+const UNLOCK_WAIT_MS = 10_000;
 const NEVER_SUBMITTED = "Solace closed before this message was sent. Press Send to send it now.";
 const MAYBE_SUBMITTED = "Solace closed while this message was being sent, so it may have gone out. Check Sent before you send it again.";
 const ATTACHMENTS_LOST = "Some attachments couldn't be read on this device, so add them again.";
@@ -59,22 +64,33 @@ function interruption({ attempt, edited, mayBeOut, earlierVersion }: OutgoingCop
   return attempt ? { sent: MAY_BE_SENT, error: UNKNOWN_SUBMISSION } : { sent: null, error: NEVER_SUBMITTED };
 }
 
+/** The server refuses every question before the unlock. */
+function isUnlockedInTime(): Promise<boolean> {
+  return Promise.race([waitForVaultUnlock().then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), UNLOCK_WAIT_MS))]);
+}
+
 /** Takes up what was being sent when the app ended: asks the server once per launch, and offers what it cannot confirm again. */
 export function useInterruptedSends(runtime: MailRuntime | undefined) {
   const { openCompose } = useMailCompose();
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const holdFailedSend = useFailedSend(openCompose);
-  const announceHeldSend = useHeldSendToast(runtime, openCompose);
+  const heldSendToast = useHeldSendToast(runtime, openCompose);
+  // The account's time zone can still load while a message waits to be settled.
+  const announceHeldSend = useEffectEvent((held: Parameters<typeof heldSendToast>[0]) => heldSendToast(held));
   const waiting = useSyncExternalStore(subscribeInterruptedSends, waitingInterruptedSends);
 
-  const settle = async (message: OutgoingCopy, mailbox: MailRuntime, session: SessionDataScope) => {
+  const settle = useEffectEvent(async (message: OutgoingCopy, mailbox: MailRuntime, session: SessionDataScope) => {
     const { sendScope, attempt, edited, draft, fields, attachments } = message;
     const isCurrent = () => isSessionDataScopeCurrent(session);
+    if (onlyDraftLeft(message)) await waitForVaultUnlock();
+    const canAsk = !attempt || Boolean(attempt.acknowledged) || await isUnlockedInTime();
+    if (!isCurrent()) return;
     const answer = attempt
       ? await mailbox.client
           .confirmSend(mailbox.session, attempt, {
             sendScope,
-            isCurrent,
+            isCurrent: () => canAsk && isCurrent(),
             isUiCurrent: () => false,
             getCurrentDraftId: getCurrentMailComposeDraftId,
             edited,
@@ -131,7 +147,7 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
       { sent, refused, saved: draft.saved, hasAttachments: attachments.length > 0 || message.attachmentsLost },
     );
     announceRefused();
-  };
+  });
 
   const settleAll = useEffectEvent(async (mailbox: MailRuntime | undefined) => {
     const session = captureSessionDataScope();
@@ -140,7 +156,12 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
     if (!isSessionDataScopeCurrent(session)) return;
     if (takeUnreadableNotice()) toast(UNREADABLE, "error", { duration: null });
     if (!mailbox) return;
-    await Promise.all(takeInterruptedSends().map(async (message) => settle(await openOutgoingMessage(message), mailbox, session)));
+    await Promise.all(takeInterruptedSends().map((message) => {
+      const settled = openOutgoingMessage(message).then((copy) => settle(copy, mailbox, session));
+      // Signing out deletes the only copy, so it warns until the user or the server has the message.
+      if (!onlyDraftLeft(message)) runUnsavedMailWork(queryClient, () => settled).catch(() => undefined);
+      return settled;
+    }));
   });
 
   useEffect(() => {

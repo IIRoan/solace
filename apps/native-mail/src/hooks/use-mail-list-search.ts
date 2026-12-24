@@ -81,6 +81,7 @@ export function useMailListSearch({
     fieldSearchFields: fieldSearch.fields,
     handleSearchFieldsChange,
     fieldSearchActive,
+    searchRevision: fieldSearch.revision,
     listFilterActive:
       countActiveMailListFilters(listFilters) > 0 || fieldSearchActive,
     searchMessages,

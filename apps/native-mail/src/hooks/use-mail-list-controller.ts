@@ -91,6 +91,7 @@ export function useMailListController() {
     runtime,
     mailboxId: resolvedMailboxId,
     searchActive: search.fieldSearchActive,
+    searchRevision: search.searchRevision,
     searchMessages: search.searchMessages,
     searchQuery: search.fieldSearchQuery,
     listFilters: search.listFilters,
@@ -107,7 +108,7 @@ export function useMailListController() {
     primaryMessageIds: list.primaryMessageIds,
   });
 
-  const mutations = useMailMutations(runtime, resolvedMailboxId);
+  const mutations = useMailMutations(runtime);
   const showMoveToast = useMailUndoToast(runtime);
   const { labels } = useLabels({ runtime, enabled: provisioned });
 
@@ -126,6 +127,7 @@ export function useMailListController() {
     mutations,
     runtime,
     mailboxes,
+    mailboxId: resolvedMailboxId,
     labels,
     isInTrash,
     bulkIds: selection.bulkIds,

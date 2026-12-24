@@ -293,6 +293,7 @@ export function MailAppListColumn({
     loadMoreMessages,
     hasMoreMessages,
     isLoadingMore,
+    loadMoreFailed,
     listSettings,
     scheduledSendAtById,
     composeScheduling,
@@ -486,6 +487,7 @@ export function MailAppListColumn({
                 }
                 hasMore={searchActive ? false : hasMoreMessages}
                 isLoadingMore={isLoadingMore}
+                loadMoreFailed={loadMoreFailed}
                 showLabelChips={listSettings.showLabelChipsInList}
                 threadExpandEnabled={listSettings.threadExpandInList}
                 preserveMessageOrder={searchActive}

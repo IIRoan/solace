@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import {
   canArchiveFromMailboxRole,
+  describeMailDelete,
   isInSpam,
   listableSender,
   getMailUnsubscribePage,
@@ -27,7 +28,7 @@ import {
   useMailMutations,
   useMailUnsubscribeAction,
   useSimpleLoginAliasAction,
-  type MailMoveSnapshot,
+  type MailRemovalInput,
 } from "@/lib/mail/use-mail";
 import {
   canMoveToMailboxRole,
@@ -74,7 +75,7 @@ export function useMailMessageActions({
     deleteMessage,
     moveToMailbox,
     setMessageLabel,
-  } = useMailMutations(runtime, null);
+  } = useMailMutations(runtime);
   const simpleLoginAction = useSimpleLoginAliasAction(runtime);
   const unsubscribeAction = useMailUnsubscribeAction(runtime);
   const { settings: listSettings, isLoaded: listSettingsLoaded } =
@@ -280,8 +281,8 @@ export function useMailMessageActions({
   const handleMoveToTrash = () => {
     if (!message) return;
     setActiveSheetView(null);
-    const isTrash = currentMailboxRole === "trash";
-    if (isTrash) {
+    if (currentMailbox?.role === "trash") {
+      const trashId = currentMailbox.id;
       Alert.alert(
         "Delete forever?",
         "This message will be permanently deleted. This cannot be undone.",
@@ -290,24 +291,24 @@ export function useMailMessageActions({
           {
             text: "Delete",
             style: "destructive",
-            onPress: () => runTrashAction(message.id, true),
+            onPress: () => runTrashAction(message.id, trashId),
           },
         ],
       );
       return;
     }
-    runTrashAction(message.id, false);
+    runTrashAction(message.id);
   };
 
   const removalOutcome = (
     removedId: string,
-    announce: (snapshot: MailMoveSnapshot | undefined) => void,
+    announce: NonNullable<MailRemovalInput["onRemoved"]>,
     failureMessage: string,
   ) => ({
     messageId: removedId,
-    onRemoved: (snapshot: MailMoveSnapshot | undefined) => {
+    onRemoved: (...outcome: Parameters<typeof announce>) => {
       stopLeaving(removedId);
-      announce(snapshot);
+      announce(...outcome);
     },
     // The message is back in its folder, so the toast leads back to it.
     onRemoveFailed: (error: Error) => {
@@ -319,11 +320,17 @@ export function useMailMessageActions({
     },
   });
 
-  const runTrashAction = (targetMessageId: string, isTrash: boolean) => {
-    if (isTrash) {
-      deleteMessage.mutate(
-        removalOutcome(targetMessageId, () => toast("Message deleted"), "Failed to delete the message."),
-      );
+  /** Deletes for good when the message is in Trash already, which `trashId` then names. */
+  const runTrashAction = (targetMessageId: string, trashId?: string) => {
+    if (trashId) {
+      deleteMessage.mutate({
+        ...removalOutcome(
+          targetMessageId,
+          (_snapshot, left) => toast(describeMailDelete(1 - left.length)),
+          "Failed to delete the message.",
+        ),
+        folderId: trashId,
+      });
     } else {
       moveToTrash.mutate(
         removalOutcome(

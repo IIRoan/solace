@@ -23,12 +23,14 @@ import { deviceFiles, deviceKeychain, deviceState, fileSystem } from "@/lib/mail
 import { findOutgoingDraft } from "@/lib/mail/outgoing-messages";
 import { noteOutgoingEdit } from "@/lib/mail/outgoing-message-store";
 import { clearMailOfflineSnapshot, loadMailOfflineSnapshot, MAIL_OFFLINE_SNAPSHOT_FILE } from "@/lib/mail/mail-offline-store";
+import { holdVaultUnlock, releaseVaultUnlock } from "@/lib/mail/vault-unlock-gate";
 import { MailComposeProvider, useMailCompose } from "@/providers/MailComposeProvider";
 import { useInterruptedSends } from "./use-interrupted-sends";
 
 type Fixture = typeof import("@/lib/mail/device-files.fixture");
 type Sheet = { visible: boolean; request: ComposeRequest | null };
 let mockSheet: Sheet;
+let mockTimezone: string;
 const mockToast = jest.fn();
 
 jest.mock("react-native", () => ({ Alert: { alert: jest.fn() } }));
@@ -39,7 +41,7 @@ jest.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({ useAuth: () => ({ isAuthenticated: true }) }));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ WorkspaceThemeScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: mockToast }) }));
-jest.mock("@workspace/native-core/hooks/use-user-timezone", () => ({ useUserTimezone: () => "Europe/Amsterdam" }));
+jest.mock("@workspace/native-core/hooks/use-user-timezone", () => ({ useUserTimezone: () => mockTimezone }));
 jest.mock("@workspace/native-core/hooks/use-user-time-format", () => ({ useUserTimeFormat: () => "24h" }));
 jest.mock("./use-mail-list-settings", () => ({ useMailListSettings: () => ({ settings: { undoToastDurationMs: 5000 } }) }));
 jest.mock("@/components/mail/ComposeSheet", () => ({ ComposeSheet: (props: Sheet) => { mockSheet = props; return null; } }));
@@ -124,6 +126,8 @@ describe("a message that was being sent when the app ended", () => {
   beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     jest.clearAllMocks();
+    releaseVaultUnlock();
+    mockTimezone = "Europe/Amsterdam";
     clearMailSendAttempts();
     deviceFiles.clear();
     Object.assign(deviceState, { locked: false, room: Infinity, cutsShort: false });
@@ -198,6 +202,49 @@ describe("a message that was being sent when the app ended", () => {
     expect(hasUnansweredMailSend(SCOPE)).toBe(true);
     expect(destroyed).toEqual([]);
     expect(stored()).toHaveLength(2);
+  });
+
+  it("is asked about only once this device is unlocked, and counts as unsaved until then", async () => {
+    await inAnEarlierLaunch(submit);
+    holdVaultUnlock();
+    const { request } = await launch({ online: true, accepted: true });
+    await until(() => queryClient.isMutating() > 0);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(request).not.toHaveBeenCalled();
+    expect(mockToast).not.toHaveBeenCalled();
+    releaseVaultUnlock();
+    await until(() => queryClient.isMutating() === 0);
+    expect(mockToast.mock.calls).toEqual([["Your message was sent."]]);
+  });
+
+  it("names the scheduled time in the account's time zone when that loads during the wait", async () => {
+    await inAnEarlierLaunch(submit);
+    mockTimezone = "America/New_York";
+    holdVaultUnlock();
+    const { runtime } = await launch({ online: true, accepted: true, scheduledFor: "2099-01-10T14:00:00Z" });
+    await until(() => queryClient.isMutating() > 0);
+    mockTimezone = "Europe/Amsterdam";
+    await show(runtime);
+    releaseVaultUnlock();
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls[0]?.[0]).toBe("Scheduled for Jan 10, 2099, 15:00");
+  });
+
+  it("is offered again after a while when this device cannot unlock, without a question that would hang or be refused", async () => {
+    await inAnEarlierLaunch(submit);
+    holdVaultUnlock();
+    const timers = jest.spyOn(globalThis, "setTimeout");
+    const giveUp = () => timers.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+    const { request } = await launch({ online: true, accepted: true });
+    await until(() => Boolean(giveUp()));
+    expect(mockToast).not.toHaveBeenCalled();
+    await act(async () => giveUp()?.());
+    timers.mockRestore();
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls[0]?.slice(0, 2)).toEqual(["Couldn't confirm your message was sent.", "error"]);
+    expect(request).not.toHaveBeenCalled();
+    expect(hasUnansweredMailSend(SCOPE)).toBe(true);
+    expect(queryClient.isMutating()).toBe(1);
   });
 
   it("holds its draft back before the mailbox is there to ask", async () => {
@@ -688,13 +735,19 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockToast.mock.calls.map(([text]) => text)).toEqual(["An earlier version was sent, without your last changes.", refusedRecipientsNotice(["gone@solace.test"])]);
   });
 
-  it("tries to remove the draft of an accepted message again at the next launch, without a word", async () => {
+  it("tries to remove the draft of an accepted message again at the next launch once unlocked, without a word", async () => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);
       await app.store.noteOutgoingAccepted(SCOPE, SUBMISSION, { emailId: "sent", threadId: null, submissionId: "queued", refusedRecipients: ["gone@solace.test"] });
     });
     expect(stored()).toHaveLength(1);
+    holdVaultUnlock();
     const { destroyed, request } = await launch({ online: true, accepted: false });
+    await until(() => Boolean(findOutgoingDraft("draft-final")));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(request).not.toHaveBeenCalled();
+    expect(queryClient.isMutating()).toBe(0);
+    releaseVaultUnlock();
     await until(() => stored().length === 0);
     expect(destroyed).toEqual([["draft-final"]]);
     expect(request).toHaveBeenCalledTimes(1);

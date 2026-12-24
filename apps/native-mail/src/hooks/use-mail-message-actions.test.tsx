@@ -163,7 +163,7 @@ describe("reader auto-advance", () => {
     await act(async () => root.unmount());
 
     const snapshot = { messageIds: ["a"] } as MailMoveSnapshot;
-    removal.onRemoved?.(snapshot);
+    removal.onRemoved?.(snapshot, []);
     expect(mockShowMoveToast).toHaveBeenCalledWith("Message moved to trash", snapshot);
 
     removal.onRemoveFailed?.(new Error("Offline"));

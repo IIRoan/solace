@@ -5,27 +5,12 @@ import {
   mergeMailMessage,
   mergeMailMessagePreservingKeywords,
   messageHasLoadedBody,
+  sortMessagesNewestFirst,
 } from "@workspace/calendar-core";
 import {
   mailQueryKeys,
   type MailMailboxMessagesCache,
 } from "@/lib/mail/mail-query-keys";
-
-function mergeUniqueMessages(
-  existing: JmapEmailMessage[],
-  incoming: JmapEmailMessage[],
-): JmapEmailMessage[] {
-  const seen = new Set(existing.map((message) => message.id));
-  const merged = [...existing];
-
-  for (const message of incoming) {
-    if (seen.has(message.id)) continue;
-    seen.add(message.id);
-    merged.push(message);
-  }
-
-  return merged;
-}
 
 function mailboxIdFromMessagesQueryKey(
   queryKey: readonly unknown[],
@@ -72,15 +57,14 @@ export function findCachedMailMessage(
 export function seedMailMessageCache(
   queryClient: QueryClient,
   mailboxId: string,
-  messages: JmapEmailMessage[],
-  total: number,
+  list: MailMailboxMessagesCache,
 ): void {
   queryClient.setQueryData<MailMailboxMessagesCache>(
     mailQueryKeys.mailboxMessages(mailboxId),
-    { messages, total },
+    list,
   );
 
-  for (const message of messages) {
+  for (const message of list.messages) {
     const existing = queryClient.getQueryData<JmapEmailMessage>(
       mailQueryKeys.message(message.id),
     );
@@ -110,11 +94,10 @@ export function mergeMessageIntoMailboxCaches(
     const alreadyPresent = data.messages.some((entry) => entry.id === merged.id);
     const belongsHere = Boolean(mailboxId && belongingIds.has(mailboxId));
 
-    if (alreadyPresent && belongingIds.size > 0 && !belongsHere) {
-      queryClient.setQueryData(key, {
+    if (alreadyPresent && merged.mailboxIds && !belongsHere) {
+      queryClient.setQueryData<MailMailboxMessagesCache>(key, {
         ...data,
         messages: data.messages.filter((entry) => entry.id !== merged.id),
-        total: Math.max(0, data.total - 1),
       });
       continue;
     }
@@ -133,8 +116,7 @@ export function mergeMessageIntoMailboxCaches(
 
     queryClient.setQueryData(key, {
       ...data,
-      messages: mergeUniqueMessages(data.messages, [merged]),
-      total: data.total + 1,
+      messages: sortMessagesNewestFirst([...data.messages, merged]),
     });
   }
 }

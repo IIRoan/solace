@@ -606,42 +606,123 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     expect(query[1].filter).toEqual({ inMailbox: "inbox", notKeyword: "$seen" });
   });
 
-  it("restores every original mailbox when undoing a move", async () => {
-    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
-      jsonOk({
-        methodResponses: [["Email/set", { updated: { m1: null } }, "c1"]],
-      }),
-    );
-    await createClient(fetcher).restoreMessageMailboxes(session, [
-      { id: "m1", mailboxIds: { inbox: true, project: true } },
-    ]);
+  const answers = (list: { id: string; mailboxIds: Record<string, boolean> }[], set: Record<string, unknown> = {}) =>
+    jest.fn(async (_url: string, init?: RequestInit) => {
+      const [name] = parseJmapRequest(init).methodCalls[0];
+      return jsonOk({ methodResponses: [[name, name === "Email/get" ? { state: "s1", list, notFound: [] } : set, "c1"]] });
+    });
 
-    expect(parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[0]).toEqual([
+  it("restores every original mailbox when undoing a move", async () => {
+    const fetcher = answers([{ id: "m1", mailboxIds: { trash: true } }], { updated: { m1: null } });
+    const elsewhere = await createClient(fetcher).restoreMessageMailboxes(session, [
+      { id: "m1", mailboxIds: { inbox: true, project: true } },
+    ], "trash");
+
+    expect(elsewhere).toEqual([]);
+    expect(parseJmapRequest(fetcher.mock.calls[1][1]).methodCalls[0]).toEqual([
       "Email/set",
       {
         accountId: "acc1",
+        ifInState: "s1",
         update: { m1: { mailboxIds: { inbox: true, project: true } } },
       },
       "c1",
     ]);
   });
 
+  it("leaves mail that was moved again or deleted since, and says where it is", async () => {
+    const fetcher = answers([
+      { id: "again", mailboxIds: { work: true } },
+      { id: "back", mailboxIds: { inbox: true } },
+    ]);
+    const restores = ["again", "back", "gone"].map((id) => ({ id, mailboxIds: { inbox: true } }));
+    await expect(createClient(fetcher).restoreMessageMailboxes(session, restores, "trash")).resolves.toEqual([
+      { id: "again", mailboxIds: { work: true } },
+      { id: "gone", mailboxIds: {} },
+    ]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("never overwrites a move another device made after the mail was read, and gives up on a mailbox that keeps changing", async () => {
+    const reads = [{ trash: true }, { work: true }];
+    const written: unknown[] = [];
+    const changing = (folders: () => Record<string, boolean>) => jest.fn(async (_url: string, init?: RequestInit) => {
+      const [name, args] = parseJmapRequest(init).methodCalls[0];
+      if (name === "Email/get") {
+        return jsonOk({ methodResponses: [[name, { state: "s1", list: [{ id: "m1", mailboxIds: folders() }], notFound: [] }, "c1"]] });
+      }
+      written.push(args.ifInState);
+      return jsonOk({ methodResponses: [["error", { type: "stateMismatch" }, "c1"]] });
+    });
+    const restores = [{ id: "m1", mailboxIds: { inbox: true } }];
+    const movedMeanwhile = changing(() => reads.shift() ?? {});
+    await expect(createClient(movedMeanwhile).restoreMessageMailboxes(session, restores, "trash")).resolves.toEqual([
+      { id: "m1", mailboxIds: { work: true } },
+    ]);
+    expect(written).toEqual(["s1"]);
+
+    const busy = changing(() => ({ trash: true }));
+    await expect(createClient(busy).restoreMessageMailboxes(session, restores, "trash")).rejects.toThrow("stateMismatch");
+    expect(busy).toHaveBeenCalledTimes(8);
+  });
+
+  it("moves mail in the request that reads where it was, and tells both also when some of it was refused", async () => {
+    const list = [{ id: "m1", mailboxIds: { inbox: true, project: true } }, { id: "m2", mailboxIds: { inbox: true } }];
+    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) => jsonOk({ methodResponses: [
+      ["Email/get", { state: "s1", list, notFound: [] }, "g1"],
+      ["Email/set", { updated: { m1: null }, notUpdated: { m2: { type: "forbidden" } } }, "c1"],
+    ] }));
+    const client = createClient(fetcher);
+    // Split over two requests, the move could reach the server before the read.
+    client.setMailServerPolicy(resolveMailServerPolicy({ jmapSettings: { maxMethodCalls: 1 } }));
+    const { origins, moved, refused, error } = await client.moveMessages(session, ["m1", "m2"], "trash");
+    expect(origins).toEqual(list);
+    expect([moved, refused]).toEqual([["m1"], ["m2"]]);
+    expect(error).toMatchObject({ type: "forbidden" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls.map(([name]) => name)).toEqual(["Email/get", "Email/set"]);
+  });
+
+  it("keeps where moved mail was when a later part of the move does not get through", async () => {
+    const ids = Array.from({ length: 501 }, (_, index) => `m${index}`);
+    const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
+      const [[, { ids: asked }]] = parseJmapRequest(init).methodCalls;
+      if (asked.includes("m500")) throw new TypeError("Failed to fetch");
+      return jsonOk({ methodResponses: [
+        ["Email/get", { state: "s1", list: asked.map((id: string) => ({ id, mailboxIds: { inbox: true } })) }, "g1"],
+        ["Email/set", { updated: Object.fromEntries(asked.map((id: string) => [id, null])) }, "c1"],
+      ] });
+    });
+    const { origins, moved, refused, error } = await createClient(fetcher).moveMessages(session, ids, "trash");
+    expect(origins.length).toBeGreaterThan(0);
+    expect(origins.length).toBeLessThan(ids.length);
+    expect(moved).toEqual(origins.map(({ id }) => id));
+    expect(refused).toEqual([]);
+    expect(error).toBeInstanceOf(TypeError);
+  });
+
+  it("deletes for good only the mail that is still in the folder it is deleted from", async () => {
+    const fetcher = answers([
+      { id: "m1", mailboxIds: { trash: true } },
+      { id: "m2", mailboxIds: { inbox: true } },
+    ], { destroyed: ["m1"] });
+    await expect(createClient(fetcher).destroyMessagesIn(session, ["m1", "m2"], "trash")).resolves.toEqual([
+      { id: "m2", mailboxIds: { inbox: true } },
+    ]);
+    expect(parseJmapRequest(fetcher.mock.calls[1][1]).methodCalls[0]).toEqual([
+      "Email/set", { accountId: "acc1", ifInState: "s1", destroy: ["m1"] }, "c1",
+    ]);
+  });
+
   it("surfaces a refused restore instead of reporting success", async () => {
-    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
-      jsonOk({
-        methodResponses: [
-          [
-            "Email/set",
-            { notUpdated: { m1: { type: "notFound", description: "Gone" } } },
-            "c1",
-          ],
-        ],
-      }),
+    const fetcher = answers(
+      [{ id: "m1", mailboxIds: { trash: true } }],
+      { notUpdated: { m1: { type: "notFound", description: "Gone" } } },
     );
     await expect(
       createClient(fetcher).restoreMessageMailboxes(session, [
         { id: "m1", mailboxIds: { inbox: true } },
-      ]),
+      ], "trash"),
     ).rejects.toThrow("Gone");
   });
 
@@ -650,46 +731,37 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
       jsonOk({ methodResponses: [] }),
     );
     const client = createClient(fetcher);
-    await client.restoreMessageMailboxes(session, []);
-    await client.bulkDestroyMessages(session, []);
+    await client.restoreMessageMailboxes(session, [], "trash");
+    await client.destroyMessagesIn(session, [], "trash");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("rejects a bulk delete the server refused", async () => {
-    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
-      jsonOk({
-        methodResponses: [
-          [
-            "Email/set",
-            {
-              notDestroyed: {
-                m2: { type: "forbidden", description: "Denied" },
-              },
-            },
-            "c1",
-          ],
-        ],
-      }),
+  it("rejects a delete the server refused, in part too", async () => {
+    const fetcher = answers(
+      ["m1", "m2"].map((id) => ({ id, mailboxIds: { trash: true } })),
+      { destroyed: ["m1"], notDestroyed: { m2: { type: "forbidden", description: "Denied" } } },
     );
-    await expect(
-      createClient(fetcher).bulkDestroyMessages(session, ["m1", "m2"]),
-    ).rejects.toThrow("Denied");
-    expect(
-      parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[0][1],
-    ).toEqual({
-      accountId: "acc1",
-      destroy: ["m1", "m2"],
-    });
+    await expect(createClient(fetcher).destroyMessagesIn(session, ["m1", "m2"], "trash")).rejects.toThrow("Denied");
   });
 
-  it("empties a mailbox by querying and destroying until no ids remain", async () => {
+  it("empties a mailbox of what it held, and tells what another device took out of it first", async () => {
     const fetcher = jest
       .fn<Promise<Response>, [string, RequestInit?]>()
       .mockResolvedValueOnce(
         jsonOk({
           methodResponses: [
-            ["Email/query", { ids: ["m1", "m2"], total: 2 }, "q1"],
+            ["Email/query", { ids: ["m1", "m2", "m3"], total: 3 }, "q1"],
           ],
+        }),
+      )
+      // Another device took m3 out of the folder after it was listed.
+      .mockResolvedValueOnce(
+        jsonOk({
+          methodResponses: [["Email/get", { state: "s1", list: [
+            { id: "m1", mailboxIds: { trash: true } },
+            { id: "m2", mailboxIds: { trash: true } },
+            { id: "m3", mailboxIds: { inbox: true } },
+          ] }, "c1"]],
         }),
       )
       .mockResolvedValueOnce(
@@ -697,19 +769,48 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
           methodResponses: [["Email/set", { destroyed: ["m1", "m2"] }, "c1"]],
         }),
       );
-    const count = await createClient(fetcher).emptyMailbox(session, "trash");
+    await expect(createClient(fetcher).emptyMailbox(session, "trash")).resolves.toEqual({
+      deletedIds: ["m1", "m2"],
+      left: [{ id: "m3", mailboxIds: { inbox: true } }],
+    });
 
-    expect(count).toBe(2);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(3);
     const query = parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[0];
     expect(query[0]).toBe("Email/query");
     expect(query[1].filter).toEqual({ inMailbox: "trash" });
     expect(
-      parseJmapRequest(fetcher.mock.calls[1][1]).methodCalls[0][1],
+      parseJmapRequest(fetcher.mock.calls[2][1]).methodCalls[0][1],
     ).toEqual({
       accountId: "acc1",
+      ifInState: "s1",
       destroy: ["m1", "m2"],
     });
+  });
+
+  it("lists a large folder first and leaves mail that comes in while it is being emptied", async () => {
+    const trash = Array.from({ length: 1150 }, (_, index) => `m${index}`);
+    const destroyed: string[] = [];
+    let hasListed = false;
+    const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
+      const [name, args] = parseJmapRequest(init).methodCalls[0];
+      if (name === "Email/query") {
+        const ids = trash.slice(args.position, args.position + args.limit);
+        return jsonOk({ methodResponses: [[name, { ids, position: args.position, total: trash.length }, "q1"]] });
+      }
+      if (name === "Email/get") {
+        const list = args.ids.map((id: string) => ({ id, mailboxIds: { trash: true } }));
+        return jsonOk({ methodResponses: [[name, { state: "s1", list }, "c1"]] });
+      }
+      expect(hasListed).toBe(true);
+      destroyed.push(...args.destroy);
+      if (!trash.includes("late")) trash.unshift("late");
+      return jsonOk({ methodResponses: [[name, { destroyed: args.destroy }, "c1"]] });
+    });
+    const { deletedIds, left } = await createClient(fetcher).emptyMailbox(session, "trash", () => { hasListed = true; });
+    expect(deletedIds).toHaveLength(1150);
+    expect(destroyed).toEqual(deletedIds);
+    expect(destroyed).not.toContain("late");
+    expect(left).toEqual([]);
   });
 
   it("asks for the sender authentication and forwarding headers in the inbox and both server searches", async () => {
@@ -850,7 +951,7 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
       });
     });
     const result = await createClient(fetcher).getMailboxMessagesForIndex(session, "inbox");
-    expect(result).toEqual({ messages: [{ id: "m1" }], total: 3, queryState: "q" });
+    expect(result).toEqual({ messages: [{ id: "m1" }], total: 3, hasMore: true, queryState: "q" });
     expect(fetcher).toHaveBeenCalledTimes(1);
     const get = parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[1][1];
     expect(get.properties).toContain("preview");
@@ -946,7 +1047,7 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     });
     await expect(createClient(fetcher).getMailboxMessagesForIndex(session, "inbox", {
       position: 100, limit: 100,
-    })).resolves.toEqual({ messages: [{ id: "older" }], total: 101 });
+    })).resolves.toEqual({ messages: [{ id: "older" }], total: 101, hasMore: false });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 

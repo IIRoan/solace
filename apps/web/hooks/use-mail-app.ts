@@ -14,7 +14,10 @@ import {
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  describeMailDelete,
+  isOnConnectionCard,
   mailErrorMessage,
+  onServiceRecovered,
   UntrustedMailDomainError,
   createMailSendSessionId,
   createMailSendScopeLifetime,
@@ -57,7 +60,6 @@ import {
   type OutgoingMimeAttachment,
   resolveAttachmentPreviewKind,
   appendMailboxMessages,
-  hasMoreMailboxMessages,
   formatQuotedMailDate,
   buildReplyContext,
   isUneditableDraft,
@@ -68,6 +70,7 @@ import {
   hasComposeHtmlBody,
   resolveOutgoingComposeBodies,
   htmlHasUnhydratedInlinePlaceholders,
+  mailFoldersKey,
   isSealedMailboxName,
   openMailboxNames,
 } from "@workspace/calendar-core";
@@ -86,6 +89,7 @@ import {
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
 import { useMailRealtime } from "@/hooks/use-mail-realtime";
 import { useMailKeywordReconciliation } from "@/hooks/use-mail-keyword-reconciliation";
+import { useMailMoves, type MailMoveTarget } from "@/hooks/use-mail-moves";
 import { useRecentContacts } from "@/hooks/use-recent-contacts";
 import { useUnsavedWorkCheck } from "@/hooks/use-unsaved-work";
 import { useSimpleLoginAliasAction } from "@/hooks/use-simplelogin-alias-action";
@@ -129,6 +133,7 @@ import {
 import {
   findInboxMailbox,
   findSpamMailbox,
+  getMailboxDisplayName,
   isSpamMailboxRole,
   isTrashMailboxRole,
 } from "@/lib/mail/mail-mailbox-roles";
@@ -140,7 +145,7 @@ import { useReadableMailParts } from "@/hooks/use-readable-mail-parts";
 import { useConversationDecryptedPreviews } from "@/hooks/use-conversation-decrypted-previews";
 import { replaceSavedDraftInMailboxList } from "@/lib/mail/compose-draft-cache";
 import { getDraftsMailboxId } from "@/lib/mail/draft-utils";
-import { mergeRefreshedIntoCurrentMessages, restoreMailboxMessage, sortMessagesByReceivedAt } from "@/lib/mail/mail-list-merge";
+import { mergeRefreshedIntoCurrentMessages, sortMessagesByReceivedAt } from "@/lib/mail/mail-list-merge";
 import {
   readMailListSettings,
   MARK_AS_READ_DELAY_MS,
@@ -202,8 +207,8 @@ export type { ActiveMailboxState } from "@/lib/mail/mail-app-helpers";
 
 /** The message the reader opens when a remove takes away the open one; absent or `null` closes it. */
 type MailAdvanceOptions = { advanceTo?: string | null };
-/** A folder created this turn is not in the state the move reads yet, so its name travels along. */
-type MailMoveOptions = MailAdvanceOptions & { targetName?: string };
+/** Archiving and reporting spam are moves that say so in their own words. */
+type MailMoveOptions = MailAdvanceOptions & { wording?: Pick<MailMoveTarget, "done" | "failed"> };
 
 const log = createLogger("mail-app");
 
@@ -216,6 +221,21 @@ function bumpAutoReadNonce(
   return next;
 }
 
+/** The start of a list, as the server gave it. */
+const listFromPage = ({ messages, hasMore }: { messages: JmapEmailMessage[]; hasMore: boolean }): MailMailboxMessagesCache => ({
+  messages,
+  hasMore,
+  loadedTo: messages.at(-1),
+});
+
+/** The rows that came with pages; behind an older one that was opened or synced, the next page would skip what lies between. */
+function loadedRows({ messages, loadedTo }: MailMailboxMessagesCache): JmapEmailMessage[] {
+  if (!loadedTo) return messages;
+  const end = messages.findIndex(({ id }) => id === loadedTo.id);
+  if (end >= 0) return messages.slice(0, end + 1);
+  return messages.filter(({ receivedAt }) => (receivedAt ?? "") > (loadedTo.receivedAt ?? ""));
+}
+
 /** Rechecks a mailbox page held in memory by its flags and downloads only the messages it does not hold; with none held it loads the first page. */
 async function refreshHeldMailboxPage(
   client: StalwartJmapClient,
@@ -224,8 +244,8 @@ async function refreshHeldMailboxPage(
   held: MailMailboxMessagesCache | undefined,
   limit: number,
 ): Promise<MailMailboxMessagesCache> {
-  if (!held) return client.getMailboxMessages(session, mailboxId, { limit, position: 0 });
-  const { flags, total } = await client.getMailboxMessageFlags(session, mailboxId, {
+  if (!held) return listFromPage(await client.getMailboxMessages(session, mailboxId, { limit, position: 0 }));
+  const { flags, hasMore } = await client.getMailboxMessageFlags(session, mailboxId, {
     limit: Math.max(limit, held.messages.length),
   });
   const heldById = new Map(held.messages.map((message) => [message.id, message]));
@@ -234,7 +254,7 @@ async function refreshHeldMailboxPage(
     flags.filter((entry) => !heldById.has(entry.id)).map((entry) => entry.id),
     { includeBodies: false },
   );
-  return { messages: mergeMailboxRefresh(flags, heldById, fetched), total };
+  return listFromPage({ messages: mergeMailboxRefresh(flags, heldById, fetched), hasMore });
 }
 
 /** The open conversation, or just the selected message while it has no loaded thread. */
@@ -306,10 +326,10 @@ export function useMailApp() {
 
   const [isBusy, setIsBusy] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [totalMessages, setTotalMessages] = useState(0);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const [loginPassword, setLoginPassword] = useState("");
-  const [activeMailbox, setActiveMailbox] = useState<ActiveMailboxState | null>(
+  const [loadedMailbox, setActiveMailbox] = useState<ActiveMailboxState | null>(
     null,
   );
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(
@@ -362,6 +382,13 @@ export function useMailApp() {
   const attachmentHoverPreviewCacheRef = useRef(new Map<MailAttachment, MailAttachmentHoverPreview>());
   const attachmentHoverPreviewUrlsRef = useRef<Set<string>>(new Set());
   const activeMailboxRef = useRef<ActiveMailboxState | null>(null);
+  const mailMoves = useMailMoves({
+    loadedMailbox,
+    activeMailboxRef,
+    setActiveMailbox,
+    setSelectedMessageId,
+  });
+  const { activeMailbox } = mailMoves;
   const syncQueueRef = useRef(Promise.resolve());
   const keywordReconciliation = useMailKeywordReconciliation({
     accountId: activeMailbox
@@ -562,6 +589,8 @@ export function useMailApp() {
     openedConversationMessage && selectedMailboxMessage?.id === openedConversationMessage.id
       ? mergeMailMessage(openedConversationMessage, selectedMailboxMessage)
       : (openedConversationMessage ?? selectedMailboxMessage);
+  /** The message on screen, which is the picked one inside a conversation; a move from the reader takes this one. */
+  const openMessageId = selectedMessage?.id ?? selectedMessageId;
   useEffect(() => {
     const reply = quickReplyScopeRef.current;
     if (reply && reply.messageId !== selectedMessage?.id) {
@@ -944,10 +973,10 @@ export function useMailApp() {
     );
     if (held) setListThreadRelatedMessages(held.messages);
     void refreshHeldMailboxPage(client, session, sentMailbox.id, held, SENT_THREAD_PREFETCH_LIMIT)
-      .then(({ messages, total }) => {
+      .then((sent) => {
         if (activeMailboxRef.current?.session !== session) return;
-        seedMailMessageCache(queryClient, sentMailbox.id, messages, total);
-        setListThreadRelatedMessages(messages);
+        seedMailMessageCache(queryClient, sentMailbox.id, sent);
+        setListThreadRelatedMessages(sent.messages);
       })
       .catch((error: unknown) => {
         // Non-critical — thread grouping still works with mailbox-only messages
@@ -1249,6 +1278,7 @@ export function useMailApp() {
       );
     };
 
+    let isMarking = false;
     const timer = setTimeout(() => {
       if (autoReadNonceRef.current.get(messageId) !== nonce) return;
       if (manualUnreadWhileOpenRef.current === messageId) return;
@@ -1260,6 +1290,7 @@ export function useMailApp() {
         findCachedMailMessage(queryClient, messageId);
       if (!currentMsg || currentMsg.keywords?.["$seen"]) return;
 
+      isMarking = true;
       applyOptimisticRead();
 
       void trackAutoReadWrite(true, messageId, () =>
@@ -1283,11 +1314,14 @@ export function useMailApp() {
 
     return () => {
       clearTimeout(timer);
-      bumpAutoReadNonce(nonces, messageId);
+      // Mail already shown as read stays read when its reader closes before the server answers.
+      if (!isMarking) bumpAutoReadNonce(nonces, messageId);
     };
   }, [queryClient, selectedMessageId]);
 
   const requestedMailboxRef = useRef<string | null>(null);
+  /** Counts the refreshes that replaced the list, because an older page may still hold mail they no longer found. */
+  const listRefreshesRef = useRef(0);
 
   const refreshMailboxMessages = async (mailboxId: string) => {
     if (!activeMailbox) return;
@@ -1297,16 +1331,17 @@ export function useMailApp() {
       mailQueryKeys.mailboxMessages(mailboxId),
     );
     // A late answer for a mailbox the user has already left must not replace the one on screen.
-    const show = (messages: JmapEmailMessage[], total: number) => {
+    const show = (list: MailMailboxMessagesCache) => {
       if (requestedMailboxRef.current !== mailboxId) return;
-      setTotalMessages(total);
-      seedMailMessageCache(queryClient, mailboxId, messages, total);
+      seedMailMessageCache(queryClient, mailboxId, list);
+      listRefreshesRef.current += 1;
+      setLoadMoreFailed(false);
       setActiveMailbox((cur) =>
-        cur ? { ...cur, selectedMailboxId: mailboxId, messages } : cur,
+        cur ? { ...cur, selectedMailboxId: mailboxId, ...list } : cur,
       );
       setSelectedMessageId((curId) => {
         if (!curId) return null;
-        if (messages.some((message) => message.id === curId)) return curId;
+        if (list.messages.some((message) => message.id === curId)) return curId;
         if (findCachedMailMessage(queryClient, curId)) return curId;
         return null;
       });
@@ -1317,9 +1352,11 @@ export function useMailApp() {
     );
     const refresh = async () => {
       // A mailbox opened before shows at once from memory; only its flags are checked and only new messages downloaded.
-      if (held) show(held.messages, held.total);
-      const refreshed = await refreshHeldMailboxPage(client, session, mailboxId, held, pageSize);
-      show(refreshed.messages, refreshed.total);
+      if (held) show(held);
+      const refreshed = await mailMoves.readSettled(() =>
+        refreshHeldMailboxPage(client, session, mailboxId, held, pageSize),
+      );
+      if (refreshed) show(refreshed);
     };
     if (!held) setIsBusy(true);
     await refresh()
@@ -1333,53 +1370,48 @@ export function useMailApp() {
   };
 
   const loadMoreMessages = async () => {
-    if (!activeMailbox?.selectedMailboxId || isLoadingMore) return;
-    const mailboxId = activeMailbox.selectedMailboxId;
-    const position = activeMailbox.messages.length;
+    if (!activeMailbox?.selectedMailboxId || !activeMailbox.hasMore || isLoadingMore) return;
+    const { client, session, selectedMailboxId: mailboxId } = activeMailbox;
+    const isOpen = (list: ActiveMailboxState | null): list is ActiveMailboxState => list?.selectedMailboxId === mailboxId;
     const pageSize = resolveMailboxMessagesPageSize(
       activeMailbox.mailServerPolicy,
       MAILBOX_MESSAGES_PAGE_SIZE,
     );
-    if (!hasMoreMailboxMessages(position, totalMessages, pageSize)) return;
     setIsLoadingMore(true);
+    setLoadMoreFailed(false);
+    let refreshes = listRefreshesRef.current;
+    const isWanted = () => refreshes === listRefreshesRef.current;
     const fetchNextPage = async () => {
-      const { messages: more, total } =
-        await activeMailbox.client.getMailboxMessages(
-          activeMailbox.session,
-          mailboxId,
-          { limit: pageSize, position },
-        );
-      if (total > 0) {
-        setTotalMessages(total);
-      }
-      const uniqueMore = appendMailboxMessages(activeMailbox.messages, more);
-      if (uniqueMore.length === 0) {
-        setTotalMessages(activeMailbox.messages.length);
-      } else {
-        const nextMessages = sortMessagesByReceivedAt([
-          ...activeMailbox.messages,
-          ...uniqueMore,
-        ]);
-        if (total > 0) {
-          setTotalMessages(total);
-        } else if (uniqueMore.length < pageSize) {
-          setTotalMessages(nextMessages.length);
-        }
-        seedMailMessageCache(
-          queryClient,
-          mailboxId,
-          nextMessages,
-          total > 0 ? total : nextMessages.length,
-        );
-        setActiveMailbox((cur) =>
-          cur ? { ...cur, messages: nextMessages } : cur,
-        );
-      }
+      const readNext = () => {
+        const list = isOpen(activeMailboxRef.current) ? activeMailboxRef.current : activeMailbox;
+        refreshes = listRefreshesRef.current;
+        return client.getMailboxMessagesAfter(session, mailboxId, loadedRows(list), pageSize);
+      };
+      // Behind a list that a refresh replaced meanwhile, this page could leave a gap or bring back mail that has left.
+      const page = await mailMoves.readSettled(readNext, isWanted);
+      const current = activeMailboxRef.current;
+      if (!page || !isOpen(current)) return;
+      const append = ({ messages, loadedTo }: MailMailboxMessagesCache): MailMailboxMessagesCache => ({
+        messages: sortMessagesByReceivedAt([...messages, ...appendMailboxMessages(messages, page.messages)]),
+        hasMore: page.hasMore,
+        loadedTo: page.messages.at(-1) ?? loadedTo,
+      });
+      seedMailMessageCache(queryClient, mailboxId, append(current));
+      setActiveMailbox((cur) => (isOpen(cur) ? { ...cur, ...append(cur) } : cur));
     };
     await fetchNextPage().catch((error: unknown) => {
       log.error("Failed to load more messages", error);
+      if (!isOpen(activeMailboxRef.current) || !isWanted()) return;
+      setLoadMoreFailed(true);
+      if (isOnConnectionCard("mail")) return;
+      toast.error(mailErrorMessage(error, "Could not load more messages. Refresh to try again."), { id: "mail-load-more" });
     }).finally(() => setIsLoadingMore(false));
   };
+
+  const retryFailedPage = useEffectEvent(async () => {
+    if (loadMoreFailed) await loadMoreMessages();
+  });
+  useEffect(() => onServiceRecovered("mail", () => retryFailedPage()), []);
 
   const handleSignIn = async () => {
     const openingSession = getActiveE2eeSession();
@@ -1508,27 +1540,19 @@ export function useMailApp() {
             })
           : Promise.resolve({
               messages: [] as JmapEmailMessage[],
-              total: 0,
+              hasMore: false,
             }),
       ]);
       if (!isCurrent()) return;
-      const { messages, total: initialTotal } = inboxResult;
-      setTotalMessages(initialTotal);
-      if (initialMailboxId) {
-        seedMailMessageCache(
-          queryClient,
-          initialMailboxId,
-          messages,
-          initialTotal,
-        );
-      }
+      const inbox = listFromPage(inboxResult);
+      if (initialMailboxId) seedMailMessageCache(queryClient, initialMailboxId, inbox);
       setActiveMailbox({
         client,
         session: jmapSession,
         mailboxes,
         identities,
         pickerIdentities: capIdentitiesForPicker(identities, mailServerPolicy),
-        messages,
+        ...inbox,
         unlockedVault,
         storedVault: opened.stored,
         accountEncryptedAtRest: isMailAccountEncryptedAtRest(accountSettings),
@@ -2070,78 +2094,85 @@ export function useMailApp() {
     });
   };
 
+  /** Leaves mail that is going away: the reader moves on or closes, also when that mail was picked inside a conversation. */
+  const leaveMessages = (messageIds: string[], options?: MailAdvanceOptions) => {
+    const isOpenLeaving = openMessageId !== null && messageIds.includes(openMessageId);
+    setSelectedMessageId((cur) =>
+      cur && (messageIds.includes(cur) || (isOpenLeaving && cur === selectedMessageId))
+        ? (options?.advanceTo ?? null)
+        : cur,
+    );
+    setSelectedConversationMessageId((cur) =>
+      cur && messageIds.includes(cur) ? null : cur,
+    );
+  };
+
+  const moveOut = (messageIds: string[], target: MailMoveTarget, options?: MailAdvanceOptions) => {
+    leaveMessages(messageIds, options);
+    mailMoves.move(messageIds, target);
+  };
+
+  /** Destroys what is in Trash, so mail an Undo is taking out of it, or a sent reply in the same conversation, stays. */
+  const deletePermanently = async (
+    messageIds: string[],
+    trashMailboxId: string,
+    options?: MailAdvanceOptions,
+  ) => {
+    if (!activeMailbox) return;
+    setIsBusy(true);
+    const destroyMessages = () =>
+      mailMoves.destroy(
+        messageIds,
+        trashMailboxId,
+        (inTrash) => activeMailbox.client.destroyMessagesIn(activeMailbox.session, inTrash, trashMailboxId),
+        (deleted) => {
+          leaveMessages(deleted, options);
+          toast(describeMailDelete(deleted.length));
+        },
+      );
+    await destroyMessages().catch((error: unknown) => {
+      log.error("Failed to delete messages", error);
+      toast.error(
+        mailErrorMessage(error, messageIds.length === 1 ? "Could not delete the message." : "Could not delete the messages."),
+      );
+    }).finally(() => setIsBusy(false));
+  };
+
+  const handleBulkDelete = async (
+    messageIds: string[],
+    options?: MailAdvanceOptions,
+  ) => {
+    if (!activeMailbox || messageIds.length === 0) return;
+    const trashMailbox = activeMailbox.mailboxes.find(
+      (m) => m.role === "trash",
+    );
+    if (!trashMailbox) {
+      toast.error("Trash folder not found.");
+      return;
+    }
+    const inTrash = messageIds.filter((id) => mailMoves.foldersOf(id)?.[trashMailbox.id]);
+    if (activeMailbox.selectedMailboxId === trashMailbox.id && inTrash.length > 0) {
+      await deletePermanently(inTrash, trashMailbox.id, options);
+      return;
+    }
+    const count = messageIds.length;
+    moveOut(
+      messageIds,
+      {
+        id: trashMailbox.id,
+        done: count === 1 ? "Moved to trash" : `Moved ${count} to trash`,
+        failed: count === 1 ? "Failed to move message to trash." : "Failed to move messages to trash.",
+      },
+      options,
+    );
+  };
+
   const handleDeleteMessage = async (
     messageId?: string,
     options?: MailAdvanceOptions,
   ) => {
-    const targetId = messageId ?? selectedMessageId;
-    if (!activeMailbox || !targetId) return;
-    const trashMailbox = activeMailbox.mailboxes.find(
-      (m) => m.role === "trash",
-    );
-    const isInTrash = activeMailbox.selectedMailboxId === trashMailbox?.id;
-
-    if (isInTrash) {
-      const remaining = activeMailbox.messages.filter((m) => m.id !== targetId);
-      setIsBusy(true);
-      try {
-        await activeMailbox.client.moveToTrash(
-          activeMailbox.session,
-          targetId,
-          null,
-        );
-        setActiveMailbox((cur) =>
-          cur ? { ...cur, messages: remaining } : cur,
-        );
-        setSelectedMessageId((cur) =>
-          cur === targetId ? (options?.advanceTo ?? null) : cur,
-        );
-        toast("Message deleted.");
-      } catch (error) {
-        log.error("Failed to delete message", error);
-        toast.error(mailErrorMessage(error, "Could not delete the message."));
-      }
-      setIsBusy(false);
-      return;
-    }
-
-    const targetMessage = activeMailbox.messages.find((m) => m.id === targetId);
-    const remaining = activeMailbox.messages.filter((m) => m.id !== targetId);
-
-    setActiveMailbox((cur) => (cur ? { ...cur, messages: remaining } : cur));
-    setSelectedMessageId((cur) =>
-      cur === targetId ? (options?.advanceTo ?? null) : cur,
-    );
-
-    const listSettings = readMailListSettings();
-    const undoMs = listSettings.undoToastDurationMs;
-
-    let undone = false;
-    toast("Moved to trash.", {
-      duration: undoMs,
-      action: {
-        label: "Undo",
-        onClick: () => {
-          undone = true;
-          if (targetMessage) {
-            setActiveMailbox((cur) => {
-              if (!cur) return cur;
-              return { ...cur, messages: restoreMailboxMessage(cur.messages, targetMessage) };
-            });
-            setSelectedMessageId(targetId);
-          }
-        },
-      },
-    });
-
-    setTimeout(() => {
-      if (undone) return;
-      void activeMailbox.client
-        .moveToTrash(activeMailbox.session, targetId, trashMailbox?.id ?? null)
-        .catch((err) => {
-          log.error("Failed to move message to trash", err);
-        });
-    }, undoMs);
+    const targetId = messageId ?? openMessageId;
+    if (targetId) await handleBulkDelete([targetId], options);
   };
 
   // Seeds quote the body once, and only a loaded message says which of the user's addresses it reached.
@@ -2277,12 +2308,16 @@ export function useMailApp() {
 
   const handleDiscardDraft = async (draftId: string) => {
     if (!activeMailbox) return;
+    const trashMailboxId = getPrimaryMailboxId(activeMailbox.mailboxes, "trash");
+    const isInTrash = trashMailboxId !== null && mailMoves.foldersOf(draftId)?.[trashMailboxId] === true;
+    const folderId = isInTrash ? trashMailboxId : getPrimaryMailboxId(activeMailbox.mailboxes, "drafts");
+    if (!folderId) return;
     try {
-      await activeMailbox.client.moveToTrash(
-        activeMailbox.session,
-        draftId,
-        null,
-      );
+      const left = await activeMailbox.client.destroyMessagesIn(activeMailbox.session, [draftId], folderId);
+      if (left.some(({ mailboxIds }) => Object.keys(mailboxIds).length > 0)) {
+        toast(describeMailDelete(0));
+        return;
+      }
       setActiveMailbox((current) => {
         if (!current) return current;
         return {
@@ -2292,6 +2327,7 @@ export function useMailApp() {
           ),
         };
       });
+      void queryClient.invalidateQueries({ queryKey: mailQueryKeys.inlineSearches() });
       setSelectedMessageId((current) => (current === draftId ? null : current));
     } catch (error) {
       log.error("Failed to discard draft", error);
@@ -2600,60 +2636,34 @@ export function useMailApp() {
     };
   }, [loadAttachmentBlob]);
 
+  const handleBulkMove = async (
+    messageIds: string[],
+    targetMailboxId: string,
+    options?: MailMoveOptions,
+  ) => {
+    if (!activeMailbox || messageIds.length === 0) return;
+    const target = activeMailbox.mailboxes.find((m) => m.id === targetMailboxId);
+    const name = target ? getMailboxDisplayName(target) : "folder";
+    const count = messageIds.length;
+    moveOut(
+      messageIds,
+      {
+        id: targetMailboxId,
+        done: count === 1 ? `Moved to ${name}` : `Moved ${count} to ${name}`,
+        failed: count === 1 ? "Failed to move the message." : "Failed to move messages.",
+        ...options?.wording,
+      },
+      options,
+    );
+  };
+
   const handleMoveMessage = async (
     targetMailboxId: string,
     messageId?: string,
     options?: MailMoveOptions,
   ) => {
-    const targetId = messageId ?? selectedMessageId;
-    if (!activeMailbox || !targetId) return;
-    const targetMessage = activeMailbox.messages.find((m) => m.id === targetId);
-    const targetMailbox = activeMailbox.mailboxes.find(
-      (m) => m.id === targetMailboxId,
-    );
-    const remaining = activeMailbox.messages.filter((m) => m.id !== targetId);
-
-    setActiveMailbox((cur) => (cur ? { ...cur, messages: remaining } : cur));
-    setSelectedMessageId((cur) =>
-      cur === targetId ? (options?.advanceTo ?? null) : cur,
-    );
-
-    const listSettings = readMailListSettings();
-    const undoMs = listSettings.undoToastDurationMs;
-
-    let undone = false;
-    toast(`Moved to ${targetMailbox?.name ?? options?.targetName ?? "mailbox"}.`, {
-      duration: undoMs,
-      action: {
-        label: "Undo",
-        onClick: () => {
-          undone = true;
-          if (targetMessage) {
-            setActiveMailbox((cur) => {
-              if (!cur) return cur;
-              return { ...cur, messages: restoreMailboxMessage(cur.messages, targetMessage) };
-            });
-            setSelectedMessageId(targetId);
-          }
-        },
-      },
-    });
-
-    setTimeout(() => {
-      if (undone) return;
-      void activeMailbox.client
-        .moveToMailbox(activeMailbox.session, targetId, targetMailboxId)
-        .catch((err) => {
-          log.error("Failed to move message", err);
-          if (targetMessage) {
-            setActiveMailbox((cur) => {
-              if (!cur) return cur;
-              return { ...cur, messages: restoreMailboxMessage(cur.messages, targetMessage) };
-            });
-            toast.error("Failed to move message. Restored to list.");
-          }
-        });
-    }, undoMs);
+    const targetId = messageId ?? openMessageId;
+    if (targetId) await handleBulkMove([targetId], targetMailboxId, options);
   };
 
   const handleUntrash = async (
@@ -2669,24 +2679,36 @@ export function useMailApp() {
     await handleMoveMessage(inboxMailbox.id, messageId, options);
   };
 
-  const handleReportSpam = async (
-    messageId?: string,
+  const handleBulkReportSpam = async (
+    messageIds: string[],
     options?: MailAdvanceOptions,
   ) => {
-    const targetId = messageId ?? selectedMessageId;
-    if (!activeMailbox || !targetId) return;
+    if (!activeMailbox || messageIds.length === 0) return;
     const spamMailbox = findSpamMailbox(activeMailbox.mailboxes);
     if (!spamMailbox) {
       toast.error("Spam folder not found.");
       return;
     }
+    const done = messageIds.length === 1 ? "Reported as spam" : `Reported ${messageIds.length} as spam`;
+    await handleBulkMove(messageIds, spamMailbox.id, {
+      ...options,
+      wording: { done, failed: "Failed to report spam." },
+    });
+  };
+
+  const handleReportSpam = async (
+    messageId?: string,
+    options?: MailAdvanceOptions,
+  ) => {
+    const targetId = messageId ?? openMessageId;
+    if (!activeMailbox || !targetId) return;
     const currentRole = activeMailbox.mailboxes.find(
       (m) => m.id === activeMailbox.selectedMailboxId,
     )?.role;
     if (isSpamMailboxRole(currentRole)) {
       return;
     }
-    await handleMoveMessage(spamMailbox.id, targetId, options);
+    await handleBulkReportSpam([targetId], options);
   };
 
   const handleNotSpam = async (
@@ -2707,12 +2729,8 @@ export function useMailApp() {
 
     setIsBusy(true);
     const emptyMailbox = async () => {
-      const destroyed = await activeMailbox.client.emptyMailbox(
-        activeMailbox.session,
-        mailboxId,
-      );
-      setActiveMailbox((cur) => (cur ? { ...cur, messages: [] } : cur));
-      setSelectedMessageId(null);
+      const destroyed = await mailMoves.empty(mailboxId);
+      if (destroyed === null) return;
       toast(
         destroyed > 0
           ? `Permanently deleted ${destroyed} ${destroyed === 1 ? "message" : "messages"}.`
@@ -2859,77 +2877,15 @@ export function useMailApp() {
     }).finally(() => setIsBusy(false));
   };
 
-  const handleBulkDelete = async (
-    messageIds: string[],
-    options?: MailAdvanceOptions,
-  ) => {
-    if (!activeMailbox || messageIds.length === 0) return;
-    const trashMailbox = activeMailbox.mailboxes.find(
-      (m) => m.role === "trash",
-    );
-    const isInTrash = activeMailbox.selectedMailboxId === trashMailbox?.id;
-    const idSet = new Set(messageIds);
-    const remaining = activeMailbox.messages.filter((m) => !idSet.has(m.id));
-    setIsBusy(true);
-    const deleteMessages = async () => {
-      await activeMailbox.client.bulkMoveToTrash(
-        activeMailbox.session,
-        messageIds,
-        isInTrash ? null : (trashMailbox?.id ?? null),
-      );
-      setActiveMailbox((cur) => (cur ? { ...cur, messages: remaining } : cur));
-      setSelectedMessageId((cur) =>
-        cur && idSet.has(cur) ? (options?.advanceTo ?? null) : cur,
-      );
-      toast(
-        isInTrash
-          ? `Deleted ${messageIds.length} messages.`
-          : `Moved ${messageIds.length} to trash.`,
-      );
-    };
-    await deleteMessages().catch((error: unknown) => {
-      log.error("Failed to bulk delete messages", error);
-      toast.error(mailErrorMessage(error, "Could not delete the messages."));
-    }).finally(() => setIsBusy(false));
-  };
-
-  const handleBulkMove = async (
-    messageIds: string[],
-    targetMailboxId: string,
-    options?: MailMoveOptions,
-  ) => {
-    if (!activeMailbox || messageIds.length === 0) return;
-    const idSet = new Set(messageIds);
-    const remaining = activeMailbox.messages.filter((m) => !idSet.has(m.id));
-    setIsBusy(true);
-    const moveMessages = async () => {
-      await activeMailbox.client.bulkMoveToMailbox(
-        activeMailbox.session,
-        messageIds,
-        targetMailboxId,
-      );
-      setActiveMailbox((cur) => (cur ? { ...cur, messages: remaining } : cur));
-      setSelectedMessageId((cur) =>
-        cur && idSet.has(cur) ? (options?.advanceTo ?? null) : cur,
-      );
-      const targetMailbox = activeMailbox.mailboxes.find(
-        (m) => m.id === targetMailboxId,
-      );
-      toast(
-        `Moved ${messageIds.length} to ${targetMailbox?.name ?? options?.targetName ?? "mailbox"}.`,
-      );
-    };
-    await moveMessages().catch((error: unknown) => {
-      log.error("Failed to bulk move messages", error);
-      toast.error(mailErrorMessage(error, "Could not move the messages."));
-    }).finally(() => setIsBusy(false));
-  };
-
   const handleArchiveMessages = async (
     messageIds: string[],
     options?: MailAdvanceOptions,
   ) => {
     if (!activeMailbox || messageIds.length === 0) return;
+    // The first archive creates the folder, and the mail cannot leave before that is done.
+    const isFirst = !activeMailbox.mailboxes.some((m) => m.role?.toLowerCase() === "archive");
+    if (isFirst) setIsBusy(true);
+    const foldersBefore = new Map(messageIds.map((id) => [id, mailFoldersKey(mailMoves.foldersOf(id))]));
     const archive = await activeMailbox.client
       .ensureArchiveMailbox(activeMailbox.session, activeMailbox.mailboxes)
       .catch((error: unknown) => {
@@ -2937,19 +2893,20 @@ export function useMailApp() {
         toast.error("Could not create the Archive folder.");
         return null;
       });
-    if (!archive) return;
+    if (isFirst) setIsBusy(false);
+    if (!archive || activeMailboxRef.current?.session !== activeMailbox.session) return;
     if (!activeMailbox.mailboxes.some((m) => m.id === archive.id)) {
       setActiveMailbox((cur) =>
         cur ? { ...cur, mailboxes: [...cur.mailboxes, archive] } : cur,
       );
     }
-    const moveOptions = { ...options, targetName: archive.name };
-    const [onlyId] = messageIds;
-    if (messageIds.length === 1 && onlyId) {
-      await handleMoveMessage(archive.id, onlyId, moveOptions);
-    } else {
-      await handleBulkMove(messageIds, archive.id, moveOptions);
-    }
+    // A shortcut can move or delete the mail while the folder is being created.
+    const unmovedIds = messageIds.filter((id) => mailFoldersKey(mailMoves.foldersOf(id)) === foldersBefore.get(id));
+    const done = unmovedIds.length === 1 ? "Archived" : `Archived ${unmovedIds.length} messages`;
+    await handleBulkMove(unmovedIds, archive.id, {
+      ...options,
+      wording: { done, failed: "Failed to archive." },
+    });
   };
 
   const handleBulkMarkAsUnread = async (messageIds: string[]) => {
@@ -3062,19 +3019,6 @@ export function useMailApp() {
     }
   };
 
-  const handleBulkReportSpam = async (
-    messageIds: string[],
-    options?: MailAdvanceOptions,
-  ) => {
-    if (!activeMailbox || messageIds.length === 0) return;
-    const spamMailbox = findSpamMailbox(activeMailbox.mailboxes);
-    if (!spamMailbox) {
-      toast.error("Spam folder not found.");
-      return;
-    }
-    await handleBulkMove(messageIds, spamMailbox.id, options);
-  };
-
   const handleMarkAsUnread = async (messageId?: string) => {
     const targetId = messageId ?? selectedMessageId;
     if (!activeMailbox || !targetId) return;
@@ -3147,6 +3091,10 @@ export function useMailApp() {
       result.accountId,
       result.email.records,
     );
+    const email = {
+      ...result.email,
+      records: mailMoves.trustedRecords(result.accountId, result.email.records),
+    };
 
     /** The mailbox with this snapshot merged in; unchanged when the snapshot is for another account. */
     const applySync = (
@@ -3173,7 +3121,7 @@ export function useMailApp() {
         ? mergeMessagesForMailbox(
             current.messages,
             nextSelectedMailboxId,
-            result.email,
+            email,
             keywordGuard,
           )
         : [];
@@ -3183,6 +3131,7 @@ export function useMailApp() {
         mailboxes: nextMailboxes,
         selectedMailboxId: nextSelectedMailboxId,
         messages: nextMessages,
+        hasMore: current.hasMore && !selectedMailboxDestroyed,
       };
     };
 
@@ -3246,49 +3195,44 @@ export function useMailApp() {
     const refresh = async () => {
       const mailbox = await refreshActiveMailboxPolicy(activeMailbox, { force: true });
       if (!isStillOpen(activeMailboxRef.current)) return;
-      const previousTotal = totalMessages;
       const pageSize = resolveMailboxMessagesPageSize(
         mailbox.mailServerPolicy,
         MAILBOX_MESSAGES_PAGE_SIZE,
       );
       const started = activeMailboxRef.current?.messages ?? mailbox.messages;
       const read = keywordReconciliation.beginRead();
-      const { messages: refreshed, total } = await mailbox.client
-        .getMailboxMessages(mailbox.session, mailboxId, {
-          limit: pageSize,
-          position: 0,
-        })
+      const page = await mailMoves
+        .readSettled(() =>
+          mailbox.client.getMailboxMessages(mailbox.session, mailboxId, {
+            limit: pageSize,
+            position: 0,
+          }),
+        )
         .catch((error: unknown) => {
           keywordReconciliation.endRead(read, []);
           throw error;
         });
+      if (!page) {
+        keywordReconciliation.endRead(read, []);
+        return;
+      }
+      const { messages: refreshed, hasMore } = page;
       const keywordGuard = keywordReconciliation.endRead(
         read,
         refreshed.map((message) => message.id),
       );
       // The page was requested a while ago, so it is merged into the list as it is now and only while this mailbox is still open.
-      const mergeInto = (current: JmapEmailMessage[]) =>
-        mergeRefreshedIntoCurrentMessages({
-          started,
-          current,
-          refreshed,
-          previousTotal,
-          newTotal: total,
-          keywordGuard,
-        });
+      const mergeInto = (current: JmapEmailMessage[]): MailMailboxMessagesCache => ({
+        ...listFromPage(page),
+        messages: mergeRefreshedIntoCurrentMessages({ started, current, refreshed, hasMore, keywordGuard }),
+      });
       const latest = activeMailboxRef.current;
       if (isStillOpen(latest)) {
-        setTotalMessages(total);
-        seedMailMessageCache(
-          queryClient,
-          mailboxId,
-          mergeInto(latest.messages),
-          total,
-        );
+        seedMailMessageCache(queryClient, mailboxId, mergeInto(latest.messages));
+        listRefreshesRef.current += 1;
+        setLoadMoreFailed(false);
         setActiveMailbox((current) =>
-          isStillOpen(current)
-            ? { ...current, messages: mergeInto(current.messages) }
-            : current,
+          isStillOpen(current) ? { ...current, ...mergeInto(current.messages) } : current,
         );
       }
 
@@ -3322,6 +3266,7 @@ export function useMailApp() {
       /* best-effort */
     }
     keywordReconciliation.reset();
+    mailMoves.reset();
     setActiveMailbox(null);
     setSelectedMessageId(null);
     setSelectedMessagePlaintext(null);
@@ -3356,10 +3301,22 @@ export function useMailApp() {
     setSelectedMessageDecryptError(null);
     setSelectedMessageIsDecrypting(false);
     keywordReconciliation.reset();
+    mailMoves.reset();
     setIsBusy(false);
-  }), [accountUserId, keywordReconciliation]);
+  }), [accountUserId, keywordReconciliation, mailMoves]);
 
-  useUnsavedWorkCheck(() => composeSendInFlightRef.current || quickReplySendInFlightRef.current);
+  useUnsavedWorkCheck(
+    () => composeSendInFlightRef.current || quickReplySendInFlightRef.current || mailMoves.isMoving(),
+  );
+  const isMovingMail = useEffectEvent(() => mailMoves.isMoving());
+  useEffect(() => {
+    // Moved mail is off the screen at once, so nothing shows that the server has not heard of it yet.
+    const askBeforeLeaving = (event: BeforeUnloadEvent) => {
+      if (isMovingMail()) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", askBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", askBeforeLeaving);
+  }, []);
 
   const handleSignOut = async () => {
     const finishNavigation = beginAuthNavigation("/");
@@ -3641,18 +3598,12 @@ export function useMailApp() {
     isPaletteOpen,
     setIsPaletteOpen,
     refreshMailboxMessages,
+    isInMailbox: mailMoves.isInMailbox,
+    readSettled: mailMoves.readSettled,
     loadMoreMessages,
-    hasMoreMessages: activeMailbox
-      ? hasMoreMailboxMessages(
-          activeMailbox.messages.length,
-          totalMessages,
-          resolveMailboxMessagesPageSize(
-            activeMailbox.mailServerPolicy,
-            MAILBOX_MESSAGES_PAGE_SIZE,
-          ),
-        )
-      : false,
+    hasMoreMessages: activeMailbox?.hasMore ?? false,
     isLoadingMore,
+    loadMoreFailed,
     handleManualRefresh,
     isRefreshing,
     handleSignIn,

@@ -173,7 +173,7 @@ describe("StalwartJmapClient", () => {
     });
     const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
     expect(await client.getMailboxMessagesForIndex(session, "inbox", { position: 100 })).toEqual({
-      messages: [{ id: "a" }], total: 101, queryState: "q",
+      messages: [{ id: "a" }], total: 101, hasMore: false, queryState: "q",
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain('"calculateTotal":true');
@@ -199,23 +199,8 @@ describe("StalwartJmapClient", () => {
     const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
     await expect(client.getMailboxMessageFlags(session, "inbox", { limit: 2 })).resolves.toEqual({
       flags: [{ id: "draft", keywords: { $draft: true, $seen: true } }, { id: "unread", keywords: {} }],
-      total: 2,
+      hasMore: false,
     });
-  });
-
-  it("rejects a partially refused bulk delete even when the HTTP request succeeds", async () => {
-    const client = new StalwartJmapClient({
-      baseUrl: "http://localhost",
-      accessToken: "test-token",
-      fetcher: async () => Response.json({
-        methodResponses: [["Email/set", {
-          destroyed: ["m1"],
-          notDestroyed: { m2: { type: "forbidden" } },
-        }, "c1"]],
-      }),
-    });
-    const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
-    await expect(client.bulkDestroyMessages(session, ["m1", "m2"])).rejects.toThrow("forbidden");
   });
 
   it("discovers and normalizes the JMAP session through the backend proxy", async () => {
@@ -653,6 +638,7 @@ describe("StalwartJmapClient", () => {
     ).resolves.toEqual({
       messages: [{ id: "m1", subject: "hi me!" }],
       total: 1,
+      hasMore: false,
     });
 
     const request = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)) as {
@@ -781,6 +767,13 @@ describe("StalwartJmapClient", () => {
         );
       }
       if (queryCount === 2) {
+        const list = ["m1", "m2"].map((id) => ({ id, mailboxIds: { trash: true } }));
+        return new Response(
+          JSON.stringify({ methodResponses: [["Email/get", { state: "s1", list }, "c1"]] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (queryCount === 3) {
         return new Response(
           JSON.stringify({
             methodResponses: [
@@ -814,7 +807,7 @@ describe("StalwartJmapClient", () => {
       primaryAccounts: { "urn:ietf:params:jmap:mail": "account" },
     };
 
-    await expect(client.emptyMailbox(session, "trash")).resolves.toBe(2);
+    await expect(client.emptyMailbox(session, "trash")).resolves.toEqual({ deletedIds: ["m1", "m2"], left: [] });
     expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 

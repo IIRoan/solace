@@ -18,8 +18,6 @@ import {
   MailServerError,
   type JmapAttachmentInput,
   resolveMailboxMessagesPageSize,
-  buildEmailRestoreMailboxesMethodCall,
-  type MailMailboxRestore,
   parseJmapBlobUploadResponse,
   AUTH_RESULTS_JMAP_PROPERTY,
   AUTO_SUBMITTED_JMAP_PROPERTY,
@@ -265,20 +263,6 @@ export class StalwartJmapClient extends JmapMailClient {
       "message/rfc822",
       isCurrent,
     );
-  }
-
-  deleteMessage(session: JmapSession, messageId: string): Promise<void> {
-    return this.bulkDestroyMessages(session, [messageId]);
-  }
-
-  /** Undo for a move: restores each message's previous mailbox membership. */
-  async restoreMessageMailboxes(
-    session: JmapSession,
-    restores: MailMailboxRestore[],
-  ): Promise<void> {
-    if (restores.length === 0) return;
-    const accountId = this.requirePrimaryAccountId(session);
-    await this.applyEmailSet(session, buildEmailRestoreMailboxesMethodCall(accountId, restores), "Restore messages");
   }
 
   async downloadBlob(

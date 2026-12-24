@@ -2,7 +2,9 @@ import {
   REACHABILITY_RETRY_MS,
   getReachability,
   isJmapServerUnavailable,
+  isOnConnectionCard,
   isUnreachableError,
+  onServiceRecovered,
   reachabilityNotice,
   reachabilityRetryText,
   registerReachabilityProbe,
@@ -46,10 +48,13 @@ describe("service reachability", () => {
     reportReachability("mail", false);
     expect(getReachability()).toBe(snapshot);
     expect(snapshot.unreachable).toEqual(["mail"]);
+    expect(isOnConnectionCard("mail")).toBe(true);
     reportReachability("mail", true);
     expect(getReachability()).toMatchObject({ unreachable: [], recovered: ["mail"], retryAt: null });
+    expect([isOnConnectionCard("mail"), isOnConnectionCard("api")]).toEqual([true, false]);
     jest.advanceTimersByTime(3_000);
     expect(getReachability().recovered).toEqual([]);
+    expect(isOnConnectionCard("mail")).toBe(false);
     unsubscribe();
   });
 
@@ -71,6 +76,79 @@ describe("service reachability", () => {
     await settle();
     expect(getReachability().retryAt).toBeNull();
     unregister();
+  });
+
+  it("tells of a recovery once per outage, for its own service and only while subscribed", async () => {
+    const recovered = jest.fn(async () => undefined);
+    reportReachability("api", false);
+    const stop = onServiceRecovered("api", recovered);
+    reportReachability("mail", false);
+    reportReachability("mail", true);
+    reportReachability("api", false);
+    expect(recovered).not.toHaveBeenCalled();
+    reportReachability("api", true);
+    reportReachability("api", true);
+    await settle();
+    jest.runOnlyPendingTimers();
+    expect(recovered).toHaveBeenCalledTimes(1);
+    reportReachability("api", false);
+    reportReachability("api", true);
+    expect(recovered).toHaveBeenCalledTimes(2);
+    stop();
+    reportReachability("api", false);
+    reportReachability("api", true);
+    expect(recovered).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits longer each time the refresh itself takes the service down, and forgets that once it works", async () => {
+    let calls = 0;
+    let isBroken = true;
+    const stop = onServiceRecovered("api", async () => {
+      calls += 1;
+      if (!isBroken) return;
+      reportReachability("api", false);
+      throw new Error("Service unavailable");
+    });
+    /** Lets the check of the connection succeed every five seconds, as a healthy session route would. */
+    const callsWithin = async (ms: number) => {
+      calls = 0;
+      for (let passed = 0; passed < ms; passed += 5_000) {
+        reportReachability("api", true);
+        await jest.advanceTimersByTimeAsync(5_000);
+      }
+      return calls;
+    };
+    reportReachability("api", false);
+    reportReachability("api", true);
+    expect(calls).toBe(1);
+    await settle();
+    expect(await callsWithin(25_000)).toBe(0);
+    expect(await callsWithin(60_000)).toBe(1);
+    expect(await callsWithin(3_600_000)).toBeLessThanOrEqual(13);
+
+    isBroken = false;
+    expect(await callsWithin(600_000)).toBe(1);
+    calls = 0;
+    reportReachability("api", false);
+    reportReachability("api", true);
+    expect(calls).toBe(1);
+    stop();
+  });
+
+  it("drops a refresh that is still waiting when it is unsubscribed or the service goes down again", async () => {
+    const refresh = jest.fn(async () => reportReachability("api", false));
+    const stop = onServiceRecovered("api", refresh);
+    reportReachability("api", false);
+    reportReachability("api", true);
+    await settle();
+    reportReachability("api", true);
+    reportReachability("api", false);
+    await jest.advanceTimersByTimeAsync(600_000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    reportReachability("api", true);
+    stop();
+    await jest.advanceTimersByTimeAsync(600_000);
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it("reports only fetches that reached no server, ignoring the caller's own abort", async () => {

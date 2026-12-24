@@ -32,13 +32,6 @@ const SenderListDialog = dynamic(
   { ssr: false },
 );
 
-// Only the first page is loaded, so the count is exact only once every message is.
-function emptyFolderConsequence(folder: string, loadedCount: number, hasMore: boolean) {
-  if (hasMore) return `Every message in ${folder} is permanently deleted. You can’t undo this.`;
-  if (loadedCount === 1) return `The 1 message in ${folder} is permanently deleted. You can’t undo this.`;
-  return `All ${loadedCount} messages in ${folder} are permanently deleted. You can’t undo this.`;
-}
-
 export function MailAppOverlays({
   controller,
 }: {
@@ -73,7 +66,6 @@ export function MailAppOverlays({
     emptyFolderLabel,
     selectedMailbox,
     handleEmptyMailbox,
-    hasMoreMessages,
     isOverlayLoading,
   } = controller;
 
@@ -133,11 +125,10 @@ export function MailAppOverlays({
       >
         <ConfirmationDialogContent
           title={`${emptyFolderLabel}?`}
-          description={emptyFolderConsequence(
-            selectedMailbox ? getMailboxDisplayName(selectedMailbox) : "this folder",
-            activeMailbox?.messages.length ?? 0,
-            hasMoreMessages,
-          )}
+          // Without a count, because mail can come in while this is open and is deleted along with the rest.
+          description={`Every message in ${
+            selectedMailbox ? getMailboxDisplayName(selectedMailbox) : "this folder"
+          } is permanently deleted. You can’t undo this.`}
         >
           <Button
             variant="outline"

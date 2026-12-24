@@ -56,7 +56,7 @@ export function MessageListVirtualized({
 }: MessageListVirtualizedProps) {
   "use no memo";
   const { selectedMessageId, selectedIds, onToggleSelect } = interaction;
-  const { hasMore, isLoadingMore, onLoadMore } = pagination;
+  const { hasMore, isLoadingMore, loadMoreFailed, onLoadMore } = pagination;
   const scrollRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
   const rowHeight = isMobile ? MOBILE_ROW_HEIGHT : ROW_HEIGHT;
@@ -90,16 +90,18 @@ export function MessageListVirtualized({
       timer = setTimeout(() => loadMore(), 150);
     };
 
-    checkScroll();
     element.addEventListener("scroll", checkScroll, { passive: true });
     const resizeObserver = new ResizeObserver(checkScroll);
-    resizeObserver.observe(element);
+    if (!loadMoreFailed) {
+      checkScroll();
+      resizeObserver.observe(element);
+    }
     return () => {
       element.removeEventListener("scroll", checkScroll);
       resizeObserver.disconnect();
       clearTimeout(timer);
     };
-  }, [canLoadMore, nearEnd, items.length]);
+  }, [canLoadMore, loadMoreFailed, nearEnd, items.length]);
 
   useEffect(() => {
     const index = findThreadRowIndex(items, selectedMessageId);

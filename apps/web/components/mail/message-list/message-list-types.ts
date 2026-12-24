@@ -14,6 +14,8 @@ export type MessageListDisplayOptions = {
 export type MessageListPaginationState = {
   hasMore?: boolean;
   isLoadingMore?: boolean;
+  /** The last page could not be read, so the list asks again when it is scrolled and not by itself. */
+  loadMoreFailed?: boolean;
   onLoadMore?: () => void;
 };
 

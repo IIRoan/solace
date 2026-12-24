@@ -1494,8 +1494,9 @@ export const EMPTY_MAILBOX_BATCH_SIZE = 100;
 export function buildEmailDestroyMethodCall(
   accountId: string,
   messageIds: readonly string[],
+  ifInState?: string,
 ): JmapEmailSetMethodCall {
-  return ["Email/set", { accountId, destroy: [...messageIds] }, "c1"];
+  return ["Email/set", { accountId, ...(ifInState !== undefined && { ifInState }), destroy: [...messageIds] }, "c1"];
 }
 
 export function buildEmailMoveMethodCall(
@@ -1513,6 +1514,7 @@ export function buildEmailMoveMethodCall(
 export function buildEmailRestoreMailboxesMethodCall(
   accountId: string,
   restores: readonly MailMailboxRestore[],
+  ifInState: string,
 ): JmapEmailSetMethodCall {
   const update = Object.fromEntries(
     restores.map(({ id, mailboxIds }) => [
@@ -1520,7 +1522,7 @@ export function buildEmailRestoreMailboxesMethodCall(
       { mailboxIds: { ...mailboxIds } },
     ]),
   );
-  return ["Email/set", { accountId, update }, "c1"];
+  return ["Email/set", { accountId, ifInState, update }, "c1"];
 }
 
 /** Captures current mailbox membership so a later move can be undone; skips messages with none. */
@@ -1539,6 +1541,30 @@ export function collectMailboxRestores(
     restores.push({ id: message.id, mailboxIds });
   }
   return restores;
+}
+
+/** Names the set of folders a message is in, so two memberships can be compared. */
+export function mailFoldersKey(mailboxIds: Record<string, boolean> | null | undefined): string {
+  return Object.entries(mailboxIds ?? {})
+    .filter(([, member]) => member)
+    .map(([mailboxId]) => mailboxId)
+    .sort()
+    .join("\n");
+}
+
+/** Tells how an Undo ended; mail that another move or delete reached first is left where it is. */
+export function describeMailRestore(restored: number, total: number): string {
+  if (restored === total) return total === 1 ? "Message restored" : `Restored ${total} messages`;
+  if (restored > 0) return `Restored ${restored} of ${total} messages. The rest were moved or deleted since.`;
+  return total === 1
+    ? "This message was moved or deleted since, so there is nothing to undo."
+    : "These messages were moved or deleted since, so there is nothing to undo.";
+}
+
+/** Tells how deleting mail for good ended; mail that had left the folder it was deleted from stays. */
+export function describeMailDelete(deleted: number): string {
+  if (deleted === 0) return "Nothing was deleted, because this mail was moved or deleted elsewhere.";
+  return deleted === 1 ? "Message deleted." : `Deleted ${deleted} messages.`;
 }
 
 /** Applies a change to a mailbox's first page until it is drained; stops when a batch makes no progress so a refusing server cannot loop forever. */

@@ -33,9 +33,8 @@ import {
   clearVaultCache,
   ensureVaultLoaded,
   decryptPgpMimeMessage,
-  holdVaultUnlock,
-  releaseVaultUnlock,
 } from "./mail-crypto";
+import { holdVaultUnlock, releaseVaultUnlock } from "./vault-unlock-gate";
 import {
   clearSenderKeyCache,
   resolveSenderVerification,

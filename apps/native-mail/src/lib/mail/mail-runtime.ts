@@ -10,6 +10,7 @@ import {
 } from "./jmap-client";
 import { mailApiService } from "@workspace/native-core/lib/api";
 import { createServerMailTokenManager, mailFetch } from "./mail-api";
+import { waitForVaultUnlock } from "./vault-unlock-gate";
 import { sortMailboxes } from "./mail-helpers";
 import type { JmapIdentity, JmapMailbox, MailDemoConfig } from "./types";
 
@@ -51,10 +52,11 @@ export async function refreshMailRuntimePolicy(
 /** Serializable part of a runtime; the JMAP client is rebuilt from `config` on restore. */
 export type PersistedMailRuntime = Omit<MailRuntime, "client" | "pickerIdentities">;
 
-function createMailClient(config: MailRuntime["config"]): StalwartJmapClient {
-  const tokenManager = createServerMailTokenManager(
-    config.oauth.mailTokenEndpoint,
-  );
+function createMailClient(config: MailRuntime["config"], unlocked?: Promise<void>): StalwartJmapClient {
+  const createTokenManager = () => createServerMailTokenManager(config.oauth.mailTokenEndpoint);
+  let tokenManager = createTokenManager();
+  // The server refuses a token asked for before the unlock, so nothing after it may wait for that same request.
+  unlocked?.then(() => { tokenManager = createTokenManager(); }).catch(() => undefined);
   return new StalwartJmapClient({
     baseUrl: config.discoveryBaseUrl,
     getAccessToken: () => tokenManager.getAccessToken(),
@@ -78,7 +80,7 @@ export function toPersistedMailRuntime(
 
 /** Rebuilds a usable runtime from a saved snapshot without any network round trip; tokens are fetched lazily on first call. */
 export function restoreMailRuntime(persisted: PersistedMailRuntime): MailRuntime {
-  const client = createMailClient(persisted.config);
+  const client = createMailClient(persisted.config, waitForVaultUnlock());
   client.setMailServerPolicy(
     persisted.mailServerPolicy,
     persisted.config.serverLimits ?? null,

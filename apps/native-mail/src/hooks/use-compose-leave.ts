@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import { Alert, BackHandler } from "react-native";
-import { hasUnansweredMailSend } from "@workspace/calendar-core";
+import { hasUnansweredMailSend, mailErrorMessage } from "@workspace/calendar-core";
 import type { BottomSheetHandle } from "@workspace/native-core/components/BottomSheet";
 import { useUnsavedWork } from "@workspace/native-core/lib/unsaved-work";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
@@ -38,7 +38,7 @@ export function useComposeLeave({
   onClose,
 }: ComposeLeaveInput) {
   const { toast } = useToast();
-  const { moveToTrash } = useMailMutations(runtime, null);
+  const { moveToTrash } = useMailMutations(runtime);
   const { draftId, attachments } = form;
   const isDirty = hasUserContent || attachments.length > 0;
   useUnsavedWork(() => isDirty);
@@ -55,18 +55,22 @@ export function useComposeLeave({
     if (mountedRef.current) onClose();
   };
 
+  const discardDraft = () => {
+    if (!draftId || !runtime) return;
+    moveToTrash.mutate({
+      messageId: draftId,
+      onRemoveFailed: (error) => toast(mailErrorMessage(error, "Could not discard the draft."), "error"),
+    });
+  };
+
   const handleDiscard = () => {
-    if (draftId && runtime) {
-      moveToTrash.mutate({ messageId: draftId });
-    }
+    discardDraft();
     leaveCompose();
   };
 
   const leaveClean = () => {
     // Drop a draft autosaved earlier in this session once its content was removed again.
-    if (draftId && mode !== "draft" && runtime) {
-      moveToTrash.mutate({ messageId: draftId });
-    }
+    if (mode !== "draft") discardDraft();
     leaveCompose();
   };
 

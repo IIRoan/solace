@@ -51,16 +51,6 @@ export function replaceSavedDraftInMailboxList(
         : [savedDraft, ...withoutPrevious],
     );
 
-    const removedCount =
-      previousDraftId && data.messages.some((m) => m.id === previousDraftId)
-        ? 1
-        : 0;
-    const addedCount = hasSaved ? 0 : 1;
-
-    queryClient.setQueryData(key, {
-      ...data,
-      messages,
-      total: Math.max(data.total - removedCount + addedCount, messages.length),
-    });
+    queryClient.setQueryData(key, { ...data, messages });
   }
 }

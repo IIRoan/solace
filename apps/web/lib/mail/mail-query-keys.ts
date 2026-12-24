@@ -49,5 +49,8 @@ import type { JmapEmailMessage } from "@/lib/mail/types";
 
 export type MailMailboxMessagesCache = {
   messages: JmapEmailMessage[];
-  total: number;
+  /** The server has older mail than the loaded pages. */
+  hasMore: boolean;
+  /** The last mail of the loaded pages; older mail in the list was opened, synced or restored and says nothing about what lies between. */
+  loadedTo?: Pick<JmapEmailMessage, "id" | "receivedAt">;
 };

@@ -81,7 +81,7 @@ type ComposeSendInput = {
   identityId: string | null;
   composeContext: ReturnType<typeof resolveComposeContext>;
   settings: MailComposeSettings;
-  beginHandOff: () => void;
+  beginHandOff: () => string | null;
   settleDraftSave: (sentHtml: string, sendScope: string) => Promise<SettledDraft>;
   setError: (message: string | null) => void;
   /** Closes compose once nothing is left to ask; the send goes on without it. */
@@ -220,7 +220,7 @@ export function useComposeSend({
         if (handedOff) return handedOff;
         if (!isOpen()) throw new Error(CLOSED_BEFORE_SENT);
         // Kept on this device before compose closes and until the server took it, so ending the app loses neither its files nor whether it may be out.
-        beginHandOff();
+        const draftId = beginHandOff();
         const kept = await saveOutgoingMessage({
           sendScope,
           mode: source?.mode ?? null,
@@ -230,7 +230,7 @@ export function useComposeSend({
           replyContext,
           answersMasked,
           sendAt: sendAt ?? null,
-          draft: { draftId: form.draftId, saved: false },
+          draft: { draftId, saved: false },
           attachments,
         }).catch(() => false);
         if (!isOpen()) {
@@ -239,7 +239,7 @@ export function useComposeSend({
         }
         const sending: HandedOffSend = {
           reopen,
-          draft: settleDraftSave(sentHtml, sendScope).catch(() => ({ draftId: form.draftId, saved: false })),
+          draft: settleDraftSave(sentHtml, sendScope).catch(() => ({ draftId, saved: false })),
         };
         handedOff = sending;
         sending.draft.then((stored) => noteOutgoingDraft(sendScope, stored)).catch(() => undefined);

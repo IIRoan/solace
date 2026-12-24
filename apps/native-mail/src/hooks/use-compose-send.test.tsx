@@ -41,7 +41,7 @@ import type { PendingComposeAttachment } from "@/lib/mail/compose-attachments";
 import { deviceFiles, deviceState } from "@/lib/mail/device-files.fixture";
 
 const mockSetError = jest.fn();
-const mockBeginHandOff = jest.fn();
+const mockBeginHandOff = jest.fn((): string | null => null);
 const mockOnHandOff = jest.fn();
 const mockOnRestore = jest.fn();
 const mockSettleDraftSave = jest.fn(async (_sentHtml: string): Promise<SettledDraft> => ({ draftId: null, saved: true }));
@@ -797,9 +797,21 @@ describe("native reply send headers", () => {
 
   it("stops noting edits before the message is written to the device, so an older autosave cannot follow it", async () => {
     const onDevice: number[] = [];
-    mockBeginHandOff.mockImplementationOnce(() => { onDevice.push(storedFiles().length); });
+    mockBeginHandOff.mockImplementationOnce(() => {
+      onDevice.push(storedFiles().length);
+      return null;
+    });
     await send(undefined, { sendScope: STORED_SCOPE });
     expect(onDevice).toEqual([0]);
+  });
+
+  it("keeps the draft an autosave made since the last render with the message, not the one it replaced", async () => {
+    mockBeginHandOff.mockReturnValueOnce("draft-newest");
+    mockSettleDraftSave.mockRejectedValueOnce(new Error("Offline"));
+    mockSendMessage.mockRejectedValueOnce(new Error("Offline"));
+    await send(undefined, { sendScope: STORED_SCOPE });
+    expect(await storedEndings(["json"])).toEqual(["json"]);
+    expect(await messagesAfterRelaunch()).toMatchObject([{ draft: { draftId: "draft-newest" } }]);
   });
 
   it("sends from a full device, says to keep Solace open, and leaves what an earlier try stored", async () => {

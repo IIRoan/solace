@@ -100,7 +100,7 @@ async function loadMailTitleDocuments(
     mailboxIds: mailboxes.map((mailbox) => mailbox.id),
     isCurrent,
     loadPage: (mailboxId, position, limit) =>
-      client.getMailboxMessages(session, mailboxId, { limit, position, calculateTotal: true }),
+      client.getMailboxMessages(session, mailboxId, { limit, position }),
   });
 }
 

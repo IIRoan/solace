@@ -205,9 +205,10 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     return promise;
   };
 
-  /** Called before the message being sent is written to this device, so a save that finishes later cannot put older text over it. */
-  const beginHandOff = () => {
+  /** Called before the message being sent is written to this device, so a save that finishes later cannot put older text over it; answers with its newest draft. */
+  const beginHandOff = (): string | null => {
     outgoingScopeRef.current = input.sendScope;
+    return lastSavedDraftIdRef.current ?? input.draftId;
   };
 
   /** Stores the HTML being sent at once instead of after the debounce, so Drafts holds the message until the server accepts it. */

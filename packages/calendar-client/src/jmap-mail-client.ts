@@ -16,6 +16,7 @@ import {
   buildEmailDestroyMethodCall,
   buildEmailKeywordMethodCall,
   buildEmailMoveMethodCall,
+  buildEmailRestoreMailboxesMethodCall,
   buildMaskedAddressCreateCalls,
   buildMaskedAddressDestroyCall,
   buildMaskedAddressGetCall,
@@ -31,13 +32,16 @@ import {
   createMailboxNameMigration,
   DEFAULT_JMAP_MAX_METHOD_CALLS,
   drainMailboxInBatches,
+  EMPTY_MAILBOX_BATCH_SIZE,
   encryptsOnAppend,
   findMaskedAddressId,
   getMailSendAttemptStore,
   getPrimaryMailAccountId,
+  findJmapResponseError,
   getSubmissionAccountId,
   jmapMethodCallsHaveDependencies,
   listScheduledJmapSends,
+  mailFoldersKey,
   MailServerError,
   MASKED_ADDRESS_DETAILS_AAD,
   MASKED_ADDRESS_LABELS,
@@ -82,6 +86,7 @@ import {
   type JmapPgpMimeCiphertext,
   type JmapSession,
   type MailboxNameCipher,
+  type MailMailboxRestore,
   type MailFilterChange,
   type MailFilters,
   type MailboxNameInventory,
@@ -131,11 +136,19 @@ function emailGetArgs({ properties, bodies }: EmailView) {
 type MailboxQuery = {
   filter: Record<string, unknown>;
   limit: number;
-  position: number;
+  position?: number;
+  anchor?: string;
+  anchorOffset?: number;
   calculateTotal?: boolean;
 };
 
+/** A page of a folder; `hasMore` is the server's word that older mail follows it. */
+type MailboxPage = { messages: JmapEmailMessage[]; total: number; hasMore: boolean };
+
 const MAIL_SERVER_POLICY_REFRESH_TTL_MS = 60_000;
+/** Any change to the mailbox makes an Undo or a delete read again, so a busy one gets a few tries. */
+const MAX_UNMOVED_ATTEMPTS = 4;
+const MAILBOX_IDS_PAGE_SIZE = 1000;
 function reportStoreReachability(envelope: JmapEnvelope): JmapEnvelope {
   reportReachability("mail", !isJmapServerUnavailable(envelope.methodResponses));
   return envelope;
@@ -939,14 +952,37 @@ export abstract class JmapMailClient {
   async getMailboxMessages(
     session: JmapSession,
     mailboxId: string,
-    options: { limit?: number; position?: number; calculateTotal?: boolean } = {},
-  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
-    const { limit = this.getDefaultMailboxPageSize(), position = 0, calculateTotal } = options;
+    options: { limit?: number; position?: number } = {},
+  ): Promise<MailboxPage> {
+    const { limit = this.getDefaultMailboxPageSize(), position = 0 } = options;
     return this.queryMessages(
       session,
-      { filter: { inMailbox: mailboxId }, limit, position, calculateTotal },
+      { filter: { inMailbox: mailboxId }, limit, position, calculateTotal: true },
       this.emailViews.row,
     );
+  }
+
+  /** The page behind the last of these rows, however much mail came in or left above it since. */
+  async getMailboxMessagesAfter(
+    session: JmapSession,
+    mailboxId: string,
+    loaded: { id: string }[],
+    limit: number,
+  ): Promise<MailboxPage> {
+    const readBehind = (rows: { id: string }[], stepBack: number): Promise<MailboxPage> => {
+      const last = rows.at(-1);
+      if (!last) return this.getMailboxMessages(session, mailboxId, { limit });
+      return this.queryMessages(
+        session,
+        { filter: { inMailbox: mailboxId }, limit, anchor: last.id, anchorOffset: 1, calculateTotal: true },
+        this.emailViews.row,
+      ).catch((error: unknown) => {
+        // Another device took that row out of the folder, and maybe many before it, which this one has not heard yet.
+        if (!(error instanceof MailServerError && error.type === "anchorNotFound")) throw error;
+        return readBehind(rows.slice(0, -stepBack), stepBack * 2);
+      });
+    };
+    return readBehind(loaded, 1);
   }
 
   async searchMailboxMessages(
@@ -969,7 +1005,7 @@ export abstract class JmapMailClient {
     filter: Record<string, unknown>,
     limit = this.getDefaultSearchPageSize(),
     position = 0,
-  ): Promise<{ messages: JmapEmailMessage[]; total: number }> {
+  ): Promise<MailboxPage> {
     return this.queryMessages(
       session,
       {
@@ -1014,7 +1050,7 @@ export abstract class JmapMailClient {
     query: MailboxQuery,
     view: EmailView,
     searchText?: string | null,
-  ): Promise<{ messages: JmapEmailMessage[]; total: number; queryState?: string }> {
+  ): Promise<MailboxPage & { queryState?: string }> {
     const accountId = this.requirePrimaryAccountId(session);
     const get = emailGetArgs(view);
     const calls = [this.emailQuery(accountId, query)];
@@ -1029,9 +1065,10 @@ export abstract class JmapMailClient {
     }
     const envelope = await this.call(session, MAIL_CAPABILITIES, calls);
     assertSuccessfulJmapResponses(envelope, "Load messages");
-    const { ids = [], total = 0, queryState } = this.getMethodResult<{
+    const { ids = [], total = 0, position = query.position ?? 0, queryState } = this.getMethodResult<{
       ids?: string[];
       total?: number;
+      position?: number;
       queryState?: string;
     }>(envelope, "Email/query");
     const { list = [] } = batch
@@ -1043,6 +1080,7 @@ export abstract class JmapMailClient {
     return {
       messages: searchText ? sortMailMessagesBySearchRelevance(messages, searchText) : messages,
       total,
+      hasMore: ids.length > 0 && position + ids.length < total,
       ...(query.calculateTotal && queryState !== undefined && { queryState }),
     };
   }
@@ -1291,24 +1329,6 @@ export abstract class JmapMailClient {
     assertSuccessfulJmapResponses(envelope, context);
   }
 
-  moveToTrash(
-    session: JmapSession,
-    messageId: string,
-    trashMailboxId: string | null,
-  ): Promise<void> {
-    return this.bulkMoveToTrash(session, [messageId], trashMailboxId);
-  }
-
-  bulkMoveToTrash(
-    session: JmapSession,
-    messageIds: string[],
-    trashMailboxId: string | null,
-  ): Promise<void> {
-    return trashMailboxId
-      ? this.bulkMoveToMailbox(session, messageIds, trashMailboxId)
-      : this.bulkDestroyMessages(session, messageIds);
-  }
-
   moveToMailbox(
     session: JmapSession,
     messageId: string,
@@ -1331,29 +1351,125 @@ export abstract class JmapMailClient {
     await this.applyEmailSet(session, method, "Move messages");
   }
 
-  async bulkDestroyMessages(
+  /** Moves mail and tells which folders the server had it in until then, so that Undo never relies on a list that may be old, and which of it moved or was refused; about the rest there was no answer. */
+  async moveMessages(
     session: JmapSession,
     messageIds: string[],
-  ): Promise<void> {
-    if (!messageIds.length) return;
-    const method = buildEmailDestroyMethodCall(
-      this.requirePrimaryAccountId(session),
-      messageIds,
-    );
-    await this.applyEmailSet(session, method, "Delete messages");
+    targetMailboxId: string,
+  ): Promise<{ origins: MailMailboxRestore[]; moved: string[]; refused: string[]; error: unknown }> {
+    const accountId = this.requirePrimaryAccountId(session);
+    const origins: MailMailboxRestore[] = [];
+    const moved: string[] = [];
+    const refused: string[] = [];
+    const moveChunk = async (ids: string[]) => {
+      // Always one request, because `call` may split two calls and send the move before the read.
+      const envelope = reportStoreReachability(await this.executeCall(session, MAIL_CAPABILITIES, [
+        ["Email/get", { accountId, ids, properties: ["id", "mailboxIds"] }, "g1"],
+        buildEmailMoveMethodCall(accountId, ids, targetMailboxId),
+      ]));
+      const { list } = this.getMethodResult<{ list: MailMailboxRestore[] }>(envelope, "Email/get");
+      origins.push(...list.map(({ id, mailboxIds }) => ({ id, mailboxIds })));
+      const [, answer] = envelope.methodResponses?.find(([name]) => name === "Email/set") ?? [];
+      moved.push(...Object.keys(answer?.updated ?? {}));
+      refused.push(...Object.keys(answer?.notUpdated ?? {}));
+      return findJmapResponseError(envelope, "Move messages");
+    };
+    for (const ids of chunkArray(messageIds, this.getEmailGetChunkSize())) {
+      const error = await moveChunk(ids).catch((failure: unknown) => failure);
+      if (error) return { origins, moved, refused, error };
+    }
+    return { origins, moved, refused, error: null };
   }
 
-  async emptyMailbox(session: JmapSession, mailboxId: string): Promise<number> {
-    return drainMailboxInBatches({
-      listIds: async (limit) =>
-        (
-          await this.getMailboxMessageIds(session, mailboxId, {
-            limit,
-            position: 0,
-          })
-        ).ids,
-      apply: (ids) => this.bulkDestroyMessages(session, ids),
-    });
+  /** Undo for a move: puts back every message still where the move left it, and returns the others with the folders they are in now. */
+  async restoreMessageMailboxes(
+    session: JmapSession,
+    restores: MailMailboxRestore[],
+    movedTo: string,
+  ): Promise<MailMailboxRestore[]> {
+    const accountId = this.requirePrimaryAccountId(session);
+    const originals = new Map(restores.map((restore) => [restore.id, restore]));
+    const left = await this.changeUnmoved(
+      session,
+      [...originals.keys()],
+      (folders) => mailFoldersKey(folders) === mailFoldersKey({ [movedTo]: true }),
+      (ids, state) =>
+        buildEmailRestoreMailboxesMethodCall(accountId, ids.flatMap((id) => originals.get(id) ?? []), state),
+      "Restore messages",
+    );
+    return left.filter(({ id, mailboxIds }) => mailFoldersKey(mailboxIds) !== mailFoldersKey(originals.get(id)?.mailboxIds));
+  }
+
+  /** Deletes for good only the mail that is still in this folder, and returns the others with the folders they are in now. */
+  async destroyMessagesIn(session: JmapSession, messageIds: string[], mailboxId: string): Promise<MailMailboxRestore[]> {
+    const accountId = this.requirePrimaryAccountId(session);
+    return this.changeUnmoved(
+      session,
+      messageIds,
+      (folders) => folders[mailboxId] === true,
+      (ids, state) => buildEmailDestroyMethodCall(accountId, ids, state),
+      "Delete messages",
+    );
+  }
+
+  /** Changes the mail whose folders still allow it, and only if nothing changed since they were read, so a move made on another device is never overwritten; returns the rest. */
+  private async changeUnmoved(
+    session: JmapSession,
+    messageIds: string[],
+    isChangeable: (mailboxIds: Record<string, boolean>) => boolean,
+    change: (ids: string[], ifInState: string) => JmapEmailSetMethodCall,
+    context: string,
+  ): Promise<MailMailboxRestore[]> {
+    const accountId = this.requirePrimaryAccountId(session);
+    const left: MailMailboxRestore[] = [];
+    const changeChunk = async (ids: string[], attempt: number): Promise<void> => {
+      const envelope = await this.call(session, MAIL_CAPABILITIES, [
+        ["Email/get", { accountId, ids, properties: ["id", "mailboxIds"] }, "c1"],
+      ]);
+      const { state, list } = this.getMethodResult<{ state: string; list: MailMailboxRestore[] }>(envelope, "Email/get");
+      const folders = new Map(list.map((message) => [message.id, message.mailboxIds]));
+      const isUnmoved = (id: string) => isChangeable(folders.get(id) ?? {});
+      const unmoved = ids.filter(isUnmoved);
+      if (unmoved.length > 0) {
+        const answer = await this.call(session, MAIL_CAPABILITIES, [change(unmoved, state)]);
+        const error = findJmapResponseError(answer, context);
+        const hasChanged = error instanceof MailServerError && error.type === "stateMismatch";
+        if (hasChanged && attempt < MAX_UNMOVED_ATTEMPTS) return changeChunk(ids, attempt + 1);
+        if (error) throw error;
+      }
+      left.push(...ids.filter((id) => !isUnmoved(id)).map((id) => ({ id, mailboxIds: folders.get(id) ?? {} })));
+    };
+    for (const chunk of chunkArray(messageIds, this.getEmailGetChunkSize())) await changeChunk(chunk, 1);
+    return left;
+  }
+
+  /** Deletes for good what is in a folder now; mail that comes in once `onListed` was called stays, and so does what left the folder first, which is returned with where it is. */
+  async emptyMailbox(
+    session: JmapSession,
+    mailboxId: string,
+    onListed?: () => void,
+  ): Promise<{ deletedIds: string[]; left: MailMailboxRestore[] }> {
+    const ids = await this.listMailboxIds(session, mailboxId);
+    onListed?.();
+    const left: MailMailboxRestore[] = [];
+    for (const batch of chunkArray(ids, EMPTY_MAILBOX_BATCH_SIZE))
+      left.push(...(await this.destroyMessagesIn(session, batch, mailboxId)));
+    const leftIds = new Set(left.map(({ id }) => id));
+    return { deletedIds: ids.filter((id) => !leftIds.has(id)), left };
+  }
+
+  private async listMailboxIds(session: JmapSession, mailboxId: string): Promise<string[]> {
+    const ids = new Set<string>();
+    for (;;) {
+      const position = ids.size;
+      const page = await this.getMailboxMessageIds(session, mailboxId, {
+        limit: MAILBOX_IDS_PAGE_SIZE,
+        position,
+        calculateTotal: true,
+      });
+      for (const id of page.ids) ids.add(id);
+      if (ids.size === position || ids.size >= page.total) return [...ids];
+    }
   }
 
   async markMailboxAsRead(

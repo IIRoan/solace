@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { webQueryKeys } from "@/lib/query-keys";
 import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
@@ -124,6 +124,13 @@ function prefetchMonth(queryClient: QueryClient, month: string, timezone: string
   void queryClient.prefetchQuery(options);
 }
 
+const watchCachedEvents = (queryClient: QueryClient, timezone: string, onChange: () => void) =>
+  queryClient.getQueryCache().subscribe(({ type, query }) => {
+    if (type !== "updated" && type !== "removed" && type !== "added") return;
+    const [root, , zone] = query.queryKey;
+    if (root === EVENTS_QUERY_KEY[0] && zone === timezone) onChange();
+  });
+
 export function useCalendarEventsLoader(
   options: UseCalendarEventsLoaderOptions = {},
 ) {
@@ -147,6 +154,8 @@ export function useCalendarEventsLoader(
   const eventsQuery = useQuery({
     ...monthEventsQueryOptions(activeMonth, resolvedTimezone, cacheTimeout),
     enabled: autoRefetch && !!activeMonth,
+    // useApiRecovered reads it again after a reconnect, which would otherwise ask twice.
+    refetchOnReconnect: false,
   });
 
   // Prefetch adjacent months on idle.
@@ -202,6 +211,25 @@ export function useCalendarEventsLoader(
     }
   };
 
+  /** The weeks an open mini calendar shows, which can be in another month than the calendar itself. */
+  const miniCalendarRangeRef = useRef<DateRange | null>(null);
+  const monthsIn = ({ start, end }: DateRange) =>
+    new Set([start, new Date((start.getTime() + end.getTime()) / 2), end].map(instantMonthKey));
+
+  /** Reads the months on screen again; the other loaded ones once they are shown. */
+  const rereadShownMonths = async () => {
+    const beside = miniCalendarRangeRef.current ? monthsIn(miniCalendarRangeRef.current) : new Set<string>();
+    if (activeMonth) beside.delete(activeMonth);
+    // A month that never loaded would wait for the answer to its request from before the outage.
+    await queryClient.cancelQueries({ queryKey: EVENTS_QUERY_KEY });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY }),
+      ...Array.from(beside, (month) =>
+        queryClient.prefetchQuery(monthEventsQueryOptions(month, resolvedTimezone, cacheTimeout)),
+      ),
+    ]);
+  };
+
   const prefetchRange = (range: DateRange) => {
     const midpoint = new Date(
       (range.start.getTime() + range.end.getTime()) / 2,
@@ -209,23 +237,19 @@ export function useCalendarEventsLoader(
     prefetchMonth(queryClient, instantMonthKey(midpoint), resolvedTimezone, cacheTimeout);
   };
 
-  const subscribeToCachedEvents = (onChange: () => void) =>
-    queryClient.getQueryCache().subscribe(({ type, query }) => {
-      if (type !== "updated" && type !== "removed" && type !== "added") return;
-      const [root, , zone] = query.queryKey;
-      if (root === EVENTS_QUERY_KEY[0] && zone === resolvedTimezone) onChange();
-    });
+  const subscribeToCachedEvents = (onChange: () => void) => {
+    const unsubscribe = watchCachedEvents(queryClient, resolvedTimezone, onChange);
+    return () => {
+      miniCalendarRangeRef.current = null;
+      unsubscribe();
+    };
+  };
 
   /** Merges every cached month the range touches (a six-week grid spans up to three), so each month query stays narrow. */
   const getCachedEventsForRange = (range: DateRange): CalendarEvent[] | undefined => {
-    const midpoint = new Date(
-      (range.start.getTime() + range.end.getTime()) / 2,
-    );
-    const months = new Set(
-      [range.start, midpoint, range.end].map(instantMonthKey),
-    );
+    miniCalendarRangeRef.current = range;
     const byId = new Map<string, CalendarEvent>();
-    for (const month of months) {
+    for (const month of monthsIn(range)) {
       const cached = queryClient.getQueryData<CalendarEvent[]>(
         webQueryKeys.monthEvents(month, resolvedTimezone),
       );
@@ -243,6 +267,7 @@ export function useCalendarEventsLoader(
     subscribeToCachedEvents,
     setMonth,
     refetchEvents,
+    rereadShownMonths,
     prefetchRange,
     getCachedEventsForRange,
   };

@@ -20,6 +20,7 @@ import type { StoredMailVault } from "@workspace/calendar-core/mail-key-rotation
 import { assertMailVerificationContext, captureMailVerificationContext } from "./mail-sender-verification";
 import { mailDemoApiService } from "@/lib/mail/api-service";
 import { StalwartJmapClient } from "@/lib/mail/jmap-client";
+import type { MailMailboxMessagesCache } from "@/lib/mail/mail-query-keys";
 import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
 import type {
   JmapEmailMessage,
@@ -33,13 +34,12 @@ import type {
   UserKeyVault,
 } from "@/lib/mail/types";
 
-export type ActiveMailboxState = {
+export type ActiveMailboxState = MailMailboxMessagesCache & {
   client: StalwartJmapClient;
   session: JmapSession;
   mailboxes: JmapMailbox[];
   identities: JmapIdentity[];
   pickerIdentities: JmapIdentity[];
-  messages: JmapEmailMessage[];
   unlockedVault: UserKeyVault;
   /** The stored ciphertext the vault was opened from, which a vault write must replace. */
   storedVault: StoredMailVault;

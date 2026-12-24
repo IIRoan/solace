@@ -510,17 +510,18 @@ export class StalwartJmapClient extends JmapMailClient {
     session: JmapSession,
     mailboxId: string,
     options: { limit: number },
-  ): Promise<{ flags: MailMessageFlags[]; total: number }> {
-    const { messages, total } = await this.queryMessages(
+  ): Promise<{ flags: MailMessageFlags[]; hasMore: boolean }> {
+    const { messages, hasMore } = await this.queryMessages(
       session,
       {
         filter: { inMailbox: mailboxId },
         limit: Math.min(options.limit, this.getEmailGetChunkSize()),
         position: 0,
+        calculateTotal: true,
       },
       { properties: ["id", "keywords", "mailboxIds"] },
     );
-    return { flags: messages, total };
+    return { flags: messages, hasMore };
   }
 
   protected readonly emailViews = {

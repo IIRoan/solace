@@ -110,10 +110,11 @@ export function rollbackOptimisticMove(
   if (snapshot) reinsertUndoneMessages(queryClient, snapshot);
 }
 
-/** Marks what the move touched as stale; the last of several overlapping moves refetches what all of them left stale. */
+/** Marks what the move touched as stale, and the folders that mail it left alone is in now; the last of several overlapping moves refetches what all of them left stale. */
 export async function invalidateMoveLists(
   queryClient: QueryClient,
   snapshot: MailMoveSnapshot | undefined,
+  left: readonly MailMailboxRestore[] = [],
 ) {
   if (!isMoveSessionCurrent(snapshot)) return;
   if (!snapshot) {
@@ -126,6 +127,7 @@ export async function invalidateMoveLists(
   if (snapshot.targetMailboxId) {
     lists.push(QUERY_KEYS.mailMessages(snapshot.targetMailboxId));
   }
+  for (const { mailboxIds } of left) lists.push(...Object.keys(mailboxIds).map(QUERY_KEYS.mailMessages));
   const othersPending =
     queryClient.isMutating({ mutationKey: MAIL_MOVE_MUTATION_KEY }) > 1;
   await Promise.all(

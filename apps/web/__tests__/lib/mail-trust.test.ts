@@ -380,6 +380,7 @@ function mailbox(): ActiveMailboxState {
     identities: [],
     pickerIdentities: [],
     messages: [],
+    hasMore: false,
     selectedMailboxId: null,
     email: key.email,
     accountEncryptedAtRest: true,

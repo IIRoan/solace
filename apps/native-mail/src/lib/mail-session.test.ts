@@ -5,7 +5,8 @@ import { MAIL_AUTH_LIFECYCLE, prepareMailSession, restoreMailSession } from "./m
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { buildMailRuntime } from "./mail/mail-runtime";
 import { clearAttachmentCache } from "./mail/attachment-cache";
-import { ensureVaultLoaded, holdVaultUnlock } from "./mail/mail-crypto";
+import { ensureVaultLoaded } from "./mail/mail-crypto";
+import { holdVaultUnlock } from "./mail/vault-unlock-gate";
 import { resealSavedMailKeys } from "./mail/mail-trust";
 import { bootstrapMailboxForAccount } from "./mail/account-bootstrap";
 import { hydrateMailOfflineSnapshot } from "./mail/mail-offline-snapshot";
@@ -42,6 +43,10 @@ jest.mock("./mail/mail-runtime", () => ({
     mailboxes: [{ id: "folder-1", name: "Projects" }],
   })),
 }));
+jest.mock("./mail/vault-unlock-gate", () => ({
+  holdVaultUnlock: jest.fn(),
+  releaseVaultUnlock: jest.fn(),
+}));
 jest.mock("./mail/mail-sync", () => ({
   getMailSyncState: () => null,
   resetMailSync: jest.fn(),
@@ -61,8 +66,6 @@ jest.mock("./mail/mail-trust", () => ({
   resealSavedMailKeys: jest.fn(async () => undefined),
 }));
 jest.mock("./mail/mail-crypto", () => ({
-  holdVaultUnlock: jest.fn(),
-  releaseVaultUnlock: jest.fn(),
   clearVaultCache: jest.fn(),
   ensureVaultLoaded: jest.fn(async () => ({})),
 }));

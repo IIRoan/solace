@@ -21,6 +21,8 @@ describe("getErrorMessage", () => {
   ])("points at the connection instead of repeating %s", (_source, error) => {
     expect(getErrorMessage(error, "Failed to save.")).toBe("Failed to save. Check your connection and try again.");
     expect(getErrorMessage(error, "Sign-in failed. Please try again.")).toBe("Sign-in failed. Check your connection and try again.");
+    expect(getErrorMessage(error, "Could not load more messages. Pull down to try again.")).toBe("Could not load more messages. Check your connection and try again.");
+    expect(getErrorMessage(error, "Events not imported. Check the file and try again.")).toBe("Events not imported. Check your connection and try again.");
     expect(getErrorMessage(error, "Couldn't save. Check your connection.")).toBe("Couldn't save. Check your connection.");
   });
 });

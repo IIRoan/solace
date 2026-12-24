@@ -414,7 +414,12 @@ it("notes no edit for a save that finishes after the hand-off began", async () =
     ["compose:draft", { fields: expect.objectContaining({ body: "Typed while that was saved" }), identityId: "identity-1", attachments: [], draft: { draftId: "draft-2", saved: false } }],
   ]);
   await act(async () => { autosave?.saveDraft().catch(() => undefined); await settle(); });
-  await act(async () => { autosave?.beginHandOff(); answers[1]?.("draft-3"); await settle(); });
+  await act(async () => {
+    // The draft of the last render, draft-1, is gone by now.
+    expect(autosave?.beginHandOff()).toBe("draft-2");
+    answers[1]?.("draft-3");
+    await settle();
+  });
   expect(saveDraft).toHaveBeenCalledTimes(2);
   expect(mockNoteOutgoingEdit).toHaveBeenCalledTimes(1);
   act(() => root.unmount());
