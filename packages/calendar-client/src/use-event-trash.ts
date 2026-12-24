@@ -77,9 +77,10 @@ export function useRestoreTrashedEvent(platform: EventTrashPlatform) {
   });
 }
 
-export function useEventTrash(platform: EventTrashPlatform) {
+/** `enabled` is off while nothing shows the trash, which can hold hundreds of entries to read and open. */
+export function useEventTrash(platform: EventTrashPlatform, enabled = true) {
   const queryClient = useQueryClient();
-  const trash = useQuery(eventTrashQueryOptions(platform.api));
+  const trash = useQuery({ ...eventTrashQueryOptions(platform.api), enabled });
   const restore = useRestoreTrashedEvent(platform);
   const deleteOptions = deleteTrashedEventMutationOptions(platform.api, queryClient);
   const deleteForever = useMutation({

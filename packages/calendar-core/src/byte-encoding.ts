@@ -29,8 +29,21 @@ export function setBase64Decoder(decode: ((base64: string) => ArrayBuffer) | nul
   platformBase64Decoder = decode;
 }
 
-/** Padded standard base64 through the runtime's own `atob`, so malformed input fails the same way on every platform. */
+/** Null for input the platform's decoder may read differently than `atob`, which then decides. */
+function decodeOnPlatform(base64: string): Uint8Array<ArrayBuffer> | null {
+  if (!platformBase64Decoder || base64.length % 4 !== 0) return null;
+  if (/[^A-Za-z0-9+/]/.test(base64.replace(/={1,2}$/, ""))) return null;
+  try {
+    return new Uint8Array(platformBase64Decoder(base64));
+  } catch {
+    return null;
+  }
+}
+
+/** Padded standard base64; malformed input fails as `atob` does on every platform. */
 export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const decoded = decodeOnPlatform(base64);
+  if (decoded) return decoded;
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
 
@@ -56,9 +69,5 @@ export function base64UrlToArrayBuffer(value: string): ArrayBuffer {
 }
 
 export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
-  // Native decoders may accept malformed input that atob rejects.
-  if (platformBase64Decoder && value.length % 4 !== 1 && !/[^A-Za-z0-9_-]/.test(value)) {
-    return new Uint8Array(platformBase64Decoder(paddedBase64(value)));
-  }
   return base64ToBytes(paddedBase64(value));
 }

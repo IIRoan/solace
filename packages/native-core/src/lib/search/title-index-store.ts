@@ -1,12 +1,12 @@
+import { File } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
 import * as SecureStore from "expo-secure-store";
 import {
-  decryptSearchShard,
-  encryptSearchShard,
+  decryptLocalJson,
+  encryptLocalJson,
   exportLocalSearchIndexKey,
   generateLocalSearchIndexKey,
   importLocalSearchIndexKey,
-  type EncryptedSearchShard,
   type TitleIndexDocument,
   type TitleIndexShardPayload,
   type PrivateSearchCoverage,
@@ -48,18 +48,6 @@ function deleteBackedUpShard(): Promise<void> {
 
 function additionalData(accountId: string): string {
   return `title:${accountId}`;
-}
-
-/** Guards the on-disk shard envelope before it reaches decryptSearchShard. */
-function isEncryptedSearchShard(value: unknown): value is EncryptedSearchShard {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as Record<string, unknown>;
-  return (
-    candidate.version === 1 &&
-    candidate.algorithm === "AES-GCM" &&
-    typeof candidate.iv === "string" &&
-    typeof candidate.ciphertext === "string"
-  );
 }
 
 export async function isNativeTitleIndexEnabled(): Promise<boolean> {
@@ -150,9 +138,8 @@ export async function loadNativeTitleIndexSnapshot(
       const key = await readKey();
       if (!key) return null;
       if (!request.isCurrent()) return empty();
-      const parsed: unknown = JSON.parse(await FileSystem.readAsStringAsync(shardPath()));
-      if (!isEncryptedSearchShard(parsed)) return null;
-      const payload = await decryptSearchShard<TitleIndexShardPayload>(key, parsed, { additionalData: additionalData(accountId) });
+      const sealed = await new File(shardPath()).bytes();
+      const payload = await decryptLocalJson<TitleIndexShardPayload>(key, sealed, additionalData(accountId));
       if (!Array.isArray(payload.documents)) return null;
       return { documents: payload.documents, coverage: parsePrivateSearchCoverage(payload.coverage) };
     } catch {
@@ -187,12 +174,9 @@ export async function saveNativeTitleIndex(input: {
         indexedAt: new Date().toISOString(),
         coverage: input.coverage,
       };
-      const shard = await encryptSearchShard(key, payload, {
-        additionalData: additionalData(input.accountId),
-        itemCount: input.documents.length,
-      });
+      const sealed = await encryptLocalJson(key, payload, additionalData(input.accountId));
       if (!request.isCurrent()) return false;
-      await FileSystem.writeAsStringAsync(shardPath(), JSON.stringify(shard));
+      await new File(shardPath()).write(sealed);
       return true;
     })) ?? false
   );

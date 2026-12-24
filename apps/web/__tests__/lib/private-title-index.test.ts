@@ -2,8 +2,8 @@ import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import {
   generateLocalSearchIndexKey,
-  decryptSearchShard,
-  encryptSearchShard,
+  decryptLocalJson,
+  encryptLocalJson,
   type TitleIndexShardPayload,
   searchTitleIndex,
 } from "@workspace/calendar-core";
@@ -42,7 +42,7 @@ jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     getEventSearchCorpus: async () => {
       mockCorpus();
-      return { events: [], nextOffset: null };
+      return { events: [], nextAfterId: null };
     },
   },
 }));
@@ -277,16 +277,9 @@ describe("web private body index", () => {
   it("keeps documents when stored coverage is malformed or from a newer version", async () => {
     const built = await rebuildPrivateTitleIndex({ accountId: "u1", queryClient: new QueryClient() });
     if (!mockRecord) throw new Error("Fixture index was not written.");
-    const payload = await decryptSearchShard<TitleIndexShardPayload>(
-      mockKey,
-      mockRecord.shard,
-      { additionalData: "title-index:u1" },
-    );
-    mockRecord.shard = await encryptSearchShard(
-      mockKey,
-      { ...payload, coverage: { version: 99 } },
-      { additionalData: "title-index:u1" },
-    );
+    const payload = await decryptLocalJson<TitleIndexShardPayload>(mockKey, mockRecord.sealed, "title-index:u1");
+    mockRecord.sealed = await encryptLocalJson(mockKey, { ...payload, coverage: { version: 99 } }, "title-index:u1");
+    mockRecord.revision = "written by another tab";
     const loaded = await loadPrivateTitleIndex("u1");
     expect(loaded.documents).toEqual(built.documents);
     expect(loaded.coverage.titles.state).toBe("unknown");

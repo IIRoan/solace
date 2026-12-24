@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { webQueryKeys } from "@/lib/query-keys";
-import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import {
   EVENTS_QUERY_KEY,
   type CalendarEvent,
@@ -50,6 +50,15 @@ export function monthFetchRange(month: string, timezone: string): DateRange {
     MONTH_PADDING_DAYS,
     timezone,
   );
+}
+
+const MONTH_KEY = /^\d{4}-\d{2}$/;
+
+/** What a cached event list covers, or null for the lists under "events" that are not one month. */
+export function eventsQueryRange([, month, zone]: QueryKey, timezone: string): DateRange | null {
+  return typeof month === "string" && MONTH_KEY.test(month)
+    ? monthFetchRange(month, typeof zone === "string" ? zone : timezone)
+    : null;
 }
 
 /** Stable string key for a calendar month: `"YYYY-MM"`. */

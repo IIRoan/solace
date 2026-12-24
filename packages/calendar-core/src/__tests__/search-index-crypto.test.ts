@@ -1,10 +1,12 @@
 import { describe, expect, it, jest } from "@jest/globals";
-import { base64UrlToBytes, setBase64Decoder } from "../byte-encoding";
+import { base64ToBytes, base64UrlToBytes, setBase64Decoder } from "../byte-encoding";
 import {
   bytesToBase64Url,
   decryptLocalFile,
+  decryptLocalJson,
   decryptSearchShard,
   encryptLocalFile,
+  encryptLocalJson,
   encryptSearchShard,
   exportLocalSearchIndexKey,
   generateLocalSearchIndexKey,
@@ -33,6 +35,24 @@ describe("private search shard crypto", () => {
     }
   });
 
+  it("decodes a file on the platform, and leaves what it refuses or could misread to atob", () => {
+    const decode = jest.fn((value: string) => {
+      if (value === "QR==") throw new Error("Trailing bits");
+      return Uint8Array.from(Buffer.from(value, "base64")).buffer;
+    });
+    setBase64Decoder(decode);
+    try {
+      expect(base64ToBytes("+/8=")).toEqual(new Uint8Array([251, 255]));
+      expect(base64ToBytes("QR==")).toEqual(new Uint8Array([65]));
+      expect(decode).toHaveBeenCalledTimes(2);
+      expect(base64ToBytes("QUJD\nREVG")).toEqual(new TextEncoder().encode("ABCDEF"));
+      for (const malformed of ["Q===", "QQ=Q", "QU@D", "QUJDR"]) expect(() => base64ToBytes(malformed)).toThrow();
+      expect(decode).toHaveBeenCalledTimes(2);
+    } finally {
+      setBase64Decoder(null);
+    }
+  });
+
   it("opens a sealed file only whole and in the place it was sealed for", async () => {
     const key = await generateLocalSearchIndexKey();
     const bytes = new TextEncoder().encode("Private attachment");
@@ -41,6 +61,15 @@ describe("private search shard crypto", () => {
     expect(new Uint8Array(await decryptLocalFile(key, sealed, "file:user-1"))).toEqual(new Uint8Array(bytes));
     await expect(decryptLocalFile(key, sealed, "file:user-2")).rejects.toThrow();
     await expect(decryptLocalFile(key, sealed.slice(0, -1), "file:user-1")).rejects.toThrow();
+  });
+
+  it("opens a sealed value only for the account it was sealed for", async () => {
+    const key = await generateLocalSearchIndexKey();
+    const payload = { documents: [{ id: "calendar:1", title: "Private café planning" }] };
+    const sealed = await encryptLocalJson(key, payload, "title:user-1");
+    expect(Buffer.from(sealed).includes("Private")).toBe(false);
+    await expect(decryptLocalJson(key, sealed, "title:user-1")).resolves.toEqual(payload);
+    await expect(decryptLocalJson(key, sealed, "title:user-2")).rejects.toThrow();
   });
 
   it("round-trips a shard spanning multiple base64 encoding chunks", async () => {

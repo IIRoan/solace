@@ -140,7 +140,8 @@ function parseEvent(
   component: IcsComponent,
   fallback: string,
 ): ParsedImportEvent {
-  const event = new ICAL.Event(component);
+  // Without a list, ical.js searches the whole file for this event's overrides, which are read on their own here.
+  const event = new ICAL.Event(component, { exceptions: [] });
   if (
     !event.uid ||
     !component.hasProperty("dtstart") ||

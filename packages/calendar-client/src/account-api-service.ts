@@ -30,8 +30,8 @@ export class AccountApiService {
   }
 
   async getAuthStatus(): Promise<Schema<"AuthStatus">> {
+    // The API answers no-store; asking for it here makes Chrome repeat the preflight on every load.
     return this.client.get("/api/account/auth-status", {
-      cache: "no-store",
       retries: 0,
       timeout: 2_000,
     });

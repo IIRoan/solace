@@ -361,10 +361,10 @@ export function ComposeForm({
     composeDraftFrom,
     composeAnswersMasked,
     quotedAttachments,
-    requestComposeClose,
     plainTextMode,
     setPlainTextMode,
   } = useMailCompose();
+  const { requestComposeClose } = useMailComposeChrome();
   const { settings: composeSettings } = useMailComposeSettings();
   const [attachmentWarning, setAttachmentWarning] = useState<{
     open: boolean;
@@ -1333,8 +1333,7 @@ export function ComposeDialog({
   activeMailbox,
   scheduling,
 }: ComposeDialogProps) {
-  const { isComposeOpen, isComposeMinimized: minimized, setIsComposeMinimized } = useMailComposeChrome();
-  const { requestComposeClose } = useMailCompose();
+  const { isComposeOpen, isComposeMinimized: minimized, setIsComposeMinimized, requestComposeClose } = useMailComposeChrome();
   const isMobile = useIsMobile();
   const open = isComposeOpen;
   const { size, windowRef, handleProps } = useComposeWindowSize();

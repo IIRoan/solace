@@ -1,8 +1,9 @@
+import { File } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
 import * as SecureStore from "expo-secure-store";
 import {
-  decryptSearchShard,
-  encryptSearchShard,
+  decryptLocalJson,
+  encryptLocalJson,
   exportLocalSearchIndexKey,
   generateLocalSearchIndexKey,
   importLocalSearchIndexKey,
@@ -95,14 +96,8 @@ export async function loadMailOfflineSnapshot(
       if (!info.exists) return null;
       const key = await readMailOfflineKey();
       if (!key) throw new Error("Mailbox snapshot key is unavailable.");
-      const raw: unknown = JSON.parse(
-        await FileSystem.readAsStringAsync(snapshotPath()),
-      );
-      if (!isEncryptedSearchShard(raw))
-        throw new Error("Mailbox snapshot is unreadable.");
-      const snapshot = await decryptSearchShard<unknown>(key, raw, {
-        additionalData: additionalData(userId),
-      });
+      const sealed = await new File(snapshotPath()).bytes();
+      const snapshot = await decryptLocalJson<unknown>(key, sealed, additionalData(userId));
       if (!isMailOfflineSnapshot(snapshot) || snapshot.userId !== userId) {
         throw new Error("Mailbox snapshot belongs to another account.");
       }
@@ -127,12 +122,9 @@ export async function saveMailOfflineSnapshot(
   await mailOfflineStore.run(isCurrent, async () => {
     const key = await getOrCreateMailOfflineKey();
     if (!isCurrent()) return;
-    const shard = await encryptSearchShard(key, snapshot, {
-      additionalData: additionalData(snapshot.userId),
-      itemCount: snapshot.lists.length,
-    });
+    const sealed = await encryptLocalJson(key, snapshot, additionalData(snapshot.userId));
     if (!isCurrent()) return;
-    await FileSystem.writeAsStringAsync(snapshotPath(), JSON.stringify(shard));
+    await new File(snapshotPath()).write(sealed);
   });
 }
 

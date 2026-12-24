@@ -1,0 +1,30 @@
+diff --git a/dist/openpgp.mjs b/dist/openpgp.mjs
+index d40fa849d7f6c373dd039366ad3fb3f4a5e77bc6..d87056bf9b11dcd068791c1fc075922aca9cfbd4 100644
+--- a/dist/openpgp.mjs
++++ b/dist/openpgp.mjs
+@@ -9109,8 +9109,10 @@ async function OCB(cipher, key) {
+     // `encipher` and `decipher` cannot be async, since `crypt` shares state across calls,
+     // hence its execution cannot be broken up.
+     // As a result, WebCrypto cannot currently be used for `encipher`.
+-    const encipher = block => cbc(key, zeroBlock, { disablePadding: true }).encrypt(block);
+-    const decipher = block => cbc(key, zeroBlock, { disablePadding: true }).decrypt(block);
++    const encryptionSchedule = unsafe.expandKeyLE(key);
++    const decryptionSchedule = unsafe.expandKeyDecLE(key);
++    const encipher = block => unsafe.encryptBlock(encryptionSchedule, block.slice());
++    const decipher = block => unsafe.decryptBlock(decryptionSchedule, block.slice());
+     let mask;
+     constructKeyVariables();
+     function constructKeyVariables() {
+diff --git a/package.json b/package.json
+index 20eb4d070dc6c6a8db307eef39c1b2c567f4e2e3..ef71af711e39a1975902b9ae07daa17d7b4f42f1 100644
+--- a/package.json
++++ b/package.json
+@@ -29,7 +29,7 @@
+   "exports": {
+     ".": {
+       "types": "./dist/types/index.d.ts",
+-      "browser": "./dist/openpgp.min.mjs",
++      "browser": "./dist/openpgp.mjs",
+       "import": "./dist/node/openpgp.mjs",
+       "require": "./dist/node/openpgp.min.cjs"
+     },

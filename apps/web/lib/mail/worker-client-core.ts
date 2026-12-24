@@ -277,6 +277,15 @@ export class MailCryptoWorkerClient {
     return this.call<{ cleared: boolean }>("CLEAR_ACTIVE_VAULT");
   }
 
+  /** Loads the worker's code early; a failure shows up in the first real request. */
+  warm(): void {
+    try {
+      this.getWorker();
+    } catch {
+      this.worker = null;
+    }
+  }
+
   dispose(): void {
     this.vaultGeneration += 1;
     this.verificationContext = null;

@@ -158,7 +158,7 @@ export async function countAccountKeyUse(
   };
 }
 
-/** A bounded keyset pass checkpoints attempted rows; a later pass retries unreadable ciphertext. */
+/** A bounded keyset pass checkpoints attempted rows; a later pass retries unreadable ciphertext. Without a retired key there is nothing to re-seal. */
 export async function resealRetainedContent(
   client: HttpClient,
   provider: E2eeProvider,
@@ -166,7 +166,7 @@ export async function resealRetainedContent(
 ): Promise<void> {
   const sessionCurrent = await provider.captureSessionGuard();
   const isCurrent = () => providerCurrent() && sessionCurrent();
-  if (!isCurrent()) return;
+  if (!(await provider.holdsRetiredKey()) || !isCurrent()) return;
   let saved = await provider.readRetainedContentProgress(isCurrent);
   if (!isCurrent()) return;
   const opened =

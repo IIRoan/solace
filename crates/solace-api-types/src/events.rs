@@ -246,9 +246,9 @@ pub struct SearchLabel {
 #[serde(rename_all = "camelCase")]
 pub struct EventSearchCorpus {
     pub events: Vec<Event>,
-    pub total: i64,
+    /// The next page's `afterId`; null on the last page.
     #[schema(required = true)]
-    pub next_offset: Option<i64>,
+    pub next_after_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -382,10 +382,9 @@ pub struct EventSearchQuery {
 pub struct EventSearchCorpusQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<i64>,
+    /// The last page's `nextAfterId`; events come by id, so an edit between pages never hides one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offset: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_after: Option<String>,
+    pub after_id: Option<String>,
     /// Only invitation copies still stored readable, declined ones included, for the device to seal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readable_invitations: Option<bool>,

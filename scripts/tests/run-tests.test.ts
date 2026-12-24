@@ -148,7 +148,7 @@ describe("required Tests check", () => {
 
 describe("closed PR cleanup", () => {
   const { jobs } = z.object({
-    on: z.object({ pull_request_target: z.object({ types: z.tuple([z.literal("closed")]) }) }),
+    on: z.object({ pull_request: z.object({ types: z.tuple([z.literal("closed")]) }) }),
     jobs: z.object({ cancel: z.object({ steps: z.tuple([z.object({ run: z.string() })]) }) }),
   }).parse(workflow("cancel-closed-pr"));
 
@@ -171,7 +171,7 @@ describe("closed PR cleanup", () => {
     ].join("\n");
     const result = Bun.spawnSync(["bash", "-c", script], {
       env: {
-        GITHUB_REPOSITORY: "example/solace", HEAD_OWNER: "example", PR: "7", OPEN: open,
+        GITHUB_REPOSITORY: "example/solace", GITHUB_RUN_ID: "10", HEAD_OWNER: "example", PR: "7", OPEN: open,
         HEAD_REF: candidate.head_branch, HEAD_REPO: "42", CLOSED_AT: "2026-12-01T11:00:00Z",
         RUNS: JSON.stringify({ workflow_runs: [
           candidate,
@@ -183,6 +183,7 @@ describe("closed PR cleanup", () => {
           { ...candidate, id: 7, pull_requests: [{ number: 8 }] },
           { ...candidate, id: 8, status: "completed" },
           { ...candidate, id: 9, created_at: "2026-12-01T11:03:00Z" },
+          { ...candidate, id: 10, created_at: "2026-12-01T11:00:00Z" },
         ] }),
       },
     });

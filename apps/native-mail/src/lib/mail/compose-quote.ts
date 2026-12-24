@@ -14,16 +14,6 @@ import {
 import { limitMailQuoteContent } from "@workspace/calendar-core/mail-mime-limits";
 import type { JmapEmailMessage, MailAddress } from "./types";
 
-export function prefixSubject(
-  value: string | null | undefined,
-  prefix: "Re:" | "Fwd:",
-) {
-  const normalized = value?.trim() || "(no subject)";
-  return normalized.toLowerCase().startsWith(prefix.toLowerCase())
-    ? normalized
-    : `${prefix} ${normalized}`;
-}
-
 export function formatAddressList(addresses: MailAddress[] | undefined): string {
   return (addresses ?? [])
     .map((entry) => entry.email?.trim())

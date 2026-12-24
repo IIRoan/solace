@@ -14,6 +14,7 @@ import type {
   UpdateEventRequest,
 } from "@workspace/calendar-core";
 import {
+  getLegacyAccountKeys,
   hydrateEncryptedName,
   openEncryptedEvent,
   openEncryptedEvents,
@@ -101,6 +102,11 @@ export class WebE2eeProvider implements E2eeProvider {
   async captureSessionGuard(): Promise<() => boolean> {
     const session = await getE2eeSession();
     return () => session !== null && getActiveE2eeSession() === session;
+  }
+
+  async holdsRetiredKey(): Promise<boolean> {
+    const session = await getE2eeSession();
+    return session !== null && getLegacyAccountKeys(session.accountKey).length > 0;
   }
 
   async readRetainedContentProgress(

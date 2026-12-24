@@ -1,3 +1,4 @@
+import ICAL from "ical.js";
 import { buildIcsCalendar, type IcsBuildEventInput } from "@workspace/calendar-ics";
 import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import { parseIcsImport } from "../ics-import";
@@ -208,6 +209,24 @@ END:VEVENT`;
     ]);
   });
 
+  it("reads half-hour and quarter-hour offsets where Intl knows only named zones, as on a phone", () => {
+    const { DateTimeFormat } = Intl;
+    const namedZonesOnly = jest.spyOn(Intl, "DateTimeFormat").mockImplementation(((locale, options) => {
+      if (/^[+-]\d/.test(options?.timeZone ?? "")) throw new RangeError("Invalid timezone name!");
+      return new DateTimeFormat(locale, options);
+    }) as typeof Intl.DateTimeFormat);
+    try {
+      const result = parseIcsImport(
+        wrap(["+0845", "-0930"].map((tzid) => `BEGIN:VEVENT\r\nUID:${tzid}\r\nDTSTART;TZID=${tzid}:20260715T090000\r\nSUMMARY:Zone\r\nEND:VEVENT`).join("\r\n")),
+        "Europe/Amsterdam",
+      );
+      expect(result.errors).toEqual([]);
+      expect(result.events.map(({ start }) => start)).toEqual(["2026-07-15T00:15:00.000Z", "2026-07-15T18:30:00.000Z"]);
+    } finally {
+      namedZonesOnly.mockRestore();
+    }
+  });
+
   it("reads a custom TZID by its own VTIMEZONE, even one defined after the event", () => {
     const result = parseIcsImport(
       wrap(`BEGIN:VEVENT
@@ -313,6 +332,18 @@ END:VEVENT`),
       ["host@example.com", "organizer"],
       ["guest@example.com", "attendee"],
     ]);
+  });
+
+  it("looks through the file's events once, not once per event", () => {
+    const listed = jest.spyOn(ICAL.Component.prototype, "getAllSubcomponents");
+    const event = (uid: string) =>
+      `BEGIN:VEVENT\r\nUID:${uid}\r\nDTSTART:20260601T090000Z\r\nDTEND:20260601T100000Z\r\nSUMMARY:Review\r\nEND:VEVENT`;
+    try {
+      expect(parseIcsImport(wrap(["a", "b", "c", "d"].map(event).join("\r\n")), "UTC").events).toHaveLength(4);
+      expect(listed.mock.calls.filter(([name]) => name === "vevent")).toHaveLength(1);
+    } finally {
+      listed.mockRestore();
+    }
   });
 
   it("shows a single UTC event in the calendar's zone without moving its instant", () => {
