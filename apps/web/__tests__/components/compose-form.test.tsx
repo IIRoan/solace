@@ -4,6 +4,7 @@ import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { resolveMailServerLimits } from "@workspace/calendar-core";
+import { toast } from "sonner";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -36,6 +37,7 @@ jest.mock("@/hooks/use-recent-contacts", () => ({
 }));
 
 const mockEditorFocus = jest.fn();
+let mockUploadToEditor: ((file: File) => Promise<unknown>) | undefined;
 const mockPrepareOutgoingImageFiles = jest.fn(async (files: File[]) =>
   files.map((file) => new File(["clean"], `clean-${file.name}`, { type: file.type })),
 );
@@ -55,16 +57,23 @@ jest.mock("@/components/mail/rich-text-editor", () => {
     RichTextEditor: ({
       errorId,
       onEditorReady,
+      onImageUpload,
     }: {
       errorId?: string;
-      onEditorReady?: (editor: { commands: { focus: typeof mockEditorFocus } }) => void;
+      onEditorReady?: (editor: { commands: { focus: typeof mockEditorFocus }; isDestroyed: boolean }) => void;
+      onImageUpload?: (file: File) => Promise<unknown>;
     }) => {
       const onEditorReadyRef = useRef(onEditorReady);
       useEffect(() => {
         onEditorReadyRef.current = onEditorReady;
+        mockUploadToEditor = onImageUpload;
       });
       useEffect(() => {
-        onEditorReadyRef.current?.({ commands: { focus: mockEditorFocus } });
+        const editor = { commands: { focus: mockEditorFocus }, isDestroyed: false };
+        onEditorReadyRef.current?.(editor);
+        return () => {
+          editor.isDestroyed = true;
+        };
       }, []);
       return <div data-testid="editor" aria-describedby={errorId} />;
     },
@@ -82,10 +91,15 @@ let root: Root;
 type SendOptions = { skipAttachmentCheck?: boolean; sendAt?: string };
 let onSend: jest.Mock<(options?: SendOptions) => Promise<void>>;
 
-function renderForms(autoFocusForm: boolean, isBusy = false) {
+const uploadImage = jest.fn(async (file: File) => ({ src: "data:image/png;base64,AA==", cid: `${file.name}@solace` }));
+
+/** Another `editor` is another form over the same message, as the full editor is. */
+function renderForms(autoFocusForm: boolean, isBusy = false, editor = "docked") {
   const form = (autoFocus: boolean) => (
     <ComposeForm
+      key={`${editor}-${autoFocus}`}
       identities={[]}
+      onImageUpload={uploadImage}
       fallbackFromEmail="me@solace.onl"
       onClose={jest.fn()}
       onSend={onSend}
@@ -229,6 +243,57 @@ describe("ComposeForm", () => {
     expect(button("Send").hasAttribute("aria-disabled")).toBe(false);
     await act(async () => { button("Send").click(); });
     expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds Send back in the full editor too until a file picked before it opened has been read, and keeps the file", async () => {
+    type(field("To"), "alice@example.com");
+    type(field("Subject"), "Trip");
+    let read = () => {};
+    mockPrepareOutgoingImageFiles.mockImplementationOnce((files) => new Promise((resolve) => { read = () => resolve(files); }));
+    await act(async () => { drop(new File(["photo"], "trip.jpg", { type: "image/jpeg" })); });
+    renderForms(false, false, "full");
+    await act(async () => { button("Send").click(); });
+    expect(button("Send").getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { read(); });
+    expect(button("Send").hasAttribute("aria-disabled")).toBe(false);
+    await act(async () => { button("Send").click(); });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(getMailComposeBridge()?.getDraft().attachments.map(({ name }) => name)).toEqual(["trip.jpg"]);
+  });
+
+  it("puts a photo from the text into the full editor when that opened while the photo was prepared", async () => {
+    act(() => getMailComposeBridge()?.openNewCompose());
+    let prepared = () => {};
+    uploadImage.mockImplementationOnce((file) => new Promise((resolve) => { prepared = () => resolve({ src: "data:image/png;base64,AA==", cid: `${file.name}@solace` }); }));
+    let inserted: Promise<unknown> | undefined;
+    await act(async () => { inserted = mockUploadToEditor?.(new File(["photo"], 'a "b".png', { type: "image/png" })); });
+    renderForms(false, false, "full");
+    expect(button("Send").getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { prepared(); });
+    expect(await inserted).toBeNull();
+    expect(button("Send").hasAttribute("aria-disabled")).toBe(false);
+    expect(getMailComposeBridge()?.getDraft().htmlBody).toMatch(/^<p><img src="data:image\/png;base64,AA==" alt="a &quot;b&quot;\.png" data-cid="a (&quot;|")b\1\.png@solace"><\/p>/);
+  });
+
+  it.each(["read", "refused"])("ignores a file of a message that is gone by the time it is %s, and does not hold the next one back", async (outcome) => {
+    act(() => getMailComposeBridge()?.openNewCompose());
+    let settle = () => {};
+    mockPrepareOutgoingImageFiles.mockImplementationOnce((files) => new Promise((resolve, reject) => {
+      settle = () => (outcome === "read" ? resolve(files) : reject(new Error("Damaged")));
+    }));
+    await act(async () => { drop(new File(["photo"], "trip.jpg", { type: "image/jpeg" })); });
+    expect(button("Send").getAttribute("aria-disabled")).toBe("true");
+    act(() => getMailComposeBridge()?.seedNewMessage({ email: "carol@solace.test" }));
+    expect(button("Send").hasAttribute("aria-disabled")).toBe(false);
+    let read = () => {};
+    mockPrepareOutgoingImageFiles.mockImplementationOnce((files) => new Promise((resolve) => { read = () => resolve(files); }));
+    await act(async () => { drop(new File(["plan"], "plan.txt", { type: "text/plain" })); });
+    await act(async () => { settle(); });
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(button("Send").getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { read(); });
+    expect(button("Send").hasAttribute("aria-disabled")).toBe(false);
+    expect(getMailComposeBridge()?.getDraft().attachments.map(({ name }) => name)).toEqual(["plan.txt"]);
   });
 
   it("keeps the files of a message that is being sent", async () => {

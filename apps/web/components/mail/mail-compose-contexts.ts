@@ -23,6 +23,10 @@ export type MailComposeFieldsContextValue = {
   setPlainTextMode: (plainTextMode: boolean) => void;
   composeAttachments: File[];
   setComposeAttachments: React.Dispatch<React.SetStateAction<File[]>>;
+  /** Files being read for this message; it is not sent before they are in it. */
+  preparingFiles: number;
+  /** Counts `work` as such a file, whichever editor shows the message by then; null once the message is gone. */
+  whilePreparing: <Result>(work: Promise<Result>) => Promise<Result | null>;
   mailServerLimits: MailServerLimits;
   selectedIdentityId: string | null;
   setSelectedIdentityId: (id: string | null) => void;

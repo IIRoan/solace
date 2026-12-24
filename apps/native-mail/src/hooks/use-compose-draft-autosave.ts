@@ -38,6 +38,8 @@ type ComposeDraftAutosaveInput = Omit<DraftFields, "htmlBody"> & {
   sendScope: string;
   runtime: MailRuntime | undefined;
   enabled: boolean;
+  /** Its text is not in compose yet, so storing what is there would lose it. */
+  loading?: boolean;
   /** Empty while composing plain text. */
   htmlBody: string;
   /** Never part of a draft, but kept on this device with a message that was brought back. */
@@ -101,7 +103,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
 
   /** Updates this device's copy of a message that was brought back, always to what compose shows now, so its files and recipients belong together. */
   const noteEdit = () => {
-    if (outgoingScopeRef.current) return;
+    if (outgoingScopeRef.current || latestRef.current.loading) return;
     const { sendScope, to, cc, bcc, subject, body, htmlBody, identityId, attachments, draftId } = latestRef.current;
     const fields = { to, cc, bcc, subject, body, htmlBody };
     const draft = { draftId: lastSavedDraftIdRef.current ?? draftId, saved: draftPayload(fields, identityId).key === lastSavedData() };
@@ -114,7 +116,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
 
   const saveDraftOnce = async (htmlBody: string): Promise<DraftSaveResult> => {
     if (!draftHasContent) return { status: "empty" };
-    if (!input.runtime) return { status: "failed" };
+    if (!input.runtime || input.loading) return { status: "failed" };
 
     const { to, cc, bcc, bodies, key: payloadKey } = draftPayload({ ...input, htmlBody }, input.identityId);
     // A save queued behind an autosave runs with its render's draftId, which that autosave already replaced.
@@ -264,14 +266,14 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     input.to,
   ]);
 
-  const notedAttachmentsRef = useRef<PendingComposeAttachment[] | null>(null);
+  const notedAttachmentsRef = useRef(input.attachments);
   const noteAttachments = useEffectEvent(noteEdit);
   // At once instead of with the next save: a file that was removed must not come back, whatever happens to the app.
   useEffect(() => {
-    const opened = notedAttachmentsRef.current === null;
+    if (input.loading || notedAttachmentsRef.current === input.attachments) return;
     notedAttachmentsRef.current = input.attachments;
-    if (!opened) noteAttachments();
-  }, [input.attachments]);
+    noteAttachments();
+  }, [input.attachments, input.loading]);
 
   // Each save replaces the draft id, so refresh the Drafts list once compose unmounts to reopen the latest copy.
   useEffect(

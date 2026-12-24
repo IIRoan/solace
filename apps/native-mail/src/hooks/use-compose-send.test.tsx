@@ -830,11 +830,10 @@ describe("native reply send headers", () => {
     expect(await messagesAfterRelaunch()).toMatchObject([{ mayBeOut: false, attempt: { accountId: "account", acknowledged: RECEIPT } }]);
   });
 
-  it("keeps when an earlier version goes out with the message it stands for", async () => {
-    const until = "2099-01-01T09:00:00Z";
+  it.each([undefined, "2099-01-01T09:00:00Z"])("keeps that an earlier version is out, and until when it waits (%p), with the message it stands for", async (until) => {
     mockSendMessage.mockRejectedValueOnce(new EarlierVersionSentError(undefined, until));
     await send(undefined, { sendScope: STORED_SCOPE });
-    const kept = [expect.objectContaining({ earlierScheduledFor: until })];
+    const kept = [expect.objectContaining({ earlierVersion: { scheduledFor: until ?? null } })];
     // Written after compose is told, so it is read until it is there.
     let messages: unknown[] = [];
     for (const deadline = Date.now() + 5_000; !expect.arrayContaining(kept).asymmetricMatch(messages) && Date.now() < deadline;) {

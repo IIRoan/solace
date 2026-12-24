@@ -146,10 +146,10 @@ export function useComposeSend({
     const unconfirmed = isUnconfirmedMailSend(err) || hasUnansweredMailSend(sendScope);
     const error = unconfirmed ? UNKNOWN_SUBMISSION : mailErrorMessage(err, "Failed to send message");
     const maybeSent = unconfirmed ? MAY_BE_SENT : null;
-    const earlierScheduledFor = err instanceof EarlierVersionSentError ? err.scheduledFor : undefined;
-    const sent = err instanceof EarlierVersionSentError ? earlierVersionNotice(earlierScheduledFor) : maybeSent;
+    const earlierVersion = err instanceof EarlierVersionSentError ? { scheduledFor: err.scheduledFor ?? null } : null;
+    const sent = earlierVersion ? earlierVersionNotice(earlierVersion.scheduledFor !== null) : maybeSent;
     const refused = err instanceof MailRecipientsRefusedError ? err.message : null;
-    (refused ? noteOutgoingRefused(sendScope) : noteOutgoingAttempt(sendScope, earlierScheduledFor)).catch(() => undefined);
+    (refused ? noteOutgoingRefused(sendScope) : noteOutgoingAttempt(sendScope, earlierVersion)).catch(() => undefined);
     holdFailedSend(sendScope, reopen(draftId, { sendScope, error, draftSaved: saved }), { sent, refused, saved, hasAttachments: attachments.length > 0 });
     if (err instanceof EarlierVersionSentError) announceRefused(err);
   };

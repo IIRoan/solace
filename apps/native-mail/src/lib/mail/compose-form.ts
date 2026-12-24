@@ -35,7 +35,7 @@ export type ComposeFormAction =
   | { type: "hydrateImages"; cidToDataUrl: ReadonlyMap<string, string>; failed: ReadonlySet<string> }
   | { type: "toggleCcBcc" }
   | { type: "seed"; plan: ComposeSeedPlan; replyContext: ReplyContext | null }
-  | { type: "decrypted"; fields: ComposeFields | null; restoredAttachments?: PendingComposeAttachment[] }
+  | { type: "decrypted"; fields: ComposeFields | null }
   | { type: "draftId"; draftId: string | null }
   | { type: "attach"; attachment: PendingComposeAttachment }
   | { type: "detach"; id: string };
@@ -121,7 +121,7 @@ export function composeFormReducer(
     }
     case "decrypted": {
       const next = { ...state, decrypting: false };
-      return action.fields ? withSeed({ ...next, attachments: action.restoredAttachments ?? next.attachments }, action.fields) : next;
+      return action.fields ? withSeed(next, action.fields) : next;
     }
     case "draftId":
       return { ...state, draftId: action.draftId };

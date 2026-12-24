@@ -655,11 +655,6 @@ export function useMailAppContentController(
     setIsFullCompose(true);
   };
 
-  const handleFullComposeSend = async (options?: Parameters<typeof handleSendMessage>[0]) => {
-    await handleSendMessage(options);
-    setIsFullCompose(false);
-  };
-
   return {
     mail,
     composeSessionId,
@@ -799,7 +794,6 @@ export function useMailAppContentController(
     handleSendMessage,
     handleComposeImageUpload,
     handleExpandCompose,
-    handleFullComposeSend,
     closeAttachmentPreview,
     handleCreateMailbox,
     handleDeleteMailbox,

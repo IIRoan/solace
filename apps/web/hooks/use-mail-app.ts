@@ -2027,6 +2027,7 @@ export function useMailApp() {
             copyEmailId = copyEmailId || (await mailbox.client.findScheduledCopy(mailbox.session, submissionId));
             return mailbox.client.cancelHeldSubmission(mailbox.session, { submissionId, copyEmailId, draftsMailboxId });
           },
+          hasCopy: () => Boolean(copyEmailId),
           moveToDrafts: () =>
             mailbox.client.moveCanceledSendToDrafts(mailbox.session, { copyEmailId, draftsMailboxId }),
           onCanceled: () => {

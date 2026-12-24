@@ -1256,10 +1256,11 @@ async function performSend(
     const storedIds = [created?.draft1?.id, created?.[SENT_COPY_CREATION_ID]?.id].filter((id): id is string => Boolean(id) && !destroyed?.includes(id));
     return refuseSend(message, context, storedIds, refusals);
   }
-  const stored = created?.[SENT_COPY_CREATION_ID] ?? created?.draft1;
+  const sentCopy = created?.[SENT_COPY_CREATION_ID];
   const receipt = {
-    emailId: stored?.id ?? "",
-    threadId: stored?.threadId ?? null,
+    // The submitted message is destroyed once it is queued when a sealed copy should have taken its place.
+    emailId: (message.sentCopyCiphertext ? sentCopy : created?.draft1)?.id ?? "",
+    threadId: (sentCopy ?? created?.draft1)?.threadId ?? null,
     submissionId: submission.data.created.s1.id,
     ...acceptedRefusals(refusals),
   };

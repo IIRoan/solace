@@ -143,10 +143,9 @@ describe("planComposeSeed", () => {
     });
   });
 
-  it("takes the text from the draft, and the files from the device, when only the draft has the last text", () => {
-    const attachments = [{ id: "a", name: "a.txt", type: "text/plain", size: 1, bytes: new Uint8Array([1]) }];
-    const params: ComposeRequest = { mode: "draft", messageId: "m1", restore: { fields: null, attachments, draftId: "m1", replyContext: null } };
-    expect(plan({ params })).toMatchObject({ kind: "fields", draftId: "m1", fields: { body: "See you there" }, restoredAttachments: attachments });
+  it("takes the text from the draft, unedited, when only the draft has the last text", () => {
+    const params: ComposeRequest = { mode: "draft", messageId: "m1", restore: { fields: null, attachments: [], draftId: "m1", replyContext: null } };
+    expect(plan({ params })).toEqual({ kind: "fields", draftId: "m1", fields: expect.objectContaining({ body: "See you there" }) });
     expect(plan({ params, sourceMessage: null })).toBeNull();
   });
 

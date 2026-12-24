@@ -308,7 +308,7 @@ function MailFullComposeLayer({
     composeScheduling,
     composeSessionId,
     handleDismissCompose,
-    handleFullComposeSend,
+    handleSendMessage,
     handleComposeImageUpload,
   } = controller;
 
@@ -327,7 +327,7 @@ function MailFullComposeLayer({
           identities={activeMailbox.pickerIdentities}
           fallbackFromEmail={activeMailbox.email ?? accountEmail}
           onClose={() => handleDismissCompose()}
-          onSend={handleFullComposeSend}
+          onSend={handleSendMessage}
           scheduling={composeScheduling}
           onImageUpload={handleComposeImageUpload}
           activeMailbox={{
