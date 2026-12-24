@@ -8,6 +8,7 @@ import { AccountSettingsContent } from "./AccountSettingsContent";
 type AlertButton = { text: string; onPress?: () => void };
 const mockAlert = jest.fn<void, [string, string, AlertButton[]]>();
 const mockSignOut = jest.fn(async () => undefined);
+const mockSignOutElsewhere = jest.fn();
 const mockNavigate = jest.fn<void, [string]>();
 let mockInSheet = true;
 
@@ -49,6 +50,9 @@ jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: (
 jest.mock("@workspace/native-core/hooks/use-native-user-settings", () => ({
   useNativeUserSettings: () => ({ resetSettingsMutation: { isPending: false } }),
 }));
+jest.mock("@workspace/native-core/hooks/use-sign-out-elsewhere", () => ({
+  useSignOutElsewhere: () => ({ mutate: mockSignOutElsewhere, isPending: false }),
+}));
 jest.mock("@workspace/native-core/hooks/use-linked-auth-accounts", () => ({ useLinkedAuthAccounts: () => ({ data: [] }) }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -87,6 +91,36 @@ it("warns before signing out only while a change is still being saved", async ()
     expect(await signOutText()).toBe("End this session on this device.");
     await act(async () => mockAlert.mock.calls.at(-1)?.[2].find(({ text }) => text === "Sign Out")?.onPress?.());
     expect(mockSignOut).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    client.clear();
+  }
+});
+
+it("ends the other sessions only after the person confirms, and keeps this one", async () => {
+  const client = new QueryClient();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <AccountSettingsContent />
+        </QueryClientProvider>,
+      ),
+    );
+    mockSignOut.mockClear();
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>("[data-testid=account-action-sign-out-elsewhere]")
+        ?.click(),
+    );
+    expect(mockSignOutElsewhere).not.toHaveBeenCalled();
+    const [title, , buttons] = mockAlert.mock.calls.at(-1) ?? [];
+    expect(title).toBe("Sign out everywhere else?");
+    buttons?.find(({ text }) => text === "Sign Out")?.onPress?.();
+    expect(mockSignOutElsewhere).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     client.clear();

@@ -45,6 +45,14 @@ const KIT_USED = "Your recovery kit was used up. Create a new one in";
 export const RECOVERY_KIT_USED_NOTICE = `${KIT_USED} ${KIT_PAGE}`;
 export const RECOVERY_KIT_USED_NOTICE_WEB = `${KIT_USED} ${KIT_PAGE_WEB}`;
 
+export const SIGN_OUT_ELSEWHERE_LABEL = "Sign out everywhere else";
+
+/** Names the second app, whose own session ends too, and what a device keeps until it hears of it. */
+export const SIGN_OUT_ELSEWHERE_NOTICE =
+  "Every other browser and Solace app has to sign in again, including the other Solace app on your phone. A device that is offline keeps its copy of your data until it opens Solace online. If someone may know your password, change it instead, which also signs out everywhere else.";
+
+export const SIGNED_OUT_ELSEWHERE_NOTICE = "You're signed out everywhere else.";
+
 /** What deleting an account removes, beside the password both apps ask for first. */
 export const DELETE_ACCOUNT_NOTICE =
   "This permanently deletes your account, your mailbox and all its mail, your calendars, events, passkeys and settings. It can't be undone. Enter your password to confirm.";
