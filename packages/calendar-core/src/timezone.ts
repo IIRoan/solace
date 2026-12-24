@@ -134,7 +134,12 @@ const MAX_CACHED_ZONE_DAYS = 8192;
 const zoneDayOffsets = new Map<string, Map<number, number | null>>();
 let cachedZoneDays = 0;
 
+/** Hermes and older browsers know only named zones, and imported files can hold offsets such as +05:45. */
+const FIXED_OFFSET = /^([+-])(\d{2}):(\d{2})$/;
+
 function readZoneOffset(time: number, timezone: string): number {
+  const [, sign, offsetHours, offsetMinutes] = FIXED_OFFSET.exec(timezone) ?? [];
+  if (sign) return Number(`${sign}1`) * (Number(offsetHours) * 60 + Number(offsetMinutes)) * 60_000;
   const { year, month, day, hours, minutes, seconds } = readZonedDateParts(new Date(time), timezone);
   return Date.UTC(year, month - 1, day, hours, minutes, seconds) - Math.floor(time / 1000) * 1000;
 }
