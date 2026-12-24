@@ -11,6 +11,8 @@ import * as z from "./zod";
 
 export const VACATION_RESPONSE_CAPABILITY = "urn:ietf:params:jmap:vacationresponse";
 export const VACATION_RESPONSE_USING = ["urn:ietf:params:jmap:core", VACATION_RESPONSE_CAPABILITY];
+export const VACATION_REPLY_DESCRIPTION =
+  "Answer new mail automatically, once per sender. Changing your blocked or allowed senders or your rules starts this over.";
 export const VACATION_REPLY_SERVER_NOTICE =
   "Your mail server keeps this reply unencrypted because it sends it for you. Leave out anything private.";
 export const VACATION_REPLY_UNAVAILABLE = "Auto-reply isn't available on this mail server.";

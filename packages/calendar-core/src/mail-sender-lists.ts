@@ -15,7 +15,7 @@ export const SENDER_LISTS_SERVER_NOTICE =
 export const SENDER_LISTS_TRUST_NOTICE =
   "Allowing a sender never changes signature checks or the encryption keys you saved.";
 export const SENDER_LISTS_ORDER_NOTICE =
-  "An address goes before its domain, and allowed goes before blocked. Mail that only claims to come from an allowed sender doesn't count as allowed.";
+  "An address goes before its domain, and allowed goes before blocked. Mail that only claims to come from an allowed sender doesn't count as allowed. When SimpleLogin forwards mail, only the forward is verified, not who wrote it.";
 export const SENDER_LISTS_MAX_ENTRIES = 1024;
 
 const MAX_ENTRY_LENGTH = 255;

@@ -50,10 +50,11 @@ export const MAIL_RULES_DESCRIPTION = "Sort new mail on the mail server, also wh
 export const MAIL_RULES_SERVER_NOTICE =
   "Your mail server keeps these addresses and list names unencrypted so it can run your rules. It never sees the names of folders you made, and rules can't look at the text of a message.";
 export const MAIL_RULES_ORDER_NOTICE =
-  "Blocked and allowed senders go first, then your auto-reply, then these rules from top to bottom. The first rule that moves a message is the last one that runs. Suspected spam goes to Spam and skips them all.";
+  "Blocked and allowed senders go first, then your auto-reply, then these rules from top to bottom. The first rule that moves a message is the last one that runs. Suspected spam skips them all and goes to Spam, or stays in your Inbox when it answers a message you sent.";
 export const MAIL_RULE_FOLDER_GONE = "This folder no longer exists. Choose another one.";
 export const MAIL_RULES_MAX = 100;
-export const MAIL_RULE_MAX_VALUES = 50;
+/** Stalwart's limit for one address condition, where a domain takes two values. */
+export const MAIL_RULE_MAX_VALUES = 64;
 export const FOREIGN_MAIL_RULE_TITLE = "Rule made outside Solace";
 export const FOREIGN_MAIL_RULE_SUMMARY = "Turn it off, move it or delete it here. Change it in the app that made it.";
 
@@ -261,8 +262,8 @@ function parseEntries(raw: string, domains: boolean): { values: string[]; error?
     }
     values.add(value);
   }
-  if (values.size > MAIL_RULE_MAX_VALUES) {
-    return { values: [], error: `Use at most ${MAIL_RULE_MAX_VALUES} in one rule.` };
+  if ([...values].flatMap(fromPatterns).length > MAIL_RULE_MAX_VALUES) {
+    return { values: [], error: `Use at most ${MAIL_RULE_MAX_VALUES} addresses in one rule${domains ? ". A domain counts as two." : "."}` };
   }
   return { values: [...values] };
 }
