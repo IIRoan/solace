@@ -3,6 +3,7 @@
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::json;
 use solace_api_tests::seed::fake_envelope;
+use solace_api_types::common::OperationWarningCode;
 use solace_api_types::events::{
     BulkEventResult, Event, EventDeleted, EventList, EventSearchCorpus, ImportInvitationRequest,
     InvitationContent, InvitationDeclined, InvitationEncryptionEntry, InvitationImportStatus,
@@ -431,6 +432,26 @@ async fn new_invitees_get_a_noreply_invitation_with_an_ics_request() {
         json!([]),
         "the noreply mailbox keeps no plaintext copy of the invitation"
     );
+}
+
+#[tokio::test]
+async fn an_invitee_the_mail_server_refuses_is_reported_and_the_others_are_invited() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let invited = guest();
+    // The test plan gives this domain neither mailboxes nor a catch-all, so Stalwart refuses every address in it.
+    let refused = format!("nobody-{}@refused.example.com", hex(6));
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let mut request = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
+    request.participants = Some(vec![participant(&refused), participant(&invited)]);
+    request.invitation_content = Some(invitation("Planning"));
+    let event = create_event(&mut owner, &request).await;
+
+    let warnings = event.warnings.expect("a warning for the refused invitee");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].code, OperationWarningCode::EmailDeliveryFailed);
+    assert_eq!(warnings[0].target.as_deref(), Some(refused.as_str()));
+    assert_eq!(sent_mail(&app, &invited, 1).await.len(), 1);
 }
 
 #[tokio::test]

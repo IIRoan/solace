@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
+import { refusedRecipientsNotice, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 
 let mockComposeAttachmentFiles: File[] = [];
@@ -272,8 +272,9 @@ const mockJmapClient = {
     jest.fn<
       (
         ...args: Parameters<StalwartJmapClient["sendMessage"]>
-      ) => Promise<unknown>
-    >(),
+      ) => ReturnType<StalwartJmapClient["sendMessage"]>
+    >()
+    .mockResolvedValue({ emailId: "sent", threadId: null, submissionId: "submission" }),
   uploadPreparedAttachment:
     jest.fn<StalwartJmapClient["uploadPreparedAttachment"]>(),
   uploadTextBlob: jest
@@ -332,7 +333,7 @@ jest.mock("@/lib/mail/jmap-client", () => ({
 }));
 
 const mockReviewSigner = jest.fn<() => Promise<boolean>>();
-const mockVerificationContext = { publicKeyArmored: "public-key-armored", fingerprint: "ABCD1234EF567890", ownerUserId: "user-1", ownAddresses: ["alice@solace.onl"] };
+const mockVerificationContext = { publicKeyArmored: "public-key-armored", fingerprint: "ABCD1234EF567890", ownerUserId: "user-1", ownAddresses: ["alice@solace.onl"], hasPreviousKeys: false };
 // Key continuity is covered by __tests__/lib/mail-trust.test.ts; here every directory key is the saved one.
 jest.mock("@/lib/mail/mail-trust", () => {
   const { mailDemoApiService } = jest.requireMock<typeof import("@/lib/mail/api-service")>("@/lib/mail/api-service");
@@ -342,6 +343,8 @@ jest.mock("@/lib/mail/mail-trust", () => {
     mailTrustReviewBridge: lifecycle.mailTrustReviewBridge,
     cancelMailTrustReview: lifecycle.cancelMailTrustReview,
     configureMailTrustQueryClient: () => () => undefined,
+    resealSavedMailKeys: async () => undefined,
+    holdsOlderKeys: () => false,
     resolveTrustedMailRecipient: published,
     hasExternalMailSigner: async (email: string) => email === "known@example.test",
     inspectExternalMailSender: async () => mockReviewSigner.mock.calls.length
@@ -3013,6 +3016,22 @@ describe("MailApp", () => {
     await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(2));
     const [first, second] = mockJmapClient.sendMessage.mock.calls.map(([, input]) => input.sendScope);
     expect(second).toBe(first);
+  });
+
+  it("says who will not get a sent reply until the notice is closed", async () => {
+    mockJmapClient.sendMessage.mockResolvedValueOnce({ emailId: "sent", threadId: null, submissionId: "submission", refusedRecipients: ["gone@example.com"] });
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    for (const label of ["Encrypted hello", "Send reply"]) {
+      await act(async () => {
+        Array.from(container.querySelectorAll("button")).find((button) => button.textContent === label)?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    await waitForExpectation(() =>
+      expect(mockToastError.mock.calls).toEqual([[refusedRecipientsNotice(["gone@example.com"]), expect.objectContaining({ duration: Infinity })]]),
+    );
+    expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1);
   });
 
   describe("keyword edits against server answers that were read earlier", () => {

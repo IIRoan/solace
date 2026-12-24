@@ -26,6 +26,10 @@ import {
   mailVerificationKeys,
   updateMailVault,
 } from "@workspace/calendar-core/mail-key-rotation";
+import {
+  readMailKeyUse,
+  type MailStartUse,
+} from "@workspace/calendar-core/mail-key-use";
 import { readSenderPublicKeys } from "@workspace/calendar-core/mail-pgp-key-inspection";
 import { API_BASE_URL } from "@workspace/native-core/lib/constants";
 import {
@@ -379,6 +383,20 @@ export async function decryptMailMessage(
     messageId,
   );
   return { ...result, ...decryptedContentFields(result.plaintext, parsed) };
+}
+
+/** Which mail key opens each message, given its first bytes; the message itself is not decrypted. */
+export async function readKeyUse(starts: Uint8Array[]): Promise<MailStartUse[]> {
+  const vault = await ensureVaultLoaded();
+  const uses: MailStartUse[] = [];
+  for (const start of starts) {
+    uses.push(await readMailKeyUse(start, vault.decryptionKeys, openpgp));
+    // Opening a session key holds the JS thread, so touches get a turn between two of them.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (!isMailVaultCurrent(vault))
+      throw new Error("Mail encryption session changed.");
+  }
+  return uses;
 }
 
 /** Encrypts a plaintext body for the recipient keys; callers add the sender key so sent mail stays readable here. */

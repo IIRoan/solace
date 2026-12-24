@@ -6,8 +6,10 @@ import {
   timelineEventTitleLines,
   wideTimelineEventLayout,
 } from "./timeline-event-content";
-import { KIT_HOUR_HEIGHT } from "./calendar-kit-adapter";
-import { GRID_TEXT_MAX_SCALE, useCalendarTextScale } from "./use-calendar-text-scale";
+import { useTimelineTextHourHeight } from "./timeline-hour-height";
+import { GRID_TEXT_MAX_SCALE, useGridLineHeightScale } from "./use-calendar-text-scale";
+
+const NARROW_LINE_HEIGHT = { stacked: 12, small: 11, compact: 10 } as const;
 
 interface TimelineEventContentProps {
   title: string;
@@ -28,8 +30,8 @@ export function TimelineEventContent({
   durationMinutes,
   narrow = false,
 }: TimelineEventContentProps) {
-  // Larger text fills the same block sooner, as if the hours were shorter.
-  const hourHeight = KIT_HOUR_HEIGHT / useCalendarTextScale();
+  const hourHeight = useTimelineTextHourHeight();
+  const lineScale = useGridLineHeightScale();
   if (narrow) {
     const density = resolveTimelineEventDensity({ durationMinutes, hourHeight });
     const compact = density === "compact";
@@ -40,7 +42,7 @@ export function TimelineEventContent({
             styles.titleNarrow,
             compact ? styles.titleCompact : null,
             density === "small" ? styles.titleSmall : null,
-            { color: titleColor },
+            { color: titleColor, lineHeight: NARROW_LINE_HEIGHT[density] * lineScale },
             cancelled ? styles.titleCancelled : null,
           ]}
           numberOfLines={timelineEventTitleLines(density, durationMinutes, hourHeight)}
@@ -61,7 +63,7 @@ export function TimelineEventContent({
       <Text
         style={[
           styles.title,
-          { color: titleColor },
+          { color: titleColor, lineHeight: TIMELINE_TITLE_LINE_HEIGHT * lineScale },
           cancelled ? styles.titleCancelled : null,
         ]}
         numberOfLines={titleLines}
@@ -71,7 +73,10 @@ export function TimelineEventContent({
       </Text>
       {time && showTime ? (
         <Text
-          style={[styles.time, { color: time.color }]}
+          style={[
+            styles.time,
+            { color: time.color, lineHeight: TIMELINE_TIME_LINE_HEIGHT * lineScale },
+          ]}
           numberOfLines={1}
           maxFontSizeMultiplier={GRID_TEXT_MAX_SCALE}
         >
@@ -104,31 +109,26 @@ const styles = StyleSheet.create({
   } satisfies ViewStyle,
   title: {
     fontSize: 13,
-    lineHeight: TIMELINE_TITLE_LINE_HEIGHT,
     fontWeight: "600",
     includeFontPadding: false,
   } satisfies TextStyle,
   time: {
     fontSize: 13,
-    lineHeight: TIMELINE_TIME_LINE_HEIGHT,
     fontVariant: ["tabular-nums"],
     includeFontPadding: false,
   } satisfies TextStyle,
   titleNarrow: {
     fontSize: 10,
-    lineHeight: 12,
     letterSpacing: -0.2,
     fontWeight: "600",
     includeFontPadding: false,
   } satisfies TextStyle,
   titleCompact: {
     fontSize: 8,
-    lineHeight: 10,
     fontWeight: "500",
   } satisfies TextStyle,
   titleSmall: {
     fontSize: 9,
-    lineHeight: 11,
   } satisfies TextStyle,
   titleCancelled: {
     textDecorationLine: "line-through",

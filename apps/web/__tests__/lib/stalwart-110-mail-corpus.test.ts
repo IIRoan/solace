@@ -63,17 +63,22 @@ async function workerCommand(type: string, payload?: unknown) {
   return result.payload;
 }
 
-async function loadKey(name: string) {
-  const key = fixtures.keyFor(name);
-  const protectedKey = await openpgp.encryptKey({
+async function protectedKey(name: string) {
+  const key = await openpgp.encryptKey({
     privateKey: await openpgp.readPrivateKey({
-      armoredKey: key.privateKeyArmored,
+      armoredKey: fixtures.keyFor(name).privateKeyArmored,
     }),
     passphrase: "SYNTHETIC-FIXTURE-ONLY",
   });
+  return key.armor();
+}
+
+async function loadKey(name: string, previous: string[] = []) {
+  const key = fixtures.keyFor(name);
   await workerCommand("CLEAR_ACTIVE_VAULT");
   await workerCommand("LOAD_ACTIVE_VAULT", {
-    privateKeyArmored: protectedKey.armor(),
+    privateKeyArmored: await protectedKey(name),
+    previousPrivateKeysArmored: await Promise.all(previous.map(protectedKey)),
     privateKeyPassphrase: "SYNTHETIC-FIXTURE-ONLY",
     publicKeyArmored: key.publicKeyArmored,
   });
@@ -291,4 +296,19 @@ it("rejects encrypted content past the four-layer budget", async () => {
   await expect(
     workerCommand("DECRYPT_PGP_MESSAGE", { armoredMessage: ciphertext }),
   ).rejects.toThrow("layer limit");
+});
+
+it("tells which vault key opens a message from its first bytes, and only with an open vault", async () => {
+  const record = fixtures.records.find((candidate) => candidate.owner === "ecc");
+  if (!record) throw new Error("Synthetic encrypted fixture missing");
+  const start = new TextEncoder().encode(fixtures.readCiphertext(record).slice(0, 2048));
+  const read = () => workerCommand("READ_KEY_USE", { starts: [start, new Uint8Array(8)] });
+  await loadKey("ecc");
+  await expect(read()).resolves.toEqual(["current", "not_encrypted"]);
+  await loadKey("unrelated", ["ecc"]);
+  await expect(read()).resolves.toEqual(["older", "not_encrypted"]);
+  await loadKey("unrelated");
+  await expect(read()).resolves.toEqual(["unknown", "not_encrypted"]);
+  await workerCommand("CLEAR_ACTIVE_VAULT");
+  await expect(read()).rejects.toThrow("Open the mailbox first.");
 });

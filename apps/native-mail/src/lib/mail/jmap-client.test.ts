@@ -509,7 +509,7 @@ describe("StalwartJmapClient mailbox and send implementations", () => {
     });
 
     const sendRequest = parseJmapRequest(fetcher.mock.calls[1][1]);
-    expect(sendRequest.methodCalls.map((call) => call[0])).toEqual(["Email/set", "EmailSubmission/set"]);
+    expect(sendRequest.methodCalls.map((call) => call[0])).toEqual(["Email/set", "EmailSubmission/set", "EmailSubmission/get"]);
     const draft = sendRequest.methodCalls[0][1].create.draft1;
     expect(draft.htmlBody).toEqual([{ partId: "html", type: "text/html" }]);
     expect(draft.bodyValues.html.value).toBe(

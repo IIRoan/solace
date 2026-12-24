@@ -2284,6 +2284,14 @@ export interface components {
         HealthStatus: {
             status: components["schemas"]["HealthState"];
         };
+        /** @description Stored rows that only one historical reader can open, beside all rows of that table. */
+        HistoricalReaderCount: {
+            /** Format: int64 */
+            dependents: number;
+            reader: string;
+            /** Format: int64 */
+            total: number;
+        };
         ImportIcsResponse: {
             /** @description Per-event problems; absent when there were none. */
             errors?: string[];
@@ -3264,13 +3272,14 @@ export interface components {
             batch: components["schemas"]["RetainedContent"][];
             counts: components["schemas"]["RetainedContentCount"][];
             nextCursor: components["schemas"]["RetainedContentCursor"] | null;
+            readers: components["schemas"]["HistoricalReaderCount"][];
             unmeasured: string[];
         };
         /**
          * @description Mutable account ciphertext supported by the historical-content compare-and-replace endpoint.
          * @enum {string}
          */
-        RetainedContentKind: "calendarName" | "categoryName" | "appSettings" | "mailSettings" | "recentContacts" | "subscriptionUrl" | "trashEvent" | "reminderTitle" | "reminderLead" | "trashReminderTitle" | "trashReminderLead";
+        RetainedContentKind: "calendarName" | "categoryName" | "appSettings" | "mailSettings" | "recentContacts" | "subscriptionUrl" | "trashEvent" | "reminderTitle" | "reminderLead" | "trashReminderTitle" | "trashReminderLead" | "listItem" | "listShareKey";
         /** @description Reminder wires have no public key generation; only an unlocked client can authenticate their root. */
         RetainedContentReplacement: components["schemas"]["RetainedContentEnvelope"] | string;
         RiftboundEventsRequest: {

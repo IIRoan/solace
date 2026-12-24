@@ -19,6 +19,7 @@ import {
   type ParsedMailContent,
 } from "@workspace/calendar-core/mail-mime-parser";
 import { resolveSignedMailContent } from "@workspace/calendar-core/mail-pgp-signature";
+import { readMailKeyUse } from "@workspace/calendar-core/mail-key-use";
 import type { MailDecryptResult, MailVaultKdfParams } from "@/lib/mail/types";
 
 import {
@@ -169,6 +170,12 @@ async function handleInspectPublicKey(payload: {
   return inspectMailPublicKey(payload, openpgp);
 }
 
+async function handleReadKeyUse({ starts }: { starts: Uint8Array[] }) {
+  const keys = getActiveMailDecryptionKeys();
+  if (keys.length === 0) throw new Error("Open the mailbox first.");
+  return Promise.all(starts.map((start) => readMailKeyUse(start, keys, openpgp)));
+}
+
 type MailCryptoWorkerRequest =
   | {
       requestId: number;
@@ -200,6 +207,7 @@ type MailCryptoWorkerRequest =
       type: "SIGN_DETACHED";
       payload: Parameters<typeof signDetached>[0];
     }
+  | { requestId: number; type: "READ_KEY_USE"; payload: { starts: Uint8Array[] } }
   | { requestId: number; type: "CLEAR_ACTIVE_VAULT" }
   | {
       requestId: number;
@@ -238,6 +246,9 @@ self.onmessage = async (event: MessageEvent<MailCryptoWorkerRequest>) => {
         break;
       case "SIGN_DETACHED":
         result = await signDetached(request.payload);
+        break;
+      case "READ_KEY_USE":
+        result = await handleReadKeyUse(request.payload);
         break;
       case "CLEAR_ACTIVE_VAULT":
         result = clearActiveMailVault();
