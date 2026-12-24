@@ -1,0 +1,239 @@
+// Lets many requests compete for the same rows on both backends: what must hold afterwards, and how the losers are answered.
+// usage: races.ts [--backend blood-release] [--rounds 5] [--at-once 24] [--only text] [--json file]; exits 1 when Blood breaks a rule the reference keeps.
+import { writeFileSync } from "node:fs"
+import { parseArgs } from "node:util"
+import { type World, authKey } from "../tests/parity/harness"
+import { envelope, enrolled, wrapped } from "../tests/parity/scenarios/account"
+import { event, planner, sealed } from "../tests/parity/scenarios/calendars"
+import { inLanes, worldsOf } from "./lanes"
+
+const { values } = parseArgs({ options: { backend: { type: "string", default: "blood-release" }, rounds: { type: "string", default: "5" }, "at-once": { type: "string", default: "24" }, only: { type: "string", default: "" }, json: { type: "string" } } })
+const crowd = Number(values["at-once"])
+
+type Statuses = number[]
+interface Race {
+  readonly rule: string
+  /** Runs once in an empty database; answers what was sent back and whether the rule held. */
+  readonly run: (world: World) => Promise<{ statuses: Statuses; holds: boolean; seen: string }>
+}
+const all = async (count: number, send: (i: number) => Promise<{ status: number }>) => (await Promise.all(Array.from({ length: count }, (_, i) => send(i)))).map((a) => a.status)
+const won = (statuses: Statuses) => statuses.filter((s) => s < 400).length
+const count = async (world: World, table: string, where = "true") => Number((await world.sql.unsafe(`SELECT count(*) AS n FROM ${table} WHERE ${where}`))[0].n)
+const broken = (statuses: Statuses) => statuses.filter((s) => s >= 500).length
+const listed = async (world: World, ...names: string[]) => {
+  const users = await Promise.all(names.map((name) => world.account(name)))
+  for (const user of users) await world.sql`INSERT INTO list_access(user_id, granted_at) VALUES (${user.userId}, now())`
+  return users
+}
+
+const RACES: Record<string, Race> = {
+  "sealed settings, all from the same copy": {
+    rule: "one write wins and the rest hear 409",
+    async run(world) {
+      const ada = await world.account("ada")
+      await ada.put("/api/settings", { body: { encryptedPreferences: sealed("first"), expectedEncryptedPreferences: null } })
+      const statuses = await all(crowd, (i) => ada.put("/api/settings", { body: { encryptedPreferences: sealed(`copy ${i}`), expectedEncryptedPreferences: sealed("first") } }))
+      return { statuses, holds: won(statuses) === 1 && statuses.filter((s) => s === 409).length === crowd - 1, seen: `${won(statuses)} won` }
+    },
+  },
+  "one event id created many times": {
+    rule: "one row, and no server error",
+    async run(world) {
+      const { user, calendarId } = await planner(world)
+      const statuses = await all(crowd, () => user.post("/api/events", { body: event(world, calendarId, "same") }))
+      const rows = await count(world, "calendar_event")
+      return { statuses, holds: rows === 1 && broken(statuses) === 0, seen: `${rows} rows, ${won(statuses)} won` }
+    },
+  },
+  "default calendars seeded many times": {
+    rule: "one set of defaults",
+    async run(world) {
+      const ada = await world.account("ada")
+      const statuses = await all(crowd, () => ada.post("/api/calendars/defaults", { body: { calendars: [{ encryptedName: sealed("personal"), color: "blue", isDefault: true, encryptionKeyVersion: 1 }] } }))
+      const rows = await count(world, "calendar")
+      return { statuses, holds: rows === 1 && broken(statuses) === 0, seen: `${rows} calendars` }
+    },
+  },
+  "several calendars made the default": {
+    rule: "exactly one default remains",
+    async run(world) {
+      const { user } = await planner(world)
+      const ids = await Promise.all(Array.from({ length: 6 }, async (_, i) => String((await user.post("/api/calendars", { body: { encryptedName: sealed(`${i}`), color: "blue", encryptionKeyVersion: 1 } })).body.id)))
+      const statuses = await all(crowd, (i) => user.put(`/api/calendars/${ids[i % ids.length]}`, { body: { isDefault: true } }))
+      const defaults = await count(world, "calendar", "is_default")
+      return { statuses, holds: defaults === 1 && broken(statuses) === 0, seen: `${defaults} defaults` }
+    },
+  },
+  "one idea changed from the same version": {
+    rule: "one change wins",
+    async run(world) {
+      const [ada] = await listed(world, "ada")
+      if (!ada) throw new Error("no account")
+      const id = world.id("idea")
+      const made = await ada.post("/api/lists/items", { body: { id, encryptedContent: sealed("idea"), encryptionKeyVersion: 2 } })
+      const statuses = await all(crowd, (i) => ada.put(`/api/lists/items/${id}`, { body: { encryptedContent: sealed(`${i}`), encryptionKeyVersion: 2, expectedUpdatedAt: made.body.updatedAt } }))
+      return { statuses, holds: won(statuses) === 1 && broken(statuses) === 0, seen: `${won(statuses)} won` }
+    },
+  },
+  "one list invitation accepted by two people": {
+    rule: "one of them joins, and the list has two members",
+    async run(world) {
+      const [ada, bob, eve] = await listed(world, "ada", "bob", "eve")
+      if (!ada || !bob || !eve) throw new Error("no accounts")
+      await ada.post("/api/lists/share", { body: { id: world.id("share"), encryptedKey: sealed("ada"), encryptionKeyVersion: 2 } })
+      await ada.post("/api/lists/share/invites", { body: { id: world.id("invite"), sealedKey: sealed("invite") } })
+      const statuses = await all(crowd, (i) => (i % 2 ? bob : eve).post(`/api/lists/invites/${world.id("invite")}/accept`, { body: { encryptedKey: sealed("key"), encryptionKeyVersion: 2 } }))
+      const members = await count(world, "list_share_member")
+      return { statuses, holds: members === 2 && broken(statuses) === 0, seen: `${members} members` }
+    },
+  },
+  "one trashed event restored many times": {
+    rule: "it comes back once and leaves the trash",
+    async run(world) {
+      const { user, calendarId } = await planner(world)
+      const made = await user.post("/api/events", { body: event(world, calendarId, "lost") })
+      await user.delete(`/api/events/${made.body.id}`)
+      const entry = (await user.get("/api/events/trash")).body.events[0].id
+      const statuses = await all(crowd, () => user.post(`/api/events/trash/${entry}/restore`))
+      const [events, trash] = [await count(world, "calendar_event"), await count(world, "event_trash")]
+      return { statuses, holds: events === 1 && trash === 0 && broken(statuses) === 0, seen: `${events} events, ${trash} in the trash` }
+    },
+  },
+  "an event deleted while it is edited": {
+    rule: "it is in one place, the calendar or the trash",
+    async run(world) {
+      const { user, calendarId } = await planner(world)
+      const made = await user.post("/api/events", { body: event(world, calendarId, "busy") })
+      const statuses = await all(crowd, (i) => (i % 3 === 0 ? user.delete(`/api/events/${made.body.id}`) : user.put(`/api/events/${made.body.id}`, { body: { start: `2026-06-01T${String(i % 9).padStart(2, "0")}:00:00.000Z`, end: "2026-06-01T12:00:00.000Z" } })))
+      const [events, trash] = [await count(world, "calendar_event"), await count(world, "event_trash")]
+      return { statuses, holds: events === 0 && trash === 1 && broken(statuses) === 0, seen: `${events} events, ${trash} in the trash` }
+    },
+  },
+  "a calendar deleted while events are added": {
+    rule: "no event is left without its calendar, and no server error",
+    async run(world) {
+      const { user } = await planner(world)
+      const id = String((await user.post("/api/calendars", { body: { encryptedName: sealed("doomed"), color: "blue", encryptionKeyVersion: 1 } })).body.id)
+      const statuses = await all(crowd, (i) => (i === crowd >> 1 ? user.delete(`/api/calendars/${id}`) : user.post("/api/events", { body: event(world, id, `event ${i}`) })))
+      const orphans = await count(world, "calendar_event", "NOT EXISTS (SELECT 1 FROM calendar c WHERE c.id = calendar_id)")
+      return { statuses, holds: orphans === 0 && broken(statuses) === 0, seen: `${orphans} orphans, ${broken(statuses)} server errors` }
+    },
+  },
+  "a category deleted while events take it": {
+    rule: "no event names a category that is gone, and no server error",
+    async run(world) {
+      const { user, calendarId } = await planner(world)
+      const id = String((await user.post("/api/categories", { body: { encryptedName: sealed("doomed"), color: "blue", encryptionKeyVersion: 1 } })).body.id)
+      const statuses = await all(crowd, (i) => (i === crowd >> 1 ? user.delete(`/api/categories/${id}`) : user.post("/api/events", { body: event(world, calendarId, `event ${i}`, { categoryId: id }) })))
+      const orphans = await count(world, "calendar_event", "category_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM event_category c WHERE c.id = category_id)")
+      return { statuses, holds: orphans === 0 && broken(statuses) === 0, seen: `${orphans} orphans, ${broken(statuses)} server errors` }
+    },
+  },
+  "a series split at the same occurrence": {
+    rule: "the occurrence exists once",
+    async run(world) {
+      const { user, calendarId } = await planner(world)
+      const made = await user.post("/api/events", { body: event(world, calendarId, "series", { recurrence: JSON.stringify({ frequency: "daily", interval: 1 }) }) })
+      const statuses = await all(crowd >> 1, (i) => user.put(`/api/recurring/event/${made.body.id}`, { body: { editScope: "this_and_future", occurrenceDate: "2026-06-05T09:00:00.000Z", newEventId: world.id(`half ${i}`), updates: { start: "2026-06-05T09:00:00.000Z", end: "2026-06-05T10:00:00.000Z", encryptedContent: sealed(`${i}`), encryptionKeyVersion: 2 } } }))
+      const listed = (await user.get("/api/events?start=2026-06-05T00:00:00.000Z&end=2026-06-06T00:00:00.000Z")).body.events.length
+      return { statuses, holds: listed === 1 && broken(statuses) === 0, seen: `${listed} on that day, ${won(statuses)} won` }
+    },
+  },
+  "a first password envelope stored many times": {
+    rule: "one is stored, and everyone is told which",
+    async run(world) {
+      const ada = await world.account("ada")
+      const answers = await Promise.all(Array.from({ length: crowd >> 2 }, (_, i) => ada.put("/api/e2ee/password", { body: { ...envelope(`salt-${i}`, `ada-${i}`), createOnly: true, enrollmentAuthKey: authKey("ada") } })))
+      const [statuses, stored] = [answers.map((a) => a.status), JSON.stringify((await ada.get("/api/e2ee/bootstrap")).body)]
+      const told = new Set(answers.map((a) => /"kdfSalt":"([^"]+)"/.exec(JSON.stringify(a.body))?.[1] ?? "none"))
+      return { statuses, holds: told.size === 1 && stored.includes([...told][0] ?? "none") && broken(statuses) === 0, seen: `${told.size} named` }
+    },
+  },
+  "a password changed from two devices": {
+    rule: "one change wins, and its password signs in",
+    async run(world) {
+      const ada = await enrolled(world, "ada")
+      const statuses = await all(4, (i) => ada.post("/api/auth/change-password", { body: { email: ada.email, currentPassword: authKey("ada"), newPassword: authKey(`ada-${i}`), revokeOtherSessions: true, passwordEnvelope: envelope(`salt-${i}`, "ada") } }))
+      const working = won(await all(4, (i) => world.guest().post("/api/auth/sign-in/email", { body: { email: ada.email, password: authKey(`ada-${i}`) } })))
+      return { statuses, holds: won(statuses) === 1 && working === 1 && broken(statuses) === 0, seen: `${won(statuses)} won, ${working} passwords work` }
+    },
+  },
+  "a recovery kit used many times": {
+    rule: "it works once",
+    async run(world) {
+      const ada = await enrolled(world, "ada")
+      const recoveryAuthKey = authKey("kit").replace("solace-ak1:", "rk2:")
+      await ada.put("/api/e2ee/recovery-kit", { body: { currentPassword: authKey("ada"), keyVersion: 2, recoveryAuthKey, wrappedAccountKey: wrapped("kit-account"), wrappedSearchKey: wrapped("kit-search") } })
+      const statuses = await all(4, (i) => world.guest().post("/api/auth/recovery/complete", { body: { email: ada.email, recoveryAuthKey, newPassword: authKey(`new-${i}`), passwordEnvelope: envelope(`salt-${i}`, "ada") } }))
+      return { statuses, holds: won(statuses) === 1 && broken(statuses) === 0, seen: `${won(statuses)} won` }
+    },
+  },
+  "mail trust written from the same copy": {
+    rule: "one directory wins, with only its record",
+    async run(world) {
+      const ada = await world.account("ada")
+      const statuses = await all(crowd, (i) => ada.put("/api/mail/trust", { body: { encryptedTrust: sealed(`trust ${i}`), expectedEncryptedTrust: null, records: [{ recordId: world.id(`record ${i}`), encryptedRecord: sealed(`${i}`) }] } }))
+      const records = await count(world, "user_mail_trust_record")
+      return { statuses, holds: won(statuses) === 1 && records === 1 && broken(statuses) === 0, seen: `${won(statuses)} won, ${records} records` }
+    },
+  },
+  "one push token registered by two accounts": {
+    rule: "it belongs to one of them",
+    async run(world) {
+      const [ada, bob] = [await world.account("ada"), await world.account("bob")]
+      const statuses = await all(crowd, (i) => (i % 2 ? ada : bob).put("/api/push/devices", { body: { bundleId: "onl.solace.calendar", environment: "production", platform: "ios", token: "ab".repeat(32) } }))
+      const rows = await count(world, "push_device")
+      return { statuses, holds: rows === 1 && broken(statuses) === 0, seen: `${rows} rows, ${broken(statuses)} server errors` }
+    },
+  },
+  "a limit of sixty a minute hit by ninety at once": {
+    rule: "exactly sixty pass",
+    async run(world) {
+      await world.sql.unsafe("ALTER TABLE rate_limit DISABLE TRIGGER USER")
+      const statuses = await all(90, (i) => world.guest().get(`/api/account/email-availability?email=free${i}@solace.test`))
+      await world.sql.unsafe("ALTER TABLE rate_limit ENABLE TRIGGER USER")
+      return { statuses, holds: won(statuses) === 60 && broken(statuses) === 0, seen: `${won(statuses)} passed` }
+    },
+  },
+  "an account deleted while it writes": {
+    rule: "nothing of it stays",
+    async run(world) {
+      const { user, calendarId } = await planner(world)
+      const statuses = await all(crowd, (i) => (i === crowd >> 1 ? user.delete("/api/account") : user.post("/api/events", { body: event(world, calendarId, `event ${i}`) })))
+      const left = (await count(world, '"user"', `id = '${user.userId}'`)) + (await count(world, "calendar_event")) + (await count(world, "calendar"))
+      return { statuses, holds: left === 0 && broken(statuses) === 0, seen: `${left} rows left, ${broken(statuses)} server errors` }
+    },
+  },
+}
+
+interface Outcome { rounds: number; held: number; statuses: Record<string, number>; seen: Record<string, number> }
+const results: Record<string, { rule: string; rust: Outcome; blood: Outcome }> = {}
+const outcome = (): Outcome => ({ rounds: 0, held: 0, statuses: {}, seen: {} })
+const jobs = Object.entries(RACES).filter(([name]) => name.includes(values.only)).map(([name, race]) => async (lane: Parameters<Parameters<typeof inLanes>[2][number]>[0]) => {
+  const result = (results[name] = { rule: race.rule, rust: outcome(), blood: outcome() })
+  for (let round = 0; round < Number(values.rounds); round++) {
+    const worlds = worldsOf(lane, `race-${round}`)
+    await Promise.all(
+      worlds.map(async (world, side) => {
+        const mine = side === 0 ? result.rust : result.blood
+        await world.clear()
+        const { statuses, holds, seen } = await race.run(world)
+        mine.rounds++
+        if (holds) mine.held++
+        mine.seen[seen] = (mine.seen[seen] ?? 0) + 1
+        for (const status of statuses) mine.statuses[status] = (mine.statuses[status] ?? 0) + 1
+        await world.close()
+      }),
+    )
+  }
+})
+const started = performance.now()
+await inLanes(values.backend, 4, jobs)
+const ordered = Object.fromEntries(Object.keys(RACES).filter((name) => results[name]).map((name) => [name, results[name]]))
+if (values.json) writeFileSync(values.json, `${JSON.stringify({ date: new Date().toISOString(), rounds: Number(values.rounds), atOnce: crowd, seconds: Math.round((performance.now() - started) / 1000), races: ordered }, null, 1)}\n`)
+for (const [name, result] of Object.entries(ordered)) {
+  if (!result) continue
+  console.log(`${name} — ${result.rule}`)
+  for (const [side, o] of [["Rust ", result.rust], ["Blood", result.blood]] as const) console.log(`  ${side} held ${o.held}/${o.rounds}  ${JSON.stringify(o.statuses)}  ${JSON.stringify(o.seen)}`)
+}
+process.exit(Object.values(results).some((r) => r.rust.held === r.rust.rounds && r.blood.held < r.blood.rounds) ? 1 : 0)

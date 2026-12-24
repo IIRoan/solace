@@ -1,0 +1,53 @@
+# The established Rust libraries behind the features Blood's packages do not cover, as one static library.
+[package]
+name = "solace-native"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+base64 = "0.23"
+# Names sort by the root collation, as in browsers.
+icu_collator = "2"
+# Mailbox keys: certificate checks and binding signatures, post-quantum algorithms included.
+pgp = { version = "=0.23.0", default-features = false, features = ["pqc"] }
+# hickory's lock, whose implementation a final Rust binary would otherwise supply.
+critical-section = { version = "1", features = ["std"] }
+# BIMI sender logos: TXT lookups, mark-certificate chains to pinned roots, and the logo rasterized to WebP.
+flate2 = "=1.1.10"
+hickory-resolver = { version = "=0.26.4", default-features = false, features = ["system-config", "tokio"] }
+resvg = { version = "=0.51.0", default-features = false }
+rustls-pki-types = "=1.15.1"
+rustls-webpki = { version = "=0.103.16", default-features = false, features = ["std", "aws-lc-rs"] }
+tokio = { version = "=1.54.1", features = ["rt", "net", "time"] }
+x509-parser = { version = "=0.18.1", default-features = false }
+# Pictures: decode an uploaded crop or a fetched image and resize it.
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+# ES256 for Apple Maps tokens and signed map addresses.
+p256 = { version = "=0.14.0", features = ["ecdsa"] }
+serde = { version = "1", features = ["derive"] }
+# The CBOR crate webauthn-rs-core reads COSE keys with.
+serde_cbor_2 = "=0.13.0"
+serde_json = { version = "1", features = ["preserve_order"] }
+# NFKC, which Blood's `std.text` lacks.
+unicode-normalization = "=0.1.26"
+url = "=2.5.9"
+uuid = "=1.29.0"
+# Passkeys: WebAuthn ceremonies over the stored COSE keys, the version the Rust API pins.
+webauthn-rs-core = "=0.6.2"
+# Lossy WebP; `image` only encodes lossless WebP.
+webp = { version = "=0.3.1", default-features = false }
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"

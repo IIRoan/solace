@@ -1,0 +1,75 @@
+/// Filing components by UID: revisions merge, and RECURRENCE-ID overrides go under their series.
+namespace solace.ics
+
+/// The first sighting is stored, a newer SEQUENCE merges, and an override joins `recurrences`.
+fn Obj.file_by_uid(mut parent: Obj, uid: str, move curr: Obj, key: std.crypto.SipKey) needs { Zones } fails { Unreadable } {
+    let is_override = curr.has("recurrenceid")
+    if !parent.has(uid) {
+        curr.inherit_method(parent)
+        if !is_override { return parent.set(uid, .Object(curr)) }
+        parent.set(uid, .Object(curr.clone()))
+    }
+    let series = parent.take_object(uid) ?? { return }
+    if is_override {
+        if !series.has("recurrences") { series.set("recurrences", .Object(Obj.new(key))) }
+        curr.remove("recurrences")
+        if series.take_object("recurrences") is .Some(overrides) {
+            overrides.store_override(curr)?
+            series.set("recurrences", .Object(overrides))
+        }
+    } else if (series.has("recurrenceid") && curr.has("rrule")) || curr.sequence() >= series.sequence() {
+        series.merge(curr)
+    }
+    if uid != "__proto__" && series.has("rrule") { series.remove("recurrenceid") }
+    parent.set(uid, .Object(series))
+}
+
+/// Takes an object out, leaving its place in the order.
+priv fn Obj.take_object(mut o: Obj, key: str) -> Option<Obj> {
+    let at = o.map.index_of_str_opt(key) ?? { return .None }
+    let slots = o.map.values_view_mut()
+    match move std.mem.replace(mut slots[at], Val.Flag(false)) {
+        .Object(inner) => .Some(inner),
+        other => {
+            slots[at] = other
+            .None
+        },
+    }
+}
+
+priv fn Obj.sequence(o: Obj) -> f64 {
+    if o.get("sequence") is .Some(.Number(n)) { if std.f64.is_finite(n) { n } else { 0.0 } } else { 0.0 }
+}
+
+/// Copies every property of a newer revision; a rule it brings replaces an unreadable one.
+priv fn Obj.merge(mut o: Obj, newer: Obj) {
+    if newer.has("rrule") { o.remove(RRULE_ERROR) }
+    let names = newer.map.keys_view()
+    let slots = newer.map.values_view()
+    for at in newer.order() { o.set(names[at], slots[at].clone()) }
+}
+
+/// Keyed by date and, for DATE-TIMEs, by instant; only a lower SEQUENCE for the same RECURRENCE-ID is dropped.
+priv fn Obj.store_override(mut o: Obj, move copy: Obj) needs { Zones } fails { Unreadable } {
+    let .Some(found) = copy.date("recurrenceid") else { return }
+    let date: JsDate = found.to_owned()
+    let day = date_key(date)?
+    let own: str = if date.date_only { day.clone() } else { iso(date.ms ?? 0) }
+    // RFC 5545: an override replaces its own instance; another override on the same day is a different instance.
+    if o.get(own) is .Some(.Object(existing)) { if copy.sequence() < existing.sequence() { return } }
+    if own != day { o.set(day, .Object(copy.clone())) }
+    o.set(own, .Object(copy))
+}
+
+/// `getDateKey`: the calendar date a RECURRENCE-ID falls on, in its own zone.
+priv fn date_key(date: JsDate) -> str needs { Zones } fails { Unreadable } {
+    let ms = date.ms ?? {
+        if date.date_only { return "NaN-NaN-NaN" }
+        fail Unreadable { reason: "Invalid Date" }
+    }
+    if !date.date_only {
+        let name = resolve_tzid(date.tz ?? "").zone() ?? ""
+        if find_zone(name) is .Some(zone) { ms += zone.offset(div_floor(ms, 1000)) * 1000 }
+    }
+    iso_date(fields(ms))
+}

@@ -1,0 +1,48 @@
+/// Whether a stored event still says what its feed or invitation does.
+namespace solace.ics
+
+/// The stored columns a sync compares.
+pub struct StoredEvent {
+    pub title: str,
+    pub description: Option<str> = .None,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool = false,
+    pub location: Option<str> = .None,
+    pub recurrence: Option<str> = .None,
+    pub timezone: str,
+}
+
+pub fn is_modified(existing: StoredEvent, parsed: ParsedEvent) -> bool {
+    let recurrence: Option<str> = if parsed.recurrence is .Some(rule) { rule.stored_json() } else { .None }
+    existing.title != parsed.title
+        || existing.description != parsed.description
+        || existing.start != parsed.start
+        || existing.end != parsed.end
+        || existing.all_day != parsed.all_day
+        || existing.location != parsed.location
+        || existing.recurrence != recurrence
+        || existing.timezone != parsed.timezone
+}
+
+/// An `event_participant` row.
+pub struct StoredParticipant {
+    pub email: str,
+    pub display_name: Option<str> = .None,
+    pub role: str,
+    pub status: str,
+}
+
+/// Compares the two lists whatever their order.
+pub fn participants_differ(existing: Vec<StoredParticipant>, parsed: Vec<Participant>) -> bool {
+    if existing.len() != parsed.len() { return true }
+    let stored = [participant_line(p.email, p.display_name, p.role, p.status) for p in existing]
+    let incoming = [participant_line(p.email, p.display_name, p.role.name(), if p.role == .Organizer { "accepted" } else { p.status.name() }) for p in parsed]
+    stored.sort()
+    incoming.sort()
+    stored != incoming
+}
+
+priv fn participant_line(email: str, name: Option<str>, role: str, status: str) -> str {
+    std.text.join([normalize_email(email), contract.js_trim(name ?? ""), role.clone(), status.clone()], "\0")
+}

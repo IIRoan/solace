@@ -1,0 +1,139 @@
+/// The JavaScript values node-ical builds; an absent key is `undefined`.
+namespace solace.ics
+
+/// A `Date` with node-ical's `tz` and `dateOnly`; `ms` is missing for an invalid date.
+@derive(Eq, Show)
+pub struct JsDate {
+    pub ms: Option<i64>,
+    pub tz: Option<str> = .None,
+    pub date_only: bool = false,
+}
+
+enum Val {
+    /// The place of a removed property.
+    Undefined
+    Text(str)
+    Number(f64)
+    Flag(bool)
+    /// `{ params, val }`, a property with parameters.
+    Param { params: Obj, text: str }
+    Date(JsDate)
+    List(Vec<Val>)
+    Object(Obj)
+    Rule(RuleOptions)
+}
+
+fn Val.truthy(v: Val) -> bool {
+    match v {
+        .Undefined => false,
+        .Text(text) => !text.is_empty(),
+        .Number(n) => n != 0.0 && !std.f64.is_nan(n),
+        .Flag(on) => on,
+        .Param { .. } | .Date(_) | .List(_) | .Object(_) | .Rule(_) => true,
+    }
+}
+
+/// `String(value)`.
+fn Val.js_string(v: Val) -> str {
+    match v {
+        .Undefined => "undefined",
+        .Text(text) => text.clone(),
+        .Number(n) => if std.f64.is_finite(n) { contract.number_text(n) } else if n > 0.0 { "Infinity" } else { "-Infinity" },
+        .Flag(on) => if on { "true" } else { "false" },
+        .Date(date) => if date.ms is .Some(ms) { iso(ms) } else { "Invalid Date" },
+        .List(items) => {
+            let parts: Vec<str> = []
+            for item in items { parts.push(item.js_string()) }
+            std.text.join(parts, ",")
+        },
+        .Param { .. } | .Object(_) | .Rule(_) => "[object Object]",
+    }
+}
+
+/// An object whose names come from the file, so they are hashed with a random key.
+struct Obj { map: std.SecureMap<str, Val> }
+
+fn Obj.new(key: std.crypto.SipKey) -> Obj { Obj { map: std.SecureMap.with_key(key) } }
+
+fn Obj.get(o: Obj, key: str) -> Option<view Val> {
+    let .Some(v) = o.map.get_view_str(key) else { return .None }
+    match v { .Undefined => .None, found => .Some(found) }
+}
+fn Obj.has(o: Obj, key: str) -> bool { o.get(key) is .Some(_) }
+fn Obj.set(mut o: Obj, key: view str, move val: Val) { o.map.insert(key.to_owned(), val) }
+
+/// Removes a property; the others keep their order.
+fn Obj.remove(mut o: Obj, key: str) { if o.has(key) { o.set(key, .Undefined) } }
+
+/// The names of the components and other objects inside, in JavaScript's order.
+fn Obj.object_names(o: Obj) -> Vec<str> {
+    let names = o.map.keys_view()
+    let slots = o.map.values_view()
+    let out: Vec<str> = []
+    for at in o.order() { if slots[at] is .Object(_) { out.push(names[at].clone()) } }
+    out
+}
+
+fn Obj.object(o: Obj, key: str) -> Option<view Obj> {
+    let .Some(v) = o.get(key) else { return .None }
+    match v { .Object(inner) => .Some(inner), _ => .None }
+}
+
+fn Obj.is_truthy(o: Obj, key: str) -> bool { if o.get(key) is .Some(v) { v.truthy() } else { false } }
+
+fn Obj.date(o: Obj, key: str) -> Option<view JsDate> {
+    let .Some(v) = o.get(key) else { return .None }
+    match v { .Date(date) => .Some(date), _ => .None }
+}
+
+/// The text of a plain property.
+fn Obj.text(o: Obj, key: str) -> Option<view str> {
+    let .Some(v) = o.get(key) else { return .None }
+    match v { .Text(text) => .Some(text), _ => .None }
+}
+
+fn Obj.is_kind(o: Obj, kind: str) -> bool { if o.text("type") is .Some(text) { text == kind } else { false } }
+
+/// Stores a property; a repeated one becomes a list.
+fn Obj.add(mut o: Obj, key: view str, move val: Val) {
+    let .Some(at) = o.map.index_of_str_opt(key) else {
+        o.map.insert(key.to_owned(), val)
+        return
+    }
+    let slots = o.map.values_view_mut()
+    let before = std.mem.replace(mut slots[at], Val.Flag(false))
+    let items: Vec<Val> = match move before {
+        .Undefined => {
+            slots[at] = val
+            return
+        },
+        .List(list) => list,
+        other => [other],
+    }
+    items.push(val)
+    slots[at] = .List(items)
+}
+
+/// Positions in JavaScript's order: array-index keys first by number, then the others as they were added.
+fn Obj.order(o: Obj) -> Vec<u64> {
+    let numbered: Vec<(u32, u64)> = []
+    let named: Vec<u64> = []
+    let keys = o.map.keys_view()
+    let slots = o.map.values_view()
+    for i in 0..keys.len() {
+        if slots[i] is .Undefined { continue }
+        if array_index(keys[i]) is .Some(n) { numbered.push((n, i)) } else { named.push(i) }
+    }
+    if numbered.is_empty() { return named }
+    numbered.sort_by_key({ entry => entry.0 })
+    let out: Vec<u64> = [entry.1 for entry in numbered]
+    out.append_copy(named)
+    out
+}
+
+/// A canonical array index, which JavaScript lists before every other key.
+pub fn array_index(key: str) -> Option<u32> {
+    if key.is_empty() || key.len() > 10 || (key.starts_with("0") && key.len() > 1) { return .None }
+    let n = digits(key, 0, key.len()) ?? { return .None }
+    if n < std.u32.MAX.to_i64() { .Some(n.to_u32()) } else { .None }
+}

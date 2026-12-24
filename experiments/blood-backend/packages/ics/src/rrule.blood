@@ -1,0 +1,168 @@
+/// What node-ical runs of rrule-temporal for every RRULE: its parser, its constructor's checks and the options read from it.
+namespace solace.ics
+
+/// A rule or component that cannot be read; the texts are the JavaScript libraries'.
+@derive(Eq, Show)
+pub struct Unreadable { pub reason: str }
+
+/// `options()` of the constructed rule; numbers are `parseInt`'s, so they may be `NaN`.
+@derive(Show)
+pub struct RuleOptions {
+    pub freq: str = "",
+    pub interval: f64 = 1.0,
+    pub count: Option<f64> = .None,
+    pub until: Option<i64> = .None,
+    pub by_day: Vec<str> = [],
+    pub by_month_day: Vec<f64> = [],
+    /// Without RFC 7529 leap months such as `5L`.
+    pub by_month: Vec<f64> = [],
+    pub tzid: str,
+}
+
+/// Sunday is 0.
+const WEEKDAYS: Vec<str> = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
+
+pub fn weekday_index(code: str) -> Option<i64> {
+    for i in 0..WEEKDAYS.len() { if WEEKDAYS[i] == code { return .Some(i.to_i64()) } }
+    .None
+}
+
+/// node-ical's all-day form: the rule ends at white space, and its dates are UTC days.
+fn read_all_day_rule(rule: str) -> RuleOptions needs { Zones } fails { Unreadable } {
+    let tokens = words(rule)
+    read_rule(if tokens.is_empty() { "" } else { tokens[0] }, "UTC", true)?
+}
+
+/// `new RRuleTemporal({ rruleString: rule, dtstart })` for a start in `tzid`.
+fn read_timed_rule(rule: str, tzid: str) -> RuleOptions needs { Zones } fails { Unreadable } { read_rule(rule, tzid, false)? }
+
+priv fn undefined_access(method: str) -> Unreadable { Unreadable { reason: "undefined is not an object (evaluating 'val.$method')" } }
+
+/// The parser, then `sanitizeOpts`' checks in their order.
+priv fn read_rule(rule: str, tzid: str, all_day: bool) -> RuleOptions needs { Zones } fails { Unreadable } {
+    let out = RuleOptions { tzid: tzid.clone() }
+    let (rscale, skipped): (bool, bool) = (false, false)
+    let (days, week_start): (Vec<str>, str) = ([], "")
+    let positions: Vec<f64> = []
+    for part in split(contract.js_trim(rule), ';') {
+        let pieces = split(part, '=')
+        let value: Option<str> = if pieces.len() > 1 { .Some(pieces[1].clone()) } else { .None }
+        match std.text.upper(pieces[0]) {
+            "RSCALE" => if (value ?? "") != "" { rscale = true },
+            "SKIP" => {
+                let known = match std.text.upper(value ?? "") { "OMIT" | "BACKWARD" | "FORWARD" => true, _ => false }
+                if !known { fail Unreadable { reason: "Invalid SKIP value: ${value ?? "undefined"}" } }
+                if !rscale { skipped = true }
+            },
+            "FREQ" => out.freq = std.text.upper(value ?? { fail undefined_access("toUpperCase") }),
+            "INTERVAL" => out.interval = parse_int(value ?? ""),
+            "COUNT" => out.count = .Some(parse_int(value ?? "")),
+            "UNTIL" => out.until = .Some(read_until(value ?? { fail undefined_access("includes") }, tzid, all_day)?),
+            "BYHOUR" | "BYMINUTE" | "BYSECOND" | "BYYEARDAY" | "BYWEEKNO" => if value is .None { fail undefined_access("split") },
+            "BYMONTHDAY" => out.by_month_day = [parse_int(day) for day in split(value ?? { fail undefined_access("split") }, ',')],
+            "BYMONTH" => {
+                out.by_month = []
+                for month in split(value ?? { fail undefined_access("split") }, ',') { if !is_leap_month(month) { out.by_month.push(parse_int(month)) } }
+            },
+            "BYDAY" => days = split(std.text.upper(value ?? { fail undefined_access("split") }), ','),
+            "BYSETPOS" => positions = [parse_int(at) for at in split(value ?? { fail undefined_access("split") }, ',')],
+            "WKST" => week_start = std.text.upper(value ?? ""),
+            _ => {},
+        }
+    }
+    if skipped && !rscale { fail Unreadable { reason: "SKIP MUST NOT be present unless RSCALE is present" } }
+    if out.freq.is_empty() { fail Unreadable { reason: "RRULE must include FREQ" } }
+    if out.interval <= 0.0 { fail Unreadable { reason: "Cannot create RRule: interval must be greater than 0" } }
+    match out.freq {
+        "YEARLY" | "MONTHLY" | "WEEKLY" | "DAILY" | "HOURLY" | "MINUTELY" | "SECONDLY" => {},
+        other => fail Unreadable { reason: "Invalid FREQ value: $other" },
+    }
+    for day in days {
+        if day.is_empty() { continue }
+        if !is_weekday_rule(day) { fail Unreadable { reason: "Invalid BYDAY value: $day" } }
+        out.by_day.push(day.clone())
+    }
+    if !week_start.is_empty() && weekday_index(week_start) is .None { fail Unreadable { reason: "Invalid WKST value: $week_start" } }
+    for at in positions { if at == 0.0 { fail Unreadable { reason: "bySetPos may not contain 0" } } }
+    out
+}
+
+/// `parseInt(text, 10)`.
+fn parse_int(text: str) -> f64 {
+    let at: u64 = 0
+    while at < text.len() && contract.js_space_at(text, at) > 0 { at += contract.js_space_at(text, at) }
+    let negative = at < text.len() && text.byte(at) == '-'
+    if negative || (at < text.len() && text.byte(at) == '+') { at += 1 }
+    let end = std.text.skip_bytes(text, at, { b => std.text.is_ascii_digit(b) })
+    if end == at { return std.f64.NAN }
+    let n: f64 = 0.0
+    for i in at..end { n = n * 10.0 + (text.byte(i) - '0').to_f64() }
+    if negative { -n } else { n }
+}
+
+/// `^\d+L$`, in any case.
+priv fn is_leap_month(token: str) -> bool {
+    let month = contract.js_trim(token)
+    let end = std.text.skip_bytes(month, 0, { b => std.text.is_ascii_digit(b) })
+    end > 0 && end + 1 == month.len() && (month.byte(end) == 'L' || month.byte(end) == 'l')
+}
+
+/// A weekday with an optional ordinal of one or two digits, which is not zero.
+priv fn is_weekday_rule(day: str) -> bool {
+    if day.len() < 2 || !day.is_char_boundary(day.len() - 2) { return false }
+    let ordinal = day[0..day.len() - 2].clone()
+    if weekday_index(day[day.len() - 2..day.len()]) is .None { return false }
+    if ordinal.is_empty() { return true }
+    let from: u64 = if ordinal.starts_with("+") || ordinal.starts_with("-") { 1 } else { 0 }
+    let count = ordinal.len() - from
+    if count < 1 || count > 2 { return false }
+    if digits(ordinal, from, count) is .Some(n) { n != 0 } else { false }
+}
+
+/// UNTIL: a date is the end of that day in `tzid` (or that date in an all-day rule), a time must be UTC.
+priv fn read_until(value: str, tzid: str, all_day: bool) -> i64 needs { Zones } fails { Unreadable } {
+    let has_time = std.text.contains(value, "T")
+    if all_day && has_time { fail Unreadable { reason: "UNTIL rule part MUST have the same value type as DTSTART" } }
+    let date = "${part(value, 0, 4)}-${part(value, 4, 6)}-${part(value, 6, 8)}"
+    if !has_time {
+        let day = plain_date(date, date)? * DAY_SECS
+        if all_day { return day * 1000 }
+        let zone = find_zone(tzid) ?? { fail Unreadable { reason: "invalid time zone: $tzid" } }
+        return zone.instant(day + DAY_SECS - 1, false) * 1000
+    }
+    if !value.ends_with("Z") { fail Unreadable { reason: "UNTIL rule part MUST always be specified as a date with UTC time" } }
+    let time = part(value[0..value.len() - 1].clone(), 9, 15)
+    let source = "${date}T${time}Z"
+    let day = plain_date(date, source)?
+    (day * DAY_SECS + plain_time(time, source)?) * 1000
+}
+
+/// The bytes `from..to` of a value, or nothing when they cut a character.
+priv fn part(s: str, from: u64, to: u64) -> str {
+    let end = std.num.min(to, s.len())
+    if from >= end || !s.is_char_boundary(from) || !s.is_char_boundary(end) { "" } else { s[from..end].clone() }
+}
+
+priv fn out_of_range(low: i64, value: i64, high: i64) -> Unreadable { Unreadable { reason: "value out of range: $low <= $value <= $high" } }
+
+const PLAIN_DATE: Option<regex.Matcher> = (try regex.Matcher.compile(r"^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$", SEARCH)).ok()
+const PLAIN_TIME: Option<regex.Matcher> = (try regex.Matcher.compile(r"^(\d{2})(?:(\d{2})(\d{2})?|:(\d{2})(?::(\d{2}))?)?$", SEARCH)).ok()
+
+/// `Temporal.PlainDate.from("YYYY-MM-DD")` as days since 1970-01-01.
+fn plain_date(date: str, source: str) -> i64 fails { Unreadable } {
+    let found = capture(PLAIN_DATE, date) ?? { fail Unreadable { reason: "invalid RFC 9557 string: $source" } }
+    let (year, month, day) = (digits_in(found, date, 1), digits_in(found, date, 2), digits_in(found, date, 3))
+    day_number(year, month, day) ?? { fail out_of_range(1, day, days_in_month(year, month)) }
+}
+
+/// The seconds in `HH`, `HHMM`, `HHMMSS` or their extended forms; second 60 is constrained to 59.
+priv fn plain_time(time: str, source: str) -> i64 fails { Unreadable } {
+    let found = capture(PLAIN_TIME, time) ?? { fail Unreadable { reason: "invalid RFC 9557 string: $source" } }
+    let hour = digits_in(found, time, 1)
+    let minute = digits_in(found, time, 2) + digits_in(found, time, 4)
+    let second = digits_in(found, time, 3) + digits_in(found, time, 5)
+    if hour > 23 { fail out_of_range(0, hour, 23) }
+    if minute > 59 { fail out_of_range(0, minute, 59) }
+    if second > 60 { fail out_of_range(0, second, 59) }
+    (hour * 60 + minute) * 60 + std.num.min(second, 59)
+}

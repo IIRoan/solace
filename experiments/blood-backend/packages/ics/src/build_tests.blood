@@ -1,0 +1,114 @@
+namespace solace.ics
+
+/// 2024-02-01T10:00:00Z.
+const TEN: i64 = 1_706_781_600_000
+
+priv fn plain(title: str) -> Event { Event { uid: "event-1@example.com", title: title.clone(), start: TEN, end: TEN + HOUR_MS } }
+
+/// A weekly Amsterdam series that crosses the end of summer time.
+fn series_across_dst() -> Vec<Event> {
+    let first = parse_date("2026-10-19T07:00:00Z") ?? 0
+    let moved = parse_date("2026-11-09T13:00:00Z") ?? 0
+    [
+        Event {
+            uid: "series@example.com",
+            title: "Weekly",
+            start: first,
+            end: first + HOUR_MS,
+            timezone: .Some("Europe/Amsterdam"),
+            recurrence: .Some(RecurrenceRule { frequency: .Weekly, count: .Some(6), timezone: .Some("Europe/Amsterdam") }),
+            excluded_dates: [parse_date("2026-11-02T08:00:00Z") ?? 0],
+        },
+        Event {
+            uid: "series@example.com",
+            title: "Moved",
+            start: moved,
+            end: moved + HOUR_MS,
+            timezone: .Some("Europe/Amsterdam"),
+            recurrence_id: .Some(parse_date("2026-11-09T08:00:00Z") ?? 0),
+            recurrence_zone: .Some("Europe/Amsterdam"),
+        },
+    ]
+}
+
+test "overrides and excluded dates follow the start's value type" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let weekly = RecurrenceRule { frequency: .Weekly }
+        let night = parse_date("2024-01-31T23:00:00Z") ?? 0
+        let ics = build_calendar(Calendar {}, [
+            Event { recurrence: .Some(weekly.clone()), excluded_dates: [TEN + 7 * DAY_MS, TEN + 14 * DAY_MS], ..plain("Weekly") },
+            Event { recurrence_id: .Some(TEN + 21 * DAY_MS), ..plain("Moved") },
+            Event { all_day: true, timezone: .Some("Europe/Amsterdam"), start: night, end: night + DAY_MS - 1000, recurrence: .Some(weekly.clone()), excluded_dates: [night + 7 * DAY_MS], ..plain("All day") },
+            Event { excluded_dates: [TEN + 7 * DAY_MS], ..plain("Single") },
+        ], TEN)
+        assert std.text.contains(ics, "RRULE:FREQ=WEEKLY\r\nEXDATE:20240208T100000Z,20240215T100000Z\r\n")
+        assert std.text.contains(ics, "DTEND:20240201T110000Z\r\nRECURRENCE-ID:20240222T100000Z\r\n")
+        assert std.text.contains(ics, "EXDATE;VALUE=DATE:20240208\r\n")
+        // Only series carry EXDATE.
+        assert std.text.count(ics, "EXDATE") == 2
+    }
+}
+
+test "zoned series keep wall-clock time across a change" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let ics = build_calendar(Calendar {}, series_across_dst(), TEN)
+        for lines in [
+            "DTSTART;TZID=Europe/Amsterdam:20261019T090000\r\nDTEND;TZID=Europe/Amsterdam:20261019T100000\r\n",
+            "EXDATE;TZID=Europe/Amsterdam:20261102T090000\r\n",
+            "DTSTART:20261109T130000Z\r\nDTEND:20261109T140000Z\r\nRECURRENCE-ID;TZID=Europe/Amsterdam:20261109T090000\r\n",
+        ] { assert std.text.contains(ics, lines) }
+        assert std.text.count(ics, "BEGIN:VTIMEZONE\r\nTZID:Europe/Amsterdam\r\n") == 1
+        assert std.text.find(ics, "END:VTIMEZONE")? < std.text.find(ics, "BEGIN:VEVENT")?
+        let utc = build_calendar(Calendar {}, [Event { timezone: .Some("Europe/Amsterdam"), ..plain("No rule") }], TEN)
+        assert !std.text.contains(utc, "VTIMEZONE") && std.text.contains(utc, "DTSTART:20240201T100000Z")
+    }
+}
+
+test "URLs keep their characters, long lines fold at octets and missing UIDs are generated" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let url = "https://example.com/calendar?tag=a,b;value=1"
+        let linked = build_calendar(Calendar { name: .Some("Linked"), source_url: .Some(url.clone()) }, [Event { source_url: .Some(url.clone()), ..plain("Linked") }], TEN)
+        assert std.text.count(linked.replace("\r\n ", ""), "URL:$url\r\n") == 2
+        let long = build_calendar(Calendar {}, [Event { uid: " ", description: .Some("é".repeat(100)), ..plain("Planning") }], TEN)
+        for line in std.text.split(long, "\r\n") { assert line.len() <= 75 }
+        assert std.text.contains(long, "@solace-calendar.local\r\n") && long.ends_with("END:VEVENT\r\nEND:VCALENDAR\r\n")
+    }
+}
+
+priv fn stored_event(recurrence: str) -> ExportEvent {
+    ExportEvent { id: "event-1", title: "Planning", start: TEN, end: TEN + HOUR_MS, recurrence: .Some(recurrence.clone()), created_at: TEN, updated_at: TEN }
+}
+
+test "unreadable rules export without RRULE" {
+    provide { native.Library, native.Rust } {
+        for raw in ["{\"frequency\":\"weekly\",\"interval\":0}", "not json", "{\"frequency\":\"hourly\",\"interval\":1}", "null", "{\"frequency\":\"daily\",\"interval\":1,\"timezone\":7}"] {
+            assert to_build_event(stored_event(raw))?.recurrence is .None
+        }
+        let full = to_build_event(stored_event("{\"frequency\":\"weekly\",\"interval\":2,\"count\":5,\"until\":\"2024-03-01T00:00:00.000Z\",\"timezone\":\"UTC\",\"byWeekDay\":[1,3],\"byMonthDay\":[1],\"byMonth\":[2]}"))?
+        assert full.uid == "event-1@solace-calendar.local"
+        assert full.recurrence == .Some(RecurrenceRule {
+            frequency: .Weekly, interval: 2, count: .Some(5), until: parse_date("2024-03-01"), by_week_day: [1, 3], by_month_day: [1], by_month: [2], timezone: .Some("UTC"),
+        })
+        let refused = try { let _ = to_build_event(stored_event("{\"frequency\":\"daily\",\"interval\":1,\"until\":\"soon\"}"))?; false } catch { InvalidUntil {} => true }
+        assert refused
+        assert (to_build_event(stored_event("{\"frequency\":\"daily\",\"interval\":1,\"until\":true}"))?.recurrence ?? { fail InvalidUntil {} }).until == .Some(1)
+    }
+}
+
+test "participants export sorted with roles" {
+    provide { native.Library, native.Rust } {
+        let event = stored_event("")
+        event.participants = [
+            ExportParticipant { id: "p-1", email: "zed@example.com", display_name: .Some("zed"), role: "attendee", status: "maybe" },
+            ExportParticipant { id: "p-2", email: "Emile@Example.com", display_name: .Some("Émile"), role: "attendee", status: "declined" },
+            ExportParticipant { id: "p-3", email: "owner@example.com", role: "organizer", status: "pending" },
+            ExportParticipant { id: "p-4", email: "", role: "attendee", status: "accepted", user_name: .Some(" Bob ") },
+        ]
+        assert to_build_event(event)?.participants == [
+            Participant { email: "owner@example.com", display_name: .Some("owner@example.com"), role: .Organizer, status: .Pending },
+            Participant { email: "", display_name: .Some("Bob"), status: .Accepted },
+            Participant { email: "emile@example.com", display_name: .Some("Émile"), status: .Declined },
+            Participant { email: "zed@example.com", display_name: .Some("zed"), status: .Pending },
+        ]
+    }
+}

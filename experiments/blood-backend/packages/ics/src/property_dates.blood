@@ -1,0 +1,157 @@
+/// Date properties: DATE values as UTC midnight, UTC times, TZIDs and floating times, resolved like node-ical.
+namespace solace.ics
+
+/// `VALUE=DATE`, or eight digits.
+fn is_date_only(value: str, params: Vec<str>) -> bool {
+    let (date, date_time): (bool, bool) = (false, false)
+    for param in params {
+        if param == "VALUE=DATE" { date = true }
+        if param == "VALUE=DATE-TIME" { date_time = true }
+    }
+    (date && !date_time) || (value.len() == 8 && digits(value, 0, 8) is .Some(_))
+}
+
+fn Reader.add_date(mut r: Reader, key: str, property: ContentLine) needs { Zones } {
+    let val = r.read_date(property.value, property.params, r.curr.is_kind("STANDARD") || r.curr.is_kind("DAYLIGHT"))
+    r.curr.add(key, val)
+}
+
+/// Each date of an EXDATE line, read like DTSTART, onto the `exdate` list; an unreadable one is skipped.
+fn Reader.add_excluded_dates(mut r: Reader, property: ContentLine) needs { Zones } {
+    if !r.curr.has("exdate") { r.curr.set("exdate", .List([])) }
+    for part in split(property.value, ',') {
+        let val = r.read_date(part, property.params, false)
+        if val is .Date(_) { r.curr.add("exdate", val) }
+    }
+}
+
+/// `dateParameter`: a date, or the text of an unreadable one. `wall` keeps a VTIMEZONE part's local time as written.
+priv fn Reader.read_date(mut r: Reader, text: str, params: Vec<str>, wall: bool) -> Val needs { Zones } {
+    let (value, tzid): (str, str) = (text.clone(), "")
+    for param in params { if param.starts_with("TZID=") { tzid = param[5..param.len()].clone() } }
+    if tzid == "tzone" {
+        // `TZID=tzone://Microsoft/Custom:value`, which a content line splits at its first colon.
+        let pieces = split(value, ':')
+        if pieces.len() < 2 { return .Text("") }
+        tzid = "tzone:${pieces[0]}"
+        value = pieces[1].clone()
+    }
+    if is_date_only(value, params) && digits(value, 0, 8) is .Some(_) {
+        return .Date(JsDate { ms: local_time(value[0..8].clone(), false), date_only: true })
+    }
+    let utc = value.ends_with("Z")
+    if value.len() != (if utc { 16 } else { 15 }) || value.byte(8) != 'T' || digits(value, 0, 8) is .None || digits(value, 9, 6) is .None {
+        return .Text(unescape(value))
+    }
+    let local = local_time(value, wall && !utc)
+    if utc { return .Date(JsDate { ms: local, tz: .Some("Etc/UTC") }) }
+    if wall { return .Date(JsDate { ms: local }) }
+    let raw = strip_quotes(tzid)
+    if raw.starts_with("+") || raw.starts_with("-") {
+        // `+0100` would otherwise read as the number 100.
+        let info = resolve_tzid(raw)
+        if info.offset_minutes is .Some(minutes) {
+            return .Date(JsDate { ms: parse_at_offset(value, minutes), tz: .Some(info.etc ?? offset_text(minutes)) })
+        }
+    }
+    let named = read_value(tzid)
+    if !named.truthy() { return .Date(r.floating_date(value, local)) }
+    .Date(r.zoned_date(value, strip_quotes(named.js_string()), local))
+}
+
+/// The time in `YYYYMMDD[THHMMSS]` as if in UTC; `wall` keeps the years 0-99 instead of reading them as 1900-1999.
+priv fn local_time(value: str, wall: bool) -> Option<i64> {
+    let year = digits(value, 0, 4) ?? 0
+    let month_index = (digits(value, 4, 2) ?? 0) - 1
+    let day = digits(value, 6, 2) ?? 0
+    let hour = digits(value, 9, 2) ?? 0
+    let minute = digits(value, 11, 2) ?? 0
+    let second = digits(value, 13, 2) ?? 0
+    if wall { make_date(year, month_index, day, hour, minute, second, 0) } else { date_utc(year, month_index, day, hour, minute, second) }
+}
+
+priv fn is_named_zone(name: str) -> bool needs { Zones } { Zones.canonical(name) is .Some(_) }
+
+/// A DATE-TIME with a TZID parameter.
+priv fn Reader.zoned_date(mut r: Reader, value: str, tzid: str, local: Option<i64>) -> JsDate needs { Zones } {
+    let year = digits(value, 0, 4) ?? 0
+    let own: Option<u64> = .None
+    for i in 0..r.zones.len() { if own is .None && r.zones[i].is_named(tzid) { own = .Some(i) } }
+    // A TZID the tz database does not know reads by its own VTIMEZONE's rules, whatever its prefix.
+    if own is .Some(i) && local is .Some(ms) && !is_named_zone(tzid) {
+        if observed_instant(r.zones[i].parts, ms / 1000) is .Some(at) {
+            // The stored zone: CLDR's for a Windows name, libical's X-LIC-LOCATION, else the first zone with the same offsets.
+            let known = windows_zone(tzid)
+            if known is .None { known = named_location(r.zones[i].component) }
+            return JsDate { ms: .Some(at * 1000), tz: if known is .Some(_) { known } else { r.zones[i].label(year) } }
+        }
+    }
+    let tz: str = tzid.clone()
+    if is_custom_tzid(tzid) || tzid == "(no TZ description)" {
+        tz = if own is .Some(i) { r.zones[i].label(year) ?? tz } else { LOCAL_ZONE }
+    }
+    let info = resolve_tzid(tz)
+    if info.offset_minutes is .Some(minutes) { return JsDate { ms: parse_at_offset(value, minutes), tz: zone_label(info.original) } }
+    if info.iana is .Some(name) {
+        if find_zone(name) is .Some(zone) { return JsDate { ms: parse_in_zone(value, zone), tz: zone_label(name) } }
+    }
+    // A TZID no table knows reads like a floating time, in the zone the event will be filed under.
+    r.floating_date(value, local)
+}
+
+/// A resolved TZID as `parseParameters` reads it back.
+priv fn zone_label(name: str) -> Option<str> {
+    let label = strip_quotes(read_value(name).js_string())
+    if label.is_empty() { .None } else { .Some(label) }
+}
+
+priv fn named_location(component: Obj) -> Option<str> needs { Zones } {
+    let .Some(location) = component.text("LIC-LOCATION") else { return .None }
+    if is_named_zone(location) { .Some(location.to_owned()) } else { .None }
+}
+
+/// A DATE-TIME without a TZID: in the calendar's X-WR-TIMEZONE when it names a zone, else in the user's.
+priv fn Reader.floating_date(r: Reader, value: str, local: Option<i64>) -> JsDate needs { Zones } {
+    let name = r.calendar_zone() ?? r.floating.clone() ?? { return JsDate { ms: local } }
+    let ms: Option<i64> = if find_zone(name) is .Some(zone) { parse_in_zone(value, zone) } else { .None }
+    JsDate { ms, tz: .Some(name) }
+}
+
+/// The enclosing calendar's X-WR-TIMEZONE, when it is a zone.
+priv fn Reader.calendar_zone(r: Reader) -> Option<str> needs { Zones } {
+    let at = r.stack.len()
+    while at > 0 {
+        at -= 1
+        if !r.stack[at].is_kind("VCALENDAR") { continue }
+        let .Some(zone) = r.stack[at].text("WR-TIMEZONE") else { return .None }
+        return iana_zone(normalize_timezone(zone.clone()) ?? { return .None })
+    }
+    .None
+}
+
+/// RFC 5545 §3.6.1: no DTEND means DURATION, or the start (+1 day for DATE starts).
+fn default_end(component: Obj) -> JsDate {
+    let start: Option<JsDate> = if component.date("start") is .Some(date) { .Some(date.to_owned()) } else { .None }
+    let date_time = if component.text("datetype") is .Some(kind) { kind == "date-time" } else { false }
+    let .Some(date) = start else { return JsDate { ms: if component.text("start") is .Some(text) { parse_date(text) } else { .None } } }
+    let shift: i64 = if date_time { 0 } else { DAY_MS }
+    if component.get("duration") is .Some(duration) {
+        shift = duration_ms(match duration { .Param { text, .. } => if text.is_empty() { duration.js_string() } else { text.clone() }, other => other.js_string() })
+    }
+    JsDate { ms: if date.ms is .Some(ms) { clip(ms + shift) } else { .None }, tz: date.tz, date_only: date.date_only }
+}
+
+/// The sum of the `<digits><W|D|H|M|S>` parts of a DURATION.
+priv fn duration_ms(text: str) -> i64 {
+    let (total, at): (i64, u64) = (0, 0)
+    while std.text.find_byte_from(text, at, { b => std.text.is_ascii_digit(b) }) is .Some(from) {
+        at = std.text.skip_bytes(text, from, { b => std.text.is_ascii_digit(b) })
+        if at >= text.len() { break }
+        let unit: i64 = match text.byte(at) { 'W' => 7 * DAY_MS, 'D' => DAY_MS, 'H' => 3_600_000, 'M' => 60_000, 'S' => 1000, _ => continue }
+        // At most ten digits count, as in the reference's pattern.
+        let amount = digits(text, std.num.max(from, at - std.num.min(at, 10)), std.num.min(at - from, 10)) ?? 0
+        let negative = from > 0 && at - from <= 10 && text.byte(from - 1) == '-'
+        total = std.num.clamp(total + (if negative { -amount } else { amount }) * unit, 2 * MIN_MS, 2 * MAX_MS)
+    }
+    if text.starts_with("-") { -total } else { total }
+}

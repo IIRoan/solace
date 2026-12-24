@@ -1,0 +1,217 @@
+/// Real feeds, node-ical and icalendar regression samples and Solace's own output, byte for byte as the reference answers them.
+namespace solace.ics
+
+const FIXTURES: str = "../../apps/backend/tests/fixtures/ics"
+
+priv fn fixture(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded("$FIXTURES/$path", 4_194_304) ?? { return "" }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+priv fn member(v: std.json.Value, name: str) -> std.json.Value { v.get(name) ?? .Null }
+priv fn texts_of(items: Vec<str>) -> std.json.Value {
+    let out: Vec<std.json.Value> = [std.json.Value.Str { value: item.clone() } for item in items]
+    contract.json_list(move out)
+}
+
+/// `JSON.stringify` of a result, as the golden files hold it.
+priv fn result_json(result: ParseResult) -> std.json.Value {
+    let o = std.json.object()
+    let events: Vec<std.json.Value> = [event_json(event) for event in result.events]
+    o.push("events", contract.json_list(move events))
+    o.push("errors", texts_of(result.errors))
+    push_field(mut o, "method", .Some(result.method.clone()))
+    push_field(mut o, "calendarName", result.calendar_name)
+    push_field(mut o, "calendarDescription", result.calendar_description)
+    push_field(mut o, "calendarTimezone", result.calendar_timezone)
+    o.finish()
+}
+
+priv fn push_field(mut o: std.json.ObjectBuilder, name: str, value: Option<str>) {
+    if value is .Some(text) { o.push(name, std.json.Value.Str { value: text.clone() }) }
+}
+
+priv fn event_json(event: ParsedEvent) -> std.json.Value {
+    let o = std.json.object()
+    push_field(mut o, "uid", .Some(event.uid.clone()))
+    push_field(mut o, "sourceUid", .Some(event.source_uid.clone()))
+    push_field(mut o, "title", .Some(event.title.clone()))
+    push_field(mut o, "start", .Some(iso(event.start)))
+    push_field(mut o, "end", .Some(iso(event.end)))
+    o.push("allDay", .Bool { value: event.all_day })
+    push_field(mut o, "recurrenceId", event.recurrence_id)
+    push_field(mut o, "description", event.description)
+    push_field(mut o, "location", event.location)
+    if event.recurrence is .Some(rule) {
+        o.push("recurrence", json(rule.to_json()))
+        push_field(mut o, "recurrenceJson", .Some(rule.to_json()))
+    }
+    push_field(mut o, "timezone", .Some(event.timezone.clone()))
+    if !event.participants.is_empty() {
+        let people: Vec<std.json.Value> = []
+        for person in event.participants {
+            let p = std.json.object()
+            push_field(mut p, "email", .Some(person.email.clone()))
+            push_field(mut p, "displayName", person.display_name)
+            push_field(mut p, "role", .Some(person.role.name()))
+            push_field(mut p, "status", .Some(person.status.name()))
+            people.push(p.finish())
+        }
+        o.push("participants", contract.json_list(move people))
+    }
+    o.finish()
+}
+
+/// Equality whatever the order of an object's members.
+priv fn same_json(a: std.json.Value, b: std.json.Value) -> bool {
+    match (a, b) {
+        (.Object { keys, values }, .Object { keys: others, .. }) => {
+            if keys.len() != others.len() { return false }
+            for i in 0..keys.len() { if !same_json(values[i], member(b, keys[i])) { return false } }
+            true
+        },
+        (.List { items }, .List { items: others }) => {
+            if items.len() != others.len() { return false }
+            for i in 0..items.len() { if !same_json(items[i], others[i]) { return false } }
+            true
+        },
+        _ => a == b,
+    }
+}
+
+test "real feeds parse like the reference" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let (files, failures): (u64, Vec<str>) = (0, [])
+        for entry in std.sys.Fs.list(FIXTURES)? {
+            if !entry.name.ends_with(".ics") { continue }
+            files += 1
+            let name = entry.name[0..entry.name.len() - 4].clone()
+            let content = fixture(entry.name)
+            let .Object { keys, values } = json(fixture("$name.parsed.json")) else { failures.push("$name has no golden"); continue }
+            for i in 0..keys.len() {
+                let actual = result_json(parse(content, keys[i]))
+                if !same_json(actual, values[i]) { failures.push("$name [${keys[i]}]\n  expected: ${std.json.encode(values[i])}\n  actual:   ${std.json.encode(actual)}") }
+            }
+        }
+        assert files > 40
+        assert std.text.join(failures, "\n") == ""
+    }
+}
+
+priv fn text_at(v: std.json.Value, name: str) -> Option<str> { member(v, name).as_str() }
+priv fn date_at(v: std.json.Value, name: str) -> Option<i64> { if text_at(v, name) is .Some(text) { parse_date(text) } else { .None } }
+priv fn items_at(v: std.json.Value, name: str) -> Vec<std.json.Value> {
+    match member(v, name) { .List { items } => [items[i].clone() for i in 0..items.len()], _ => [] }
+}
+
+priv fn calendar_at(case: std.json.Value) -> Calendar {
+    let c = member(case, "calendar")
+    Calendar {
+        name: text_at(c, "name"),
+        description: text_at(c, "description"),
+        timezone: text_at(c, "timezone"),
+        method: text_at(c, "method"),
+        product_id: text_at(c, "productId"),
+        source_url: text_at(c, "sourceUrl"),
+    }
+}
+
+priv fn numbers_at(v: std.json.Value, name: str) -> Vec<i64> { [item.as_i64() ?? -1 for item in items_at(v, name)] }
+
+priv fn build_event_at(v: std.json.Value) -> Event {
+    let rule = member(v, "recurrence")
+    let recurrence: Option<RecurrenceRule> = .None
+    if frequency_named(text_at(rule, "frequency") ?? "") is .Some(frequency) {
+        recurrence = .Some(RecurrenceRule {
+            frequency,
+            interval: member(rule, "interval").as_i64() ?? 1,
+            count: member(rule, "count").as_i64(),
+            until: date_at(rule, "until"),
+            by_week_day: numbers_at(rule, "byWeekDay"),
+            by_month_day: numbers_at(rule, "byMonthDay"),
+            by_month: numbers_at(rule, "byMonth"),
+            timezone: text_at(rule, "timezone"),
+        })
+    }
+    let participants: Vec<Participant> = []
+    for p in items_at(v, "participants") {
+        participants.push(Participant {
+            email: text_at(p, "email") ?? "",
+            display_name: text_at(p, "displayName"),
+            role: if text_at(p, "role") == .Some("organizer") { .Organizer } else { .Attendee },
+            status: status_named(text_at(p, "status") ?? "") ?? .Pending,
+        })
+    }
+    Event {
+        uid: text_at(v, "uid") ?? "",
+        title: text_at(v, "title") ?? "",
+        description: text_at(v, "description"),
+        start: date_at(v, "start") ?? 0,
+        end: date_at(v, "end") ?? 0,
+        all_day: member(v, "allDay").as_bool() ?? false,
+        timezone: text_at(v, "timezone"),
+        location: text_at(v, "location"),
+        recurrence,
+        created_at: date_at(v, "createdAt"),
+        updated_at: date_at(v, "updatedAt"),
+        status: match text_at(v, "status") ?? "" { "CONFIRMED" => .Some(.Confirmed), "TENTATIVE" => .Some(.Tentative), "CANCELLED" => .Some(.Cancelled), _ => .None },
+        sequence: member(v, "sequence").as_i64(),
+        source_url: text_at(v, "sourceUrl"),
+        participants,
+    }
+}
+
+test "calendars build byte for byte like the reference" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let cases = json(fixture("builder/cases.json"))
+        let built: u64 = 0
+        for case in items_at(cases, "cases") {
+            let events = [build_event_at(event) for event in items_at(case, "events")]
+            let actual = build_calendar(calendar_at(case), events, date_at(cases, "dtstamp") ?? 0)
+            assert actual == fixture("builder/${text_at(case, "name") ?? ""}.ics")
+            built += 1
+        }
+        assert built == 7
+    }
+}
+
+test "stored events export byte for byte like the reference" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones, native.Library, native.Rust } {
+        let cases = json(fixture("export/cases.json"))
+        let built: u64 = 0
+        for case in items_at(cases, "cases") {
+            let row = member(case, "event")
+            let participants: Vec<ExportParticipant> = []
+            for p in items_at(row, "participants") {
+                participants.push(ExportParticipant {
+                    id: text_at(p, "id") ?? "",
+                    email: text_at(p, "email") ?? "",
+                    display_name: text_at(p, "displayName"),
+                    role: text_at(p, "role") ?? "",
+                    status: text_at(p, "status") ?? "",
+                    user_email: text_at(member(p, "user"), "email"),
+                    user_name: text_at(member(p, "user"), "name"),
+                })
+            }
+            let event = to_build_event(ExportEvent {
+                id: text_at(row, "id") ?? "",
+                external_id: text_at(row, "externalId"),
+                title: text_at(row, "title") ?? "",
+                description: text_at(row, "description"),
+                start: date_at(row, "start") ?? 0,
+                end: date_at(row, "end") ?? 0,
+                all_day: member(row, "allDay").as_bool() ?? false,
+                timezone: text_at(row, "timezone"),
+                location: text_at(row, "location"),
+                recurrence: text_at(row, "recurrence"),
+                created_at: date_at(row, "createdAt") ?? 0,
+                updated_at: date_at(row, "updatedAt") ?? 0,
+                participants,
+            })?
+            assert build_calendar(calendar_at(case), [event], date_at(cases, "dtstamp") ?? 0) == fixture("export/${text_at(case, "name") ?? ""}.ics")
+            built += 1
+        }
+        assert built == 4
+    }
+}

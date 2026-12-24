@@ -1,0 +1,49 @@
+/// Damaged feeds: a trap would stop the whole process, so every one has to end in a result.
+namespace solace.ics
+
+const PIECES: Vec<str> = [
+    "0", "-1", "9999999999999999999", "99999999T999999Z", "00000000", "-00010101T000000Z", "2757600913T000000Z", ";", ":", ",", "=", "\"", "\\", "\r\n", "\n ", "\u{0}",
+    "é", "BEGIN:VEVENT\r\n", "END:VEVENT\r\n", "BEGIN:VTIMEZONE\r\n", "END:VCALENDAR\r\n", "RRULE:FREQ=SECONDLY;COUNT=2147483647\r\n", "RRULE:FREQ=YEARLY;BYYEARDAY=-366;BYWEEKNO=53\r\n",
+    "EXDATE:", "RECURRENCE-ID:", "DURATION:-P99999999999W\r\n", "DURATION:P9223372036854775807D\r\n", "TZID=", "TZOFFSETTO:+9999\r\n", "TZOFFSETTO:-235959\r\n", "UNTIL=", "BYDAY=-53MO,+1SU",
+    ";INTERVAL=9223372036854775807", ";BYMONTHDAY=-31", ";BYSETPOS=-366", "Etc/GMT+99", "Invalid/Zone",
+]
+
+/// Repeatable pseudo-random numbers below `below`.
+priv fn drawn(mut state: u64, below: u64) -> u64 {
+    state = (state * 48271) % 2147483647
+    state % below
+}
+
+/// Removes, repeats or replaces a few stretches of a feed.
+priv fn damaged(source: str, mut state: u64) -> str {
+    let bytes = std.bytes.of_str(source)
+    for _ in 0..1 + drawn(mut state, 4) {
+        let at = drawn(mut state, bytes.len() + 1)
+        let end = std.num.min(at + drawn(mut state, 24), bytes.len())
+        let out: Vec<u8> = bytes[0..at].to_vec()
+        match drawn(mut state, 4) {
+            0 => {},
+            1 => { out.push_bytes(bytes[at..end]); out.push_bytes(bytes[at..end]) },
+            _ => { out.push_bytes(std.bytes.of_str(PIECES[drawn(mut state, PIECES.len())])) },
+        }
+        out.push_bytes(bytes[end..bytes.len()])
+        bytes = out
+    }
+    std.text.from_utf8_lossy(bytes)
+}
+
+test "damaged feeds end in a result" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let (state, read): (u64, u64) = (20261224, 0)
+        for entry in std.sys.Fs.list(FIXTURES)? {
+            let content = if entry.name.ends_with(".ics") { fixture(entry.name) } else { "" }
+            if content.is_empty() || content.len() > 6000 { continue }
+            for _ in 0..25 {
+                let result = parse(damaged(content, mut state), "Europe/Amsterdam")
+                for event in result.events { assert iso(event.start).ends_with("Z") && iso(event.end).ends_with("Z") }
+                read += 1
+            }
+        }
+        assert read > 1000
+    }
+}

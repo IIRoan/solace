@@ -1,0 +1,256 @@
+/// TZID values as IANA names, Windows labels or UTC offsets, answered as node-ical's `tz-utils` does.
+namespace solace.ics
+
+const LOCAL_ZONE: str = "UTC"
+
+const SEARCH: regex.CompileOptions = regex.CompileOptions {}
+const OFFSET_LABEL: Option<regex.Matcher> = (try regex.Matcher.compile(r"^([+-])(\d{1,2})(?::?(\d{2}))?$", SEARCH)).ok()
+const PAREN_OFFSET: Option<regex.Matcher> = (try regex.Matcher.compile(r"[+-]\d{1,2}:\d{2}", SEARCH)).ok()
+
+/// The first match of a built-in pattern.
+priv fn find_first(pattern: Option<regex.Matcher>, text: str) -> Option<regex.Span> {
+    if pattern is .Some(m) { regex.find(m, text) } else { .None }
+}
+priv fn capture(pattern: Option<regex.Matcher>, text: str) -> Option<regex.Captures> {
+    if pattern is .Some(m) { m.captures(text) } else { .None }
+}
+
+/// Strips one pair of surrounding quotes, as `/^"(.*)"$/` does.
+pub fn strip_quotes(value: view str) -> str {
+    if value.len() < 2 || !value.starts_with("\"") || !value.ends_with("\"") { return value.to_owned() }
+    let inner = value[1..value.len() - 1]
+    if has_line_break(inner) { value.to_owned() } else { inner.clone() }
+}
+
+/// Whether the text holds one of JavaScript's line terminators.
+pub fn has_line_break(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '\n' || b == '\r' { return true }
+        if b == 0xe2 && i + 2 < s.len() && s.byte(i + 1) == 0x80 && (s.byte(i + 2) == 0xa8 || s.byte(i + 2) == 0xa9) { return true }
+    }
+    false
+}
+
+struct WindowsZones { exact: Map<str, str>, index: Map<str, str> }
+const WINDOWS: WindowsZones = read_windows_labels(WINDOWS_LABELS)
+
+priv fn read_windows_labels(table: str) -> WindowsZones {
+    let exact: Map<str, str> = Map.new()
+    let index: Map<str, str> = Map.new()
+    for line in std.text.split(table, "\n") {
+        let bar = std.text.find(line, "|") ?? { continue }
+        let label: str = line[0..bar].clone()
+        let zone: str = line[bar + 1..line.len()].clone()
+        add_label(mut index, label, zone)
+        let city = without_offset_prefix(label)
+        if city != label {
+            add_label(mut index, city, zone)
+            if std.text.contains(city, ",") { for part in std.text.split(city, ",") { add_label(mut index, part, zone) } }
+        }
+        exact.insert(label, zone)
+    }
+    WindowsZones { exact, index }
+}
+
+priv fn add_label(mut index: Map<str, str>, label: str, zone: str) {
+    let normalized = normalize_label(label)
+    if !normalized.is_empty() && !index.contains(normalized) { index.insert(normalized, zone.clone()) }
+}
+
+/// `(UTC+01:00) Paris` as `Paris`; the table writes `(UTC…)` and `(GMT…)`.
+priv fn without_offset_prefix(label: str) -> str {
+    if !label.starts_with("(UTC") && !label.starts_with("(GMT") { return label.clone() }
+    let close = std.text.find(label, ")") ?? { return label.clone() }
+    contract.js_trim(label[close + 1..label.len()])
+}
+
+priv fn normalize_label(label: str) -> str { std.text.lower(std.text.join(words(label), " ")) }
+
+/// The parts between JavaScript white space.
+pub fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (start, at): (u64, u64) = (0, 0)
+    while at <= s.len() {
+        let space = if at < s.len() { contract.js_space_at(s, at) } else { 1 }
+        if space > 0 && at > start { out.push(s[start..at].clone()) }
+        if space > 0 { start = at + space }
+        at += std.num.max(space, 1)
+    }
+    out
+}
+
+/// A Windows name or "(UTC±hh:mm) City" label as the zone CLDR maps it to.
+priv fn map_windows_zone(label: str) -> Option<str> {
+    if WINDOWS.exact.get_cloned(label) is .Some(zone) { return .Some(zone) }
+    if WINDOWS.index.get_cloned(normalize_label(label)) is .Some(zone) { return .Some(zone) }
+    for part in std.text.split(label, ",") {
+        if WINDOWS.index.get_cloned(normalize_label(part)) is .Some(zone) { return .Some(zone) }
+    }
+    .None
+}
+
+pub fn windows_zone(label: str) -> Option<str> needs { Zones } {
+    let zone = map_windows_zone(label) ?? { return .None }
+    if Zones.canonical(zone) is .Some(_) { .Some(zone) } else { .None }
+}
+
+/// `"+05:30"`, `"UTC-4"` and `"(UTC+02:00)"` as signed minutes, within ±14:00.
+pub fn offset_label_minutes(label: str) -> Option<i64> {
+    let text = contract.js_trim(label)
+    let from: u64 = if text.starts_with("(") { 1 } else { 0 }
+    if has_word_at(text, from, "utc") || has_word_at(text, from, "gmt") {
+        from += if text.len() > from + 3 && text.byte(from + 3) == ')' { 4 } else { 3 }
+    } else {
+        from = 0
+    }
+    let to = if text.len() > from && text.ends_with(")") { text.len() - 1 } else { text.len() }
+    let bare = contract.js_trim(text[from..to])
+    if !bare.starts_with("+") && !bare.starts_with("-") { return .None }
+    let found = capture(OFFSET_LABEL, bare) ?? { return .None }
+    let hours = digits_in(found, bare, 2)
+    let minutes = digits_in(found, bare, 3)
+    if minutes >= 60 || hours > 14 || (hours == 14 && minutes != 0) { return .None }
+    .Some(if bare.byte(0) == '-' { -(hours * 60 + minutes) } else { hours * 60 + minutes })
+}
+
+/// Whether an ASCII word stands at `at`, in any case.
+pub fn has_word_at(s: str, at: u64, lower: str) -> bool {
+    if at + lower.len() > s.len() { return false }
+    for i in 0..lower.len() { if std.text.ascii_lower(s.byte(at + i)) != lower.byte(i) { return false } }
+    true
+}
+
+/// The number in a captured group; 0 when it took no part.
+priv fn digits_in(found: regex.Captures, text: str, group: u64) -> i64 {
+    if found.get(group) is .Some(span) { digits(text, span.lo, span.hi - span.lo) ?? 0 } else { 0 }
+}
+
+priv fn etc_zone(minutes: i64) -> Option<str> {
+    if minutes == 0 { return .Some("Etc/GMT") }
+    if minutes % 60 != 0 { return .None }
+    .Some("Etc/GMT${if minutes > 0 { "-" } else { "+" }}${std.i64.abs(minutes) / 60}")
+}
+
+/// `resolveTZID`'s answer for a TZID value.
+@derive(Eq, Show)
+pub struct TzInfo {
+    pub original: str,
+    pub iana: Option<str>,
+    pub offset_minutes: Option<i64>,
+    /// The fixed zone of a whole-hour offset.
+    pub etc: Option<str>,
+}
+
+/// The IANA name, else the offset as `±HH:MM`.
+pub fn TzInfo.zone(info: TzInfo) -> Option<str> {
+    if info.iana is .Some(name) { return .Some(name.clone()) }
+    if info.offset_minutes is .Some(minutes) { .Some(offset_text(minutes)) } else { .None }
+}
+
+pub fn is_custom_tzid(tzid: str) -> bool { tzid.starts_with("Customized Time Zone") || tzid.starts_with("tzone://Microsoft/") }
+
+pub fn resolve_tzid(value: str) -> TzInfo needs { Zones } {
+    let original = strip_quotes(if is_custom_tzid(value) { LOCAL_ZONE } else { value })
+    let name: str = original.clone()
+    if std.text.contains(original, " ") || std.text.contains(original, ",") {
+        if map_windows_zone(original) is .Some(mapped) { name = mapped }
+    }
+    let minutes: Option<i64> = .None
+    if name.starts_with("(") {
+        if find_first(PAREN_OFFSET, name) is .Some(span) { minutes = offset_label_minutes(name[span.lo..span.hi]) }
+        return TzInfo { original, iana: .None, offset_minutes: minutes, etc: if minutes is .Some(m) { etc_zone(m) } else { .None } }
+    }
+    minutes = offset_label_minutes(name)
+    if minutes is .Some(m) { return TzInfo { original, iana: .None, offset_minutes: minutes, etc: etc_zone(m) } }
+    let known = find_zone(name) is .Some(_)
+    TzInfo { original, iana: if known { .Some(name) } else { .None }, offset_minutes: .None, etc: .None }
+}
+
+/// A label as a tz database zone: an IANA name as written, a Windows label through CLDR's table, a whole-hour offset as `Etc/GMT±N`.
+pub fn iana_zone(label: str) -> Option<str> needs { Zones } {
+    let name = contract.js_trim(label)
+    if name.is_empty() { return .None }
+    if Zones.canonical(name) is .Some(_) { return .Some(name) }
+    let info = resolve_tzid(name)
+    if info.iana is .Some(zone) { if Zones.canonical(zone) is .Some(_) { return .Some(zone.clone()) } }
+    info.etc
+}
+
+/// `normalizeIcsTimezone`: Windows and Exchange names of a few common zones mapped to IANA.
+pub fn normalize_timezone(timezone: str) -> Option<str> {
+    let name = strip_quotes(contract.js_trim(timezone))
+    match name {
+        "" => .None,
+        "W. Europe Standard Time" => .Some("Europe/Amsterdam"),
+        "Central European Standard Time" => .Some("Europe/Paris"),
+        "Eastern Standard Time" => .Some("America/New_York"),
+        "Pacific Standard Time" => .Some("America/Los_Angeles"),
+        "Central Standard Time" => .Some("America/Chicago"),
+        "Mountain Standard Time" => .Some("America/Denver"),
+        "GMT Standard Time" => .Some("Europe/London"),
+        "UTC" | "Greenwich Standard Time" | "tzone://Microsoft/Utc" => .Some("UTC"),
+        other => .Some(other.clone()),
+    }
+}
+
+/// The wall time in `YYYY-MM-DD[T ]HH:MM[:SS]` or `YYYYMMDDTHHMM[SS]`, fields unchecked; `month` is 1-12 when valid.
+priv fn read_wall(value: str) -> Option<Fields> {
+    let extended = value.len() >= 16 && value.byte(4) == '-'
+    let step: u64 = if extended { 1 } else { 0 }
+    let mark = 8 + 2 * step
+    if value.len() <= mark { return .None }
+    if value.byte(mark) != 'T' && !(extended && value.byte(mark) == ' ') { return .None }
+    if extended && (value.byte(7) != '-' || value.byte(13) != ':') { return .None }
+    let short = mark + 5 + step
+    let has_seconds = value.len() == short + 2 + step
+    if !has_seconds && value.len() != short { return .None }
+    if has_seconds && extended && value.byte(short) != ':' { return .None }
+    .Some(Fields {
+        year: digits(value, 0, 4) ?? { return .None },
+        month: digits(value, 4 + step, 2) ?? { return .None },
+        day: digits(value, 6 + 2 * step, 2) ?? { return .None },
+        hour: digits(value, mark + 1, 2) ?? { return .None },
+        minute: digits(value, mark + 3 + step, 2) ?? { return .None },
+        second: if has_seconds { digits(value, short + step, 2) ?? { return .None } } else { 0 },
+        millisecond: 0,
+    })
+}
+
+/// `parseDateTimeInZone`: the wall time in `zone` with its fields constrained as Temporal does, the later instant in a fold.
+pub fn parse_in_zone(value: str, zone: Zone) -> Option<i64> needs { Zones } {
+    let wall = read_wall(value) ?? { return .None }
+    let month = std.num.clamp(wall.month, 1, 12)
+    let day = std.num.clamp(wall.day, 1, days_in_month(wall.year, month))
+    let ms = make_date(wall.year, month - 1, day, std.num.min(wall.hour, 23), std.num.min(wall.minute, 59), std.num.min(wall.second, 59), 0) ?? { return .None }
+    clip(zone.instant(ms / 1000, true) * 1000)
+}
+
+/// `parseWithOffset`: the wall time at a fixed offset, with `Date.UTC`'s rollover.
+pub fn parse_at_offset(value: str, minutes: i64) -> Option<i64> {
+    let wall = read_wall(value) ?? { return .None }
+    let utc = date_utc(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) ?? { return .None }
+    clip(utc - minutes * 60_000)
+}
+
+/// The first zone in Bun's list whose mid-January and mid-July offsets (in minutes) are exactly the two given ones.
+pub fn zone_with_offsets(standard: i64, daylight: i64, year: i64) -> Option<str> needs { Zones } {
+    let probe = std.num.max(year, 1970)
+    let january = make_date(probe, 0, 15, 12, 0, 0, 0) ?? { return .None }
+    let july = make_date(probe, 6, 15, 12, 0, 0, 0) ?? { return .None }
+    for name in std.text.split(BUN_TIME_ZONES, "\n") {
+        let .Some(first) = Zones.offset_at(name, january / 1000) else { continue }
+        let .Some(second) = Zones.offset_at(name, july / 1000) else { continue }
+        let (winter, summer) = (first.offset_secs.to_i64(), second.offset_secs.to_i64())
+        let fits = (winter == standard * 60 || winter == daylight * 60) && (summer == standard * 60 || summer == daylight * 60)
+        if fits && winter != summer { return .Some(name.clone()) }
+    }
+    .None
+}
+
+/// The zone of a VTIMEZONE whose applicable STANDARD and DAYLIGHT offsets are known, else its offset.
+pub fn vtimezone_zone(standard: Option<i64>, daylight: Option<i64>, year: i64) -> Option<str> needs { Zones } {
+    let .Some(winter) = standard else { return .None }
+    let .Some(summer) = daylight else { return .Some(etc_zone(winter) ?? offset_text(winter)) }
+    zone_with_offsets(winter, summer, year)
+}

@@ -1,0 +1,141 @@
+/// A stored event as the ICS builder's input.
+namespace solace.ics
+
+/// The columns that go into ICS.
+pub struct ExportEvent {
+    pub id: str,
+    pub external_id: Option<str> = .None,
+    pub title: str,
+    pub description: Option<str> = .None,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool = false,
+    pub timezone: Option<str> = .None,
+    pub location: Option<str> = .None,
+    /// The stored recurrence JSON.
+    pub recurrence: Option<str> = .None,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub participants: Vec<ExportParticipant> = [],
+}
+
+/// An `event_participant` row with its linked user's address and name.
+pub struct ExportParticipant {
+    pub id: str,
+    pub email: str,
+    pub display_name: Option<str> = .None,
+    pub role: str,
+    pub status: str,
+    pub user_email: Option<str> = .None,
+    pub user_name: Option<str> = .None,
+}
+
+/// A stored recurrence whose UNTIL is not a date; the export fails instead of repeating forever.
+@derive(Eq, Show, Copy)
+pub struct InvalidUntil {}
+
+/// The UID an event exports under: its imported UID, else its id at the Solace domain.
+pub fn export_uid(id: str, external_id: Option<str>) -> str {
+    let imported = external_id ?? ""
+    if imported.is_empty() { "$id@solace-calendar.local" } else { imported.clone() }
+}
+
+pub fn to_build_event(event: ExportEvent) -> Event needs { native.Native } fails { InvalidUntil } {
+    Event {
+        uid: export_uid(event.id, event.external_id),
+        title: event.title.clone(),
+        description: event.description.clone(),
+        start: event.start,
+        end: event.end,
+        all_day: event.all_day,
+        timezone: event.timezone.clone(),
+        location: event.location.clone(),
+        recurrence: exported_rule(event.recurrence ?? "")?,
+        created_at: .Some(event.created_at),
+        updated_at: .Some(event.updated_at),
+        participants: export_participants(event.participants),
+    }
+}
+
+/// Unreadable or invalid rules export without RRULE.
+priv fn exported_rule(raw: str) -> Option<RecurrenceRule> fails { InvalidUntil } {
+    let stored = std.json.Value.parse(raw) ?? { return .None }
+    let frequency = frequency_named(text_field(stored, "frequency") ?? "") ?? { return .None }
+    let interval = number_field(stored, "interval") ?? 0.0
+    if !(interval >= 1.0) { return .None }
+    let rule = RecurrenceRule { frequency, interval: whole(interval), timezone: text_field(stored, "timezone") }
+    if rule.timezone is .None && is_truthy_field(stored, "timezone") { return .None }
+    if is_truthy_field(stored, "until") {
+        let at: Option<i64> = if number_field(stored, "until") is .Some(ms) { clip(whole(ms)) } else { parse_date(text_field(stored, "until") ?? "") }
+        if (stored.get("until") ?? .Null).as_bool() is .Some(_) { at = .Some(1) }
+        if at is .None { fail InvalidUntil {} }
+        rule.until = at
+    }
+    let count = number_field(stored, "count") ?? 0.0
+    if count > 0.0 { rule.count = .Some(whole(count)) }
+    rule.by_week_day = integers(stored, "byWeekDay")
+    rule.by_month_day = integers(stored, "byMonthDay")
+    rule.by_month = integers(stored, "byMonth")
+    .Some(rule)
+}
+
+priv fn whole(value: f64) -> i64 { std.num.clamp(value, -9.0e18, 9.0e18).to_i64() }
+
+priv fn text_field(o: std.json.Value, name: str) -> Option<str> {
+    let val = o.get(name) ?? { return .None }
+    val.as_str()
+}
+
+priv fn number_field(o: std.json.Value, name: str) -> Option<f64> {
+    let val = o.get(name) ?? { return .None }
+    val.as_f64()
+}
+
+priv fn is_truthy_field(o: std.json.Value, name: str) -> bool {
+    let val = o.get(name) ?? { return false }
+    if val.is_null() { return false }
+    if val.as_bool() is .Some(on) { return on }
+    if val.as_f64() is .Some(n) { return n != 0.0 }
+    if val.as_str() is .Some(text) { !text.is_empty() } else { true }
+}
+
+/// The whole numbers in a list.
+priv fn integers(o: std.json.Value, name: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let val = o.get(name) ?? { return out }
+    match val {
+        .List { items } => for i in 0..items.len() { if items[i].as_f64() is .Some(n) { if whole(n).to_f64() == n { out.push(whole(n)) } } },
+        _ => {},
+    }
+    out
+}
+
+/// The organizer first, then by name (or address, or id) as `localeCompare` with base sensitivity orders them.
+priv fn export_participants(rows: Vec<ExportParticipant>) -> Vec<Participant> needs { native.Native } {
+    let sorted: Vec<(Vec<u8>, Participant)> = []
+    for row in rows {
+        let person = export_participant(row)
+        let label = trimmed_text(person.display_name ?? "") ?? trimmed_text(person.email) ?? row.id.clone()
+        let key: Vec<u8> = [if person.role == .Organizer { 0 } else { 1 }]
+        key.append_copy(collation_key(label))
+        sorted.push((key, person))
+    }
+    sorted.sort_by_key({ entry => entry.0.clone() })
+    [entry.1.clone() for entry in sorted]
+}
+
+/// Bytes that order like ICU's root collation at primary strength, which ignores case and accents.
+pub fn collation_key(label: str) -> Vec<u8> needs { native.Native } {
+    let text = std.bytes.of_str(label)
+    native.Native.run("collation.key", text) ?? text
+}
+
+priv fn export_participant(row: ExportParticipant) -> Participant {
+    let email = normalize_email(row.email)
+    if email.is_empty() { email = normalize_email(row.user_email ?? "") }
+    let role: Role = if row.role == "organizer" { .Organizer } else { .Attendee }
+    let status = status_named(row.status) ?? if role == .Organizer { Status.Accepted } else { Status.Pending }
+    let name = row.display_name.clone()
+    if name is .None { name = if row.user_name is .Some(user) { .Some(contract.js_trim(user)) } else { .Some(email.clone()) } }
+    Participant { email, display_name: name, role, status }
+}

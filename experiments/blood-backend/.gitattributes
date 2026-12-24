@@ -1,0 +1,5 @@
+# Blood stays out of the language bar, generated files stay collapsed in diffs.
+*.blood -linguist-detectable
+generated/** linguist-generated
+docs/benchmarks.md linguist-generated
+docs/compatibility.md linguist-generated

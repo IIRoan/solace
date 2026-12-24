@@ -1,0 +1,236 @@
+namespace solace.ics
+
+const EMPTY: ParsedEvent = ParsedEvent { uid: "uid-1", source_uid: "uid-1", title: "Imported event", start: 1_706_781_600_000, end: 1_706_785_200_000, timezone: "UTC" }
+
+priv fn feed(lines: Vec<str>) -> str { "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n${std.text.join(lines, "\r\n")}\r\nEND:VCALENDAR" }
+
+priv fn read(lines: Vec<str>, zone: str) -> ParseResult needs { Zones, std.sys.Random } { parse(feed(lines), zone) }
+
+priv fn found(result: ParseResult, uid: str) -> ParsedEvent {
+    for event in result.events { if event.uid == uid { return event.clone() } }
+    ParsedEvent { uid: "missing $uid", title: "", ..EMPTY.clone() }
+}
+
+test "methods come from the first METHOD line" {
+    assert calendar_method("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\n") == "REQUEST"
+    assert calendar_method("METHOD:FOO\r\nMETHOD:REPLY") == "PUBLISH"
+    assert calendar_method("METHOD:\r\nMETHOD:REPLY") == "REPLY"
+    assert calendar_method("X-METHOD:REPLY") == "PUBLISH"
+    assert calendar_method("\u{2028}METHOD:CANCEL") == "CANCEL"
+    assert calendar_method("") == "PUBLISH"
+}
+
+test "ids and addresses normalize" {
+    assert external_id(" uid ", .Some("2024-01-01T00:00:00.000Z")) == "uid::RECURRENCE::2024-01-01T00:00:00.000Z"
+    assert external_id("uid", .None) == "uid"
+    assert normalize_email(" MAILTO:Ann@Example.com ") == "ann@example.com"
+    assert normalize_email("mail€o:") == "mail€o:"
+}
+
+test "Google's invite boilerplate is stripped" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let result = read([
+            "BEGIN:VEVENT",
+            "UID:event-2",
+            "DTSTART:20240201T100000Z",
+            "SUMMARY:Imported event",
+            "DESCRIPTION:Planning sync\\n-::~:~::~:~:~:~:~:~:~:~:~:~\\nJoin with Google Meet: https://meet.google.com/jvo-kwba-ijs\\nPlease do not edit this section.",
+            "END:VEVENT",
+        ], "UTC")
+        assert result.complete
+        assert found(result, "event-2").description == .Some("Planning sync\nJoin with Google Meet: https://meet.google.com/jvo-kwba-ijs")
+    }
+    assert clean_description("a\n\n\n\nb\r\n") == .Some("a\n\nb")
+}
+
+test "folded attendees merge in first-seen order with organizer priority" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let people = found(read([
+            "BEGIN:VEVENT",
+            "UID:merged",
+            "DTSTART:20240715T090000Z",
+            "SUMMARY:Meeting",
+            "ATTENDEE:mailto:first@example.org",
+            "ATTENDEE:mailto:second@example.org",
+            "ATTENDEE;ROLE=CHAIR;CN=Updated:mailto:FIRST@",
+            " example.org",
+            "END:VEVENT",
+        ], "UTC"), "merged").participants
+        assert people == [
+            Participant { email: "first@example.org", display_name: .Some("Updated"), role: .Organizer, status: .Accepted },
+            Participant { email: "second@example.org" },
+        ]
+    }
+}
+
+test "BYMONTHDAY and BYMONTH are honored" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let event = found(read(["BEGIN:VEVENT", "UID:yearly", "DTSTART:20240715T090000Z", "SUMMARY:Yearly", "RRULE:FREQ=YEARLY;BYMONTH=7,5L,13;BYMONTHDAY=15,15,-1,0,x", "END:VEVENT"], "UTC"), "yearly")
+        assert (if event.recurrence is .Some(rule) { rule.to_json() } else { "" }) == "{\"frequency\":\"yearly\",\"interval\":1,\"byMonthDay\":[15],\"byMonth\":[7],\"timezone\":\"Etc/UTC\"}"
+    }
+}
+
+test "an unreadable rule fails only its event" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let result = read([
+            "BEGIN:VEVENT", "UID:fine", "DTSTART:20240101T080000Z", "SUMMARY:Fine", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:broken", "DTSTART:20240101T100000Z", "SUMMARY:Broken", "RRULE:FREQ=FORTNIGHTLY", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:revised", "DTSTART:20240102T100000Z", "SUMMARY:Revised", "RRULE:FREQ=FORTNIGHTLY", "SEQUENCE:1", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:revised", "DTSTART:20240102T100000Z", "SUMMARY:Revised", "RRULE:FREQ=WEEKLY", "SEQUENCE:2", "END:VEVENT",
+        ], "UTC")
+        assert [event.uid.clone() for event in result.events] == ["fine", "revised"]
+        assert result.errors == ["Failed to parse event broken: Invalid FREQ value: FORTNIGHTLY"]
+        assert result.events[1].recurrence is .Some(_)
+    }
+}
+
+test "excluded dates and overrides name their instances" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let result = read([
+            "BEGIN:VEVENT", "UID:weekly", "DTSTART:20240101T090000Z", "SUMMARY:Weekly", "RRULE:FREQ=WEEKLY;COUNT=4",
+            "EXDATE:20240108T090000Z,nonsense", "EXDATE;TZID=Europe/Amsterdam:20240115T100000", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:weekly", "RECURRENCE-ID:20240122T090000Z", "DTSTART:20240122T140000Z", "SUMMARY:Moved", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:daily", "DTSTART;VALUE=DATE:20240101", "SUMMARY:Daily", "RRULE:FREQ=DAILY;COUNT=3", "EXDATE;VALUE=DATE:20240102", "END:VEVENT",
+        ], "Europe/Amsterdam")
+        assert [iso(at) for at in found(result, "weekly").excluded_dates] == ["2024-01-08T09:00:00.000Z", "2024-01-15T09:00:00.000Z"]
+        assert shown(found(result, "weekly::RECURRENCE::2024-01-22T09:00:00.000Z").occurrence) == "2024-01-22T09:00:00.000Z"
+        // A DATE names midnight in the user's zone.
+        assert [iso(at) for at in found(result, "daily").excluded_dates] == ["2024-01-01T23:00:00.000Z"]
+    }
+}
+
+test "a repeated DTSTART or DTEND keeps the first" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let result = read([
+            "BEGIN:VEVENT", "UID:twice", "DTSTART:20240101T100000Z", "DTEND:20240101T110000Z",
+            "DTSTART:20240102T100000Z", "DTEND:20240102T120000Z", "SUMMARY:Twice", "END:VEVENT",
+        ], "UTC")
+        let twice = found(result, "twice")
+        assert result.errors.is_empty()
+        assert iso(twice.start) == "2024-01-01T10:00:00.000Z" && iso(twice.end) == "2024-01-01T11:00:00.000Z"
+    }
+}
+
+test "an override replaces its instance whatever its sequence" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let result = read([
+            "BEGIN:VEVENT", "UID:series", "DTSTART:20240101T090000Z", "SUMMARY:Series", "RRULE:FREQ=DAILY;COUNT=5", "SEQUENCE:3", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20240102T150000Z", "DTSTART:20240102T160000Z", "SUMMARY:Afternoon", "SEQUENCE:2", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20240102T090000Z", "DTSTART:20240102T100000Z", "SUMMARY:Morning without a sequence", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20240102T150000Z", "DTSTART:20240102T180000Z", "SUMMARY:Older afternoon revision", "SEQUENCE:1", "END:VEVENT",
+        ], "UTC")
+        assert [event.title.clone() for event in result.events] == ["Series", "Morning without a sequence", "Afternoon"]
+    }
+}
+
+test "all-day rules repeat on the user's calendar days" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        for (zone, until) in [("UTC", "2028-03-01T00:00:00.000Z"), ("Europe/Amsterdam", "2028-02-29T23:00:00.000Z"), ("America/Los_Angeles", "2028-03-01T08:00:00.000Z")] {
+            let event = found(read(["BEGIN:VEVENT", "UID:holiday", "DTSTART;VALUE=DATE:20240301", "SUMMARY:Holiday", "RRULE:FREQ=YEARLY;UNTIL=20280301", "END:VEVENT"], zone), "holiday")
+            let .Some(rule) = event.recurrence else { assert false; return }
+            assert (rule.timezone ?? "") == zone && shown(rule.until) == until
+        }
+    }
+}
+
+test "offset TZIDs are fixed offsets" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let result = read([
+            "BEGIN:VEVENT", "UID:plus", "DTSTART;TZID=+0100:20240715T090000", "SUMMARY:Plus", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:half", "DTSTART;TZID=+0530:20240715T090000", "SUMMARY:Half", "END:VEVENT",
+        ], "UTC")
+        let (plus, half) = (found(result, "plus"), found(result, "half"))
+        assert iso(plus.start) == "2024-07-15T08:00:00.000Z" && plus.timezone == "Etc/GMT-1"
+        // No IANA zone keeps +05:30, so the event is filed in the user's.
+        assert iso(half.start) == "2024-07-15T03:30:00.000Z" && half.timezone == "UTC"
+    }
+}
+
+test "custom TZIDs read by their own VTIMEZONE" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        // Solace's own feed with the zone renamed: only its VTIMEZONE can say where 09:00 is.
+        let ics = build_calendar(Calendar {}, series_across_dst(), 0).replace("Europe/Amsterdam", "Office time")
+        let result = parse(ics, "America/Los_Angeles")
+        let series = found(result, "series@example.com")
+        assert iso(series.start) == "2026-10-19T07:00:00.000Z"
+        assert [iso(at) for at in series.excluded_dates] == ["2026-11-02T08:00:00.000Z"]
+        // The override names the post-change instance.
+        assert shown(found(result, "series@example.com::RECURRENCE::2026-11-09T08:00:00.000Z").occurrence) == "2026-11-09T08:00:00.000Z"
+        // A VTIMEZONE defined after the event that uses it still counts.
+        let forward = read([
+            "BEGIN:VEVENT", "UID:forward", "DTSTART;TZID=Later:20240715T090000", "SUMMARY:Forward", "END:VEVENT",
+            "BEGIN:VTIMEZONE", "TZID:Later", "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:+0530", "TZOFFSETTO:+0530", "END:STANDARD", "END:VTIMEZONE",
+        ], "UTC")
+        assert iso(found(forward, "forward").start) == "2024-07-15T03:30:00.000Z"
+    }
+}
+
+test "zones are stored as IANA names, never as labels" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let cases = [
+            ("Romance Standard Time", "Europe/Paris", "2024-07-15T07:00:00.000Z"),
+            ("\"(UTC+01:00) Brussels, Copenhagen, Madrid, Paris\"", "Europe/Paris", "2024-07-15T07:00:00.000Z"),
+            ("\"(UTC+03:00) Nowhere\"", "Etc/GMT-3", "2024-07-15T06:00:00.000Z"),
+            // An unknown name falls back to the user's zone, which also reads the time.
+            ("Mars/Olympus_Mons", "America/Los_Angeles", "2024-07-15T16:00:00.000Z"),
+        ]
+        for (tzid, zone, start) in cases {
+            let event = found(read(["BEGIN:VEVENT", "UID:zone", "DTSTART;TZID=$tzid:20240715T090000", "SUMMARY:Zone", "RRULE:FREQ=DAILY;COUNT=2", "END:VEVENT"], "America/Los_Angeles"), "zone")
+            assert event.timezone == zone && iso(event.start) == start
+            let .Some(rule) = event.recurrence else { assert false; return }
+            assert (rule.timezone ?? "") == zone
+        }
+        let lower = read(["BEGIN:VEVENT", "UID:zone", "DTSTART;TZID=europe/amsterdam:20240715T090000", "SUMMARY:Zone", "END:VEVENT"], "UTC")
+        assert found(lower, "zone").timezone == "europe/amsterdam"
+    }
+}
+
+test "floating times use the calendar's zone or the user's" {
+    provide { std.sys.SystemFs, std.sys.Random.Live, SystemZones } {
+        let rest: Vec<str> = [
+            "BEGIN:VTIMEZONE", "TZID:Asia/Tokyo", "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:+0900", "TZOFFSETTO:+0900", "END:STANDARD", "END:VTIMEZONE",
+            "BEGIN:VEVENT", "UID:floating", "DTSTART:20240715T090000", "SUMMARY:Floating", "END:VEVENT",
+        ]
+        // A VTIMEZONE alone does not claim floating times: the user's zone does.
+        let plain = found(read(rest, "Europe/Amsterdam"), "floating")
+        assert iso(plain.start) == "2024-07-15T07:00:00.000Z" && plain.timezone == "Europe/Amsterdam"
+        let zoned: Vec<str> = ["X-WR-TIMEZONE:America/New_York"]
+        zoned.append_cloned(rest)
+        let named = found(read(zoned, "Europe/Amsterdam"), "floating")
+        assert iso(named.start) == "2024-07-15T13:00:00.000Z" && named.timezone == "America/New_York"
+    }
+}
+
+test "durations shift the end" {
+    assert duration_ms("PT1H30M") == 5_400_000 && duration_ms("P1W2D") == 9 * DAY_MS && duration_ms("-PT15M") == -900_000
+    assert duration_ms("") == 0 && duration_ms("PT") == 0 && duration_ms("P99999999999999999999W") > 0 && duration_ms("P1X2D") == 2 * DAY_MS
+}
+
+test "stored rules keep only what the API accepts" {
+    let rule = RecurrenceRule { frequency: .Weekly, interval: 1, count: .Some(3), until: .Some(0), by_week_day: [1, 3], by_month_day: [1], by_month: [2] }
+    assert rule.stored_json() == .Some("{\"frequency\":\"weekly\",\"interval\":1,\"until\":\"1970-01-01T00:00:00.000Z\",\"byWeekDay\":[1,3]}")
+    assert RecurrenceRule { frequency: .Daily, interval: 1000 }.stored_json() is .None
+}
+
+priv fn stored() -> StoredEvent { StoredEvent { title: EMPTY.title.clone(), start: EMPTY.start, end: EMPTY.end, timezone: "UTC" } }
+
+test "modification compares every stored column" {
+    assert !is_modified(stored(), EMPTY)
+    let full = ParsedEvent { description: .Some("Imported description"), location: .Some("HQ"), recurrence: .Some(RecurrenceRule { frequency: .Weekly }), ..EMPTY.clone() }
+    let row = StoredEvent { description: .Some("Imported description"), location: .Some("HQ"), recurrence: .Some("{\"frequency\":\"weekly\",\"interval\":1}"), ..stored() }
+    assert !is_modified(row, full) && is_modified(stored(), full)
+    assert is_modified(stored(), ParsedEvent { timezone: "Europe/Amsterdam", ..EMPTY.clone() })
+    assert is_modified(stored(), ParsedEvent { end: EMPTY.end + 1, ..EMPTY.clone() })
+}
+
+test "participant lists compare normalized and unordered" {
+    let existing: Vec<StoredParticipant> = [
+        StoredParticipant { email: "Bob@example.com", role: "attendee", status: "pending" },
+        StoredParticipant { email: "alice@example.com", display_name: .Some("Alice"), role: "organizer", status: "accepted" },
+    ]
+    let alice = Participant { email: "alice@example.com", display_name: .Some(" Alice "), role: .Organizer }
+    assert !participants_differ(existing, [alice.clone(), Participant { email: "bob@example.com" }])
+    assert participants_differ(existing, [alice.clone(), Participant { email: "carol@example.com" }])
+    assert participants_differ(existing, [alice.clone(), Participant { email: "bob@example.com", status: .Declined }])
+    assert participants_differ(existing, [])
+}

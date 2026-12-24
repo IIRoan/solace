@@ -1,0 +1,270 @@
+/// Compile-time `@derive(contract.Dto)`.
+namespace contract
+
+priv fn refuse(field: str, reason: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason: reason.clone() }
+}
+
+/// `encrypted_name` as `encryptedName`; an explicit `name:` wins.
+priv fn json_key(f: std.meta.Field) -> str fails { std.meta.Refused } {
+    let given = std.meta.attr_str(f.attrs, "name", "")?
+    if !given.is_empty() { return given }
+    let out: str = ""
+    let upper = false
+    for i in 0..f.name.len() {
+        let b = f.name.byte(i)
+        if b == '_' { upper = true; continue }
+        out.push(if upper { std.text.upper(f.name[i..i + 1]) } else { f.name[i..i + 1].clone() })
+        upper = false
+    }
+    out
+}
+
+/// `NeedsAction` in the casing the enum asked for.
+priv fn variant_text(name: str, case: str) -> str {
+    let out: str = ""
+    for i in 0..name.len() {
+        let letter = name[i..i + 1].clone()
+        let upper = letter >= "A" && letter <= "Z"
+        if upper && i > 0 {
+            if case == "snake" || case == "upper_snake" { out.push("_") }
+            if case == "kebab" { out.push("-") }
+        }
+        out.push(if case == "upper_snake" { std.text.upper(letter) } else if case == "camel" && i > 0 { letter } else { std.text.lower(letter) })
+    }
+    out
+}
+
+/// The type's own name without its namespace.
+priv fn short_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '.' { from = i + 1 } }
+    path[from..path.len()].clone()
+}
+
+priv struct Uses {
+    dto: std.meta.Def,
+    object_rule: std.meta.Def,
+    add_rule: std.meta.Def,
+    refined: std.meta.Def,
+    member: std.meta.Def,
+    put_member: std.meta.Def,
+    open: std.meta.Def,
+    close: std.meta.Def,
+    begin_shape: std.meta.Def,
+    add_shape: std.meta.Def,
+    add_flat: std.meta.Def,
+    end_shape: std.meta.Def,
+}
+
+priv fn Uses.of(s: std.meta.Schema) -> Uses fails { std.meta.Refused } {
+    Uses {
+        dto: s.trait_def,
+        object_rule: std.meta.declared_use(s, "contract.internal.object_rule")?,
+        add_rule: std.meta.declared_use(s, "contract.internal.add_rule")?,
+        refined: std.meta.declared_use(s, "contract.internal.refined")?,
+        member: std.meta.declared_use(s, "contract.internal.member")?,
+        put_member: std.meta.declared_use(s, "contract.internal.put_member")?,
+        open: std.meta.declared_use(s, "contract.internal.open")?,
+        close: std.meta.declared_use(s, "contract.internal.close")?,
+        begin_shape: std.meta.declared_use(s, "contract.internal.begin_shape")?,
+        add_shape: std.meta.declared_use(s, "contract.internal.add_shape")?,
+        add_flat: std.meta.declared_use(s, "contract.internal.add_flat")?,
+        end_shape: std.meta.declared_use(s, "contract.internal.end_shape")?,
+    }
+}
+
+priv fn impl_fn(name: str, body: std.meta.Expr) -> std.meta.ImplFn {
+    std.meta.ImplFn { name: name.clone(), overflow: std.meta.OverflowMode.Default, body }
+}
+
+priv fn move_arg(value: std.meta.Expr) -> std.meta.CallArg {
+    std.meta.CallArg { value, convention: std.meta.Convention.Move }
+}
+
+/// `<ty as Dto>.member(args)`.
+priv fn on_type(mut b: std.meta.Builder, dto: std.meta.Def, member: str, ty: std.meta.Ty, args: Vec<std.meta.CallArg>) -> std.meta.Expr {
+    std.meta.trait_call_typed(mut b, dto, member, [ty], args)
+}
+
+priv fn component_name(s: std.meta.Schema, header: Vec<std.meta.AttrArg>) -> str fails { std.meta.Refused } {
+    let given = std.meta.attr_str(header, "name", "")?
+    if given.is_empty() { short_name(std.meta.def_info(s, s.target).name) } else { given }
+}
+
+priv fn derive_struct(s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let u = Uses.of(s)?
+    let header = std.meta.def_attrs(s, s.target)
+    let info = std.meta.def_info(s, s.target)
+    let component = component_name(s, header)?
+    let about = info.doc.clone()
+    let strict = std.meta.attr_bool(header, "strict")?
+    let b = std.meta.builder(s)
+    let (p0, p1) = (std.meta.param(mut b, 0u32), std.meta.param(mut b, 1u32))
+    let rule_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "contract.Rule")?)
+    let shape_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "contract.Shape")?)
+    let dto = u.dto
+
+    let rule_steps: Vec<std.meta.Expr> = []
+    let shape_steps: Vec<std.meta.Expr> = []
+    let write_steps: Vec<std.meta.Expr> = []
+    let inits: Vec<std.meta.FieldInit> = []
+    let (r, sh) = (std.meta.local(mut b, "dto_rule"), std.meta.local(mut b, "dto_shape"))
+    let (add_rule, add_shape, add_flat, member, put_member) = (u.add_rule, u.add_shape, u.add_flat, u.member, u.put_member)
+    for f in fields {
+        let ty = f.ty
+        let key = json_key(f)?
+        let name = f.name.clone()
+        let value: std.meta.Expr = quote { $p0.$name }
+        if std.meta.attr_bool(f.attrs, "flatten")? {
+            shape_steps.push(quote { $add_flat::<$(ty)>(mut $sh, mut $p0) })
+            write_steps.push(on_type(mut b, dto, "write_members", ty, [std.meta.read_arg(value), std.meta.inout_arg(p1)]))
+            let whole = on_type(mut b, dto, "read", ty, [std.meta.read_arg(p0)])
+            let read: std.meta.Expr = quote { $whole? }
+            inits.push(std.meta.FieldInit { name, value: read })
+            continue
+        }
+        let rule: std.meta.Expr = if std.meta.attr_fn(f.attrs, "exact")? is .Some(g) {
+            quote { $g() }
+        } else if std.meta.attr_fn(f.attrs, "rule")? is .Some(g) {
+            let given: std.meta.Expr = quote { $g() }
+            on_type(mut b, dto, "wrap", ty, [move_arg(given)])
+        } else {
+            on_type(mut b, dto, "rule", ty, [])
+        }
+        rule_steps.push(quote { $r = $add_rule(move $r, $key, $rule) })
+        let (doc, alias, extra) = (f.doc.clone(), std.meta.attr_str(f.attrs, "alias", "")?, std.meta.attr_str(f.attrs, "schema", "")?)
+        shape_steps.push(quote { $add_shape::<$(ty)>(mut $sh, mut $p0, $key, $doc, $alias, $extra) })
+        let head = "\"$key\":"
+        write_steps.push(quote { $put_member::<$(ty)>($value, $head, mut $p1) })
+        let found: std.meta.Expr = quote { $member($p0, $key) }
+        let one = on_type(mut b, dto, "read", ty, [std.meta.read_arg(found)])
+        let read: std.meta.Expr = quote { $one? }
+        inits.push(std.meta.FieldInit { name, value: read })
+    }
+
+    let (object_rule, refined, begin_shape, end_shape) = (u.object_rule, u.refined, u.begin_shape, u.end_shape)
+    let done: std.meta.Expr = if std.meta.attr_fn(header, "refine")? is .Some(check) {
+        let given = std.meta.push_expr(mut b, std.meta.ExprNode.Def { target: check })
+        quote { $refined(move $r, $given) }
+    } else {
+        r
+    }
+    let rule_body: std.meta.Expr = {
+        let (start, body): (std.meta.Expr, std.meta.Expr) = (quote { $object_rule($strict) }, quote { ..$rule_steps; $done })
+        std.meta.let_expr(mut b, "dto_rule", rule_ty, start, body)
+    }
+    let shape_body: std.meta.Expr = {
+        let (start, body): (std.meta.Expr, std.meta.Expr) = (quote { $begin_shape(mut $p0, $component, $about, $strict) }, quote { ..$shape_steps; $end_shape(move $sh, mut $p0) })
+        std.meta.let_expr(mut b, "dto_shape", shape_ty, start, body)
+    }
+    let target = s.target
+    let read_body = std.meta.quote_record(mut b, target, inits)
+    let (open, close) = (u.open, u.close)
+    let inner = std.meta.trait_call(mut b, dto, "write_members", [std.meta.read_arg(p0), std.meta.inout_arg(p1)])
+    let write_body: std.meta.Expr = quote { $open(mut $p1); $inner; $close(mut $p1) }
+    let members_body: std.meta.Expr = quote { ..$write_steps; }
+    std.meta.emit(b, [
+        impl_fn("shape", shape_body),
+        impl_fn("rule", rule_body),
+        impl_fn("read", read_body),
+        impl_fn("write", write_body),
+        impl_fn("write_members", members_body),
+    ])
+}
+
+priv fn derive_enum(s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let header = std.meta.def_attrs(s, s.target)
+    let component = component_name(s, header)?
+    let about = std.meta.def_info(s, s.target).doc.clone()
+    let case = std.meta.attr_str(header, "case", "lower")?
+    let b = std.meta.builder(s)
+    let (p0, p1, target) = (std.meta.param(mut b, 0u32), std.meta.param(mut b, 1u32), s.target)
+    let rule_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "contract.Rule")?)
+    let shape_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "contract.Shape")?)
+    let no_match = std.meta.declared_use(s, "contract.internal.no_match")?
+    let self_ty = std.meta.named_ty(mut b, target)
+    let data = variants.len() > 0 && variants[0].fields.len() == 1
+    let arms: Vec<std.meta.MatchArm> = []
+    let (shape_body, rule_body, read_body): (std.meta.Expr, std.meta.Expr, std.meta.Expr) = if data {
+        let (add_option, begin, end, fits) = (
+            std.meta.declared_use(s, "contract.internal.add_option")?,
+            std.meta.declared_use(s, "contract.internal.begin_shape")?,
+            std.meta.declared_use(s, "contract.internal.end_union")?,
+            std.meta.declared_use(s, "contract.internal.fits")?,
+        )
+        let (union_rule, add_union) = (std.meta.declared_use(s, "contract.internal.union_rule")?, std.meta.declared_use(s, "contract.internal.add_union")?)
+        let (sh, r) = (std.meta.local(mut b, "dto_shape"), std.meta.local(mut b, "dto_rule"))
+        let shapes: Vec<std.meta.Expr> = []
+        let rules: Vec<std.meta.Expr> = []
+        let read: std.meta.Expr = quote { $no_match::<$(self_ty)>()? }
+        for i in 0..variants.len() {
+            let v = variants[variants.len() - 1 - i]
+            if v.fields.len() != 1 { fail refuse(v.name, "every variant must hold one DTO, or none may") }
+            let ty = v.fields[0].ty
+            let whole = on_type(mut b, s.trait_def, "read", ty, [std.meta.read_arg(p0)])
+            let inner: std.meta.Expr = quote { $whole? }
+            let built = std.meta.push_expr(mut b, std.meta.ExprNode.EnumInit { ty: target, type_args: [], variant: v.name.clone(), fields: [std.meta.FieldInit { name: v.fields[0].name.clone(), value: inner }] })
+            read = quote { if $fits::<$(ty)>($p0) { $built } else { $read } }
+        }
+        for v in variants {
+            let ty = v.fields[0].ty
+            shapes.push(quote { $add_option::<$(ty)>(mut $sh, mut $p0) })
+            let rule = on_type(mut b, s.trait_def, "rule", ty, [])
+            rules.push(quote { $r = $add_union(move $r, $rule) })
+            let pat = std.meta.variant_bind_pat(mut b, target, v.name, "v_", v.fields)
+            let held = std.meta.local(mut b, "v_".concat(v.fields[0].name))
+            arms.push(std.meta.arm(mut b, pat, on_type(mut b, s.trait_def, "write", ty, [std.meta.read_arg(held), std.meta.inout_arg(p1)])))
+        }
+        let begun: std.meta.Expr = quote { $begin(mut $p0, $component, $about, false) }
+        let shape_rest: std.meta.Expr = quote { ..$shapes; $end(move $sh, mut $p0) }
+        let no_rules: std.meta.Expr = quote { $union_rule() }
+        let rule_rest: std.meta.Expr = quote { ..$rules; $r }
+        (
+            std.meta.let_expr(mut b, "dto_shape", shape_ty, begun, shape_rest),
+            std.meta.let_expr(mut b, "dto_rule", rule_ty, no_rules, rule_rest),
+            read,
+        )
+    } else {
+        let (enum_shape, enum_rule, text_is, put_text) = (
+            std.meta.declared_use(s, "contract.internal.enum_shape")?,
+            std.meta.declared_use(s, "contract.internal.enum_rule")?,
+            std.meta.declared_use(s, "contract.internal.text_is")?,
+            std.meta.declared_use(s, "contract.internal.put_text")?,
+        )
+        let names: Vec<std.meta.Expr> = []
+        let read: std.meta.Expr = quote { $no_match::<$(self_ty)>()? }
+        for v in variants {
+            if v.fields.len() != 0 { fail refuse(v.name, "every variant must hold one DTO, or none may") }
+            let given = std.meta.attr_str(v.attrs, "name", "")?
+            let name = if given.is_empty() { variant_text(v.name, case) } else { given }
+            names.push(quote { $name })
+            let unit = std.meta.enum_unit(mut b, target, v.name)
+            read = quote { if $text_is($p0, $name) { $unit } else { $read } }
+            let pat = std.meta.variant_bind_pat(mut b, target, v.name, "", [])
+            arms.push(std.meta.arm(mut b, pat, quote { $put_text($name, mut $p1) }))
+        }
+        (quote { $enum_shape(mut $p0, $component, $about, [..$names]) }, quote { $enum_rule([..$names]) }, read)
+    }
+    let write_body = std.meta.match_expr(mut b, p0, arms)
+    std.meta.emit(b, [
+        impl_fn("shape", shape_body),
+        impl_fn("rule", rule_body),
+        impl_fn("read", read_body),
+        impl_fn("write", write_body),
+    ])
+}
+
+/// Deriver entry point.
+@budget(max_steps: 4000000)
+pub fn derive_dto(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        match std.meta.def_info(s, s.target).shape {
+            std.meta.DefShape.Struct { fields, .. } => derive_struct(s, fields)?,
+            std.meta.DefShape.Enum { variants, .. } => derive_enum(s, variants)?,
+            _ => fail refuse("", "`contract.Dto` derives on structs and enums"),
+        }
+    } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
