@@ -34,6 +34,9 @@ async function edited(world: World, user: Awaited<ReturnType<World["account"]>>,
   for (const { row, edit, status } of answers) if (status === 200 && (await count(world, table, `id = '${row.id}' AND ${edit.stays}`)) === 0) lost++
   return { statuses, holds: lost === 0 && broken(statuses) === 0, seen: `${lost} edits lost` }
 }
+/** A mailed invitation to `guest`, as a client posts it. */
+const invitation = (guest: string) =>
+  ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Example//EN", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:dinner@example.com", "DTSTAMP:20990101T000000Z", "DTSTART:20990601T090000Z", "DTEND:20990601T100000Z", "SUMMARY:Dinner", "ORGANIZER;CN=Olive:mailto:olive@example.com", `ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:${guest}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n")
 const KEPT = "every accepted edit is kept"
 const made = async (user: Awaited<ReturnType<World["account"]>>, kind: "calendars" | "categories", amount: number) =>
   Promise.all(
@@ -85,6 +88,41 @@ const RACES: Record<string, Race> = {
         { body: { reminder: 25 }, stays: "reminder = 25" },
       ]
       return edited(world, user, "calendar_event", rows.map((id) => ({ id, path: `/api/events/${id}` })), edits)
+    },
+  },
+  "an event with a reminder moved from many devices": {
+    rule: "one reminder is left, and it fits the event",
+    async run(world) {
+      const { user, calendarId } = await planner(world)
+      const id = String((await user.post("/api/events", { body: event(world, calendarId, "moved", { start: "2099-06-01T09:00:00.000Z", end: "2099-06-01T12:00:00.000Z", reminder: 30 }) })).body.id)
+      const statuses = await all(12, (i) =>
+        i % 4 === 3
+          ? user.put(`/api/notifications/event/${id}`, { body: { notifications: [{ notificationType: "email", minutesBefore: i, isEnabled: true }] } })
+          : user.put(`/api/events/${id}`, { body: { start: `2099-06-01T${String(i % 9).padStart(2, "0")}:00:00.000Z` } }),
+      )
+      const rows = await count(world, "event_notification")
+      const astray = await count(world, "event_notification n JOIN calendar_event e ON e.id = n.event_id", "n.notification_time <> e.start - n.minutes_before * interval '1 minute'")
+      return { statuses, holds: rows === 1 && astray === 0 && broken(statuses) === 0, seen: `${rows} reminders, ${astray} at a wrong time` }
+    },
+  },
+  "one mailed invitation opened on many devices": {
+    rule: "one copy in one hidden calendar",
+    async run(world) {
+      const ada = await world.account("ada")
+      const statuses = await all(crowd >> 1, () => ada.post("/api/events/invitations/import-ics", { body: { icsContent: invitation(ada.email) } }))
+      const [copies, calendars] = [await count(world, "calendar_event"), await count(world, "calendar")]
+      return { statuses, holds: copies === 1 && calendars === 1 && broken(statuses) === 0, seen: `${copies} copies, ${calendars} calendars` }
+    },
+  },
+  "an invitation accepted and declined at once": {
+    rule: "it is shown and accepted, or hidden, empty and declined",
+    async run(world) {
+      const { user } = await planner(world)
+      await user.post("/api/events/invitations/import-ics", { body: { icsContent: invitation(user.email) } })
+      const id = (await user.get("/api/events/invitations/by-external-id?externalId=dinner%40example.com")).body.event.id
+      const statuses = await all(crowd >> 1, (i) => user.post(`/api/events/${id}/rsvp`, { body: { status: i % 2 ? "accepted" : "declined" } }))
+      const whole = await count(world, `calendar_event e JOIN calendar c ON c.id = e.calendar_id JOIN event_participant p ON p.event_id = e.id AND p.email = '${user.email}'`, "(p.status = 'accepted') = c.is_visible AND (p.status = 'accepted' OR e.title = '')")
+      return { statuses, holds: whole === 1 && broken(statuses) === 0, seen: whole === 1 ? "one answer" : "half of each answer" }
     },
   },
   "settings changed in four places at once": {

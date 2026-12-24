@@ -9,11 +9,13 @@ pub struct App {
     pub first_syncs: solace.subscriptions.FirstSyncs, pub mail: solace.mail.Memory,
 }
 
-/// Mail points at a closed port, so a test that needs it brings its own answers.
+/// Pictures go to the local bucket; mail points at a closed port, so a test that needs it brings its own answers.
 priv fn test_config(database: str) -> Option<solace.Config> {
     let variables = std.sys.EnvMap.from([
         ("BACKEND_URL", "http://localhost:4001"), ("FRONTEND_URL", "http://localhost:4100"), ("DATABASE_URL", database.clone()), ("BETTER_AUTH_SECRET", SECRET),
         ("EMAIL_FROM", "Solace <noreply@solace.test>"), ("STALWART_BASE_URL", "http://127.0.0.1:9"), ("STALWART_DEFAULT_DOMAIN", "solace.test"),
+        ("AVATAR_BUCKET", "solace-test-avatars"), ("AVATAR_BUCKET_ENDPOINT", "http://127.0.0.1:59100"), ("AVATAR_BUCKET_REGION", "us-east-1"),
+        ("AVATAR_BUCKET_ACCESS_KEY_ID", "solace-test-s3"), ("AVATAR_BUCKET_SECRET_ACCESS_KEY", "solace-test-s3-secret"),
     ]) ?? { return .None }
     provide { std.sys.Env.Fixed(variables) } { .Some(solace.Config.from_env() ?? { return .None }) }
 }

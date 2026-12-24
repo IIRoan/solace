@@ -1,0 +1,58 @@
+/// Feeds a user already has, through the whole API: what they change, and what stays when they go.
+namespace solace.subscriptions
+
+/// A sealed feed of this desk with two events, one of them an excepted series.
+priv fn feed_of(d: solace.web.Desk) -> (str, str) needs { solace.System } fails { sql.Error } {
+    let (id, calendar) = (solace.cuid(), solace.cuid())
+    d.run(sql"INSERT INTO calendar (id, name, color, kind, is_sync_only, user_id, updated_at) VALUES ($calendar, 'Holidays', '#6366f1', 'subscribed', true, ${d.who.id}, now())")?
+    d.run(sql"INSERT INTO calendar_subscription (id, name, url, encrypted_url, user_id, calendar_id, updated_at) VALUES ($id, 'Holidays', ${"sealed:$id"}, 'old-url', ${d.who.id}, $calendar, now())")?
+    let series = solace.cuid()
+    for event in [series.clone(), solace.cuid()] {
+        d.run(sql"""
+            INSERT INTO calendar_event (id, title, start, "end", user_id, calendar_id, subscription_id, is_synced, external_id, updated_at)
+            VALUES ($event, 'Feed event', '2099-06-01', '2099-06-02', ${d.who.id}, $calendar, $id, true, $event, now())
+            """)?
+    }
+    d.run(sql"INSERT INTO recurrence_exception (id, parent_event_id, exception_date, type, updated_at) VALUES (${solace.cuid()}, $series, '2099-06-02', 'deleted', now())")?
+    (id, calendar)
+}
+
+test "a feed is listed, changed and refused to others" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let (id, calendar) = feed_of(d)?
+        let at = "/api/subscriptions/$id"
+        let seen = d.send("GET", "/api/subscriptions", "")
+        assert seen.at("/0/id") == id && seen.at("/0/calendar/id") == calendar && seen.at("/0/encryptedUrl") == "old-url" && seen.at("/1") == "null"
+        let revision = seen.at("/0/nameRevision")
+        let renamed = d.send("PUT", at, "{'encryptedName':'sealed','encryptionKeyVersion':2,'expectedNameRevision':'$revision','color':'red','syncIntervalMinutes':60}")
+        assert renamed.at("/name") == "" && renamed.at("/calendar/encryptedName") == "sealed" && renamed.at("/calendar/color") == "red" && renamed.at("/syncIntervalMinutes") == "60"
+        // The name changed since that revision, so sealing it again from the old copy is refused.
+        assert d.send("PUT", at, "{'encryptedName':'older','encryptionKeyVersion':2,'expectedNameRevision':'$revision'}").status == 409
+        assert d.send("PUT", at, "{'isActive':false}").at("/calendar/encryptedName") == "sealed" && d.send("PUT", at, "{'color':'nope'}").status == 400
+        // A sealed feed syncs only with the URL the device opened.
+        assert d.send("POST", "$at/sync", "{}").status == 400
+        let other = d.app.account()?
+        for method in ["PUT", "DELETE"] { assert d.app.send(other, method, at, if method == "PUT" { "{'isActive':true}" } else { "" }).status == 404 }
+        assert d.app.send(other, "GET", "/api/subscriptions", "").text == "[]"
+        // Events of a feed stay read-only while it lasts.
+        let event = d.send("GET", "/api/events?start=2099-05-31T00:00:00.000Z&end=2099-06-03T00:00:00.000Z", "").at("/events/0/id")
+        assert d.send("PUT", "/api/events/$event", "{'color':'red'}").status == 400 && d.send("DELETE", "/api/events/$event", "").status == 400
+    }
+}
+
+test "a deleted feed takes its events along, or leaves them as the user's own" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let (gone, gone_calendar) = feed_of(d)?
+        let (kept, kept_calendar) = feed_of(d)?
+        assert d.send("DELETE", "/api/subscriptions/$gone?deleteEvents=true", "").at("/success") == "true"
+        assert d.count(sql"SELECT 1 FROM calendar WHERE id = $gone_calendar")? == 0 && d.count(sql"SELECT 1 FROM calendar_event WHERE calendar_id = $gone_calendar")? == 0
+        assert d.send("DELETE", "/api/subscriptions/$kept", "").status == 200 && d.send("DELETE", "/api/subscriptions/$kept", "").status == 404
+        assert d.count(sql"SELECT 1 FROM calendar WHERE id = $kept_calendar AND kind = 'owned' AND NOT is_sync_only")? == 1
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE calendar_id = $kept_calendar AND NOT is_synced AND external_id IS NULL AND subscription_id IS NULL")? == 2
+        assert d.count(sql"SELECT 1 FROM calendar_subscription WHERE user_id = ${d.who.id}")? == 0
+    }
+}

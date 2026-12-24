@@ -387,3 +387,38 @@ test "zones, all-day ends and rules are stored as events accept them" {
         }
     }
 }
+
+test "a feed deleted while it syncs leaves nothing behind, and neither waits for the other forever" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let answers = Answers.new(calendar_of(STABLE))
+        defer answers.release()
+        provide { sql.pg.Pooled(pool), Running(queue), FakeServer(answers) } {
+            for round in 0..10 {
+                let user = new_user()?
+                let feed = new_feed(user.id, "sealed:x", .Some("sealed-url"), 15)?
+                answers.set(200, "good", calendar_of(STABLE))
+                assert outcome(feed) == "1/0/0"
+                // The next answer changes the first event and adds two, so the sync holds one row and needs the calendar for the others.
+                answers.set(200, "next", calendar_of("${std.text.replace(STABLE, "END:VEVENT", DETAILS)}$WEEKLY"))
+                let keeps = round % 2 == 0
+                let replies = std.tasks.for_n_bounded<str>(3, 3, |i| if i == 1 { delete_on(pool, user, feed.id, keeps) } else { outcome_on(pool, feed) })
+                assert replies[1] == "deleted"
+                for i in [0u64, 2u64] { assert replies[i] == NOT_FOUND || replies[i] == "3/1/0" || replies[i] == "0/0/0" || replies[i] == "2/1/0" }
+                assert count(sql"SELECT 1 FROM calendar_subscription WHERE id = ${feed.id}")? == 0 && events_of(feed.id)? == 0
+                assert count(sql"SELECT 1 FROM calendar WHERE id = ${feed.calendar_id}")? == (if keeps { 1 } else { 0 })
+            }
+        }
+    }
+}
+priv fn delete_on(pool: sql.pg.Pool, user: solace.web.User, id: str, keeps: bool) -> str needs { Process, solace.fetch.Outside, solace.System } {
+    provide { sql.pg.Pooled(pool) } { provide { Live } {
+        try {
+            let _ = Subscriptions.delete_subscription(user, solace.schemas.IdPath { id: id.clone() }, DeleteSubscriptionQuery { delete_events: .Some(contract.Nullable.of(.Some(!keeps))) })?
+            "deleted"
+        } catch { solace.AppError { message, .. } => message, e => solace.AppError.of_sql(e).message }
+    } }
+}
