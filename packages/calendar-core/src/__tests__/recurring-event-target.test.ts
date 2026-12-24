@@ -359,10 +359,12 @@ describe("shiftRecurrenceRule", () => {
     });
   });
 
-  it("keeps a last occurrence at a time the clocks skip that day", () => {
+  it.each([
+    ["the day moved", "monthly", "2027-01-27T01:30:00.000Z", "2027-01-28T01:30:00.000Z", "2027-03-27T02:00:00.000Z"],
+    ["only the time moved", "daily", "2027-03-26T00:30:00.000Z", "2027-03-26T01:30:00.000Z", "2027-03-28T01:00:00.000Z"],
+  ])("keeps a last occurrence at a time the clocks skip that day when %s", (_name, frequency, from, to, until) => {
     // Amsterdam skips 02:00 to 03:00 on 28 March 2027, so 02:30 comes at 03:30 there.
-    const [from, to] = ["2027-01-27T01:30:00.000Z", "2027-01-28T01:30:00.000Z"];
-    const before = rule({ frequency: "monthly", timezone: "Europe/Amsterdam", until: "2027-03-27T02:00:00.000Z" });
+    const before = rule({ frequency, timezone: "Europe/Amsterdam", until });
     const after = shiftRecurrenceRule(before, from, to) ?? "";
     const count = (recurrence: string, start: Date) =>
       RecurrenceEngine.generateInstances({ id: "s", start, end: start, recurrence }, start, new Date("2028-01-01T00:00:00.000Z")).length;

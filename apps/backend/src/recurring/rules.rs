@@ -3,7 +3,7 @@
 use serde_json::Value;
 use solace_api_types::recurring::RecurrenceRuleInput;
 
-use crate::events::recurrence::{Rule, day_before, parse_rule};
+use crate::events::recurrence::{Rule, at_series_time, parse_rule};
 use crate::http::zod::js_number_string;
 use crate::instant;
 use crate::integrations::ics::Frequency;
@@ -99,15 +99,15 @@ pub fn describe(parsed: &Parsed) -> Option<String> {
     Some(description)
 }
 
-/// `splitRecurringSeriesRule`: the stored rule ending the day before `split_ms` in its own zone, or `None` when it is unreadable.
-pub fn split_rule(recurrence: Option<&str>, split_ms: i64) -> Option<String> {
+/// `splitRecurringSeriesRule`: the stored rule of a series that starts at `start_ms`, ending the day before `split_ms` in its own zone, or `None` when it is unreadable.
+pub fn split_rule(recurrence: Option<&str>, start_ms: i64, split_ms: i64) -> Option<String> {
     let recurrence = recurrence.filter(|text| !text.is_empty())?;
     let rule = parse_rule(recurrence)?;
     let mut json: Value = serde_json::from_str(recurrence).ok()?;
     let object = json.as_object_mut()?;
     // A rule holds COUNT or UNTIL, and a split at an occurrence ends before its COUNT runs out.
     object.remove("count");
-    let until = day_before(&rule, split_ms).ok()?;
+    let until = at_series_time(&rule, start_ms, split_ms, -1).ok()?;
     object.insert("until".into(), js_date_json(until as f64));
     Some(json.to_string())
 }
@@ -208,8 +208,11 @@ mod tests {
 
     #[test]
     fn splits_end_the_old_half_a_day_early() {
-        let split =
-            |rule: &str, at: &str| split_rule(Some(rule), instant::parse_js_date(at).unwrap());
+        let split_from = |rule: &str, start: &str, at: &str| {
+            let ms = |date: &str| instant::parse_js_date(date).unwrap();
+            split_rule(Some(rule), ms(start), ms(at))
+        };
+        let split = |rule: &str, at: &str| split_from(rule, at, at);
         let ended = split(
             r#"{"frequency":"weekly","interval":1,"count":5}"#,
             "2099-03-09T09:00:00.000Z",
@@ -232,7 +235,19 @@ mod tests {
                 "the day before {at} keeps its occurrence"
             );
         }
+        // New York's clocks skip 02:30 on 14 March 2027, so that day's occurrence comes at 01:30.
+        let daily = r#"{"frequency":"daily","interval":1,"timezone":"America/New_York"}"#;
+        let ended = split_from(
+            daily,
+            "2027-03-10T07:30:00.000Z",
+            "2027-03-14T06:30:00.000Z",
+        );
+        let ended: Value = serde_json::from_str(&ended.unwrap()).unwrap();
+        assert_eq!(
+            ended["until"], "2027-03-13T07:30:00.000Z",
+            "the day before keeps its occurrence at 02:30"
+        );
         assert_eq!(split("{}", "2099-03-09T09:00:00.000Z"), None);
-        assert_eq!(split_rule(None, 0), None);
+        assert_eq!(split_rule(None, 0, 0), None);
     }
 }

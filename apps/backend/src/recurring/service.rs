@@ -26,7 +26,8 @@ use crate::events::encryption::{
     clear_plaintext, require_bound_content, resolve_invitation_content, set_ciphertext,
 };
 use crate::events::recurrence::{
-    RecurrenceError, Rule, day_of, follow_occurrences, occurs_at, parse_rule, validate_rule,
+    RecurrenceError, Rule, day_of, follow_occurrences, occurs_at, parse_rule, reaches,
+    validate_rule,
 };
 use crate::events::service::{
     assert_editable, assert_recurrence, assert_writable, copy_reminders, invitation_event,
@@ -369,9 +370,6 @@ pub async fn edit(
         RecurrenceScope::ThisAndFuture => {
             let date = column(occurrence_date(occurrence, "this_and_future", "edit")?)?;
             let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
-            if !has_occurrence(&current.row, date)? {
-                return Err(just_changed());
-            }
             let recurrence = updates
                 .recurrence
                 .clone()
@@ -387,6 +385,14 @@ pub async fn edit(
                 }
                 None => None,
             };
+            let is_there = if own.is_some() {
+                has_not_ended(&current.row, date)?
+            } else {
+                has_occurrence(&current.row, date)?
+            };
+            if !is_there {
+                return Err(just_changed());
+            }
             let own_series = match &own {
                 Some((_, row)) => Some(with_guests(&transaction, row.clone()).await?),
                 None => None,
@@ -563,7 +569,8 @@ async fn hand_over_exceptions<C: ConnectionTrait>(
         return Ok(());
     }
     let own = later.iter().filter_map(|row| row.modified_event_id.clone());
-    queries::hand_over_occurrences(db, series, &half.id, own.collect()).await?;
+    let halves = (series.id.as_str(), half.id.as_str());
+    queries::hand_over_occurrences(db, &series.user_id, halves, own.collect()).await?;
     let half_rule = stored_rule(half).unwrap_or(rule);
     let first_day = day(&half_rule, instant::unix_millis(half.start))?;
     for row in follow(later, series, half, date)? {
@@ -601,6 +608,20 @@ fn has_occurrence(
         return Ok(true);
     }
     Err(just_changed())
+}
+
+/// Whether the series still reached the day of an occurrence with a row of its own; the date stored for that one can name another time or weekday than the series has now.
+fn has_not_ended(
+    series: &calendar_event::Model,
+    date: PrimitiveDateTime,
+) -> Result<bool, AppError> {
+    let (start, date) = (
+        instant::unix_millis(series.start),
+        instant::unix_millis(date),
+    );
+    stored_rule(series).map_or(Ok(true), |rule| {
+        reaches(start, &rule, date).map_err(unexpandable)
+    })
 }
 
 fn unexpandable(_: RecurrenceError) -> AppError {
@@ -682,8 +703,11 @@ async fn split<C: ConnectionTrait>(
     series: &calendar_event::Model,
     date: PrimitiveDateTime,
 ) -> Result<(), AppError> {
-    let date = instant::unix_millis(date);
-    if let Some(rule) = rules::split_rule(series.recurrence.as_deref(), date) {
+    let (start, date) = (
+        instant::unix_millis(series.start),
+        instant::unix_millis(date),
+    );
+    if let Some(rule) = rules::split_rule(series.recurrence.as_deref(), start, date) {
         let mut row: calendar_event::ActiveModel = series.clone().into();
         row.recurrence = Set(Some(rule));
         events::update(db, row).await?;
@@ -865,16 +889,21 @@ pub async fn delete(
         RecurrenceScope::ThisAndFuture => {
             let date = column(occurrence_date(occurrence, "this_and_future", "delete")?)?;
             let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
-            if let Some(own) = &query.detached_event_id {
+            let is_there = if let Some(own) = &query.detached_event_id {
+                let is_there = has_not_ended(&current.row, date)?;
                 if let Some((exception, row)) =
                     detached(&transaction, &current.row, date, own).await?
                 {
                     remove_detached(&transaction, exception, row).await?;
-                } else if events::find(&transaction, &user.id, own).await?.is_some() {
+                } else if is_there || events::find(&transaction, &user.id, own).await?.is_some() {
+                    // Only a delete sent again after its answer was lost finds the row gone and the series ended.
                     return Err(just_changed());
                 }
-            }
-            if has_occurrence(&current.row, date)? {
+                is_there
+            } else {
+                has_occurrence(&current.row, date)?
+            };
+            if is_there {
                 split(&transaction, &current.row, date).await?;
             }
             transaction.commit().await?;

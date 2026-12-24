@@ -229,7 +229,9 @@ pub async fn delete(
                     "targetCalendarId",
                 ));
             }
-            queries::move_events(&state.db, id, &target).await?;
+            let transaction = state.db.begin().await?;
+            queries::move_events(&transaction, &user.id, id, &target).await?;
+            transaction.commit().await?;
         } else {
             let transaction = state.db.begin().await?;
             queries::delete_events(&transaction, &user.id, id).await?;

@@ -100,11 +100,15 @@ pub async fn count_events<C: ConnectionTrait>(
         .await
 }
 
+/// Moves the calendar's events in the owner's transaction, their series locked first like every other change of them.
 pub async fn move_events<C: ConnectionTrait>(
     db: &C,
+    user_id: &str,
     from: &str,
     to: &calendar::Model,
 ) -> Result<(), sea_orm::DbErr> {
+    let within = Condition::all().add(calendar_event::Column::CalendarId.eq(from));
+    events::lock_series(db, user_id, events::series_of(within)).await?;
     calendar_event::Entity::update_many()
         .col_expr(
             calendar_event::Column::CalendarId,

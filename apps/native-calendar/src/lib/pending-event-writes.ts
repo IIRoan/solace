@@ -294,6 +294,7 @@ export function settleEventWrite(
   followOccurrence(queryClient, write, outcome);
   if (writes.series.has(write.key)) {
     writes.changed.set(write.key, { at: Date.now(), eventId: event.id });
+    writes.written.add(write.key);
   }
   if (saved && write.key === event.id && isLatestEventWrite(write)) {
     write.key = saved.id;
@@ -317,7 +318,10 @@ function readWrittenEvents(queryClient: QueryClient, writes: PendingWrites): voi
     invalidateWrittenEvent(queryClient, touched),
     queryClient.invalidateQueries({
       queryKey: QUERY_KEYS.eventDetailsRoot(),
-      predicate: ({ queryKey }) => written.has(storedEventId(String(queryKey[1]))),
+      // An occurrence with a row of its own can belong to another half once its series is split.
+      predicate: ({ queryKey, state }) =>
+        written.has(storedEventId(String(queryKey[1]))) ||
+        written.has((state.data as CalendarEvent | undefined)?.parentEventId ?? ""),
     }),
   ]).then(() => {
     // A write made meanwhile stopped this refetch, so its own one frees the series.

@@ -473,6 +473,65 @@ async fn deleting_and_restoring_an_occurrence_also_locks_the_half_a_split_gave_i
     assert_eq!(exceptions(&app.db, &series).await[0].2, Some(own));
 }
 
+/// The row an edit makes of the occurrence at 09:00 on a day in March 2099, by itself or with those that follow.
+async fn child(user: &mut TestUser, series: &str, scope: &str, day: &str, hour: &str) -> String {
+    let made: Event = ok(user
+        .put(
+            &format!("/api/recurring/event/{series}"),
+            json!({
+                "editScope": scope,
+                "occurrenceDate": march(day, "09"),
+                "newEventId": hex(16),
+                "updates": {"start": march(day, hour), "end": march(day, "15"), "encryptedContent": fake_envelope(), "encryptionKeyVersion": 2},
+            }),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    made.id.0
+}
+
+fn march(day: &str, hour: &str) -> String {
+    format!("2099-03-{day}T{hour}:00:00.000Z")
+}
+
+#[tokio::test]
+async fn an_occurrence_and_the_half_it_belongs_to_find_each_other_in_either_order() {
+    let app = TestApp::spawn().await;
+    for occurrence_first in [true, false] {
+        let mut owner = app.user().await;
+        let calendar = calendar_id(&mut owner, "Work").await;
+        let mut request = encrypted_event(&calendar, &march("02", "09"), &march("02", "10"));
+        request.recurrence = Some(r#"{"frequency":"weekly","interval":1}"#.into());
+        let series = create_event(&mut owner, &request).await.id.0;
+        let own = child(&mut owner, &series, "this_only", "23", "14").await;
+        let mut trashed = vec![delete(&mut owner, &own).await];
+        let half = child(&mut owner, &series, "this_and_future", "16", "09").await;
+        trashed.push(delete(&mut owner, &half).await);
+
+        if !occurrence_first {
+            trashed.reverse();
+        }
+        for trash_id in trashed {
+            restore(&mut owner, &trash_id).await;
+        }
+        let name = format!("occurrence first: {occurrence_first}");
+        assert_eq!(exceptions(&app.db, &series).await, [], "{name}");
+        assert_eq!(
+            exceptions(&app.db, &half).await,
+            [(march("23", "09"), "modified".into(), Some(own))],
+            "{name}"
+        );
+        let listed = list_events(&mut owner, &march("20", "00"), &march("28", "00")).await;
+        let listed: Vec<_> = listed
+            .events
+            .into_iter()
+            .map(|event| (event.start.0, event.parent_event_id.map(|id| id.0)))
+            .collect();
+        assert_eq!(listed, [(march("23", "14"), Some(half))], "{name}");
+    }
+}
+
 #[tokio::test]
 async fn an_occurrence_edited_while_its_series_is_trashed_waits_and_is_never_left_behind() {
     let app = TestApp::spawn().await;

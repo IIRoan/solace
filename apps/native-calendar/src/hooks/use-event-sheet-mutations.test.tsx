@@ -481,6 +481,7 @@ describe("changes to an event whose identity an earlier one replaces", () => {
   it("changes the row a series' first occurrence moved to, and the series itself for a change to all", async () => {
     const first = { ...event, id: "series-1", recurrence: "weekly" };
     show(first);
+    mockApi.getEvent.mockResolvedValue(first);
     mockApi.editRecurringEvent.mockResolvedValue({ ...event, id: "child-1", parentEventId: "series-1", start: at(10), end: at(11) });
     mockApi.updateEvent.mockResolvedValue({ ...event, id: "child-1", parentEventId: "series-1" });
     await drop(first.id, 10, "this_only");
@@ -560,6 +561,27 @@ describe("changes to an event whose identity an earlier one replaces", () => {
     await act(async () => second.resolve({ ...other, start: at(12), end: at(13) }));
     await settle();
     expect(client.getQueryState(detail)?.isInvalidated).toBe(true);
+  });
+
+  it("reads the details of a series' own rows again once it is split, because they can belong to the new half", async () => {
+    show(occurrence);
+    const details = ["detached-1", "detached-2", "series-1"].map((id) => QUERY_KEYS.eventDetail(id));
+    const [later, split, series] = [
+      { ...event, id: "detached-1", parentEventId: "series-1" },
+      { ...event, id: "detached-2", parentEventId: "series-1", recurrence: null },
+      { ...event, id: "series-1", recurrence: "weekly", recurrenceExceptions: [{ exceptionDate: at(8).toISOString(), modifiedEventId: "detached-2", type: "modified" }] } as CalendarEvent,
+    ];
+    const outdated = () => details.map((key) => client.getQueryState(key)?.isInvalidated);
+    const half = { ...event, id: "half-1", recurrence: "weekly" };
+    mockApi.getEvent.mockResolvedValue(series);
+    mockApi.editRecurringEvent.mockResolvedValue(half);
+    for (const opened of [occurrence, split]) {
+      details.forEach((key, index) => client.setQueryData(key, [later, split, series][index]));
+      expect(outdated()).toEqual([false, false, false]);
+      await act(async () => probe.update.mutateAsync({ ...editOf({}), event: opened, editScope: "this_and_future", newEventId: "half-1" }));
+      await settle();
+      expect(outdated()).toEqual([true, true, true]);
+    }
   });
 
   it("leaves the next account nothing to wait for", async () => {

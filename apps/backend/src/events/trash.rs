@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use sea_orm::sea_query::Condition;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, IdenStatic, Iterable,
-    QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait, Value as SqlValue,
+    ModelTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    Value as SqlValue,
 };
 use serde_json::Value;
 use solace_api_types::SuccessMessage;
@@ -23,6 +24,7 @@ use crate::db::entities::{
 use crate::entity_metadata::{encryption_state, is_mail_invitation_staging_calendar};
 use crate::error::AppError;
 use crate::instant;
+use crate::recurring::queries::hand_over_occurrences;
 use crate::state::AppState;
 
 /// The worker purges entries older than this (`apps/notifications/src/retention.rs`).
@@ -295,6 +297,19 @@ async fn relocate_exceptions<C: ConnectionTrait>(
         else {
             continue;
         };
+        let restored = text(row, "parent_event_id")
+            .filter(|series| events.iter().any(|event| text(event, "id") == Some(series)));
+        if let Some(series) = restored {
+            // Only its occurrence, restored before this half of a split, brought it back, under the other half.
+            let halves = (current.parent_event_id.as_str(), series);
+            let own = current.modified_event_id.clone();
+            hand_over_occurrences(db, user_id, halves, own.iter().cloned().collect()).await?;
+            if let (Some(own), Some(row)) = (own, row.as_object_mut()) {
+                row.insert("modified_event_id".into(), Value::String(own));
+            }
+            current.delete(db).await?;
+            continue;
+        }
         let series = Value::String(current.parent_event_id);
         let date = Value::String(instant::iso(current.exception_date).0);
         let occurrence = text(row, "modified_event_id").map(str::to_owned);

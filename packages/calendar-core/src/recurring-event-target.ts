@@ -267,8 +267,8 @@ type AnchoredRule = readonly [rule: RecurrenceRule, start: number];
 
 /** Whole days keep the end on the day people picked; the exact distance is taken only when the last occurrence would else fall outside it, or one more inside. */
 function shiftRuleEnd(until: Date, before: AnchoredRule, after: AnchoredRule, zone: string): Date {
-  if (Number.isNaN(until.getTime())) return until;
   const [[rule, from], [, to]] = [before, after];
+  if (Number.isNaN(until.getTime()) || from === to) return until;
   const end = wallClockStamp(until, zone);
   const countsLastDay = (start: number, stamp = end) => timeOfDay(start) <= timeOfDay(stamp);
   const days = dayOf(to) - dayOf(from);
@@ -278,8 +278,7 @@ function shiftRuleEnd(until: Date, before: AnchoredRule, after: AnchoredRule, zo
     const lastMovedDay = lastDay(to, end + distance);
     distance += (sameLastOccurrence(before, after, lastDay(from, end), lastMovedDay) - lastMovedDay) * DAY_MS;
   }
-  if (distance === 0) return until;
-  const moved = fromWallClock(end + distance, zone);
+  const moved = distance === 0 ? until : fromWallClock(end + distance, zone);
   if (!countsLastDay(to, end + distance)) return moved;
   // A time the clocks skip on the last day comes an hour later than it says.
   const lastStart = fromWallClock(dayOf(end + distance) * DAY_MS + timeOfDay(to), zone);

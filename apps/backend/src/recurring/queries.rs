@@ -61,11 +61,11 @@ pub async fn delete_exception<C: ConnectionTrait>(
     row.delete(db).await.map(|_| ())
 }
 
-/// Moves occurrences with rows of their own to the half a split made of their series.
+/// Moves occurrences with rows of their own from a series to the half a split made of it.
 pub async fn hand_over_occurrences<C: ConnectionTrait>(
     db: &C,
-    series: &calendar_event::Model,
-    half_id: &str,
+    user_id: &str,
+    (series_id, half_id): (&str, &str),
     ids: Vec<String>,
 ) -> Result<(), sea_orm::DbErr> {
     calendar_event::Entity::update_many()
@@ -75,8 +75,8 @@ pub async fn hand_over_occurrences<C: ConnectionTrait>(
             Expr::value(instant::now()),
         )
         .filter(calendar_event::Column::Id.is_in(ids))
-        .filter(calendar_event::Column::ParentEventId.eq(&series.id))
-        .filter(calendar_event::Column::UserId.eq(&series.user_id))
+        .filter(calendar_event::Column::ParentEventId.eq(series_id))
+        .filter(calendar_event::Column::UserId.eq(user_id))
         .exec(db)
         .await
         .map(|_| ())

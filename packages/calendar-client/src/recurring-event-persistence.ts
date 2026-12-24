@@ -1,6 +1,7 @@
 import {
   isSameRecurrenceRule,
   landsWithSeries,
+  RecurrenceEngine,
   resolveRecurringEventTarget,
   shiftRecurrenceRule,
   shiftRecurringSeriesTimes,
@@ -59,6 +60,9 @@ export async function persistRecurringEventEdit(
   }
 
   const recurringUpdates = toRecurringEventUpdates(updates);
+  const { recurrence: sent } = recurringUpdates;
+  // Editors send the rule they loaded; left as it was, the stored one counts, which another device can have ended.
+  if (sent && event.recurrence && isSameRecurrenceRule(sent, event.recurrence)) delete recurringUpdates.recurrence;
   const { start, end, ...rest } = recurringUpdates;
   if (scope === "this_only") {
     return api.editRecurringEvent(target.parentEventId, {
@@ -68,15 +72,15 @@ export async function persistRecurringEventEdit(
       ...(newEventId ? { newEventId } : {}),
     });
   }
-  const readSeries = async () =>
-    target.parentEventId === event.id ? event : await api.getEvent(target.parentEventId);
   if (scope === "this_and_future") {
-    const series = await readSeries();
+    const series = await api.getEvent(target.parentEventId);
     const { detachedEventId } = target;
     const date = detachedEventId ? originalDate(series, detachedEventId) : target.occurrenceDate;
+    // An earlier try whose answer was lost ended the series here, and the half must not end with it.
+    const repeating = date && endsBefore(series, date) ? event : series;
     // The split-off half begins at this occurrence, so the days its rule names move as far as it does.
     const rule = date
-      ? movedRule({ recurrence: event.recurrence ?? series.recurrence }, rest.recurrence, {
+      ? movedRule(repeating, rest.recurrence, {
           from: date,
           to: start ?? new Date(event.start).toISOString(),
           seriesStart: series.start,
@@ -100,7 +104,7 @@ export async function persistRecurringEventEdit(
       updates: rest,
     });
   }
-  const series = await readSeries();
+  const series = await api.getEvent(target.parentEventId);
   const times = shiftRecurringSeriesTimes({
     series,
     occurrence: event,
@@ -134,6 +138,11 @@ function originalDate(
 ): string | null {
   const own = series.recurrenceExceptions?.find(({ modifiedEventId }) => modifiedEventId === detachedEventId);
   return own ? new Date(own.exceptionDate).toISOString() : null;
+}
+
+function endsBefore({ recurrence }: Pick<CalendarEvent, "recurrence">, date: string): boolean {
+  const until = recurrence ? RecurrenceEngine.parseRecurrenceRule(recurrence)?.until : undefined;
+  return !!until && until < new Date(date);
 }
 
 const DAYS_CANNOT_FOLLOW =
@@ -195,7 +204,8 @@ export async function persistRecurringEventDelete(
   }
   if (scope === "this_and_future" && target.detachedEventId) {
     const { parentEventId, detachedEventId } = target;
-    const date = originalDate(await api.getEvent(parentEventId), detachedEventId) ?? target.occurrenceDate;
+    const date = originalDate(await api.getEvent(parentEventId), detachedEventId);
+    if (!date) throw new Error("This event was just changed. Open it again and retry.");
     return (await api.deleteRecurringEvent(parentEventId, scope, date, { detachedEventId })).trashId ?? null;
   }
   const deleted = await api.deleteRecurringEvent(

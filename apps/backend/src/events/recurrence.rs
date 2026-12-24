@@ -523,11 +523,33 @@ pub fn day_of(rule: &Rule, instant: i64) -> Result<i64, RecurrenceError> {
     Ok((to_rule_context(instant as f64, zone.as_ref())? / MS_PER_DAY).floor() as i64)
 }
 
-/// The same time of day the day before, in the rule's wall clock: a day the clocks change on has 23 or 25 hours.
-pub fn day_before(rule: &Rule, instant: i64) -> Result<i64, RecurrenceError> {
+/// The time of day of a series that starts at `start`, on the day `days` after that of `instant`: the clocks can move one occurrence away from it.
+pub fn at_series_time(
+    rule: &Rule,
+    start: i64,
+    instant: i64,
+    days: i64,
+) -> Result<i64, RecurrenceError> {
     let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
-    let context = to_rule_context(instant as f64, zone.as_ref())? - MS_PER_DAY;
+    let time = to_rule_context(start as f64, zone.as_ref())?.rem_euclid(MS_PER_DAY);
+    let context = ((day_of(rule, instant)? + days) * DAY_MS) as f64 + time;
     Ok(from_rule_context(context, zone.as_ref())? as i64)
+}
+
+/// Whether a series that starts at `start` has not ended before the day of `instant`, which need not be one of its days.
+pub fn reaches(start: i64, rule: &Rule, instant: i64) -> Result<bool, RecurrenceError> {
+    let last = at_series_time(rule, start, instant, 0)?;
+    if rule.until.is_some_and(|until| until < last as f64) {
+        return Ok(false);
+    }
+    let Some(count) = rule.count else {
+        return Ok(true);
+    };
+    let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
+    let periods = Periods::new(rule, to_rule_context(start as f64, zone.as_ref())?);
+    let day = day_of(rule, instant)?;
+    let mut counted = periods.occurrences().take(count.ceil() as usize);
+    Ok(counted.any(|occurrence| occurrence >= day))
 }
 
 /// Whether a series that starts at `start` has an occurrence at this very instant, an excepted one included.
