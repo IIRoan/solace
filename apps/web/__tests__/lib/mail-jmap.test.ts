@@ -1409,7 +1409,7 @@ describe("StalwartJmapClient", () => {
 
     it("keeps a queued send successful if its encrypted Sent copy was refused", async () => {
       const { client, fetcher } = externalClient("missing-copy");
-      await expect(client.sendMessage(session, { sendScope: "test-compose-session", ...external })).resolves.toMatchObject({ emailId: "plain-1", submissionId: "sub-1" });
+      await expect(client.sendMessage(session, { sendScope: "test-compose-session", ...external })).resolves.toMatchObject({ emailId: "", submissionId: "sub-1" });
       expect(fetcher).toHaveBeenCalledTimes(1);
     });
   });

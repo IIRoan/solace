@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import type { MailDecryptResult } from "@/lib/mail/mail-crypto";
 import { useEffect, useEffectEvent, useReducer } from "react";
+import type { MailQuoteSource } from "@workspace/calendar-core";
 import { getMailDraftSizeError } from "@workspace/calendar-core/mail-mime-limits";
 import { classifyMessageEncryption, extractMessageBodies } from "@/lib/mail/message-security";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
@@ -15,7 +16,7 @@ import {
 import {
   composeReplyContext,
   decryptDraftFields,
-  decryptMessagePlaintext,
+  decryptQuoteSource,
   planComposeSeed,
   type ComposeSeedInput,
 } from "@/lib/mail/compose-seed";
@@ -29,7 +30,8 @@ export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
   const { toast } = useToast();
   const timezone = useUserTimezone();
   const timeFormat = useUserTimeFormat();
-  const [form, dispatch] = useReducer(composeFormReducer, INITIAL_COMPOSE_FORM);
+  // Files that were brought back are there before the text is, so closing meanwhile asks before it deletes them.
+  const [form, dispatch] = useReducer(composeFormReducer, { ...INITIAL_COMPOSE_FORM, attachments: seedInput.params.restore?.attachments ?? [] });
   const { runtime, sourceMessage } = seedInput;
   const draftSizeError = sourceMessage && seedInput.params.mode === "draft" && classifyMessageEncryption(sourceMessage) === "plain"
     ? getMailDraftSizeError(extractMessageBodies(sourceMessage))
@@ -50,7 +52,7 @@ export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
 
   const finishDraftDecrypt = useEffectEvent(
     (fields: ComposeFields, decryptError: string | null) => {
-      dispatch({ type: "decrypted", fields: decryptError ? null : fields, restoredAttachments: seedInput.params.restore?.attachments });
+      dispatch({ type: "decrypted", fields: decryptError ? null : fields });
       // An editor without the body would autosave over the encrypted draft, so it closes and leaves it intact.
       if (decryptError) {
         toast(decryptError, "error");
@@ -60,10 +62,10 @@ export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
   );
 
   // A reply or forward whose source can't be decrypted still opens, with an empty quote instead of ciphertext.
-  const finishSourceDecrypt = useEffectEvent((sourcePlaintext: string) => {
+  const finishSourceDecrypt = useEffectEvent((sourceContent: MailQuoteSource) => {
     const plan = planComposeSeed({
       ...seedInput,
-      sourcePlaintext,
+      sourceContent,
       dateOptions: { timeFormat, timezone },
     });
     dispatch({ type: "decrypted", fields: plan?.kind === "fields" ? plan.fields : null });
@@ -82,10 +84,10 @@ export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
         .catch(() => undefined);
     } else {
       const cached = queryClient.getQueryData<MailDecryptResult>(QUERY_KEYS.mailDecrypted(sourceMessage.id));
-      void decryptMessagePlaintext(runtime, sourceMessage, cached)
-        .catch(() => "")
-        .then((plaintext) => {
-          if (!cancelled) finishSourceDecrypt(plaintext);
+      void decryptQuoteSource(runtime, sourceMessage, cached)
+        .catch(() => ({ text: "", html: null }))
+        .then((content) => {
+          if (!cancelled) finishSourceDecrypt(content);
         })
         .catch(() => undefined);
     }

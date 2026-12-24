@@ -194,12 +194,17 @@ function ComposeSession({
     hasComposeUserContent({ to, cc, bcc, subject, body }, form.seed ?? EMPTY_COMPOSE_FIELDS) ||
     hasComposeHtmlEdits(form);
 
+  // A text that only its draft had is what that draft holds until the user edits it.
+  const storedDraft = params.restore?.fields
+    ? { fields: params.restore.fields, identityId: params.restore.identityId ?? null }
+    : hasUserContent ? null : { fields: { to, cc, bcc, subject, body, htmlBody }, identityId: selectedIdentityId };
   const sendSession = useComposeSendSession({ visible, params, draftId: form.draftId, onClose });
   const { closeSendSession } = sendSession;
   const { saveDraft, beginHandOff, settleDraftSave } = useComposeDraftAutosave({
     sendScope: sendSession.scope,
     runtime,
     enabled: visible && Boolean(composeContext) && hasUserContent,
+    loading: form.seed === null,
     to,
     cc,
     bcc,
@@ -211,7 +216,7 @@ function ComposeSession({
     answersMasked,
     replyContext: form.replyContext,
     draftId: form.draftId,
-    storedDraft: params.restore?.draftSaved && params.restore.fields ? { fields: params.restore.fields, identityId: params.restore.identityId ?? null } : null,
+    storedDraft: params.restore?.draftSaved ? storedDraft : null,
     setDraftId: (draftId) => dispatch({ type: "draftId", draftId }),
     setDraftSaveStatus,
   });

@@ -7,7 +7,6 @@ import type {
 import {
   getZonedDateParts,
   resolveTimezone,
-  zonedDateTimeToUtc,
 } from "./timezone";
 
 type RecurringEventLike = Pick<
@@ -301,21 +300,9 @@ function sameLastOccurrence(
   return Math.max(last, Math.min(lastMovedDay, next - 1));
 }
 
+/** As the recurrence engine reads it, which also settles a time the clocks skip, whatever zone the device is in. */
 function fromWallClock(stamp: number, timezone: string): Date {
-  const wall = new Date(stamp);
-  const instant = zonedDateTimeToUtc(
-    {
-      year: wall.getUTCFullYear(),
-      month: wall.getUTCMonth() + 1,
-      day: wall.getUTCDate(),
-      hours: wall.getUTCHours(),
-      minutes: wall.getUTCMinutes(),
-      seconds: wall.getUTCSeconds(),
-    },
-    timezone,
-  );
-  instant.setUTCMilliseconds(wall.getUTCMilliseconds());
-  return instant;
+  return RecurrenceEngine.fromRuleContextDate(new Date(stamp), timezone);
 }
 
 function wallClockStamp(value: Date | string, timezone: string): number {

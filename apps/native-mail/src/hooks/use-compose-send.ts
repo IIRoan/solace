@@ -146,10 +146,10 @@ export function useComposeSend({
     const unconfirmed = isUnconfirmedMailSend(err) || hasUnansweredMailSend(sendScope);
     const error = unconfirmed ? UNKNOWN_SUBMISSION : mailErrorMessage(err, "Failed to send message");
     const maybeSent = unconfirmed ? MAY_BE_SENT : null;
-    const earlierScheduledFor = err instanceof EarlierVersionSentError ? err.scheduledFor : undefined;
-    const sent = err instanceof EarlierVersionSentError ? earlierVersionNotice(earlierScheduledFor) : maybeSent;
+    const earlierVersion = err instanceof EarlierVersionSentError ? { scheduledFor: err.scheduledFor ?? null } : null;
+    const sent = earlierVersion ? earlierVersionNotice(earlierVersion.scheduledFor !== null) : maybeSent;
     const refused = err instanceof MailRecipientsRefusedError ? err.message : null;
-    (refused ? noteOutgoingRefused(sendScope) : noteOutgoingAttempt(sendScope, earlierScheduledFor)).catch(() => undefined);
+    (refused ? noteOutgoingRefused(sendScope) : noteOutgoingAttempt(sendScope, earlierVersion)).catch(() => undefined);
     holdFailedSend(sendScope, reopen(draftId, { sendScope, error, draftSaved: saved }), { sent, refused, saved, hasAttachments: attachments.length > 0 });
     if (err instanceof EarlierVersionSentError) announceRefused(err);
   };
@@ -250,7 +250,7 @@ export function useComposeSend({
         if (!kept) warnNotKept();
         return sending;
       };
-      // Solace's reader drops cid parts of decrypted mail, so encrypted mail keeps its images inline as data URLs.
+      // Encrypted mail keeps its images inline as data URLs, so one HTML body holds the whole message.
       const inline =
         outgoingHtml && !willEncrypt
           ? // The same ids when a failed send is tried again, so the server's copy is recognized as this message.
@@ -278,7 +278,7 @@ export function useComposeSend({
         runtime,
         recipients: allRecipients,
         ...content,
-        // The Sent copy keeps its images embedded, since the reader drops cid parts of decrypted mail.
+        // The Sent copy keeps its images embedded, like the encrypted mail.
         sentCopyContent: selfCopy.html === inline.html ? undefined : selfCopy,
         sign: settings.signOutgoingMail,
         onRecipientsReady: handOff,

@@ -830,11 +830,10 @@ describe("native reply send headers", () => {
     expect(await messagesAfterRelaunch()).toMatchObject([{ mayBeOut: false, attempt: { accountId: "account", acknowledged: RECEIPT } }]);
   });
 
-  it("keeps when an earlier version goes out with the message it stands for", async () => {
-    const until = "2099-01-01T09:00:00Z";
+  it.each([undefined, "2099-01-01T09:00:00Z"])("keeps that an earlier version is out, and until when it waits (%p), with the message it stands for", async (until) => {
     mockSendMessage.mockRejectedValueOnce(new EarlierVersionSentError(undefined, until));
     await send(undefined, { sendScope: STORED_SCOPE });
-    const kept = [expect.objectContaining({ earlierScheduledFor: until })];
+    const kept = [expect.objectContaining({ earlierVersion: { scheduledFor: until ?? null } })];
     // Written after compose is told, so it is read until it is there.
     let messages: unknown[] = [];
     for (const deadline = Date.now() + 5_000; !expect.arrayContaining(kept).asymmetricMatch(messages) && Date.now() < deadline;) {
@@ -1093,7 +1092,7 @@ describe("native reply send headers", () => {
     expect(submitted?.attachments).toEqual([
       { blobId: "plain-blob", name: "chart.png", type: "image/png", size: 8, disposition: "inline", cid },
     ]);
-    // The self-sealed Sent copy keeps the image embedded, because the reader drops cid parts of decrypted mail.
+    // The self-sealed Sent copy keeps the image embedded, like the encrypted mail.
     expect(sealedInput?.sentCopyContent).toEqual(
       expect.objectContaining({ html: `<p>Look <img src="${IMAGE}" alt="chart.png"></p>`, attachments: [] }),
     );

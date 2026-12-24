@@ -62,7 +62,9 @@ export async function persistRecurringEventEdit(
   const recurringUpdates = toRecurringEventUpdates(updates);
   const { recurrence: sent } = recurringUpdates;
   // Editors send the rule they loaded; left as it was, the stored one counts, which another device can have ended.
-  if (sent && event.recurrence && isSameRecurrenceRule(sent, event.recurrence)) delete recurringUpdates.recurrence;
+  // An occurrence with a row of its own has no rule, and the native form sends that as an empty one.
+  const isUnchanged = sent && event.recurrence ? isSameRecurrenceRule(sent, event.recurrence) : !sent && !event.recurrence;
+  if (isUnchanged) delete recurringUpdates.recurrence;
   const { start, end, ...rest } = recurringUpdates;
   if (scope === "this_only") {
     return api.editRecurringEvent(target.parentEventId, {

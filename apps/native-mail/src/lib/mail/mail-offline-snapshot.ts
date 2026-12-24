@@ -21,8 +21,8 @@ import { listPreviewSnippet } from "./mail-preview";
 import { classifyMessageEncryption } from "./message-security";
 import type { JmapEmailMessage, LabelDef, MailAccountStatus } from "./types";
 
-// Version 4: earlier snapshots are dropped, since their messages lack the headers that show a masked address.
-export const MAIL_OFFLINE_SNAPSHOT_VERSION = 4;
+// Version 5: older snapshots lack the headers that show a masked address, or hold decrypted copies without their photos.
+export const MAIL_OFFLINE_SNAPSHOT_VERSION = 5;
 const MAX_LISTS = 6;
 const MAX_MESSAGES_PER_LIST = MAILBOX_MESSAGES_PAGE_SIZE;
 const MAX_THREADS = 20;
@@ -98,7 +98,7 @@ export function isMailOfflineSnapshot(
         typeof entry.messageId === "string" &&
         typeof entry.partial === "boolean" &&
         isRecord(entry.result) &&
-        typeof entry.result.plaintext === "string" &&
+        (entry.result.plaintext === null || typeof entry.result.plaintext === "string") &&
         (entry.result.senderKeyTrustState === undefined ||
           mailSenderKeyTrustStateSchema.safeParse(
             entry.result.senderKeyTrustState,
@@ -230,14 +230,24 @@ function listTotal(data: MailboxMessagesCacheData): number {
 }
 
 function decryptedSize(result: MailDecryptResult): number {
-  return result.plaintext.length + (result.html?.length ?? 0);
+  const invitations = (result.attachments ?? []).reduce(
+    (total, { content }) => total + (typeof content === "string" ? content.length : 0),
+    0,
+  );
+  return (result.plaintext?.length ?? 0) + (result.html?.length ?? 0) + invitations;
 }
 
-/** Decrypted attachment bytes do not survive JSON and are too large to keep. */
+/** Decrypted attachment bytes do not survive JSON and are too large to keep; an invitation is text and stays. */
 function hasAttachmentContent(result: MailDecryptResult): boolean {
   return (result.attachments ?? []).some(
-    (attachment) => attachment.content != null,
+    (attachment) => attachment.content != null && typeof attachment.content !== "string",
   );
+}
+
+/** Embedded pictures would push a readable body out of the snapshot; opening the message online reads them again. */
+function withoutLargePictures(result: MailDecryptResult): MailDecryptResult {
+  if (!result.html || decryptedSize(result) <= MAX_DECRYPTED_CHARS) return result;
+  return { ...result, html: result.html.replace(/(\ssrc=")data:image\/[^"]*"/gi, '$1cid:offline"') };
 }
 
 /** Decrypted content for saved messages only, so removed mail never keeps a plaintext copy on disk. */
@@ -257,13 +267,14 @@ function captureDecrypted(
     );
     const stored = state?.data;
     if (!state || !stored) continue;
-    const result: MailDecryptResult =
+    const result = withoutLargePictures(
       MAIL_KEY_CONTINUITY_ENABLED && state.status === "error"
         ? {
             ...stored,
             senderKeyTrustState: { kind: "unavailable", reason: "history" },
           }
-        : stored;
+        : stored,
+    );
 
     const size = decryptedSize(result);
     // A cached preview stays partial until a successful decrypt replaces it, including after a failed refresh.
@@ -278,6 +289,8 @@ function captureDecrypted(
       continue;
     }
 
+    // An unencrypted body is in the saved message already, and a restored preview would take its place.
+    if (message.bodyValues && classifyMessageEncryption(message) === "plain") continue;
     const preview = listPreviewSnippet(message, {
       text: result.plaintext,
       html: result.html,

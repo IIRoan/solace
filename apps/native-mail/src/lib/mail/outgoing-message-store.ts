@@ -50,8 +50,8 @@ const storedMessageSchema = z.strictObject({
   mayBeOut: z.boolean(),
   /** A newer text did not fit on this device, so `fields` are older than what compose showed; a saved draft holds the newest. */
   outdated: z.boolean(),
-  /** When the version before the last edits goes out. */
-  earlierScheduledFor: z.string().nullable(),
+  /** The server has another version of this one, which goes out at that time when it still waits. */
+  earlierVersion: z.strictObject({ scheduledFor: z.string().nullable() }).nullable(),
 });
 export type StoredMessage = z.infer<typeof storedMessageSchema>;
 
@@ -65,6 +65,9 @@ const NO_FIELDS = { to: "", cc: "", bcc: "", subject: "", body: "", htmlBody: ""
 
 /** What this launch sends is followed in memory; only earlier launches' messages are read back. */
 const savedThisLaunch = new Set<string>();
+
+/** The submission each stored message names, known here even while the message itself cannot be read. */
+const recordedSubmissions = new Map<string, string | undefined>();
 
 /** Files compose could not show again; only what the user removed is deleted, so these stay. */
 const unrestoredFiles = new Map<string, Set<string>>();
@@ -88,8 +91,9 @@ function writeMarker(name: string, marker: "unrecorded" | "reported" | `outdated
   return FileSystem.writeAsStringAsync(`${MAIL_OUTGOING_DIRECTORY}${name}.${marker}`, "");
 }
 
-/** The stored text is older than what compose showed; the marker names the draft that has the newest, if one does. */
-async function markOutdated(name: string, { draftId, saved }: StoredMessage["draft"]): Promise<void> {
+/** The stored text is older than what compose showed; the marker names the draft that has the newest, or at least a newer one. */
+async function markOutdated(name: string, draft: StoredMessage["draft"], previous: StoredMessage | null): Promise<void> {
+  const { draftId, saved } = previous?.outdated && !draft.saved ? previous.draft : draft;
   await deleteFiles((entry) => entry.startsWith(`${name}.outdated.`));
   await writeMarker(name, `outdated.${saved && draftId ? draftId : ""}`);
 }
@@ -123,6 +127,7 @@ async function readMessage(userId: string, name: string): Promise<StoredMessage 
     throw new UnreadableMessageError("This message is unreadable.");
   });
   if (!message) return null;
+  recordedSubmissions.set(name, message.attempt?.submissionToken);
   const entries = await FileSystem.readDirectoryAsync(MAIL_OUTGOING_DIRECTORY);
   const outdated = `${name}.outdated.`;
   const draftId = entries.find((entry) => entry.startsWith(outdated))?.slice(outdated.length);
@@ -137,12 +142,14 @@ async function readMessage(userId: string, name: string): Promise<StoredMessage 
 
 /** Moved into place once whole, so an app that ends halfway keeps the previous copy. */
 async function writeMessage(userId: string, message: StoredMessage): Promise<void> {
-  const path = messagePath(fileName(message.sendScope));
+  const name = fileName(message.sendScope);
+  const path = messagePath(name);
   const shard = await encryptSearchShard(await getOrCreateMailOfflineKey(), message, {
     additionalData: `mail-outgoing:v1:${userId}`,
   });
   await FileSystem.writeAsStringAsync(`${path}.tmp`, JSON.stringify({ ...shard, owner: userId }));
   await FileSystem.moveAsync({ from: `${path}.tmp`, to: path });
+  recordedSubmissions.set(name, message.attempt?.submissionToken);
 }
 
 async function deleteFiles(isUnused: (name: string) => boolean): Promise<void> {
@@ -162,11 +169,11 @@ function isUnrestored(sendScope: string, attachmentId: string): boolean {
   return unrestoredFiles.get(sendScope)?.has(attachmentId) ?? false;
 }
 
-type ComparedContent = Pick<StoredMessage, "fields" | "identityId"> & { attachments: { id: string }[] };
+type ComparedContent = Pick<StoredMessage, "fields" | "identityId" | "sendAt"> & { attachments: { id: string }[] };
 
 function isSameContent(stored: StoredMessage, next: ComparedContent): boolean {
-  const content = ({ fields, identityId, attachments }: ComparedContent) =>
-    JSON.stringify([fields.to, fields.cc, fields.bcc, fields.subject, fields.body, fields.htmlBody, identityId, attachments.map(({ id }) => id)]);
+  const content = ({ fields, identityId, sendAt, attachments }: ComparedContent) =>
+    JSON.stringify([fields.to, fields.cc, fields.bcc, fields.subject, fields.body, fields.htmlBody, identityId, sendAt, attachments.map(({ id }) => id)]);
   return content({ ...stored, attachments: stored.attachments.filter(({ id }) => !isUnrestored(stored.sendScope, id)) }) === content(next);
 }
 
@@ -187,7 +194,7 @@ async function writeWithAttachments(
   // First, so a file that was taken out of the message never comes back when the rest cannot be written.
   await deleteFiles((entry) => entry.startsWith(`${name}-`) && !attachments.some(({ file }) => entry === `${file}.bin`));
   await writeMessage(userId, { ...message, attachments }).catch(async (error: unknown) => {
-    if (!previous || !isSameContent(previous, { ...message, attachments: pending })) await markOutdated(name, message.draft);
+    if (!previous || !isSameContent(previous, { ...message, attachments: pending })) await markOutdated(name, message.draft, previous);
     throw error;
   });
   await keepOnlyFiles(name, attachments);
@@ -224,7 +231,7 @@ export async function saveOutgoingMessage({ attachments, ...message }: OutgoingC
     // Without its previous copy nobody can tell whether the version that may be out is this one.
     const edited = attempt !== null && (!previous || previous.edited || !isSameContent(previous, { ...message, attachments }));
     const mayBeOut = attempt === null && (previous?.mayBeOut ?? false);
-    return writeWithAttachments(userId, { ...message, attempt, edited, mayBeOut, outdated: false, earlierScheduledFor: null }, attachments, previous);
+    return writeWithAttachments(userId, { ...message, attempt, edited, mayBeOut, outdated: false, earlierVersion: null }, attachments, previous);
   });
   return complete ?? false;
 }
@@ -244,7 +251,8 @@ export async function noteOutgoingDraft(sendScope: string, draft: StoredMessage[
   const name = fileName(sendScope);
   await changeOutgoingMessage(sendScope, (message) => ({ ...message, draft })).catch(() =>
     inStore(async (userId) => {
-      if ((await readMessage(userId, name))?.outdated) await markOutdated(name, draft);
+      const message = await readMessage(userId, name);
+      if (message?.outdated) await markOutdated(name, draft, message);
     }),
   );
 }
@@ -255,34 +263,31 @@ export async function noteOutgoingEdit(sendScope: string, { attachments, ...cont
   const complete = await inStore(async (userId) => {
     const previous = await readMessage(userId, name);
     if (!previous) return true;
-    const edited = previous.edited || (previous.attempt !== null && !isSameContent(previous, { ...content, attachments }));
+    const edited = previous.edited || (previous.attempt !== null && !isSameContent(previous, { ...content, sendAt: previous.sendAt, attachments }));
     return writeWithAttachments(userId, { ...previous, ...content, edited, outdated: false }, attachments, previous);
   });
   return complete ?? true;
 }
 
 /** Records whether the message may be out, before it is submitted and again once that failed. */
-export async function noteOutgoingAttempt(sendScope: string, earlierScheduledFor: string | null = null): Promise<void> {
+export async function noteOutgoingAttempt(sendScope: string, earlierVersion: StoredMessage["earlierVersion"] = null): Promise<void> {
   const name = fileName(sendScope);
   const attempt = readMailSendRecord(sendScope);
   const change = (message: StoredMessage): StoredMessage => {
     // A new submission is of the text compose showed last.
     const submittedAgain = attempt !== null && attempt.requestedAt !== message.attempt?.requestedAt;
-    return { ...message, attempt, edited: message.edited && !submittedAgain, mayBeOut: false, earlierScheduledFor };
+    return { ...message, attempt, edited: message.edited && !submittedAgain, mayBeOut: false, earlierVersion };
   };
   await changeOutgoingMessage(sendScope, change).catch(async (error: unknown) => {
     if (!attempt) throw error;
-    await inStore(async (userId) => {
-      const stored = await readMessage(userId, name).catch(() => null);
-      // A message that already names this submission can be looked up, which the marker would prevent.
-      if (stored?.attempt?.submissionToken !== attempt.submissionToken) await writeMarker(name, "unrecorded");
-    });
+    // A message that already names this submission can be looked up, which the marker would prevent.
+    if (recordedSubmissions.get(name) !== attempt.submissionToken) await inStore(() => writeMarker(name, "unrecorded"));
   });
 }
 
 /** The server took it for nobody, so no version of it is out. */
 export function noteOutgoingRefused(sendScope: string): Promise<void> {
-  return changeOutgoingMessage(sendScope, (message) => ({ ...message, attempt: null, edited: false, mayBeOut: false, earlierScheduledFor: null }));
+  return changeOutgoingMessage(sendScope, (message) => ({ ...message, attempt: null, edited: false, mayBeOut: false, earlierVersion: null }));
 }
 
 /** The server took it: only the draft it leaves behind still has to go, so its content does not stay. */

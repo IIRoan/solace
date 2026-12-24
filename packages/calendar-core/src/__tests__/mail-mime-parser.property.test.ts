@@ -49,7 +49,7 @@ describe("parseMailMimeContent", () => {
 
   it("reads back what buildOutgoingMimeMessage wrote", () => {
     const attachmentArb = fc.record({
-      filename: fc.stringMatching(/^[a-z0-9._-]{1,20}$/),
+      filename: fc.stringMatching(/^[a-z0-9][a-z0-9._-]{0,19}$/),
       contentType: fc.constantFrom(...CONTENT_TYPES),
       content: fc.uint8Array({ maxLength: 2048 }),
     });

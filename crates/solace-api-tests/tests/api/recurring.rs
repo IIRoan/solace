@@ -2893,6 +2893,42 @@ fn on(day: &str, hour: &str) -> String {
 }
 
 #[tokio::test]
+async fn a_series_that_no_longer_repeats_stays_listed_once() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let calendar = calendar_id(&mut user, "Work").await;
+    let end_repeating = || RecurringUpdates {
+        recurrence: Some(String::new()),
+        ..RecurringUpdates::default()
+    };
+
+    let series = weekly_series(&mut user, &calendar).await.id.0;
+    let days = starts(&mut user).await;
+    let own = |day: &str| {
+        (
+            format!("{day}T14:00:00.000Z"),
+            format!("{day}T15:00:00.000Z"),
+        )
+    };
+    let (second, fourth) = (own(&days[1][..10]), own(&days[3][..10]));
+    let early = detach(&mut user, &series, &days[1], &second.0, &second.1).await;
+    let late = detach(&mut user, &series, &days[3], &fourth.0, &fourth.1).await;
+    let future = edit_request("this_and_future", Some(&days[2]), end_repeating());
+    let last = edit(&mut user, &series, &future).await;
+    let left = [&days[0], &second.0, &days[2], &fourth.0].map(String::clone);
+    assert_eq!(starts(&mut user).await, left);
+
+    let all = edit_request("all", None, end_repeating());
+    edit(&mut user, &series, &all).await;
+    assert_eq!(starts(&mut user).await, left);
+    for id in [&series, &last.id.0, &early.id.0, &late.id.0] {
+        assert_eq!(stored_rule(&app, id).await, None);
+        assert_eq!(parent_of(&app, id).await, None);
+        assert!(exceptions(&app, id).await.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn an_undo_leaves_a_dragged_occurrence_changed_since_alone() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;

@@ -44,6 +44,7 @@ import { VisuallyHidden } from "@workspace/ui/components/ui/visually-hidden";
 import { Button } from "@workspace/ui/components/ui/button";
 import { useIsMobile, useShortcutLabel } from "@workspace/ui/hooks";
 import type { JmapIdentity } from "@/lib/mail/types";
+import { composeImageHtml } from "@/lib/mail/compose-editor-utils";
 import {
   canSendCompose,
   COMPOSE_SIGNED_DESCRIPTION,
@@ -345,6 +346,8 @@ export function ComposeForm({
     setComposeHtmlBody,
     composeAttachments,
     setComposeAttachments,
+    preparingFiles,
+    whilePreparing,
     mailServerLimits,
     selectedIdentityId,
     setSelectedIdentityId,
@@ -373,7 +376,6 @@ export function ComposeForm({
   });
   // A picked send time only arms the Schedule button; nothing is scheduled until the user presses it.
   const [scheduledSendAt, setScheduledSendAt] = useState<string | null>(null);
-  const [preparingFiles, setPreparingFiles] = useState(0);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const dragTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -428,9 +430,7 @@ export function ComposeForm({
   };
 
   useComposeQuotedInlineImages({
-    enabled:
-      !plainTextMode &&
-      (composeMode === "reply" || composeMode === "forward"),
+    enabled: !plainTextMode,
     setHtmlBody: setComposeHtmlBody,
     quotedAttachments,
     activeMailbox,
@@ -550,18 +550,21 @@ export function ComposeForm({
     isMobile ? "w-10" : "w-14",
   );
 
-  /** Send waits for this, so a message never leaves without a file that was still being read. */
-  const whilePreparing = <Result,>(work: Promise<Result>): Promise<Result> => {
-    setPreparingFiles((count) => count + 1);
-    return work.finally(() => setPreparingFiles((count) => count - 1));
-  };
-  const uploadImage = onImageUpload && ((file: File) => whilePreparing(onImageUpload(file)));
+  const uploadImage = onImageUpload && (async (file: File) => {
+    const editor = editorRef.current;
+    const image = await whilePreparing(onImageUpload(file));
+    if (!image || !editor?.isDestroyed || getMailComposeBridge()?.getDraft().plainTextMode) return image;
+    // The full editor took over meanwhile, so the photo goes to its top instead of the caret that is gone.
+    setComposeHtmlBody((html) => composeImageHtml(image, file.name) + html);
+    return null;
+  });
   const sendBlocked = isBusy || preparingFiles > 0;
 
   // Size limits apply to the re-encoded files.
   const addAttachments = (files: File[]) => {
     whilePreparing(prepareOutgoingImageFiles(files))
       .then((prepared) => {
+        if (!prepared) return;
         const accepted = pickOutgoingAttachmentFiles(prepared, {
           maxBytes: mailServerLimits.maxOutgoingAttachmentBytes,
           onReject: (error) => toast.error(error),

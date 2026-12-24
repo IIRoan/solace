@@ -82,6 +82,28 @@ pub async fn hand_over_occurrences<C: ConnectionTrait>(
         .map(|_| ())
 }
 
+/// Leaves the occurrences with rows of their own as events by themselves, once the event they came from no longer repeats.
+pub async fn release_occurrences<C: ConnectionTrait>(
+    db: &C,
+    event: &calendar_event::Model,
+) -> Result<(), sea_orm::DbErr> {
+    calendar_event::Entity::update_many()
+        .col_expr(
+            calendar_event::Column::ParentEventId,
+            Expr::value(None::<String>),
+        )
+        .col_expr(
+            calendar_event::Column::UpdatedAt,
+            Expr::value(instant::now()),
+        )
+        .filter(calendar_event::Column::ParentEventId.eq(&event.id))
+        .filter(calendar_event::Column::UserId.eq(&event.user_id))
+        .filter(calendar_event::Column::Recurrence.is_null())
+        .exec(db)
+        .await?;
+    replace_exceptions(db, &event.id, Vec::new()).await
+}
+
 /// Replaces a series' exceptions in one go, because their dates are unique and can trade places.
 pub async fn replace_exceptions<C: ConnectionTrait>(
     db: &C,

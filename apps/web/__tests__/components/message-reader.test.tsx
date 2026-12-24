@@ -1438,6 +1438,39 @@ describe("MessageReader — attachments", () => {
     expect(container.textContent).toContain("Attachment");
   });
 
+  it("leaves only pictures the mail already shows in place out of the files", () => {
+    const attachments = [
+      { name: "shown.png", type: "image/png", shownInline: true },
+      { name: "unplaced.png", type: "image/png", cid: "unplaced", disposition: "inline" },
+    ];
+    render({ message: baseMessage as any, decryptedHtml: "<p>Hello</p>", attachments });
+    expect(container.textContent).toContain("unplaced.png");
+    expect(container.textContent).not.toContain("shown.png");
+  });
+
+  it("shows an invitation that came as a calendar part once, and never as a file", () => {
+    const content = ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:walk@example.com", "SUMMARY:Trail walk", "DTSTART:20270108T090000Z", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+    const part = { name: "invite.ics", type: "text/calendar", content, unlisted: true };
+    render({ message: baseMessage as any, plaintext: "See you there", attachments: [part, { name: "invite.ics", type: "application/ics", content }] });
+    expect(container.textContent?.split("Trail walk")).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/\d files?|invite\.ics/);
+  });
+
+  it.each(["BEGIN:VCALENDAR", "BEGIN:VCALENDAR\r\nMETHOD:PUBLISH\r\nBEGIN:VEVENT\r\nUID:walk@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR"])("lists a calendar part no invitation is shown from: %j", (content) => {
+    const part = { name: "invite.ics", type: "text/calendar", content, unlisted: true };
+    render({ message: baseMessage as any, plaintext: "Hello", attachments: [part] });
+    expect(container.textContent).toContain("invite.ics");
+  });
+
+  it("shows the HTML of a mail with pictures in place even when only its text holds a quote", () => {
+    const quoted = "Hello\n\nOn Monday, Ann wrote:\n> earlier";
+    const reader = { message: baseMessage as any, plaintext: quoted, decryptedHtml: "<p>Hello</p>" };
+    render({ ...reader, attachments: [] });
+    expect(container.querySelector("iframe")).toBeNull();
+    render({ ...reader, attachments: [{ name: "shown.png", type: "image/png", shownInline: true }] });
+    expect(container.querySelector("iframe")).not.toBeNull();
+  });
+
   it("prefers decrypted attachments over raw PGP control parts", () => {
     render({
       message: {

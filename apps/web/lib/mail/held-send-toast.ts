@@ -17,6 +17,8 @@ export function announceHeldSend(input: {
   timezone: string;
   timeFormat: TimeFormat;
   cancel: () => Promise<HeldSubmissionCancelResult>;
+  /** Whether the canceled message left a copy to move, known once `cancel` has answered. */
+  hasCopy: () => boolean;
   moveToDrafts: () => Promise<void>;
   onCanceled: () => void;
 }): void {
@@ -28,7 +30,8 @@ export function announceHeldSend(input: {
     toast.loading("Canceling…", { id, action: undefined });
     const result = await input.cancel().catch(() => null);
     if (result === "canceled") {
-      toast(isUndoWindow ? "Sending canceled." : "Moved to Drafts.", { id, duration: 4000 });
+      const canceled = input.hasCopy() ? "Moved to Drafts." : "Send canceled.";
+      toast(isUndoWindow ? "Sending canceled." : canceled, { id, duration: 4000 });
       input.onCanceled();
     } else if (result === "canceledInSent") {
       announceCopyInSent(id, input.moveToDrafts);

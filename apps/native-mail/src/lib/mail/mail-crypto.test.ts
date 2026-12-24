@@ -29,6 +29,7 @@ import {
   type MailDecryptResult,
 } from "./mail-crypto";
 import type { MailRuntime } from "./mail-runtime";
+import { resolveDisplayAttachments } from "./message-security";
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -447,15 +448,29 @@ describe("mail-crypto", () => {
       expect(result.html).toBe("<p>Hello <strong>world</strong></p>");
     });
 
-    it("marks an inline HTML-only MIME fallback as unsuitable for draft editing", async () => {
+    it("lists the files the HTML does not already show in place", async () => {
+      const picture = (cid: string) =>
+        `--r\r\nContent-Type: image/png; name=${cid}.png\r\nContent-Disposition: inline\r\nContent-ID: <${cid}>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n`;
+      const mime =
+        'Content-Type: multipart/related; boundary="r"\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src="cid:shown">\r\n' +
+        `${picture("shown")}${picture("unplaced")}--r--\r\n`;
+      mockReadMessage.mockResolvedValueOnce({});
+      mockDecrypt.mockResolvedValueOnce({ data: mime, signatures: [] });
+      mockParseMimeBody.mockImplementationOnce(jest.requireActual("@workspace/calendar-core/mail-mime-parser").parseMailMimeContent);
+      const result = await decryptMailMessage("pictures", "-----BEGIN PGP MESSAGE-----");
+      expect(result.html).toBe('<img src="data:image/png;base64,iVBORw0KGgo=">');
+      expect(result.attachments?.map((attachment) => attachment.name)).toEqual(["unplaced.png"]);
+    });
+
+    it("reads an inline HTML-only mail as HTML without its source as text", async () => {
       const mime = "Content-Type: text/html\r\n\r\n<p>HTML only</p>";
       mockReadMessage.mockResolvedValueOnce({});
       mockDecrypt.mockResolvedValueOnce({ data: mime, signatures: [] });
       mockParseMimeBody.mockImplementationOnce(jest.requireActual("@workspace/calendar-core/mail-mime-parser").parseMailMimeContent);
       const result = await decryptMailMessage("inline-html-only", "-----BEGIN PGP MESSAGE-----");
-      expect(result.plaintext).toBe(mime);
+      expect(result.plaintext).toBeNull();
       expect(result.html).toBe("<p>HTML only</p>");
-      expect(result.rawMimeFallback).toBe(true);
+      expect(result.rawMimeFallback).toBeUndefined();
     });
 
     it("reports unverified signature when no sender key is provided", async () => {
@@ -668,16 +683,37 @@ describe("mail-crypto", () => {
       expect(result.html).toBe("<p>HTML content</p>");
     });
 
-    it("marks structured HTML-only MIME without a text part as a raw fallback", async () => {
-      const mime = "Content-Type: text/html\r\n\r\n<p>HTML only</p>";
+    it.each([
+      ["HTML alone", "Content-Type: text/html\r\n\r\n<p>HTML only</p>", "<p>HTML only</p>", []],
+      [
+        "a photo alone",
+        "Content-Type: image/png; name=trail.png\r\nContent-Disposition: inline\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n",
+        null,
+        ["trail.png"],
+      ],
+    ])("reads %s without its MIME source as text", async (_name, mime, html, files) => {
       mockExtractBlobId.mockReturnValue("blob-html-only");
       mockGetBlobAsText.mockResolvedValueOnce("-----BEGIN PGP MESSAGE-----");
       mockReadMessage.mockResolvedValueOnce({});
       mockDecrypt.mockResolvedValueOnce({ data: mime, signatures: [] });
       mockParseMimeBody.mockImplementationOnce(jest.requireActual("@workspace/calendar-core/mail-mime-parser").parseMailMimeContent);
       const result = await decryptPgpMimeMessage(buildRuntime(), "structured-html-only", MOCK_BODY_STRUCTURE);
-      expect(result.plaintext).toBe(mime);
-      expect(result.rawMimeFallback).toBe(true);
+      expect(result).toMatchObject({ plaintext: null, html });
+      expect(result.rawMimeFallback).toBeUndefined();
+      expect(result.truncated).toBeUndefined();
+      expect(result.attachments?.map((file) => file.name)).toEqual(files);
+    });
+
+    it("keeps an invitation that came as a calendar part, as text and named as a file", async () => {
+      const mime = 'Content-Type: multipart/alternative; boundary="a"\r\n\r\n--a\r\nContent-Type: text/plain\r\n\r\nTrail walk\r\n--a\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n--a--\r\n';
+      mockExtractBlobId.mockReturnValue("blob-invitation");
+      mockGetBlobAsText.mockResolvedValueOnce("-----BEGIN PGP MESSAGE-----");
+      mockReadMessage.mockResolvedValueOnce({});
+      mockDecrypt.mockResolvedValueOnce({ data: mime, signatures: [] });
+      mockParseMimeBody.mockImplementationOnce(jest.requireActual("@workspace/calendar-core/mail-mime-parser").parseMailMimeContent);
+      const { attachments } = await decryptPgpMimeMessage(buildRuntime(), "invitation", MOCK_BODY_STRUCTURE);
+      expect(attachments).toMatchObject([{ name: "invite.ics", type: "text/calendar", content: "BEGIN:VCALENDAR\nEND:VCALENDAR", unlisted: true }]);
+      expect(resolveDisplayAttachments({ encryption: "pgp_mime", isDecrypting: false, decryptSucceeded: true, decryptedAttachments: attachments })).toEqual(attachments);
     });
 
     it("falls back to raw plaintext when MIME parser throws", async () => {

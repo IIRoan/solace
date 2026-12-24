@@ -302,7 +302,11 @@ fn series_update(
         row.reminder = Set(Some(reminder(minutes)?));
     }
     if let Some(recurrence) = &updates.recurrence {
-        row.recurrence = Set(Some(recurrence.clone()));
+        let rule = rule_or_none(recurrence);
+        if rule.is_none() {
+            row.parent_event_id = Set(None);
+        }
+        row.recurrence = Set(rule);
     }
     if let Some(calendar_id) = &updates.calendar_id {
         row.calendar_id = Set(calendar_id.0.clone());
@@ -370,10 +374,10 @@ pub async fn edit(
         RecurrenceScope::ThisAndFuture => {
             let date = column(occurrence_date(occurrence, "this_and_future", "edit")?)?;
             let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
-            let recurrence = updates
-                .recurrence
-                .clone()
-                .or_else(|| current.row.recurrence.clone());
+            let recurrence = updates.recurrence.as_ref().map_or_else(
+                || current.row.recurrence.clone(),
+                |chosen| rule_or_none(chosen),
+            );
             let own = match &request.detached_event_id {
                 Some(own) => {
                     let own = detached(&transaction, &current.row, date, &own.0).await?;
@@ -400,7 +404,11 @@ pub async fn edit(
             // An occurrence with a row of its own is what the user edited, so the half takes over from that.
             let source = own_series.as_ref().unwrap_or(&current);
             let start = instant::unix_millis(own.as_ref().map_or(date, |(_, row)| row.start));
-            let row = child_row(&source.row, updates, id, child_id, recurrence, Some(start))?;
+            let repeats = recurrence.is_some();
+            let mut row = child_row(&source.row, updates, id, child_id, recurrence, Some(start))?;
+            if !repeats {
+                row.parent_event_id = Set(None);
+            }
             split(&transaction, &current.row, date).await?;
             let future = events::insert(&transaction, row).await?;
             if let Some((exception, row)) = own {
@@ -408,6 +416,9 @@ pub async fn edit(
                 remove_detached(&transaction, exception, row).await?;
             }
             hand_over_exceptions(&transaction, &current.row, &future, date).await?;
+            if !repeats {
+                queries::release_occurrences(&transaction, &future).await?;
+            }
             let guests = store_guests(&transaction, user, &future, updates, Some(source)).await?;
             transaction.commit().await?;
             respond(state, future, guests, targets).await
@@ -428,7 +439,11 @@ pub async fn edit(
             if updates.start.is_some() || updates.end.is_some() {
                 assert_ends_after_start(updated.start, updated.end)?;
             }
-            follow_series(&transaction, &current, &updated).await?;
+            if updated.recurrence.is_some() {
+                follow_series(&transaction, &current, &updated).await?;
+            } else {
+                queries::release_occurrences(&transaction, &updated).await?;
+            }
             move_reminders(&transaction, &current, &updated).await?;
             if let Some(moved) = moved {
                 move_along(&transaction, &updated, moved, request).await?;
@@ -586,6 +601,11 @@ async fn hand_over_exceptions<C: ConnectionTrait>(
     queries::replace_exceptions(db, &series.id, kept)
         .await
         .map_err(Into::into)
+}
+
+/// An empty rule ends the repeating; stored as text it would list the event nowhere.
+fn rule_or_none(chosen: &str) -> Option<String> {
+    (!chosen.is_empty()).then(|| chosen.to_owned())
 }
 
 fn stored_rule(row: &calendar_event::Model) -> Option<Rule> {

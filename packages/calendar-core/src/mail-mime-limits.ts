@@ -129,7 +129,6 @@ export type MailMimeLeaf = {
   bodyStart: number;
   end: number;
   depth: number;
-  isRelated: boolean;
   /** Part number of the innermost enclosing multipart/alternative, 0 when there is none. */
   alternative: number;
 };
@@ -153,7 +152,6 @@ export function readMailMimeLeaves(raw: string): MailMimeLeaf[] {
     start: number,
     end: number,
     depth: number,
-    isRelated: boolean,
     alternative: number,
   ): void => {
     if (depth > MAX_MAIL_MIME_DEPTH || ++parts > MAX_MAIL_MIME_PARTS)
@@ -192,7 +190,7 @@ export function readMailMimeLeaves(raw: string): MailMimeLeaf[] {
       throw new Error("Mail MIME has ambiguous content types.");
     const type = types[0]?.trim() ?? "text/plain";
     if (!/^multipart\//i.test(type) || bodyStart === end) {
-      leaves.push({ headers, bodyStart, end, depth, isRelated, alternative });
+      leaves.push({ headers, bodyStart, end, depth, alternative });
       return;
     }
     const boundaries = [
@@ -204,8 +202,6 @@ export function readMailMimeLeaves(raw: string): MailMimeLeaf[] {
     if (!boundary || boundary.length > 70 || /[\x00-\x1f\x7f]/.test(boundary))
       throw new Error("Mail MIME has an invalid boundary.");
     const opening = `--${boundary}`;
-    const childIsRelated =
-      isRelated || /^multipart\/related(?:\s*;|\s*$)/i.test(type);
     const childAlternative = /^multipart\/alternative(?:\s*;|\s*$)/i.test(type)
       ? part
       : alternative;
@@ -229,7 +225,7 @@ export function readMailMimeLeaves(raw: string): MailMimeLeaf[] {
             childEnd -= 1;
           if (childEnd > childStart && raw.charCodeAt(childEnd - 1) === 13)
             childEnd -= 1;
-          visit(childStart, childEnd, depth + 1, childIsRelated, childAlternative);
+          visit(childStart, childEnd, depth + 1, childAlternative);
         }
         childStart = closing ? null : lineEnd < end ? lineEnd + 1 : end;
         if (closing) break;
@@ -237,9 +233,9 @@ export function readMailMimeLeaves(raw: string): MailMimeLeaf[] {
       cursor = lineEnd < end ? lineEnd + 1 : end;
     }
     if (childStart !== null)
-      visit(childStart, end, depth + 1, childIsRelated, childAlternative);
+      visit(childStart, end, depth + 1, childAlternative);
   };
-  visit(0, raw.length, 0, false, 0);
+  visit(0, raw.length, 0, 0);
   return leaves;
 }
 

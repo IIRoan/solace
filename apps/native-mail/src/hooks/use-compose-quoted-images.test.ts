@@ -1,7 +1,7 @@
-import { INLINE_IMAGE_PLACEHOLDER } from "@workspace/calendar-core";
+import { finalizeQuotedImages, INLINE_IMAGE_PLACEHOLDER } from "@workspace/calendar-core";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import type { JmapEmailMessage } from "@/lib/mail/types";
-import { finalizeQuotedImages, loadQuotedImages } from "./use-compose-quoted-images";
+import { loadQuotedImages } from "./use-compose-quoted-images";
 
 const downloadBlob = jest.fn(async (_session: unknown, blobId: string) => {
   if (blobId === "broken") throw new Error("gone");
@@ -14,7 +14,7 @@ const message: JmapEmailMessage = {
   attachments: [
     { blobId: "logo", cid: "logo@x", disposition: "inline", type: "image/png", name: "logo.png" },
     { blobId: "broken", cid: "broken@x", disposition: "inline", type: "image/jpeg" },
-    { blobId: "vector", cid: "vector@x", disposition: "inline", type: "image/svg+xml" },
+    { blobId: "vector", cid: "vector@x", type: "image/svg+xml" },
     { blobId: "file", name: "report.pdf", type: "application/pdf" },
   ],
 };
@@ -31,7 +31,7 @@ it("loads quoted inline images as data URLs and reports ones that fail or cannot
 it("never leaves a placeholder in what is sent, loaded or not", async () => {
   const images = await loadQuotedImages(runtime, message);
   const html = `<div data-quoted-html><p>Hi</p>${placeholder("logo@x")}${placeholder("broken@x")}${placeholder("unknown@x")}</div>`;
-  expect(finalizeQuotedImages(html, images)).toBe(
+  expect(finalizeQuotedImages(html, images.loaded)).toBe(
     '<div data-quoted-html><p>Hi</p><img src="data:image/png;base64,AQID" data-cid="logo@x"></div>',
   );
 });

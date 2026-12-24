@@ -53,5 +53,5 @@ export function resolveDisplayAttachments(input: {
   }
 
   const raw = input.decryptedAttachments ?? input.messageAttachments ?? [];
-  return raw.filter((a) => !isHiddenAttachment(a));
+  return raw.filter((a) => !a.shownInline && !isHiddenAttachment(a));
 }

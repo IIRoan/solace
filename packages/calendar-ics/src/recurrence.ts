@@ -402,7 +402,7 @@ export class RecurrenceEngine {
     return new Date(partsToTimestamp(zonedParts, date.getUTCMilliseconds()));
   }
 
-  private static fromRuleContextDate(date: Date, timezone?: string): Date {
+  static fromRuleContextDate(date: Date, timezone?: string): Date {
     if (!timezone) {
       return new Date(date);
     }
