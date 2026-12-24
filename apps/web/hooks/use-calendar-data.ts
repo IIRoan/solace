@@ -277,6 +277,8 @@ export function useCalendarData(
     ...calendarsQueryOptions(),
     enabled: autoRefetch,
     staleTime: cacheTimeout,
+    // useApiRecovered below reads them again after a reconnect.
+    refetchOnReconnect: false,
   });
 
   const categoriesQuery = useQuery<EventCategory[], ApiError>({

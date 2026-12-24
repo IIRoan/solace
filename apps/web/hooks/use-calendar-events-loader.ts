@@ -154,6 +154,8 @@ export function useCalendarEventsLoader(
   const eventsQuery = useQuery({
     ...monthEventsQueryOptions(activeMonth, resolvedTimezone, cacheTimeout),
     enabled: autoRefetch && !!activeMonth,
+    // useApiRecovered reads it again after a reconnect, which would otherwise ask twice.
+    refetchOnReconnect: false,
   });
 
   // Prefetch adjacent months on idle.

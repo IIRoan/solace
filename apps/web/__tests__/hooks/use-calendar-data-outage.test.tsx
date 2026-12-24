@@ -225,6 +225,15 @@ describe("useCalendarData after an outage", () => {
     expect(monthsRead()).toEqual(["2026-06", "2026-07"]);
   });
 
+  it("asks once when the browser was offline so long that what it shows is out of date", async () => {
+    await step(() => onlineManager.setOnline(false));
+    await wait(60 * 60_000);
+    expect([monthsRead(), api.getCalendars.mock.calls.length]).toEqual([[], 0]);
+    await step(() => onlineManager.setOnline(true));
+    expect(monthsRead()).toEqual(["2026-06", "2026-07"]);
+    expect(api.getCalendars).toHaveBeenCalledTimes(1);
+  });
+
   it("stops with the calendar", async () => {
     act(() => root.unmount());
     root = createRoot(document.createElement("div"));
