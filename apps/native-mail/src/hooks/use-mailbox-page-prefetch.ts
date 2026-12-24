@@ -7,7 +7,7 @@ import type { useMailboxMessages } from "@/lib/mail/use-mail";
 
 type NextPageQuery = Pick<
   ReturnType<typeof useMailboxMessages>,
-  "dataUpdatedAt" | "failureReason" | "hasNextPage" | "isError" | "isFetchNextPageError" | "isFetching" | "isFetchingNextPage" | "fetchNextPage" | "refetch"
+  "dataUpdatedAt" | "error" | "failureReason" | "hasNextPage" | "isError" | "isFetchNextPageError" | "isFetching" | "isFetchingNextPage" | "fetchNextPage" | "refetch"
 >;
 
 const startPaging = (listId: string | null) => ({
@@ -15,14 +15,22 @@ const startPaging = (listId: string | null) => ({
   isRequested: false,
   /** A page was wanted and not read, which a refresh and FlatList both forget. */
   isOwed: false,
+  /** The page waits for a refresh that a star interrupted, whose failure is then the page's own. */
+  isInterrupted: false,
   /** The user was told that the page failed. */
   isTold: false,
   isRefreshing: false,
 });
 
+function tellOnce(paging: ReturnType<typeof startPaging>, toast: ReturnType<typeof useToast>["toast"], error: unknown): void {
+  if (paging.isTold || isOnConnectionCard("mail")) return;
+  paging.isTold = true;
+  toast(mailErrorMessage(error, "Could not load more messages. Pull down to try again."), "error");
+}
+
 /** Loads the next mailbox page while a page of rows is still below the viewport. */
 export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number, listId: string | null) {
-  const { dataUpdatedAt, failureReason, hasNextPage, isError, isFetchNextPageError, isFetching, isFetchingNextPage, fetchNextPage, refetch } = query;
+  const { dataUpdatedAt, error, failureReason, hasNextPage, isError, isFetchNextPageError, isFetching, isFetchingNextPage, fetchNextPage, refetch } = query;
   const isRefreshing = isFetching && !isFetchingNextPage;
   // Starring a mail clears the error of a failed refresh, but not the reason why the last request failed.
   const hasFailedRefresh = failureReason !== null && !isFetchNextPageError;
@@ -62,16 +70,13 @@ export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number, l
         if (!read) {
           // The interrupted refresh is not one that ended, so the page waits for the one that starts again.
           paging.isRefreshing = false;
+          paging.isInterrupted = true;
           paging.isOwed = true;
           return;
         }
-        const { isError: failed, error } = read;
-        paging.isOwed = failed;
-        if (!failed) paging.isTold = false;
-        else if (!paging.isTold && !isOnConnectionCard("mail")) {
-          paging.isTold = true;
-          toast(mailErrorMessage(error, "Could not load more messages. Pull down to try again."), "error");
-        }
+        paging.isOwed = read.isError;
+        if (read.isError) tellOnce(paging, toast, read.error);
+        else paging.isTold = false;
       };
       await readOn().finally(() => {
         paging.isRequested = false;
@@ -85,10 +90,13 @@ export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number, l
   useEffect(() => onServiceRecovered("mail", readOwedPage), []);
   useEffect(() => {
     const paging = pagingRef.current;
-    const hasRefreshed = paging.isRefreshing && !isRefreshing && !isError;
+    const hasEnded = paging.isRefreshing && !isRefreshing;
     paging.isRefreshing = isRefreshing;
-    if (hasRefreshed) readOwedPage().catch(() => undefined);
-  }, [isError, isRefreshing, listId]);
+    if (!hasEnded) return;
+    if (!isError) readOwedPage().catch(() => undefined);
+    else if (paging.isInterrupted) tellOnce(paging, toast, error);
+    paging.isInterrupted = false;
+  }, [error, isError, isRefreshing, listId, toast]);
 
   // The loading row that goes away after a failure counts as a new end, so the page then waits for a scroll, a refresh or mail answering again.
   const onEndReached = () => {
