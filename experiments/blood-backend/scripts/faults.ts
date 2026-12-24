@@ -1,10 +1,10 @@
 // Puts both backends through trouble around them: a slow, stalled or lost database, a mail server that never answers, idle and leaving clients, overload, a stop under load and little memory.
 // usage: faults.ts [--backend rust,blood-release] [--only slow,stall,…] [--json file]; each server gets two cores and 1 GB, and they take turns. A run adds to what the file already holds.
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { connect } from "node:net"
 import { parseArgs } from "node:util"
 import type { Socket } from "bun"
-import { PG, databaseUrl, psql } from "./lib"
+import { PG, databaseUrl, psql, textOf } from "./lib"
 import { type Sent, account, at, calm, clients, oha, openServer, round, spread, statuses } from "./under-load"
 
 const { values } = parseArgs({ options: { backend: { type: "string", default: "rust,blood-release" }, only: { type: "string", default: "" }, json: { type: "string" } } })
@@ -282,7 +282,7 @@ for (const kind of values.backend.split(",")) {
 }
 await silent.stop(true)
 if (values.json) {
-  const earlier: { experiments?: typeof report } = existsSync(values.json) ? JSON.parse(readFileSync(values.json, "utf8")) : {}
+  const earlier: { experiments?: typeof report } = JSON.parse(textOf(values.json) ?? "{}")
   const experiments = { ...earlier.experiments }
   for (const [name, sides] of Object.entries(report)) experiments[name] = { ...experiments[name], ...sides }
   writeFileSync(values.json, `${JSON.stringify({ date: new Date().toISOString(), experiments }, null, 1)}\n`)

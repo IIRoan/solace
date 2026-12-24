@@ -27,9 +27,10 @@ interface Push {
 const pushes: Push[] = []
 const pushesTo = (token: string) => pushes.filter((push) => push.path === `/3/device/${token}`)
 /** What the stand-in answers a device, by the start of its token; any other is accepted. */
-const answers: Record<string, (host: string) => { status: number; reason: string } | undefined> = {
-  gone: () => ({ status: 410, reason: "Unregistered" }),
-  moved: (host) => (host === APPLE[0] ? { status: 400, reason: "BadDeviceToken" } : undefined),
+function refusalOf(token: string, host: string) {
+  if (token.startsWith("gone")) return { status: 410, reason: "Unregistered" }
+  if (token.startsWith("moved") && host === APPLE[0]) return { status: 400, reason: "BadDeviceToken" }
+  return undefined
 }
 
 const sql = new SQL(databaseUrl(database), { max: 2 })
@@ -170,7 +171,7 @@ beforeAll(async () => {
       const host = String(request.headers[":authority"])
       pushes.push({ host, path: request.url, headers: request.headers as Record<string, string>, body: JSON.parse(text) })
       if (token.startsWith("slow")) await Bun.sleep(2_000)
-      const refusal = answers[token.split("-")[0]!]?.(host)
+      const refusal = refusalOf(token, host)
       response.writeHead(refusal?.status ?? 200, { "apns-id": "test" })
       response.end(refusal ? JSON.stringify({ reason: refusal.reason }) : "")
     })

@@ -81,7 +81,7 @@ const SHAPED = {
   text: ["MAILTO:Ada <ada@solace.test>", "ak1:AAAAAAAAAAAAAAAAAAAAAA==", "enc1.AAAA.BBBB", "0123456789abcdef0123456789abcdef_2026-03-30T07:00:00.000Z"],
 }
 const shapesFor = (name: string): string[] =>
-  /ics/i.test(name) ? SHAPED.ics : /zone/i.test(name) ? SHAPED.zone : /rule|recurrence/i.test(name) ? SHAPED.rule : /url|link|redirect|uri/i.test(name) ? SHAPED.link : /date|start|end|until|at$/i.test(name) ? SHAPED.date : SHAPED.text
+  /ics/i.test(name) ? SHAPED.ics : /zone/i.test(name) ? SHAPED.zone : /rule|recurrence/i.test(name) ? SHAPED.rule : /url|link|redirect|uri/i.test(name) ? SHAPED.link : /date|start|end|until/i.test(name) || /at$/i.test(name) ? SHAPED.date : SHAPED.text
 const spoiled = (text: string) => Array.from({ length: text.length + 1 }, (_, at) => `${text.slice(0, at)}é${text.slice(at)}`)
 
 /** Every text leaf of a body, with a function that writes the body with that leaf replaced. */

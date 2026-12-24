@@ -71,7 +71,7 @@ export class World {
     readonly now: Date,
   ) {
     this.sql = new SQL(databaseUrl(database), { max: 2 })
-    this.mark = createHash("sha256").update(`${url}${now.toISOString()}${scenario}`).digest("hex").slice(0, 10)
+    this.mark = Bun.hash(`${url}${now.toISOString()}${scenario}`).toString(16).padStart(16, "0").slice(0, 10)
   }
 
   /** An id both sides choose alike, as clients do for the rows they create. */

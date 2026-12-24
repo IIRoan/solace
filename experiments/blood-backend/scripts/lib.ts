@@ -1,5 +1,5 @@
 // Paths, the synthetic environment and process helpers every script shares.
-import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs"
+import { mkdirSync, openSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 export const ROOT = resolve(import.meta.dir, "..")
@@ -31,6 +31,16 @@ export const ADMIN_OWNER = "solace-test-admin-owner"
 
 export const databaseUrl = (database: string) => `postgres://${PG.user}:${PG.password}@127.0.0.1:${PG.port}/${database}?sslmode=disable`
 export const stalwartUrl = `http://127.0.0.1:${STALWART.port}`
+
+/** A file's text, or nothing when it is not there. */
+export function textOf(path: string) {
+  try {
+    return readFileSync(path, "utf8")
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+    throw error
+  }
+}
 
 /** Runs a command, inheriting output, and throws when it fails. */
 export function run(command: string[], options: { env?: Record<string, string>; cwd?: string; quiet?: boolean } = {}) {
@@ -78,7 +88,7 @@ export function backendEnv(options: { port: number; database: string; production
     STALWART_BASE_URL: stalwartUrl,
     STALWART_JMAP_URL: stalwartUrl,
     STALWART_DEFAULT_DOMAIN: "solace.test",
-    STALWART_PROVISION_TOKEN: existsSync(PROVISION_KEY) ? readFileSync(PROVISION_KEY, "utf8").trim() : "solace-test-unset",
+    STALWART_PROVISION_TOKEN: textOf(PROVISION_KEY)?.trim() ?? "solace-test-unset",
     STALWART_ADMIN_TOKEN: "",
     STALWART_ADMIN_USER_IDS: ADMIN_OWNER,
     STALWART_ADMIN_GATE_KEY: SECRETS.adminGate,

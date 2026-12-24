@@ -172,7 +172,7 @@ test("names with encoded characters reach the mail server as one path", async ()
   for (const [name, reached] of names) {
     const answer = await relay(`/jmap/download/a/b/${name}`)
     // A lone percent sign may arrive escaped or not.
-    expect([name, answer.status, (await answer.text()).replace("%25", "%")]).toEqual([name, 200, `/jmap/download/a/b/${reached}`])
+    expect([name, answer.status, (await answer.text()).replaceAll("%25", "%")]).toEqual([name, 200, `/jmap/download/a/b/${reached}`])
   }
 })
 

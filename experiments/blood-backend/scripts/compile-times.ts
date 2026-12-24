@@ -1,8 +1,8 @@
 // Times type checks and builds of both backends on copies of their sources: clean, and after editing one message in the categories service.
 // usage: compile-times.ts [blood] [native] [rust] ; merges into generated/benchmarks/compile-times.json. A clean Rust build takes minutes.
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { LOCAL, REPO, ROOT, run } from "./lib"
+import { LOCAL, REPO, ROOT, run, textOf } from "./lib"
 
 const base = join(LOCAL, "cache/measure")
 const out = join(ROOT, "generated/benchmarks/compile-times.json")
@@ -72,5 +72,5 @@ mkdirSync(join(ROOT, "generated/benchmarks"), { recursive: true })
 for (const side of ["blood", "native", "rust"] as const) {
   if (wanted.length > 0 && !wanted.includes(side)) continue
   const timings = sides[side]()
-  writeFileSync(out, `${JSON.stringify({ ...(existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) : {}), date: new Date().toISOString(), [side]: timings }, null, 1)}\n`)
+  writeFileSync(out, `${JSON.stringify({ ...JSON.parse(textOf(out) ?? "{}"), date: new Date().toISOString(), [side]: timings }, null, 1)}\n`)
 }

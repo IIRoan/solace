@@ -1,7 +1,7 @@
 // `infra.ts up | down [--volumes] | status`: this experiment's own PostgreSQL, Stalwart and S3 containers.
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { NETWORK, PG, PROVISION_KEY, REPO, S3, STALWART, psql, run, stalwartUrl } from "./lib"
+import { NETWORK, PG, PROVISION_KEY, REPO, S3, STALWART, psql, run, stalwartUrl, textOf } from "./lib"
 
 const LABEL = "experiment=solace-blood"
 /** The repository's test image when `cargo xtask test-env` already built it, else one of our own from the same Dockerfile. */
@@ -40,10 +40,8 @@ async function admin(calls: unknown[]) {
 
 /** The key the API provisions mailboxes with; Stalwart shows it once, so it is kept and only minted again when it stops working. */
 async function provisionKey() {
-  if (existsSync(PROVISION_KEY)) {
-    const key = readFileSync(PROVISION_KEY, "utf8").trim()
-    if ((await fetch(`${stalwartUrl}/jmap/session`, { headers: { authorization: `Bearer ${key}` } })).ok) return
-  }
+  const key = textOf(PROVISION_KEY)?.trim()
+  if (key && (await fetch(`${stalwartUrl}/jmap/session`, { headers: { authorization: `Bearer ${key}` } })).ok) return
   const found = await admin([["x:Account/query", { filter: { name: "solace-provisioner" } }, "q"]])
   const accountId = (found.methodResponses[0]?.[1] as { ids?: string[] }).ids?.[0]
   const create = { accountId, create: { k: { description: "solace-test-provision", permissions: { "@type": "Inherit" } } } }

@@ -38,7 +38,7 @@ export function randomizer(seed: number, ids: () => readonly string[]) {
   function mutate(base: Json, chance: number, depth = 0): Json {
     if (random() < chance) return value(depth)
     if (Array.isArray(base)) return base.map((item) => mutate(item, chance, depth + 1))
-    if (base && typeof base === "object") return Object.fromEntries(Object.entries(base).map(([name, item]) => [name, /Id$|^id$/.test(name) && random() < 0.6 ? pick(ids()) : /date|start|end|until|At$/i.test(name) && random() < 0.6 ? pick(DATES) : /recurrence|rule/i.test(name) && random() < 0.7 ? JSON.stringify(pick(RULES)) : mutate(item, chance, depth + 1)]))
+    if (base && typeof base === "object") return Object.fromEntries(Object.entries(base).map(([name, item]) => [name, /Id$|^id$/.test(name) && random() < 0.6 ? pick(ids()) : (/date|start|end|until/i.test(name) || /at$/i.test(name)) && random() < 0.6 ? pick(DATES) : /recurrence|rule/i.test(name) && random() < 0.7 ? JSON.stringify(pick(RULES)) : mutate(item, chance, depth + 1)]))
     return base
   }
 

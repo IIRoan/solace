@@ -1,7 +1,6 @@
 // Live mail over mailboxes of the scenario's own in the shared Stalwart: JMAP changes, the signed ingest webhook and the event stream.
 import { createHmac } from "node:crypto"
-import { readFileSync } from "node:fs"
-import { PROVISION_KEY, SECRETS, stalwartUrl } from "../../../scripts/lib"
+import { SECRETS, STALWART, stalwartUrl } from "../../../scripts/lib"
 import type { Client, Json, Scenario, World } from "../harness"
 
 type Account = Client & { email: string; userId: string }
@@ -10,12 +9,12 @@ const REGISTRY = ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"]
 const MAIL = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"]
 
 /** One JMAP call to the shared Stalwart, which no backend sees. */
-async function jmap(token: string, using: string[], method: string, args: Record<string, unknown>): Promise<any> {
-  const response = await fetch(`${stalwartUrl}/jmap/`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ using, methodCalls: [[method, args, "c"]] }) })
+async function jmap(authorization: string, using: string[], method: string, args: Record<string, unknown>): Promise<any> {
+  const response = await fetch(`${stalwartUrl}/jmap/`, { method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify({ using, methodCalls: [[method, args, "c"]] }) })
   if (!response.ok) throw new Error(`${method} answered ${response.status}`)
   return ((await response.json()) as any).methodResponses[0][1]
 }
-const registry = (method: string, args: Record<string, unknown>) => jmap(readFileSync(PROVISION_KEY, "utf8").trim(), REGISTRY, method, args)
+const registry = (method: string, args: Record<string, unknown>) => jmap(`Basic ${btoa(`admin:${STALWART.admin}`)}`, REGISTRY, method, args)
 
 const forget = (accountId: string) => registry("x:Account/set", { destroy: [accountId] })
 
@@ -37,7 +36,7 @@ export class Mailbox {
       const minted = await fetch(`${world.url}/api/mail/oauth/access-token`, { headers: owner.sending() })
       const answer = (await minted.json()) as { access_token?: string; message?: string }
       if (!answer.access_token) throw new Error(`no mail token: ${minted.status} ${answer.message}`)
-      const list = (await jmap(answer.access_token, MAIL, "Mailbox/get", { accountId, properties: ["id", "role"] })).list as { id: string; role: string }[]
+      const list = (await jmap(`Bearer ${answer.access_token}`, MAIL, "Mailbox/get", { accountId, properties: ["id", "role"] })).list as { id: string; role: string }[]
       return new Mailbox(world, owner, accountId, answer.access_token, new Map(list.map((m) => [m.role, m.id])))
     } catch (error) {
       await forget(accountId)
@@ -46,7 +45,7 @@ export class Mailbox {
   }
 
   async set(change: Record<string, unknown>) {
-    return jmap(this.token, MAIL, "Email/set", { accountId: this.accountId, ...change })
+    return jmap(`Bearer ${this.token}`, MAIL, "Email/set", { accountId: this.accountId, ...change })
   }
 
   /** Stores a mail as a client appending it would. */
