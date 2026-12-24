@@ -30,6 +30,7 @@ import { useInterruptedSends } from "./use-interrupted-sends";
 type Fixture = typeof import("@/lib/mail/device-files.fixture");
 type Sheet = { visible: boolean; request: ComposeRequest | null };
 let mockSheet: Sheet;
+let mockTimezone: string;
 const mockToast = jest.fn();
 
 jest.mock("react-native", () => ({ Alert: { alert: jest.fn() } }));
@@ -40,7 +41,7 @@ jest.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({ useAuth: () => ({ isAuthenticated: true }) }));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ WorkspaceThemeScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: mockToast }) }));
-jest.mock("@workspace/native-core/hooks/use-user-timezone", () => ({ useUserTimezone: () => "Europe/Amsterdam" }));
+jest.mock("@workspace/native-core/hooks/use-user-timezone", () => ({ useUserTimezone: () => mockTimezone }));
 jest.mock("@workspace/native-core/hooks/use-user-time-format", () => ({ useUserTimeFormat: () => "24h" }));
 jest.mock("./use-mail-list-settings", () => ({ useMailListSettings: () => ({ settings: { undoToastDurationMs: 5000 } }) }));
 jest.mock("@/components/mail/ComposeSheet", () => ({ ComposeSheet: (props: Sheet) => { mockSheet = props; return null; } }));
@@ -126,6 +127,7 @@ describe("a message that was being sent when the app ended", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     jest.clearAllMocks();
     releaseVaultUnlock();
+    mockTimezone = "Europe/Amsterdam";
     clearMailSendAttempts();
     deviceFiles.clear();
     Object.assign(deviceState, { locked: false, room: Infinity, cutsShort: false });
@@ -202,32 +204,47 @@ describe("a message that was being sent when the app ended", () => {
     expect(stored()).toHaveLength(2);
   });
 
-  it("is asked about only once this device is unlocked, since the server refuses every request before that", async () => {
+  it("is asked about only once this device is unlocked, and counts as unsaved until then", async () => {
     await inAnEarlierLaunch(submit);
     holdVaultUnlock();
-    const server = { online: false, accepted: true };
-    await launch(server);
-    await until(() => Boolean(findOutgoingDraft("draft-final")));
+    const { request } = await launch({ online: true, accepted: true });
+    await until(() => queryClient.isMutating() > 0);
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(request).not.toHaveBeenCalled();
     expect(mockToast).not.toHaveBeenCalled();
-    server.online = true;
     releaseVaultUnlock();
-    await until(() => mockToast.mock.calls.length > 0);
+    await until(() => queryClient.isMutating() === 0);
     expect(mockToast.mock.calls).toEqual([["Your message was sent."]]);
   });
 
-  it("is offered again after a while when this device cannot unlock without a connection", async () => {
+  it("names the scheduled time in the account's time zone when that loads during the wait", async () => {
+    await inAnEarlierLaunch(submit);
+    mockTimezone = "America/New_York";
+    holdVaultUnlock();
+    const { runtime } = await launch({ online: true, accepted: true, scheduledFor: "2099-01-10T14:00:00Z" });
+    await until(() => queryClient.isMutating() > 0);
+    mockTimezone = "Europe/Amsterdam";
+    await show(runtime);
+    releaseVaultUnlock();
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls[0]?.[0]).toBe("Scheduled for Jan 10, 2099, 15:00");
+  });
+
+  it("is offered again after a while when this device cannot unlock, without a question that would hang or be refused", async () => {
     await inAnEarlierLaunch(submit);
     holdVaultUnlock();
     const timers = jest.spyOn(globalThis, "setTimeout");
     const giveUp = () => timers.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
-    await launch({ online: false, accepted: true });
+    const { request } = await launch({ online: true, accepted: true });
     await until(() => Boolean(giveUp()));
     expect(mockToast).not.toHaveBeenCalled();
     await act(async () => giveUp()?.());
     timers.mockRestore();
     await until(() => mockToast.mock.calls.length > 0);
     expect(mockToast.mock.calls[0]?.slice(0, 2)).toEqual(["Couldn't confirm your message was sent.", "error"]);
+    expect(request).not.toHaveBeenCalled();
+    expect(hasUnansweredMailSend(SCOPE)).toBe(true);
+    expect(queryClient.isMutating()).toBe(1);
   });
 
   it("holds its draft back before the mailbox is there to ask", async () => {
