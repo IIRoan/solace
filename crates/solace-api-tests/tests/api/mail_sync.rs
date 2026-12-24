@@ -356,6 +356,52 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
         assert!(changes.email.created.is_empty(), "{changes:?}");
     }
 
+    // Clients must read null for every header a message does not carry.
+    let (before, _, _) = stored_states(&app, &account).await;
+    let bare_id = owner
+        .append(
+            "inbox",
+            json!({"from": [{"email": "sam@example.com"}], "subject": "Bare",
+                   "bodyValues": {"t": {"value": "Hello"}}, "textBody": [{"partId": "t", "type": "text/plain"}]}),
+        )
+        .await;
+    if let Some(changes) = sync_seeing(&app, &mut owner, &before, |r| {
+        r.email.created.contains(&bare_id)
+    })
+    .await
+    {
+        let record = changes
+            .email
+            .records
+            .iter()
+            .find(|r| r["id"] == json!(bare_id))
+            .and_then(Value::as_object)
+            .expect("bare email record");
+        for property in [
+            "inReplyTo",
+            "references",
+            "replyTo",
+            "to",
+            "cc",
+            "bcc",
+            "header:Auto-Submitted:asText",
+            "header:X-Solace-SimpleLogin:asText",
+            "header:X-SimpleLogin-Envelope-To:asAddresses",
+            "header:X-SimpleLogin-Unsub-Behaviour:asText",
+            "header:List-Unsubscribe:asURLs",
+            "header:List-Unsubscribe-Post:asText",
+        ] {
+            assert_eq!(record.get(property), Some(&Value::Null), "{property}");
+        }
+        for property in [
+            "header:Authentication-Results:asText:all",
+            "header:Delivered-To:asAddresses:all",
+            "header:X-Original-To:asAddresses:all",
+        ] {
+            assert_eq!(record.get(property), Some(&json!([])), "{property}");
+        }
+    }
+
     let (before, _, _) = stored_states(&app, &account).await;
     let created = owner
         .jmap(json!([["Mailbox/set", {"accountId": account, "create": {"f": {"name": format!("Suite {}", hex(3))}}}, "m"]]))
