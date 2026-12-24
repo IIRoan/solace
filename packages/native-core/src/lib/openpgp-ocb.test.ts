@@ -1,3 +1,4 @@
+/// <reference path="./openpgp-dist.d.ts" />
 import { join } from "node:path";
 import * as patched from "openpgp/dist/openpgp.mjs";
 
