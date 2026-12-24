@@ -20,6 +20,8 @@ pub mod list_share_invite;
 pub mod list_share_member;
 pub mod mail_directory_entry;
 pub mod mail_jmap_sync_state;
+pub mod mail_masked_address;
+pub mod mail_masked_address_name;
 pub mod mail_policy_monitor;
 pub mod mail_vault_backup;
 pub mod notification_job;

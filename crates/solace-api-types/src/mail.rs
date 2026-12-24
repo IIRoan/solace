@@ -341,6 +341,59 @@ pub struct MailTrustRecord {
     pub encrypted_record: String,
 }
 
+/// An extra address of the caller's mailbox, whose label and note only their devices can read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMaskedAddress {
+    pub id: String,
+    pub email: String,
+    pub enabled: bool,
+    #[schema(required = true)]
+    pub encrypted_details: Option<String>,
+    #[schema(required = true)]
+    pub expires_at: Option<Timestamp>,
+}
+
+/// `GET /api/mail/masked-addresses`, newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMaskedAddressList {
+    pub addresses: Vec<MailMaskedAddress>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateMailMaskedAddressRequest {
+    /// Proposed by the client, so repeating a request whose answer was lost makes no second address.
+    #[schema(pattern = "^[0-9a-f]{32}$")]
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(
+        nullable = false,
+        max_length = 4_096,
+        pattern = r"^enc1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$"
+    )]
+    pub encrypted_details: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, minimum = 1, maximum = 365)]
+    pub expires_in_days: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateMailMaskedAddressRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(
+        nullable = false,
+        max_length = 4_096,
+        pattern = r"^enc1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$"
+    )]
+    pub encrypted_details: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MailSenderLogoRequest {

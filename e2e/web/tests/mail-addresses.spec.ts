@@ -116,6 +116,7 @@ test("a masked address is made, turned off and deleted without its label leaving
   await settings.getByRole("button", { name: "Create address" }).click();
   await expect(settings.getByRole("heading", { name: LABEL })).toBeVisible();
   await expect(settings.getByText(/^On until \d/)).toBeVisible();
+  await expect(settings.getByText(/^(?=[a-z]*\d)[a-hjkmnp-z2-9]{4}\.[a-z]{3,6}@solace\.test$/)).toBeVisible();
   const receive = settings.getByRole("switch", { name: /^Receive mail/ });
   await expect(receive).toHaveAttribute("aria-checked", "true");
   await receive.click();

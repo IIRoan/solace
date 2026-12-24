@@ -160,6 +160,13 @@ impl TestApp {
             .expect("deletion pass");
     }
 
+    /// One pass of the worker that ends expired masked addresses and repeats what the mail server missed.
+    pub async fn settle_masked_addresses(&self) {
+        solace_server::mail::masked::service::settle(&self.worker_state().await)
+            .await
+            .expect("masked address pass");
+    }
+
     pub async fn spawn_with_feed() -> Self {
         let env = TestEnv::from_env().expect("test environment");
         let mode = mode();

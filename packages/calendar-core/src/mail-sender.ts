@@ -119,13 +119,22 @@ export function parsePlusSenderInput(identity: SenderIdentity, value: string): P
     : { error: "That makes the address too long." };
 }
 
-const MASKED_LOCAL_PART = /^[a-z0-9_]+\.([a-z0-9]{1,25})$/;
+/** The code always holds a digit, so names such as mark.stone never match, and sign-up refuses mailboxes of this shape. */
+const SHORT_MASKED_LOCAL_PART = /^(?=[a-z]*\d)[a-hjkmnp-z2-9]{4}\.[a-z0-9_]+$/;
+const LONG_MASKED_LOCAL_PART = /^[a-z0-9_]+\.([a-z0-9]{1,25})$/;
 
-/** Stalwart puts a checksum in every masked address, so a device can tell one from an ordinary address without asking. */
+/** Tells a masked address from an ordinary one without asking the server. */
 export function isMaskedMailAddress(address: string | null | undefined): boolean {
   const email = normalizeEmailAddress(address ?? "");
-  const encoded = MASKED_LOCAL_PART.exec(parseSubAddress(solaceMailboxAddress(email)).localPart)?.[1];
-  if (!encoded || !isSolaceMailAddress(email)) return false;
+  if (!isSolaceMailAddress(email)) return false;
+  const { localPart } = parseSubAddress(solaceMailboxAddress(email));
+  return SHORT_MASKED_LOCAL_PART.test(localPart) || hasMaskedChecksum(localPart);
+}
+
+/** Stalwart's own masked addresses, which some accounts made before the short ones, carry a checksum. */
+function hasMaskedChecksum(localPart: string): boolean {
+  const encoded = LONG_MASKED_LOCAL_PART.exec(localPart)?.[1];
+  if (!encoded) return false;
   let value = BigInt(0);
   for (const digit of encoded) value = value * BigInt(36) + BigInt(parseInt(digit, 36));
   const word = (index: number) => (value >> BigInt(32 * index)) & BigInt(0xffffffff);

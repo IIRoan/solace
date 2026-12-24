@@ -255,7 +255,7 @@ fn desired_address(value: &str, domain: &str) -> Result<Desired, Invalid> {
         ));
     }
     let reserved = |email: &str, local: &str| {
-        addresses::is_reserved_system_email(email, Some(domain))
+        addresses::is_reserved_at_sign_up(email, Some(domain))
             || addresses::RESERVED_SYSTEM_LOCAL_PARTS.contains(&local)
     };
     if !normalized.contains('@') {

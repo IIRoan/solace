@@ -1,11 +1,9 @@
-import type { JmapMethodCallLike } from "./mail-server-policy";
+import type { Schema } from "@workspace/api-contracts";
+import { isApiError } from "./api-error";
 import type { MailboxNameCipher } from "./mail-mailbox-names";
-import { MailServerError } from "./mail-jmap-validation";
 import { formatInUserTimezone } from "./timezone";
 import * as z from "./zod";
 
-/** Masked addresses are Stalwart registry objects each account manages for itself; none of them can send. */
-export const MASKED_ADDRESS_USING = ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"];
 export const MASKED_ADDRESS_DETAILS_AAD = "mail-masked-address:v1";
 export const MASKED_ADDRESS_LIMITS = { label: 80, note: 500 } as const;
 export const MASKED_ADDRESSES_DESCRIPTION =
@@ -43,6 +41,7 @@ export const MASKED_ADDRESS_LABELS = {
 } as const;
 
 const DAY_MS = 86_400_000;
+/** The API fixes the expiry when it makes the address, so nothing here changes it later. */
 export const MASKED_ADDRESS_EXPIRY_OPTIONS = [
   { value: "never", label: "Never", days: null },
   { value: "day", label: "In 1 day", days: 1 },
@@ -61,21 +60,10 @@ const maskedAddressDetailsSchema = z.looseObject({
 export type MaskedAddressDetails = z.infer<typeof maskedAddressDetailsSchema>;
 export type MaskedAddressDraft = { label: string; note: string };
 
-const maskedAddressRecordSchema = z.object({
-  id: z.string().min(1),
-  email: z.string().min(3),
-  enable: z.boolean(),
-  description: z.string().nullish(),
-  createdAt: z.string(),
-  expiresAt: z.string().nullish(),
-});
-type MaskedAddressRecord = z.infer<typeof maskedAddressRecordSchema>;
-
 export type MaskedAddress = {
   id: string;
   email: string;
   enabled: boolean;
-  createdAt: string;
   expiresAt: string | null;
   /** Null when this device can't open what is stored, which an edit must then leave alone. */
   details: MaskedAddressDetails | null;
@@ -154,78 +142,11 @@ async function openMaskedAddressDetails(
   }
 }
 
-export function buildMaskedAddressGetCall(accountId: string): JmapMethodCallLike {
-  return ["x:MaskedEmail/get", { accountId, ids: null }, "c1"];
-}
-
-const maskedAddressListSchema = z.object({ list: z.array(maskedAddressRecordSchema) });
-
-/** Newest first. */
-export async function readMaskedAddresses(
-  result: unknown,
-  cipher: MailboxNameCipher | null,
-): Promise<MaskedAddress[]> {
-  const { list } = maskedAddressListSchema.parse(result);
-  const addresses = await Promise.all(list.map((record) => openMaskedAddress(record, cipher)));
-  return addresses.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
-/** The address made with exactly these sealed details, which are never the same twice. */
-export function findMaskedAddressId(result: unknown, sealedDetails: string): string | undefined {
-  return maskedAddressListSchema.parse(result).list.find(({ description }) => description === sealedDetails)?.id;
-}
-
-async function openMaskedAddress(
-  record: MaskedAddressRecord,
+export async function openMaskedAddress(
+  { encryptedDetails, ...address }: Schema<"MailMaskedAddress">,
   cipher: MailboxNameCipher | null,
 ): Promise<MaskedAddress> {
-  return {
-    id: record.id,
-    email: record.email,
-    enabled: record.enable,
-    createdAt: record.createdAt,
-    expiresAt: record.expiresAt ?? null,
-    details: await openMaskedAddressDetails(record.description, cipher),
-  };
-}
-
-/** Stalwart refuses a date with a fraction of a second. */
-function utcSeconds(instant: number): string {
-  return new Date(instant).toISOString().replace(/\.\d+Z$/, "Z");
-}
-
-export type MaskedAddressChange = { enabled: boolean } | { sealedDetails: string };
-
-/** The server fixes the expiry when it makes the address, so nothing here changes it later. */
-export function buildMaskedAddressCreateCalls(
-  accountId: string,
-  input: { sealedDetails: string | null; expiry: MaskedAddressExpiry; now: number },
-): JmapMethodCallLike[] {
-  const days = MASKED_ADDRESS_EXPIRY_OPTIONS.find((option) => option.value === input.expiry)?.days;
-  const create = {
-    ...(input.sealedDetails ? { description: input.sealedDetails } : {}),
-    ...(days ? { expiresAt: utcSeconds(input.now + days * DAY_MS) } : {}),
-  };
-  return [["x:MaskedEmail/set", { accountId, create: { new: create } }, "c1"]];
-}
-
-export function buildMaskedAddressUpdateCall(
-  accountId: string,
-  id: string,
-  change: MaskedAddressChange,
-): JmapMethodCallLike {
-  const patch = "enabled" in change ? { enable: change.enabled } : { description: change.sealedDetails };
-  return ["x:MaskedEmail/set", { accountId, update: { [id]: patch } }, "c1"];
-}
-
-export function buildMaskedAddressDestroyCall(accountId: string, id: string): JmapMethodCallLike {
-  return ["x:MaskedEmail/set", { accountId, destroy: [id] }, "c1"];
-}
-
-const createdMaskedAddressSchema = z.object({ created: z.object({ new: z.object({ id: z.string().min(1) }) }) });
-
-export function parseCreatedMaskedAddressId(result: unknown): string {
-  return createdMaskedAddressSchema.parse(result).created.new.id;
+  return { ...address, details: await openMaskedAddressDetails(encryptedDetails, cipher) };
 }
 
 /** A refusal by Solace itself, worded for people. */
@@ -239,9 +160,14 @@ export class MaskedAddressError extends Error {
 /** What to tell someone whose change was refused. */
 export function maskedAddressErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof MaskedAddressError) return error.message;
-  const type = error instanceof MailServerError ? error.type : undefined;
-  if (type === "overQuota") {
-    return "You've reached the limit for masked addresses. Delete one you no longer use to make another.";
+  switch (isApiError(error) ? error.code : undefined) {
+    case "MASKED_ADDRESS_LIMIT":
+      return "You've reached the limit for masked addresses. Delete one you no longer use to make another.";
+    case "RATE_LIMITED":
+      return "That's a lot of changes in a short time. Try again later.";
+    case "NOT_FOUND":
+      return MASKED_ADDRESS_LABELS.deletedElsewhere;
+    default:
+      return fallback;
   }
-  return type === "notFound" ? MASKED_ADDRESS_LABELS.deletedElsewhere : fallback;
 }

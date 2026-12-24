@@ -2,7 +2,7 @@
 
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MailServerError, type MaskedAddress } from "@workspace/calendar-core";
+import type { MaskedAddress } from "@workspace/calendar-core";
 import { MASKED_ADDRESS_PREFIX, NEW_MASKED_ADDRESS_PAGE } from "@/lib/mail/mail-settings-pages";
 import { MaskedAddressesSettingsContent, MaskedAddressPage } from "./MaskedAddressesSettingsContent";
 
@@ -61,7 +61,6 @@ const shop: MaskedAddress = {
   id: "m1",
   email: "abc.def@solace.test",
   enabled: true,
-  createdAt: "2026-12-01T10:00:00Z",
   expiresAt: null,
   details: { label: "Shop", note: "Orders" },
 };
@@ -108,7 +107,7 @@ it("makes an address with an expiry and then shows it ready to copy", async () =
   act(() => mockTyping.get("Label")?.("Books"));
   await press("In 7 days");
   await press("Create address");
-  expect(mockState.create).toHaveBeenCalledWith({ label: "Books", note: "", expiry: "week" });
+  expect(mockState.create).toHaveBeenCalledWith({ id: expect.stringMatching(/^[0-9a-f]{32}$/), label: "Books", note: "", expiry: "week" });
   await press("abc.def@solace.test");
   expect(mockCopy).toHaveBeenCalledWith("abc.def@solace.test");
 });
@@ -122,7 +121,7 @@ it("says a new address exists when the list can't be read again", async () => {
 });
 
 it("names the limit and keeps the form when the server allows no more addresses", async () => {
-  mockState.create = jest.fn(async () => { throw new MailServerError("Too many", "overQuota"); });
+  mockState.create = jest.fn(async () => { throw { error: "Conflict", message: "Too many", statusCode: 409, code: "MASKED_ADDRESS_LIMIT" }; });
   render(<MaskedAddressPage pageId={NEW_MASKED_ADDRESS_PAGE} />);
   act(() => mockTyping.get("Label")?.("Books"));
   await press("Create address");

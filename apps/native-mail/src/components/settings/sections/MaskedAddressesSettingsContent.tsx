@@ -11,6 +11,7 @@ import {
   maskedAddressStatus,
   maskedAddressStatusLabel,
   maskedAddressTitle,
+  newClientEntityId,
   validateMaskedAddressDraft,
   type MaskedAddress,
   type MaskedAddressDraft,
@@ -169,6 +170,7 @@ function MaskedAddressFields({
 
 function NewMaskedAddressForm({ state, onCreated }: { state: MaskedAddresses; onCreated: (id: string) => void }) {
   const { toast } = useToast();
+  const [id] = useState(newClientEntityId);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [expiry, setExpiry] = useState<MaskedAddressExpiry>("never");
   const [submitted, setSubmitted] = useState(false);
@@ -176,7 +178,7 @@ function NewMaskedAddressForm({ state, onCreated }: { state: MaskedAddresses; on
   const create = () => {
     setSubmitted(true);
     if (Object.keys(validateMaskedAddressDraft(draft)).length > 0) return;
-    state.create({ ...draft, expiry }).then(onCreated, (error: unknown) =>
+    state.create({ ...draft, id, expiry }).then(onCreated, (error: unknown) =>
       toast(maskedAddressErrorMessage(error, MASKED_ADDRESS_LABELS.createFailed), "error"),
     );
   };

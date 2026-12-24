@@ -490,6 +490,8 @@ describe("StalwartJmapClient", () => {
                       email: "alice@solace.onl",
                       name: "Alice",
                     },
+                    // Stalwart makes one for every alias.
+                    { id: "id-2", email: "k7qd.maple@solace.onl", name: "" },
                   ],
                 },
                 "i1",
@@ -1706,6 +1708,7 @@ describe("parallel chunked JMAP requests", () => {
           ],
           "Identity/get": [
             { id: "id-1", email: "alice@solace.onl", name: "Alice" },
+            { id: "id-2", email: "k7qd.maple@solace.onl", name: "" },
           ],
         };
         return new Response(

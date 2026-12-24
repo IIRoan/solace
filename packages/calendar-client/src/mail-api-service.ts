@@ -93,6 +93,14 @@ const mailDirectoryKeySchema = z.object({
   trust: z.literal("verified"),
 });
 
+const maskedAddressSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  enabled: z.boolean(),
+  encryptedDetails: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+});
+
 const successMessageSchema = z.object({
   success: z.boolean(),
   message: z.string(),
@@ -208,6 +216,54 @@ export class MailApiService {
         "/api/mail/account/append-encryption/disable",
         SLOW,
       ),
+    );
+  }
+
+  /** Newest first. */
+  async getMaskedAddresses(): Promise<Schema<"MailMaskedAddress">[]> {
+    const answer = await this.client.get("/api/mail/masked-addresses");
+    return parse(z.object({ addresses: z.array(maskedAddressSchema) }), answer)
+      .addresses;
+  }
+
+  /** `isCurrent` keeps text sealed for one account out of the next one's. */
+  async createMaskedAddress(
+    request: Schema<"CreateMailMaskedAddressRequest">,
+    isCurrent?: () => boolean,
+  ): Promise<Schema<"MailMaskedAddress">> {
+    return parse(
+      maskedAddressSchema,
+      await this.client.post("/api/mail/masked-addresses", {
+        body: request,
+        isCurrent,
+        ...SLOW,
+      }),
+    );
+  }
+
+  async updateMaskedAddress(
+    id: string,
+    change: Schema<"UpdateMailMaskedAddressRequest">,
+    isCurrent?: () => boolean,
+  ): Promise<void> {
+    parse(
+      maskedAddressSchema,
+      await this.client.put("/api/mail/masked-addresses/{id}", {
+        path: { id },
+        body: change,
+        isCurrent,
+        ...SLOW,
+      }),
+    );
+  }
+
+  async deleteMaskedAddress(id: string): Promise<void> {
+    parse(
+      successMessageSchema,
+      await this.client.delete("/api/mail/masked-addresses/{id}", {
+        path: { id },
+        ...SLOW,
+      }),
     );
   }
 

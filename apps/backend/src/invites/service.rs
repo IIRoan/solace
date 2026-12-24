@@ -206,7 +206,7 @@ pub async fn claim(
     if chosen.is_empty() {
         return Ok(refuse("A Solace email is required."));
     }
-    if addresses::is_reserved_system_email(&chosen, None) {
+    if addresses::is_reserved_at_sign_up(&chosen, None) {
         return Ok(refuse("That email address is reserved."));
     }
     if store::find_user_by_email(&state.db, &chosen)
@@ -239,7 +239,7 @@ pub async fn signup_refusal(
     email: &str,
 ) -> Result<Option<&'static str>, sea_orm::DbErr> {
     let normalized = addresses::normalize(email);
-    if addresses::is_reserved_system_email(&normalized, None) {
+    if addresses::is_reserved_at_sign_up(&normalized, None) {
         return Ok(Some("That email address is reserved."));
     }
     Ok(claimed_invite(state, &normalized).await?.is_none().then_some(

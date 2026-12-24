@@ -160,7 +160,7 @@ async fn bootstrap_provisions_an_encrypted_mailbox_linked_to_the_user() {
     let (local_part, domain) = user.email.split_once('@').expect("email");
     let entry = row_json(
         &app.db,
-        "SELECT to_jsonb(e) - 'id' - 'created_at' - 'updated_at' FROM mail_directory_entry e WHERE user_id = $1",
+        "SELECT to_jsonb(e) - 'id' - 'created_at' - 'updated_at' - 'masked_checked_at' FROM mail_directory_entry e WHERE user_id = $1",
         &user.id,
     )
     .await;
