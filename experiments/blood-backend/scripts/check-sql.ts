@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import { ROOT, databaseUrl, textOf } from "./lib"
 
 const STATEMENT = /^(SELECT|INSERT|UPDATE|DELETE|WITH)\b/
-const LITERAL = /\bsql(?:"""([\s\S]*?)"""|"((?:\$\{(?:[^{}]|\{[^{}]*\})*\}|[^"\\]|\\.)*)")/g
+const LITERAL = /\bsql(?:"""([\s\S]*?)"""|"((?:\$\{(?:[^{}]|\{[^{}]*\})*\}|\$(?!\{)|[^"\\$]|\\.)*)")/g
 const HOLE = /\$\{((?:[^{}]|\{[^{}]*\})*)\}|\$(\w+)/g
 const CONSTANT = /const (\w+): str = (?:"""([\s\S]*?)"""|"((?:[^"\\]|\\.)*)")/g
 const plain = (text: string) => text.replaceAll('\\"', '"').replaceAll("$$", "$")
