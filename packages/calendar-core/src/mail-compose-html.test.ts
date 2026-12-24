@@ -14,6 +14,7 @@ import {
   plainTextToComposeHtml,
   prepareQuotedComposeHtml,
   replaceInlineImagePlaceholders,
+  prefixSubject,
 } from "./mail-compose-html";
 import { buildOutgoingMimeMessage } from "./outgoing-mime";
 import { parseMailMimeContent } from "./mail-mime-parser";
@@ -176,4 +177,16 @@ it("fills loaded quoted pictures and drops only the ones still waiting", () => {
   expect(sent).toBe(`${own}<img src="data:image/png;base64,AA==" data-cid="a"><p>${INLINE_IMAGE_PLACEHOLDER}</p>`);
   expect(htmlHasUnhydratedInlinePlaceholders(html)).toBe(true);
   expect(htmlHasUnhydratedInlinePlaceholders(sent)).toBe(false);
+});
+
+it.each([
+  ["Dinner", "Re: Dinner", "Fwd: Dinner"],
+  ["Re: Dinner", "Re: Dinner", "Fwd: Re: Dinner"],
+  ["RE: Dinner", "RE: Dinner", "Fwd: RE: Dinner"],
+  ["Re:Dinner", "Re:Dinner", "Fwd: Re:Dinner"],
+  ["FWD: Dinner", "Re: FWD: Dinner", "FWD: Dinner"],
+  ["  ", "Re: (no subject)", "Fwd: (no subject)"],
+])("prefixes the subject %j once", (subject, reply, forward) => {
+  expect(prefixSubject(subject, "Re:")).toBe(reply);
+  expect(prefixSubject(subject, "Fwd:")).toBe(forward);
 });
