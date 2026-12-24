@@ -45,27 +45,21 @@ pub layer Live: Categories needs { sql.Db, std.sys.Clock, std.sys.Random } {
     fn update_category(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateCategoryRequest) -> Category fails { solace.AppError, sql.Error } {
         let name = solace.SealedName.of("category", body.encrypted_name, body.encryption_key_version)?
         let row = owned(user.id, path.id)?
-        if body.color is .Some(color) {
-            solace.check_color(color)?
-            row.color = color.clone()
-        }
-        if name is .Some(sealed) {
-            row.name = ""
-            row.encrypted_name = contract.Nullable.of(.Some(sealed.encrypted_name.clone()))
-            row.encryption_state = "encrypted"
-            row.encryption_key_version = sealed.key_version
-        }
-        sql"""
-            UPDATE event_category SET name = ${row.name}, encrypted_name = ${row.encrypted_name.value}, encryption_state = ${row.encryption_state},
-            encryption_key_version = ${row.encryption_key_version}, color = ${row.color}, updated_at = ${solace.now()}
-            WHERE id = ${row.id} RETURNING ${sql.frag(COLUMNS)}
-            """.returning_one<Category>()?
+        if body.color is .Some(color) { solace.check_color(color)? }
+        let sets = sql.set_all([solace.SealedName.changes(name), sql"color = COALESCE(${body.color}, color)", sql"updated_at = ${solace.now()}"])
+        sql"UPDATE event_category $sets WHERE id = ${row.id} RETURNING ${sql.frag(COLUMNS)}".returning_one<Category>()?
     }
 
     fn delete_category(user: solace.web.User, path: solace.schemas.IdPath) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error } {
-        let row = owned(user.id, path.id)?
-        let _ = sql"UPDATE calendar_event SET category_id = NULL, updated_at = ${solace.now()} WHERE category_id = ${row.id} AND user_id = ${user.id}".exec()?
-        let _ = sql"DELETE FROM event_category WHERE id = ${row.id}".exec()?
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                // Held first, so an event that is taking the category is either cleared here or refused.
+                let _ = sql"SELECT 1 FROM event_category WHERE id = ${path.id} AND user_id = ${user.id} FOR UPDATE".exec()?
+                let row = owned(user.id, path.id)?
+                let _ = sql"UPDATE calendar_event SET category_id = NULL, updated_at = ${solace.now()} WHERE category_id = ${row.id} AND user_id = ${user.id}".exec()?
+                let _ = sql"DELETE FROM event_category WHERE id = ${row.id}".exec()?
+            }
+        })?
         solace.schemas.SuccessMessage { success: true, message: "Category deleted successfully" }
     }
 }

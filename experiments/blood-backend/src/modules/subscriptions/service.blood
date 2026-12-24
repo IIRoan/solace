@@ -57,13 +57,9 @@ priv fn owned(user: str, id: str) -> Feed needs { sql.Db } fails { solace.AppErr
 priv fn change(feed: Feed, calendar: SubscribedCalendar, name: Option<solace.SealedName>, body: UpdateSubscriptionRequest) -> CalendarSubscription
     needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let at = solace.now()
-    let names = if name is .Some(sealed) {
-        sql", name = '', encrypted_name = ${sealed.encrypted_name}, blind_index_tokens = NULL, encryption_state = 'encrypted', encryption_key_version = ${sealed.key_version}"
-    } else { sql"" }
     let changed: Option<SubscribedCalendar> = if name is .None && body.color is .None { .None } else {
-        .Some(sql"""
-            UPDATE calendar SET color = COALESCE(${body.color}, color), updated_at = $at $names WHERE id = ${calendar.id} RETURNING ${sql.frag(CALENDAR)}
-            """.returning_one<SubscribedCalendar>()?)
+        let sets = sql.set_all([solace.SealedName.changes(name), sql"color = COALESCE(${body.color}, color)", sql"updated_at = $at"])
+        .Some(sql"UPDATE calendar $sets WHERE id = ${calendar.id} RETURNING ${sql.frag(CALENDAR)}".returning_one<SubscribedCalendar>()?)
     }
     let renamed = if name is .Some(_) { sql", name = ''" } else { sql"" }
     let resealed = if body.encrypted_url is .Some(url) { sql", url = ${sealed_placeholder(feed.id)}, encrypted_url = $url" } else { sql"" }

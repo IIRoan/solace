@@ -2,6 +2,7 @@
 namespace solace.events
 
 const NOT_FOUND: str = "Event not found or access denied"
+pub const MODIFIED: str = "Event was modified by another process. Please refresh and try again."
 const NO_CIPHERTEXT: str = "Event encryption requires an active encryption session."
 
 const SHAPE: str = "_0000-00-00T00:00:00"
@@ -70,6 +71,12 @@ pub fn own_category(user: str, id: str) -> EventCategory needs { sql.Db } fails 
     find_category(user, id)? ?? { fail solace.AppError.field("Invalid category or category does not belong to user", "categoryId") }
 }
 
+/// Refuses an event whose calendar or category was deleted while it was stored, in the words of one that was never there.
+pub fn refuse_gone(user: str, calendar: str, category: Option<str>) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let _ = own_calendar(user, calendar)?
+    if category is .Some(id) { let _ = own_category(user, id)? }
+}
+
 priv fn instant_of(text: str, field: str) -> solace.Instant fails { solace.AppError } {
     solace.Instant.parse(text) ?? { fail solace.AppError.field("Invalid $field date format. Use ISO 8601 format", field) }
 }
@@ -126,7 +133,7 @@ priv fn create(user: solace.web.User, body: CreateEventRequest) -> Event
     row.external_id = .Some(uid.clone())
     row.stalwart_uid = .Some(uid)
     // One transaction, so a create that fails leaves no event for its retry under the same id to collide with.
-    let (stored, synced, invitation, reminded) = sql.tx(|tx| {
+    let (stored, synced, invitation, reminded) = try { sql.tx(|tx| {
         provide { sql.InTx(tx.id()) } {
             let stored = insert_event(row)?
             let synced = sync_participants(stored.id, body.participants ?? [], .Some(user.clone()))?
@@ -141,7 +148,7 @@ priv fn create(user: solace.web.User, body: CreateEventRequest) -> Event
             }
             (stored, synced, invitation, reminded)
         }
-    })?
+    })? } catch { sql.Error.ForeignKeyViolation => { refuse_gone(user.id, row.calendar_id, row.category_id)?; fail sql.Error.ForeignKeyViolation }, e => fail e }
     // Mail goes out only once the participant rows are committed.
     let warnings = solace.invitations.send_requests(stored.id, synced, calendar.name, invitation)
     if !reminded { warnings.push(reminder_warning("Your event was saved, but the email reminder could not be scheduled. Try again from event settings.")) }
@@ -202,8 +209,8 @@ priv fn update(user: solace.web.User, requested: str, body: UpdateEventRequest) 
         if row.recurrence is .Some(text) { check_recurrence(text)? }
     }
     if body.reminder is .Some(minutes) { row.reminder = minutes.value }
-    let updated = update_event_row(row, row.updated_at)? ?? {
-        fail solace.AppError.validation("Event was modified by another process. Please refresh and try again.")
+    let updated = try { update_event_row(row, row.updated_at)? } catch { sql.Error.ForeignKeyViolation => { refuse_gone(user.id, row.calendar_id, row.category_id)?; fail sql.Error.ForeignKeyViolation }, e => fail e } ?? {
+        fail solace.AppError.validation(MODIFIED)
     }
     let warnings: Vec<solace.schemas.OperationWarning> = []
     let shown: Vec<EventParticipant> = []

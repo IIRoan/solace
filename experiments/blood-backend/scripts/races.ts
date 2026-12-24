@@ -26,7 +26,92 @@ const listed = async (world: World, ...names: string[]) => {
   return users
 }
 
+/** Sends every edit of every row at once; an edit that was accepted must still be there afterwards. */
+async function edited(world: World, user: Awaited<ReturnType<World["account"]>>, table: string, rows: readonly { path: string; id: string }[], edits: readonly { body: object; stays: string }[]) {
+  const answers = await Promise.all(rows.flatMap((row) => edits.map(async (edit) => ({ row, edit, status: (await user.put(row.path, { body: edit.body })).status }))))
+  const statuses = answers.map((a) => a.status)
+  let lost = 0
+  for (const { row, edit, status } of answers) if (status === 200 && (await count(world, table, `id = '${row.id}' AND ${edit.stays}`)) === 0) lost++
+  return { statuses, holds: lost === 0 && broken(statuses) === 0, seen: `${lost} edits lost` }
+}
+const KEPT = "every accepted edit is kept"
+const made = async (user: Awaited<ReturnType<World["account"]>>, kind: "calendars" | "categories", amount: number) =>
+  Promise.all(
+    Array.from({ length: amount }, async (_, i) => {
+      const id = String((await user.post(`/api/${kind}`, { body: { encryptedName: sealed(`old ${i}`), color: "blue", encryptionKeyVersion: 1 } })).body.id)
+      return { id, path: `/api/${kind}/${id}` }
+    }),
+  )
+const RENAMED = { body: { encryptedName: sealed("new"), encryptionKeyVersion: 1 }, stays: `encrypted_name = '${sealed("new")}'` }
+const RECOLOURED = { body: { color: "red" }, stays: "color = 'red'" }
+
 const RACES: Record<string, Race> = {
+  "a category renamed and recoloured at once": {
+    rule: KEPT,
+    async run(world) {
+      const { user } = await planner(world)
+      return edited(world, user, "event_category", await made(user, "categories", crowd >> 1), [RENAMED, RECOLOURED])
+    },
+  },
+  "a calendar renamed, recoloured and hidden at once": {
+    rule: KEPT,
+    async run(world) {
+      const { user } = await planner(world)
+      return edited(world, user, "calendar", await made(user, "calendars", crowd >> 1), [RENAMED, RECOLOURED, { body: { isVisible: false }, stays: "NOT is_visible" }])
+    },
+  },
+  "a feed paused, slowed down and resealed at once": {
+    rule: KEPT,
+    async run(world) {
+      const { user, calendarId } = await planner(world)
+      const rows = Array.from({ length: crowd >> 1 }, (_, i) => world.id(`feed ${i}`))
+      for (const id of rows) await world.sql`INSERT INTO calendar_subscription(id, name, url, encrypted_url, user_id, calendar_id, updated_at) VALUES (${id}, '', ${`sealed:${id}`}, ${sealed("old")}, ${user.userId}, ${calendarId}, now())`
+      const edits = [
+        { body: { isActive: false }, stays: "NOT is_active" },
+        { body: { syncIntervalMinutes: 120 }, stays: "sync_interval_minutes = 120" },
+        { body: { encryptedUrl: sealed("new") }, stays: `encrypted_url = '${sealed("new")}'` },
+      ]
+      return edited(world, user, "calendar_subscription", rows.map((id) => ({ id, path: `/api/subscriptions/${id}` })), edits)
+    },
+  },
+  "an event moved in time, recoloured and given a reminder at once": {
+    rule: KEPT,
+    async run(world) {
+      const { user, calendarId } = await planner(world)
+      const rows = await Promise.all(Array.from({ length: crowd >> 1 }, async (_, i) => String((await user.post("/api/events", { body: event(world, calendarId, `edited ${i}`) })).body.id)))
+      const edits = [
+        { body: { start: "2026-06-01T07:00:00.000Z" }, stays: "start = '2026-06-01 07:00:00'" },
+        RECOLOURED,
+        { body: { reminder: 25 }, stays: "reminder = 25" },
+      ]
+      return edited(world, user, "calendar_event", rows.map((id) => ({ id, path: `/api/events/${id}` })), edits)
+    },
+  },
+  "settings changed in four places at once": {
+    rule: KEPT,
+    async run(world) {
+      const { user } = await planner(world)
+      await user.put("/api/settings", { body: { timezone: "UTC" } })
+      const [row] = await world.sql`SELECT id FROM user_settings WHERE user_id = ${user.userId}`
+      const edits = [
+        { body: { timezone: "Asia/Tokyo" }, stays: "timezone = 'Asia/Tokyo'" },
+        { body: { timeFormat: "12h" }, stays: `"timeFormat" = '12h'` },
+        { body: { emailNotifications: false }, stays: `NOT "emailNotifications"` },
+        { body: { pushNotifications: false }, stays: "NOT push_notifications" },
+      ]
+      return edited(world, user, "user_settings", Array.from({ length: crowd >> 2 }, () => ({ id: String(row.id), path: "/api/settings" })), edits)
+    },
+  },
+  "the last calendars deleted at once": {
+    rule: "one calendar stays, and it is the default",
+    async run(world) {
+      const { user, calendarId } = await planner(world)
+      const others = await made(user, "calendars", 5)
+      const statuses = await all(6, (i) => user.delete(`/api/calendars/${i === 5 ? calendarId : others[i]?.id}`))
+      const [left, defaults] = [await count(world, "calendar"), await count(world, "calendar", "is_default")]
+      return { statuses, holds: left === 1 && defaults === 1 && broken(statuses) === 0, seen: `${left} left, ${defaults} defaults` }
+    },
+  },
   "sealed settings, all from the same copy": {
     rule: "one write wins and the rest hear 409",
     async run(world) {
@@ -126,6 +211,16 @@ const RACES: Record<string, Race> = {
       const id = String((await user.post("/api/categories", { body: { encryptedName: sealed("doomed"), color: "blue", encryptionKeyVersion: 1 } })).body.id)
       const statuses = await all(crowd, (i) => (i === crowd >> 1 ? user.delete(`/api/categories/${id}`) : user.post("/api/events", { body: event(world, calendarId, `event ${i}`, { categoryId: id }) })))
       const orphans = await count(world, "calendar_event", "category_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM event_category c WHERE c.id = category_id)")
+      return { statuses, holds: orphans === 0 && broken(statuses) === 0, seen: `${orphans} orphans, ${broken(statuses)} server errors` }
+    },
+  },
+  "calendars deleted one by one while events land in them": {
+    rule: "every request is answered, never with a server error",
+    async run(world) {
+      const { user } = await planner(world)
+      const doomed = await made(user, "calendars", 4)
+      const statuses = await all(crowd * 2, (i) => (i % 6 === 5 ? user.delete(doomed[(i / 6) % 4 | 0]?.path ?? "") : user.post("/api/events", { body: event(world, String(doomed[i % 4]?.id), `event ${i}`) })))
+      const orphans = await count(world, "calendar_event", "NOT EXISTS (SELECT 1 FROM calendar c WHERE c.id = calendar_id)")
       return { statuses, holds: orphans === 0 && broken(statuses) === 0, seen: `${orphans} orphans, ${broken(statuses)} server errors` }
     },
   },

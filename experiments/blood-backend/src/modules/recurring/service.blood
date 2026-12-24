@@ -15,10 +15,10 @@ priv fn find_series(user: str, id: str) -> solace.events.EventRow needs { sql.Db
     row
 }
 
-/// Holds the series row for the transaction, so trashing the series cannot miss or drop the child created in it.
-priv fn lock_series(user: str, id: str) needs { sql.Db } fails { solace.AppError, sql.Error } {
-    let held = sql"SELECT id FROM calendar_event WHERE id = $id AND user_id = $user FOR UPDATE".scalar_opt<str>()?
-    if held is .None { fail solace.AppError.validation(NOT_FOUND) }
+/// The series, held for the transaction, so trashing it cannot miss or drop the child created in it.
+priv fn lock_series(user: str, id: str) -> solace.events.EventRow needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let _ = sql"SELECT 1 FROM calendar_event WHERE id = $id AND user_id = $user FOR UPDATE".exec()?
+    find_series(user, id)?
 }
 
 /// The occurrence a scope needs; the instant is `None` for text that is not a date.
@@ -95,8 +95,7 @@ priv fn write(user: str, series: solace.events.EventRow, body: EditRecurringRequ
     if body.edit_scope == "all" {
         return sql.tx(|tx| {
             provide { sql.InTx(tx.id()) } {
-                lock_series(user, series.id)?
-                let row = find_series(user, series.id)?
+                let row = lock_series(user, series.id)?
                 apply(mut row, body.updates, calendar)?
                 row.start = stored(sent_or(body.updates.start, .Some(row.start)))?
                 row.end = stored(sent_or(body.updates.end, .Some(row.end)))?
@@ -109,8 +108,12 @@ priv fn write(user: str, series: solace.events.EventRow, body: EditRecurringRequ
     let row = child(series, body, calendar, date, !detaches)?
     sql.tx(|tx| {
         provide { sql.InTx(tx.id()) } {
-            lock_series(user, series.id)?
-            if !detaches { split(series, date)? }
+            let held = lock_series(user, series.id)?
+            if !detaches {
+                // Another device split or changed the rule since it was read; the new half here would repeat its occurrences.
+                if held.recurrence != series.recurrence { fail solace.AppError.validation(solace.events.MODIFIED) }
+                split(held, date)?
+            }
             let made = solace.events.insert_event(row)?
             if detaches {
                 let at = solace.now()
@@ -148,7 +151,13 @@ priv fn edit(user: solace.web.User, id: str, body: EditRecurringRequest) -> sola
     let category: Option<solace.events.EventCategory> = .None
     if !seals_attributes(u) { if solace.events.filled(u.category_id) is .Some(wanted) { category = .Some(solace.events.own_category(user.id, wanted)?) } }
     solace.events.refuse_plaintext(calendar, if solace.events.is_blank(u.encrypted_content) { series.encrypted_content.clone() } else { u.encrypted_content.clone() })?
-    let row = write(user.id, series, body, calendar.id)?
+    let row = try { write(user.id, series, body, calendar.id)? } catch {
+        sql.Error.ForeignKeyViolation => {
+            solace.events.refuse_gone(user.id, calendar.id, if category is .Some(c) { .Some(c.id.clone()) } else { series.category_id.clone() })?
+            fail sql.Error.ForeignKeyViolation
+        },
+        e => fail e,
+    }
     let event = solace.events.view_beside(row.clone(), calendar, category)?
     // A whole-series edit that names nobody leaves the guests alone and out of its answer.
     if body.edit_scope == "all" && u.participants is .None { return event }
@@ -181,7 +190,8 @@ priv fn delete(user: str, id: str, query: DeleteRecurringQuery) -> RecurringDele
         return deleted(id, "Single occurrence deleted successfully", "delete_occurrence", .None)
     }
     if query.delete_scope == "this_and_future" {
-        split(series, occurrence(contract.sent(query.occurrence_date), "this_and_future", "delete")?)?
+        let date = occurrence(contract.sent(query.occurrence_date), "this_and_future", "delete")?
+        sql.tx(|tx| { provide { sql.InTx(tx.id()) } { split(lock_series(user, id)?, date)? } })?
         return deleted(id, "Future occurrences deleted successfully", "delete_future", .None)
     }
     let invited = solace.events.is_attendee_invitation(user, series, solace.events.participant_rows([id.clone()])?)

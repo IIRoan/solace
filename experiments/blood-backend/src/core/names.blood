@@ -11,6 +11,15 @@ pub fn SealedName.of(label: str, name: Option<str>, key_version: Option<i32>) ->
     .Some(SealedName { encrypted_name: encrypted_name.clone(), key_version: key_version ?? 1 })
 }
 
+/// What the name changes in an `UPDATE`: nothing when none was given, so a rename from another device stays.
+pub fn SealedName.changes(name: Option<SealedName>) -> sql.Query {
+    let .Some(sealed) = name else { return sql"" }
+    sql"""
+        name = '', encrypted_name = ${sealed.encrypted_name}, blind_index_tokens = NULL, encryption_state = 'encrypted',
+        encryption_key_version = ${sealed.key_version}
+        """
+}
+
 pub fn check_color(color: str) fails { AppError } {
     if !schemas.is_color(color) { fail AppError.field(schemas.color_message(), "color") }
 }
