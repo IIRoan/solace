@@ -20,7 +20,7 @@ const FOLDERS = [
   { id: "c", name: "Junk Mail", role: "junk" },
   { id: "h", name: "Receipts", role: null },
 ];
-const EMPTY: MailFilters = { blocked: [], allowed: [], rules: [], guards: [], folders: FOLDERS, otherScript: false };
+const EMPTY: MailFilters = { blocked: [], allowed: [], rules: [], guards: [], folders: FOLDERS, otherScript: false, state: "s1" };
 const RECEIPTS: MailRule = { from: [], to: ["alex+receipts@example.org"], mailingList: null, moveTo: "h", markRead: true };
 
 const mockSave = jest.fn((_change: MailFilterChange, onSaved?: () => void) => onSaved?.());
@@ -216,7 +216,7 @@ describe("rules", () => {
     expect(dialog?.textContent).toContain("Delete this rule?");
     expect(dialog?.contains(document.activeElement)).toBe(true);
     await click(button("Delete rule"));
-    expect(mockSave).toHaveBeenLastCalledWith({ type: "deleteRule", id: "r3" });
+    expect(mockSave).toHaveBeenLastCalledWith({ type: "deleteRule", id: "r3", opened: null });
   });
 
   it("creates a rule from addresses and refuses one without an action", async () => {
@@ -253,7 +253,7 @@ describe("rules", () => {
     expect(mockSave).not.toHaveBeenCalled();
     await click(button("Delete"));
     await click(button("Delete rule"));
-    expect(mockSave).toHaveBeenCalledWith({ type: "deleteRule", id: "r1" });
+    expect(mockSave).toHaveBeenCalledWith({ type: "deleteRule", id: "r1", opened: RECEIPTS });
     expect(document.querySelector("form")).toBeNull();
   });
 

@@ -14,6 +14,7 @@ import {
   MAIL_FILTERS_USING,
   type MailFilterChange,
   type MailFilters,
+  onlyInMailFilterState,
   parseMailFilterFolders,
   parseMailFilters,
 } from "../../../packages/calendar-core/src/mail-filters.ts";
@@ -88,19 +89,20 @@ await withTarget(values.image, async ({ base, server }) => {
   const filters = jmapClient(base, MAIL_FILTERS_USING, USER);
   const mail = jmapClient(base, [CORE, MAIL], USER);
   const run = async (calls: JmapMethodCallLike[]): Promise<JmapMethodCallLike[]> => {
-    const results = await filters(...calls.map(([method, args]): [string, object] => [method, args]));
+    const results = await filters(...calls);
     return calls.map(([method, , id], index) => [method, { ...results[index] }, id]);
   };
   const load = async () => {
     const answers = await run(buildMailFiltersGetCalls(accountId));
     return parseMailFilters(answers, parseMailFilterFolders(answers).list);
   };
-  const change = async (next: MailFilterChange): Promise<MailFilters> => {
-    const current = await load();
-    for (const calls of buildMailFiltersSetCalls(accountId, current, applyMailFilterChange(current, next))) {
-      assertMailFiltersSet(calls, await run(calls));
+  const change = async (next: MailFilterChange, current?: MailFilters): Promise<MailFilters> => {
+    let stored = current ?? await load();
+    for (const calls of buildMailFiltersSetCalls(accountId, stored, applyMailFilterChange(stored, next))) {
+      assertMailFiltersSet(calls, await run(onlyInMailFilterState(accountId, stored.state, calls)));
+      stored = await load();
     }
-    return load();
+    return stored;
   };
   const addRule = async (rule: Partial<MailRule>) =>
     (await change({ type: "saveRule", id: null, rule: { ...RULE, ...rule } })).rules.at(-1)?.id ?? "";
@@ -117,6 +119,7 @@ await withTarget(values.image, async ({ base, server }) => {
   const receipts = await createFolder("enc1.receipts");
   const shop = await createFolder("enc1.shop");
   const [boxes] = await mail(["Mailbox/get", { accountId }]);
+  const sent = boxes.list.find(({ role }) => role === "sent")?.id ?? "";
   const folderNames = new Map(boxes.list.map(({ id, role }) => [id, String(role ?? (id === receipts ? "receipts" : "shop"))]));
 
   const send = ({ from, envelope = /<([^>]+)>/.exec(from)?.[1] ?? from, to = USER, subject, headers = [], signed }: Delivery) => {
@@ -137,7 +140,7 @@ await withTarget(values.image, async ({ base, server }) => {
   const deliver = async (...messages: Delivery[]): Promise<Landed[]> => {
     for (const message of messages) send(message);
     const list = await waitUntil(async () => {
-      const [found] = await mail(["Email/query", { accountId }]);
+      const [found] = await mail(["Email/query", { accountId, filter: { inMailboxOtherThan: [sent] } }]);
       assert.equal(found.ids.length, messages.length);
       const [emails] = await mail(["Email/get", { accountId, ids: found.ids, properties: ["subject", "from", "mailboxIds", "keywords", CONTENT_TYPE] }]);
       return emails.list as { id: string; subject: string; from: { email: string }[]; mailboxIds: object; keywords: Record<string, boolean>; [CONTENT_TYPE]: string | null }[];
@@ -183,6 +186,24 @@ await withTarget(values.image, async ({ base, server }) => {
   }
   assert.deepEqual(await folders(...people), ["inbox", "inbox", "inbox", "junk"], "after removing every entry");
 
+  // A write from filters another device has changed since does nothing, whether it adds, edits or removes.
+  const before = await change({ type: "sender", entry: "eve@shop.test", list: "blocked" });
+  const both = await change({ type: "sender", entry: "ann@shop.test", list: "blocked" });
+  const late: MailFilterChange[] = [
+    { type: "sender", entry: "bob@shop.test", list: "blocked" },
+    { type: "sender", entry: "eve@shop.test", list: null },
+    { type: "saveRule", id: null, rule: { ...RULE, from: ["eve@shop.test"], markRead: true } },
+  ];
+  for (const next of late) await assert.rejects(change(next, before), /refused/);
+  assert.deepEqual(await load(), both);
+  for (const entry of ["eve@shop.test", "ann@shop.test"]) await change({ type: "sender", entry, list: null });
+
+  // One condition holds 64 values, where a domain takes two.
+  const many = (count: number, domain: string) => Array.from({ length: count }, (_, index) => `${domain.startsWith("@") ? "a" : "@a"}${index}${domain}`);
+  const largest = await addRule({ from: many(32, ".shop.test"), to: many(64, "@solace.test"), markRead: true });
+  await assert.rejects(addRule({ from: many(33, ".shop.test"), markRead: true }), /refused/);
+  await change({ type: "deleteRule", id: largest, opened: (await load()).rules[0]?.rule ?? null });
+
   // Rules: order, overlap, a disabled rule, spam, mailing lists and a deleted folder.
   const receiptsRule = await addRule({ to: [PLUS], moveTo: receipts, markRead: true });
   const shopRule = await addRule({ from: ["@shop.test"], moveTo: shop });
@@ -198,6 +219,12 @@ await withTarget(values.image, async ({ base, server }) => {
   assert.deepEqual(first.map(({ read }) => read), [true, false, false, false, false], "only the matching rule marks as read");
   await change({ type: "moveRule", id: shopRule, to: 0 });
   assert.deepEqual(await folders(...orders.slice(0, 3)), ["shop", "shop", "inbox"], "after reordering");
+  // Spam that answers a message the owner sent skips the rules too, but the server keeps it out of Spam.
+  const answered = `${randomUUID()}@solace.test`;
+  const [question] = await mail(["Email/set", { accountId, create: { sent: { mailboxIds: { [sent]: true }, messageId: [answered], subject: SPAM } } }]);
+  assert.ok(question.created?.sent);
+  const headers = [`In-Reply-To: <${answered}>`, `References: <${answered}>`];
+  assert.deepEqual(await folders({ from: "orders@shop.test", to: PLUS, subject: `RE: ${SPAM}`, headers }), ["inbox"], "spam that answers the owner");
   await change({ type: "enableRule", id: shopRule, enabled: false });
   assert.deepEqual(await folders(...orders.slice(0, 3)), ["receipts", "inbox", "inbox"], "with the first rule off");
   await change({ type: "sender", entry: "orders@shop.test", list: "allowed" });
@@ -216,7 +243,7 @@ await withTarget(values.image, async ({ base, server }) => {
   );
   assert.deepEqual(lists.map(({ folder }) => folder), ["shop", "inbox", "inbox", "inbox"], "one mailing list");
   assert.deepEqual(lists.map(({ read }) => read), [false, true, true, false], "any mailing list");
-  await change({ type: "deleteRule", id: anyList });
+  await change({ type: "deleteRule", id: anyList, opened: { ...RULE, mailingList: "any", markRead: true } });
   await editRule(shopRule, { from: ["person@other.test"], moveTo: shop });
   await mail(["Mailbox/set", { accountId, destroy: [shop] }]);
   const replacement = await createFolder("enc1.replacement");
@@ -238,6 +265,9 @@ await withTarget(values.image, async ({ base, server }) => {
   assert.deepEqual([forward.from, forward.folder], ["ann@example.com", "receipts"], "SimpleLogin forward");
   await change({ type: "sender", entry: "ann@example.com", list: "blocked" });
   assert.deepEqual(await folders(simpleLoginMail), ["junk"], "SimpleLogin forward from a blocked sender");
+  // The forward is what passes DMARC, so an allowed address is taken at its word here, as the lists' own text says.
+  await change({ type: "sender", entry: "ann@example.com", list: "allowed" });
+  assert.deepEqual(await folders({ ...simpleLoginMail, subject: SPAM }), ["receipts"], "SimpleLogin forward that names an allowed sender");
   await change({ type: "sender", entry: "ann@example.com", list: null });
 
   // An auto-reply goes out beside a rule that files the mail, and never to a blocked sender.
@@ -259,6 +289,11 @@ await withTarget(values.image, async ({ base, server }) => {
   };
   await waitUntil(async () => assert.deepEqual(await subjects("friend@solace.test"), [reply.subject]));
   assert.deepEqual(await subjects("blocked@solace.test"), [], "no auto-reply to a blocked sender");
+  // One reply per sender, until a list or rule changes the script the server remembers them by.
+  await deliver({ from: "friend@solace.test", subject: "again" });
+  await change({ type: "sender", entry: "@spam.test", list: "blocked" });
+  await deliver({ from: "friend@solace.test", subject: "after a change" });
+  await waitUntil(async () => assert.deepEqual(await subjects("friend@solace.test"), [reply.subject, reply.subject]));
   const [stored] = await vacation(["VacationResponse/get", { accountId, ids: ["singleton"] }]);
   assert.equal(stored.list[0].isEnabled, true, "saving a sender keeps the auto-reply");
 

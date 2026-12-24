@@ -193,8 +193,8 @@ export function getSession(base: string, user?: string): Promise<Session> {
 
 /** Returns a function that sends method calls in one request and resolves to their results. */
 export function jmapClient(base: string, using: string[], user?: string) {
-  return async (...calls: [method: string, args: object][]): Promise<JmapResult[]> => {
-    const methodCalls = calls.map(([method, args], index) => [method, args, String(index)]);
+  return async (...calls: [method: string, args: object, id?: string][]): Promise<JmapResult[]> => {
+    const methodCalls = calls.map(([method, args, id], index) => [method, args, id ?? String(index)]);
     const body = JSON.stringify({ using, methodCalls });
     const { methodResponses } = await request<{ methodResponses: [string, JmapResult, string][] }>(`${base}/jmap/`, body, undefined, user);
     if (methodResponses.some(([name]) => name === "error")) throw new Error("Synthetic JMAP method refused");

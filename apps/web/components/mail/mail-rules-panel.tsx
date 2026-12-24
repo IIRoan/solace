@@ -124,7 +124,7 @@ export function MailRulesPanel({
             stored
               ? () => {
                   close();
-                  save({ type: "deleteRule", id: stored.id });
+                  save({ type: "deleteRule", id: stored.id, opened: stored.rule });
                 }
               : undefined
           }
@@ -227,7 +227,7 @@ function MailRuleRow({
       )}
       <span className="flex shrink-0 items-center gap-1 pb-1.5 sm:pb-0">
         {rule ? null : (
-          <DeleteRuleDialog title={title} onConfirm={() => save({ type: "deleteRule", id })}>
+          <DeleteRuleDialog title={title} onConfirm={() => save({ type: "deleteRule", id, opened: rule })}>
             <button
               type="button"
               aria-label={`Delete ${name}`}

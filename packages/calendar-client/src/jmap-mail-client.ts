@@ -38,6 +38,7 @@ import {
   MAIL_FILTERS_USING,
   MailFilterError,
   moveCanceledJmapCopyToDrafts,
+  onlyInMailFilterState,
   openMailboxNames,
   orderByIds,
   parseMailFilterFolders,
@@ -772,23 +773,26 @@ export abstract class JmapMailClient {
   /** Sender lists and rules in the order the server applies them. */
   async getMailFilters(session: JmapSession): Promise<MailFilters> {
     const accountId = this.requirePrimaryAccountId(session);
-    return this.sendMailFilterCalls(session, accountId, []);
+    return this.sendMailFilterCalls(session, accountId);
   }
 
   private async sendMailFilterCalls(
     session: JmapSession,
     accountId: string,
-    calls: JmapMethodCallLike[],
+    write?: { calls: JmapMethodCallLike[]; state: string },
   ): Promise<MailFilters> {
     const cipher = await this.getMailboxNameCipher().catch(() => null);
-    const envelope = await this.call(session, MAIL_FILTERS_USING, [...calls, ...buildMailFiltersGetCalls(accountId)]);
+    const envelope = await this.call(session, MAIL_FILTERS_USING, [
+      ...(write ? onlyInMailFilterState(accountId, write.state, write.calls) : []),
+      ...buildMailFiltersGetCalls(accountId),
+    ]);
     const responses = envelope.methodResponses ?? [];
-    assertMailFiltersSet(calls, responses);
+    if (write) assertMailFiltersSet(write.calls, responses);
     const { list, state } = parseMailFilterFolders(responses);
     return parseMailFilters(responses, await this.readMailboxes(session, list, state, cipher));
   }
 
-  /** Applies one change to what the server holds now, not to what a screen loaded earlier, and returns the result. */
+  /** Applies one change to what the server holds now, not to what a screen loaded earlier, once more when another device saved in between. */
   async changeMailFilters(session: JmapSession, change: MailFilterChange): Promise<MailFilters> {
     const accountId = this.requirePrimaryAccountId(session);
     const save = async (): Promise<MailFilters> => {
@@ -796,7 +800,7 @@ export abstract class JmapMailClient {
       if (current.otherScript) throw new MailFilterError(MAIL_FILTERS_OTHER_SCRIPT);
       let stored = current;
       for (const calls of buildMailFiltersSetCalls(accountId, current, applyMailFilterChange(current, change))) {
-        stored = await this.sendMailFilterCalls(session, accountId, calls);
+        stored = await this.sendMailFilterCalls(session, accountId, { calls, state: stored.state });
       }
       return stored;
     };

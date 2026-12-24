@@ -4,6 +4,7 @@ import {
   assertMailFiltersSet,
   buildMailFiltersSetCalls,
   MailFilterError,
+  onlyInMailFilterState,
   parseMailFilterFolders,
   parseMailFilters,
   withPendingMailFilterChanges,
@@ -15,14 +16,14 @@ import type { JmapMethodCallLike } from "../mail-server-policy";
 
 const RULE: MailRule = { from: ["@shop.example"], to: [], mailingList: null, moveTo: "h", markRead: false };
 const FOLDERS = [{ id: "a", name: "Inbox", role: "inbox" }, { id: "h", name: "Receipts", role: null }];
-const EMPTY: MailFilters = { blocked: [], allowed: [], rules: [], guards: [], folders: FOLDERS, otherScript: false };
+const EMPTY: MailFilters = { blocked: [], allowed: [], rules: [], guards: [], folders: FOLDERS, otherScript: false, state: "s1" };
 
 function answers(scripts: object[] = []): JmapMethodCallLike[] {
   return [
     ["x:BlockedSender/get", { list: [{ id: "1", address: "@spam.example" }] }, "g1"],
     ["x:SafeSender/get", { list: [] }, "g2"],
     ["x:MailRule/get", { list: [] }, "g3"],
-    ["SieveScript/get", { list: scripts }, "g4"],
+    ["SieveScript/get", { state: "s1", list: scripts }, "g4"],
     ["Mailbox/get", { state: "s1", list: FOLDERS }, "g5"],
   ];
 }
@@ -64,7 +65,16 @@ describe("applyMailFilterChange", () => {
     expect(ids(applyMailFilterChange(two, { type: "moveRule", id: "r1", to: 0 }))).toEqual(["r1", "r0"]);
     expect(ids(applyMailFilterChange(two, { type: "moveRule", id: "r0", to: 1 }))).toEqual(["r1", "r0"]);
     expect(ids(applyMailFilterChange(two, { type: "moveRule", id: "r0", to: 9 }))).toEqual(["r1", "r0"]);
-    expect(ids(applyMailFilterChange(two, { type: "deleteRule", id: "r0" }))).toEqual(["r1"]);
+    expect(ids(applyMailFilterChange(two, { type: "deleteRule", id: "r0", opened: RULE }))).toEqual(["r1"]);
+  });
+
+  it("deletes a rule only as it was when its owner chose to", () => {
+    const remove = (filters: MailFilters, id: string, opened: MailRule | null) => () => applyMailFilterChange(filters, { type: "deleteRule", id, opened });
+    expect(remove(two, "r0", { ...RULE, markRead: true })).toThrow("wasn't deleted");
+    expect(remove(two, "r0", null)).toThrow("wasn't deleted");
+    const foreign = { ...EMPTY, rules: [{ id: "f", enabled: true, position: 1, rule: null }] };
+    expect(ids(remove(foreign, "f", null)())).toEqual([]);
+    expect(remove(foreign, "f", RULE)).toThrow("wasn't deleted");
   });
 
   it("refuses to change a rule that is gone or that another app made", () => {
@@ -98,7 +108,7 @@ describe("applyMailFilterChange", () => {
     const shown = withPendingMailFilterChanges(two, [
       { type: "sender", entry: "eve@shop.example", list: "blocked" },
       { type: "moveRule", id: "r1", to: 0 },
-      { type: "deleteRule", id: "zz" },
+      { type: "deleteRule", id: "zz", opened: RULE },
       { type: "saveRule", id: null, rule: { ...RULE, markRead: true, to: ["me@shop.example"] } },
     ]);
     expect(shown.blocked.map(({ address }) => address)).toEqual(["eve@shop.example"]);
@@ -126,6 +136,16 @@ describe("saving", () => {
     ]);
   });
 
+  it("ties every step to the state its lists were read in", () => {
+    const [, destroy = []] = buildMailFiltersSetCalls("acct", blocked, allow);
+    const unchanged = { resultOf: "s", name: "SieveScript/set", path: "/destroyed" };
+    expect(onlyInMailFilterState("acct", "s1", destroy)).toEqual([
+      ["SieveScript/set", { accountId: "acct", ifInState: "s1" }, "s"],
+      ["x:BlockedSender/get", { accountId: "acct", ids: ["b1"], "#properties": unchanged }, "d-blocked-ids"],
+      ["x:BlockedSender/set", { accountId: "acct", "#destroy": { resultOf: "d-blocked-ids", name: "x:BlockedSender/get", path: "/list/*/id" } }, "d-blocked"],
+    ]);
+  });
+
   it("tells a finished change from a refused one", () => {
     const calls = buildMailFiltersSetCalls("acct", blocked, allow).flat();
     const respond = (created: object, destroyed: object): JmapMethodCallLike[] => [
@@ -147,7 +167,8 @@ describe("saving", () => {
       message: "The mail server refused this change.",
       retry: false,
     });
-    expect(problem([["error", { type: "serverFail" }, "c-allowed"]])).toBeInstanceOf(MailFilterError);
+    expect(problem([["error", { type: "serverFail" }, "c-allowed"]])).toMatchObject({ name: "MailFilterError", retry: false });
+    expect(problem([["error", { type: "stateMismatch" }, "s"], ["error", { type: "invalidResultReference" }, "c-allowed"]])).toMatchObject({ retry: true });
     // An answer that confirms nothing, or names no new entry, is not a saved change.
     expect(problem(respond({ created: { s0: null } }, { destroyed: ["b1"] }))).toBeInstanceOf(MailFilterError);
     expect(problem(respond({ created: { s0: {} } }, { destroyed: ["b1"] }))).toBeInstanceOf(MailFilterError);

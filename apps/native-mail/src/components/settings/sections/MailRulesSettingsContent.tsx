@@ -143,7 +143,7 @@ function MailRuleRow({
           <IconButton
             name="trash-2"
             label={`Delete ${name}`}
-            onPress={() => confirmDelete(title, () => save({ type: "deleteRule", id }))}
+            onPress={() => confirmDelete(title, () => save({ type: "deleteRule", id, opened: rule }))}
           />
         )}
         <IconButton name="chevron-up" disabled={index === 0} label={`Move ${name} up`} onPress={() => move(-1)} />
@@ -314,7 +314,7 @@ function MailRuleFormView({
           onPress={() =>
             confirmDelete(mailRuleTitle(opened.rule), () => {
               back();
-              save({ type: "deleteRule", id: opened.id });
+              save({ type: "deleteRule", id: opened.id, opened: opened.rule });
             })
           }
         />

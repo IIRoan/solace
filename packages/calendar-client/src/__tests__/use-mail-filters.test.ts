@@ -25,6 +25,7 @@ const STORED: MailFilters = {
   guards: [],
   folders: [{ id: "h", name: "Receipts", role: null }],
   otherScript: false,
+  state: "s1",
 };
 
 let root: Root;

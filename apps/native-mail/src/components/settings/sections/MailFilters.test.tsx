@@ -22,7 +22,7 @@ const FOLDERS = [
   { id: "c", name: "Junk Mail", role: "junk" },
   { id: "h", name: "Receipts", role: null },
 ];
-const EMPTY: MailFilters = { blocked: [], allowed: [], rules: [], guards: [], folders: FOLDERS, otherScript: false };
+const EMPTY: MailFilters = { blocked: [], allowed: [], rules: [], guards: [], folders: FOLDERS, otherScript: false, state: "s1" };
 const RECEIPTS: MailRule = { from: [], to: ["alex+receipts@example.org"], mailingList: null, moveTo: "h", markRead: true };
 
 const mockSave = jest.fn((_change: MailFilterChange, onSaved?: () => void) => onSaved?.());
@@ -252,7 +252,7 @@ describe("rules", () => {
     expect(mockSave).toHaveBeenCalledTimes(2);
     const buttons = mockAlert.mock.calls[0]?.[2] as { style: string; onPress?: () => void }[];
     act(() => buttons.find(({ style }) => style === "destructive")?.onPress?.());
-    expect(mockSave).toHaveBeenLastCalledWith({ type: "deleteRule", id: "r3" });
+    expect(mockSave).toHaveBeenLastCalledWith({ type: "deleteRule", id: "r3", opened: null });
     await press("New rule");
     expect(mockNavigate).toHaveBeenCalledWith("rule-new");
   });
@@ -291,6 +291,10 @@ describe("rules", () => {
       show(<MailRulePage pageId="rule-edit:r1" />);
       await press("Save rule");
       expect(mockSave).toHaveBeenLastCalledWith({ type: "saveRule", id: "r1", rule: RECEIPTS, opened: RECEIPTS }, expect.any(Function));
+      await press("Delete rule");
+      const buttons = mockAlert.mock.lastCall?.[2] as { style: string; onPress?: () => void }[];
+      act(() => buttons.find(({ style }) => style === "destructive")?.onPress?.());
+      expect(mockSave).toHaveBeenLastCalledWith({ type: "deleteRule", id: "r1", opened: RECEIPTS });
     }
   });
 
