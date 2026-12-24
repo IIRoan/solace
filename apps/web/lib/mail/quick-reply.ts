@@ -11,17 +11,10 @@ import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
 /** Who a quick reply goes to and comes from; the reply bar names it and the send uses it, so neither may add anyone. */
 export function resolveQuickReply(
   message: JmapEmailMessage,
-  { identities, accountEmail, autoSelectReplyIdentity }: {
-    identities: JmapIdentity[];
-    accountEmail: string | null | undefined;
-    autoSelectReplyIdentity: boolean;
-  },
+  { identities, accountEmail }: { identities: JmapIdentity[]; accountEmail: string | null | undefined },
 ) {
-  const forward = getSimpleLoginForward(message);
-  const receiving = findMailSender(identities, resolveMessageReplyFrom(identities, message)?.identityId);
-  // SimpleLogin refuses a reply from any other mailbox, and its recipient sees the alias whichever is used.
-  const sender = (autoSelectReplyIdentity || forward ? receiving : null) ?? identities[0] ?? null;
-  const elsewhere = sender && (isPlusSender(sender.id) || (receiving && receiving.id !== sender.id));
+  // The bar has no From to pick, so it answers from the address the message reached whatever the composer's setting says.
+  const sender = findMailSender(identities, resolveMessageReplyFrom(identities, message)?.identityId) ?? identities[0] ?? null;
   const addressing = { fromEmail: accountEmail, identities };
   return {
     sender,
@@ -29,6 +22,6 @@ export function resolveQuickReply(
     /** Null when nobody else is on the message, so only the composer can answer it. */
     toName: replyTargetName(message, addressing),
     /** The address the recipient sees, when the user may expect another one. */
-    seenAs: forward?.alias ?? (elsewhere ? sender.email : null),
+    seenAs: getSimpleLoginForward(message)?.alias ?? (sender && isPlusSender(sender.id) ? sender.email : null),
   };
 }

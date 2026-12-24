@@ -1576,14 +1576,7 @@ describe("MessageReader — reply bar", () => {
     expect(reply?.disabled).toBe(true);
   });
 
-  it("names the user's own address when replies don't go out from the one the message reached", () => {
-    render({ identities: bob, message: toBobsShop });
-    expandReplyBar();
-    expect(container.textContent).toContain("Reply to Alice Smith as bob@solace.test");
-  });
-
   it("says which of the user's addresses the recipient will see", () => {
-    localStorage.setItem("mail:composeSettings", JSON.stringify({ autoSelectReplyIdentity: true }));
     const identities = bob;
     render({ identities, message: toBobsShop });
     expandReplyBar();

@@ -12,7 +12,6 @@ import type {
   MessageReaderController,
   MessageReaderViewModel,
 } from "@/components/mail/use-message-reader-controller";
-import { useMailComposeSettings } from "@/lib/mail/compose-settings";
 import { resolveQuickReply } from "@/lib/mail/quick-reply";
 import { cn } from "@workspace/ui/lib/utils";
 import { COMMON_EMOJI, READER_BLOCK_CLASS, READER_COLUMN_CLASS } from "./constants";
@@ -45,13 +44,12 @@ export function MessageReaderReplyBar({
     canReply,
     props: { onSendReply, accountEmail, identities = [] },
   } = controller;
-  const { autoSelectReplyIdentity } = useMailComposeSettings().settings;
   const {
     sender,
     to: recipients,
     toName: replyTo,
     seenAs: replyingAs,
-  } = resolveQuickReply(view.message, { identities, accountEmail, autoSelectReplyIdentity });
+  } = resolveQuickReply(view.message, { identities, accountEmail });
   const senderNotice = getSenderNotice({ identities, fromEmail: sender?.email, recipients, message: view.message });
 
   return (

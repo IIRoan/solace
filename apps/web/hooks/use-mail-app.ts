@@ -2317,7 +2317,6 @@ export function useMailApp() {
     const { sender: identity, to: recipients } = resolveQuickReply(selectedMessage, {
       identities: activeMailbox.pickerIdentities,
       accountEmail: activeMailbox.email,
-      autoSelectReplyIdentity: readMailComposeSettings().autoSelectReplyIdentity,
     });
     if (recipients.length === 0) {
       seedMessageReply("reply");

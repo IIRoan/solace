@@ -13,8 +13,8 @@ const received = (fields: Partial<JmapEmailMessage>): JmapEmailMessage => ({
   "header:Delivered-To:asAddresses:all": [[{ email: "alex@solace.test" }]],
   ...fields,
 });
-const reply = (fields: Partial<JmapEmailMessage>, autoSelectReplyIdentity = false) => {
-  const { sender, ...rest } = resolveQuickReply(received(fields), { identities, accountEmail: "alex@solace.test", autoSelectReplyIdentity });
+const reply = (fields: Partial<JmapEmailMessage>) => {
+  const { sender, ...rest } = resolveQuickReply(received(fields), { identities, accountEmail: "alex@solace.test" });
   return { from: sender?.email, ...rest };
 };
 
@@ -36,13 +36,10 @@ describe("resolveQuickReply", () => {
     });
   });
 
-  it("follows the reply setting, and names the sender whenever it is not the plain address the mail reached", () => {
-    const toPlus = { to: [{ email: "alex+orders@solace.test" }] };
-    expect(reply(toPlus)).toMatchObject({ from: "alex@solace.test", seenAs: "alex@solace.test" });
-    expect(reply(toPlus, true)).toMatchObject({ from: "alex+orders@solace.test", seenAs: "alex+orders@solace.test" });
+  it("answers from the address the mail reached, and names a plus address", () => {
+    expect(reply({ to: [{ email: "alex+orders@solace.test" }] })).toMatchObject({ from: "alex+orders@solace.test", seenAs: "alex+orders@solace.test" });
     const toWork = { to: [{ email: "work@solace.test" }], "header:Delivered-To:asAddresses:all": [[{ email: "work@solace.test" }]] };
-    expect(reply(toWork)).toMatchObject({ from: "alex@solace.test", seenAs: "alex@solace.test" });
-    expect(reply(toWork, true)).toMatchObject({ from: "work@solace.test", seenAs: null });
+    expect(reply(toWork)).toMatchObject({ from: "work@solace.test", seenAs: null });
     expect(reply({ to: [{ email: "alex@solace.test" }] })).toMatchObject({ from: "alex@solace.test", seenAs: null });
   });
 

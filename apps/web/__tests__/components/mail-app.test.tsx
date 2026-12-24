@@ -3023,17 +3023,13 @@ describe("MailApp", () => {
       );
     });
 
-    it.each([
-      [false, self],
-      [true, "alice+shop@solace.onl"],
-    ])("sends a quick reply from the address the reply setting asks for (auto-select %s)", async (autoSelectReplyIdentity, fromEmail) => {
-      localStorage.setItem("mail:composeSettings", JSON.stringify({ autoSelectReplyIdentity }));
+    it("sends a quick reply from the plus address the message reached, to whom Reply-To names", async () => {
       const message = loaded({ to: [{ email: "alice+shop@solace.onl" }], replyTo: [{ email: "desk@example.com" }, { email: "ann@example.com" }] });
       mockJmapClient.getMessagesByIds.mockResolvedValue([message]);
       await openMessage(message);
       await pressText("Send reply");
       await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1));
-      expect(mockJmapClient.sendMessage.mock.calls[0]?.[1]).toMatchObject({ fromEmail, to: ["desk@example.com", "ann@example.com"] });
+      expect(mockJmapClient.sendMessage.mock.calls[0]?.[1]).toMatchObject({ fromEmail: "alice+shop@solace.onl", to: ["desk@example.com", "ann@example.com"] });
     });
 
     it("offers no reply to a message that didn't load, since only the loaded one names a masked address", async () => {
