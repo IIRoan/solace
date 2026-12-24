@@ -81,7 +81,7 @@ export const MAIL_SETTINGS_NAV_ITEMS: MailSettingsNavItem[] = [
     id: "mail-display",
     label: "Content & display",
     icon: Eye,
-    description: "Remote images, trusted senders, reading appearance",
+    description: "Remote images, links, trusted senders, reading appearance",
     keywords: [
       "display",
       "images",
@@ -89,6 +89,8 @@ export const MAIL_SETTINGS_NAV_ITEMS: MailSettingsNavItem[] = [
       "sender",
       "privacy",
       "tracking",
+      "confirm links",
+      "link popup",
       "dark mode",
       "appearance",
     ],

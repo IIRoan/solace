@@ -111,6 +111,18 @@ describe("CommandPaletteSettingsList", () => {
     }
   });
 
+  it("finds the setting that stops links from asking under Reading from either app", () => {
+    const calendar = buildUnifiedSettingsSections({ calendarCount: 1, trashCount: 0, hasLists: false });
+    const mail = buildMailPaletteSections({ beside: true });
+    const menus: { items: PaletteListItem[] }[][] = [calendar, mail];
+    for (const sections of menus) {
+      const items = sections.flatMap((section) => section.items);
+      for (const query of ["links", "confirm link", "link popup"]) {
+        expect(searchSettingsPages(items, query)[0]?.id).toBe("mail-reading");
+      }
+    }
+  });
+
   it("walks the pages with the arrow keys from the search field and opens the highlighted one with Enter", () => {
     const opened: string[] = [];
     act(() => root.render(<Harness beside={false} openItem={(item) => opened.push(item.id)} />));

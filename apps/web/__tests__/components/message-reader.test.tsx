@@ -19,12 +19,14 @@ import { classifyMessageEncryption } from "@/lib/mail/message-security";
 import { MessageReaderReplyActions } from "@/components/mail/message-reader/message-reader-reply-actions";
 
 let mockDetailsBeside = false;
+let mockWideDialog = false;
 
 // jsdom does not implement matchMedia
 Object.defineProperty(window, "matchMedia", {
   writable: true,
   value: jest.fn((query: string) => ({
-    matches: mockDetailsBeside && query === "(min-width: 1400px)",
+    matches:
+      (mockDetailsBeside && query === "(min-width: 1400px)") || (mockWideDialog && query === "(min-width: 640px)"),
     media: query,
     onchange: null,
     addListener: jest.fn(),
@@ -64,6 +66,7 @@ jest.mock("next/link", () => ({
 jest.mock("sonner", () => ({
   toast: Object.assign(jest.fn(), {
     error: jest.fn(),
+    success: jest.fn(),
   }),
 }));
 
@@ -469,6 +472,48 @@ describe("MessageReader — email header", () => {
   it("renders (No subject) when subject is empty", () => {
     render({ message: { ...baseMessage, subject: null } as any });
     expect(container.textContent).toContain("(No subject)");
+  });
+});
+
+describe("MessageReader — links", () => {
+  afterEach(() => {
+    mockWideDialog = false;
+  });
+
+  it("shows the address and copies it on a wide window", async () => {
+    mockWideDialog = true;
+    render({ plaintext: "Read https://example.com/news?id=1 today" });
+    await act(async () => container.querySelector<HTMLElement>('a[href*="/mail/link#"]')?.click());
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("https://example.com/news?id=1");
+    expect(dialog?.querySelector("strong")?.textContent).toBe("example.com");
+    expect(document.activeElement).toBe(dialog);
+    await act(async () => dialog?.querySelector<HTMLElement>('button[aria-label="Copy link"]')?.click());
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("https://example.com/news?id=1");
+  });
+
+  it("asks before a clicked link opens, and opens it in a tab without an opener", () => {
+    const open = jest.spyOn(window, "open").mockReturnValue(null);
+    render({ plaintext: "Read https://example.com/news?utm_source=mail&id=1 today" });
+    const click = (element: Element | null | undefined) =>
+      act(() => {
+        element?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+    const link = () => container.querySelector('a[href*="/mail/link#"]');
+    const button = (name: string) => [...document.querySelectorAll('[role="dialog"] button')].find(({ textContent }) => textContent === name);
+
+    click(link());
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Opens example.com.");
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    click(button("Cancel"));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+
+    click(link());
+    click(button("Open link"));
+    expect(open).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/example\.com\/news/), "_blank", "noopener,noreferrer");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    open.mockRestore();
   });
 });
 

@@ -9,7 +9,9 @@ import {
   oneClickUnsubscribeUrl,
   registerMailLinks,
   resolveMailLink,
+  splitMailLinkUrl,
   startMailLinkResponder,
+  takeMailLinkClick,
   takeMailLinkFragment,
 } from "@/lib/mail/mail-link-handoff";
 
@@ -115,6 +117,54 @@ describe("mail link handoff", () => {
     intruder.close();
   });
 
+  describe("a click in a mail", () => {
+    const click = (href: string, init: MouseEventInit = {}) => {
+      const frame = document.body.appendChild(document.createElement("iframe"));
+      const body = frame.contentDocument?.body;
+      if (!body) throw new Error("frame has no document");
+      const anchor = body.appendChild(body.ownerDocument.createElement("a"));
+      anchor.setAttribute("href", href);
+      const label = anchor.appendChild(body.ownerDocument.createElement("b"));
+      let link: ReturnType<typeof takeMailLinkClick> = null;
+      let taken = false;
+      body.addEventListener("click", (event) => {
+        link = takeMailLinkClick(event);
+        taken = event.defaultPrevented;
+        event.preventDefault();
+      });
+      label.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
+      frame.remove();
+      return { link, taken };
+    };
+    const handOff = (href: string, text: string) => {
+      const { links, rewriteLink } = createMailLinkRewriter(TOKEN, true);
+      const url = rewriteLink({ href, text });
+      registerMailLinks(links);
+      return url ?? "";
+    };
+
+    it("takes over a plain click on a web link and gives its canonical address", () => {
+      expect(click(handOff("https://b\u00fccher.example/a", "Books"))).toEqual({
+        link: { url: "https://xn--bcher-kva.example/a", text: "Books" },
+        taken: true,
+      });
+    });
+
+    it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }])(
+      "leaves a click with %o to the browser",
+      (init) => {
+        expect(click(handOff("https://example.org/", "site"), init)).toEqual({ link: null, taken: false });
+      },
+    );
+
+    it("leaves mailto links, links it never handed off and other addresses to the browser", () => {
+      const left = { link: null, taken: false };
+      expect(click(handOff("mailto:a@example.org", "Write"))).toEqual(left);
+      expect(click(`${window.location.origin}/mail/link#${TOKEN}.9`)).toEqual(left);
+      expect(click("https://example.org/")).toEqual(left);
+    });
+  });
+
   it("forgets every link when cleared", async () => {
     jest.useFakeTimers();
     registerMailLinks([{ id: `${TOKEN}.0`, href: "mailto:a@example.org", text: "" }]);
@@ -146,5 +196,28 @@ describe("mail link handoff", () => {
     expect(takeMailLinkFragment()).toBe(`${TOKEN}.2`);
     expect(window.location.href).toBe(`${window.location.origin}/mail`);
     expect(takeMailLinkFragment()).toBe("");
+  });
+});
+
+describe("splitMailLinkUrl", () => {
+  it("sets the site apart from the rest of its address", () => {
+    expect(splitMailLinkUrl("https://tickets.example.com:8443/order/1042?id=1#a")).toEqual({
+      before: "https://",
+      host: "tickets.example.com:8443",
+      after: "/order/1042?id=1#a",
+    });
+  });
+
+  it("names the site that opens, not one written before the @", () => {
+    const url = new URL("https://bank.example:x@login.example/bank.example").href;
+    expect(splitMailLinkUrl(url)).toEqual({ before: "https://bank.example:x@", host: "login.example", after: "/bank.example" });
+    expect(splitMailLinkUrl("https://login.example@login.example/@x").before).toBe("https://login.example@");
+  });
+
+  it("keeps the site whole when the text around it is too long to show", () => {
+    const { before, host, after } = splitMailLinkUrl(`https://${"bank.example".repeat(60)}@evil.example/${"a".repeat(900)}`);
+    expect(host).toBe("evil.example");
+    expect(before).toHaveLength(301);
+    expect(after).toHaveLength(301);
   });
 });

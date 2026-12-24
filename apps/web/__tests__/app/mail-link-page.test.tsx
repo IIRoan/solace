@@ -20,11 +20,13 @@ jest.mock("@/lib/mail/mail-link-handoff", () => ({
   openMailDocument: (id?: string) => mockOpenMailDocument(id),
   openMailLinkTarget: (url: string) => mockOpenMailLinkTarget(url),
   resolveMailLink: (id: string) => mockResolveMailLink(id),
+  shownMailLinkUrl: (url: string) =>
+    jest.requireActual<typeof import("@/lib/mail/mail-link-handoff")>("@/lib/mail/mail-link-handoff").shownMailLinkUrl(url),
   takeMailLinkFragment: () =>
     jest.requireActual<typeof import("@/lib/mail/mail-link-handoff")>("@/lib/mail/mail-link-handoff").takeMailLinkFragment(),
 }));
 
-import MailLinkPage from "@/app/(app)/mail/link/page";
+import MailLinkPage from "@/app/mail/link/page";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

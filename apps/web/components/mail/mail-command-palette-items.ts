@@ -72,8 +72,8 @@ export function buildMailPaletteSections(input: {
       id: "mail-reading",
       label: "Reading",
       icon: Mail,
-      description: "Remote images, trusted senders, density, and shortcuts",
-      keywords: ["reading", "display", "images", "trusted", "tracking", "density", "shortcuts", "mark as read"],
+      description: "Remote images, links, trusted senders, density, and shortcuts",
+      keywords: ["reading", "display", "images", "trusted", "tracking", "confirm links", "link popup", "density", "shortcuts", "mark as read"],
     },
     {
       id: "mail-senders",
