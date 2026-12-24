@@ -23,6 +23,7 @@ import { deviceFiles, deviceKeychain, deviceState, fileSystem } from "@/lib/mail
 import { findOutgoingDraft } from "@/lib/mail/outgoing-messages";
 import { noteOutgoingEdit } from "@/lib/mail/outgoing-message-store";
 import { clearMailOfflineSnapshot, loadMailOfflineSnapshot, MAIL_OFFLINE_SNAPSHOT_FILE } from "@/lib/mail/mail-offline-store";
+import { holdVaultUnlock, releaseVaultUnlock } from "@/lib/mail/vault-unlock-gate";
 import { MailComposeProvider, useMailCompose } from "@/providers/MailComposeProvider";
 import { useInterruptedSends } from "./use-interrupted-sends";
 
@@ -124,6 +125,7 @@ describe("a message that was being sent when the app ended", () => {
   beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     jest.clearAllMocks();
+    releaseVaultUnlock();
     clearMailSendAttempts();
     deviceFiles.clear();
     Object.assign(deviceState, { locked: false, room: Infinity, cutsShort: false });
@@ -198,6 +200,34 @@ describe("a message that was being sent when the app ended", () => {
     expect(hasUnansweredMailSend(SCOPE)).toBe(true);
     expect(destroyed).toEqual([]);
     expect(stored()).toHaveLength(2);
+  });
+
+  it("is asked about only once this device is unlocked, since the server refuses every request before that", async () => {
+    await inAnEarlierLaunch(submit);
+    holdVaultUnlock();
+    const server = { online: false, accepted: true };
+    await launch(server);
+    await until(() => Boolean(findOutgoingDraft("draft-final")));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(mockToast).not.toHaveBeenCalled();
+    server.online = true;
+    releaseVaultUnlock();
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls).toEqual([["Your message was sent."]]);
+  });
+
+  it("is offered again after a while when this device cannot unlock without a connection", async () => {
+    await inAnEarlierLaunch(submit);
+    holdVaultUnlock();
+    const timers = jest.spyOn(globalThis, "setTimeout");
+    const giveUp = () => timers.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+    await launch({ online: false, accepted: true });
+    await until(() => Boolean(giveUp()));
+    expect(mockToast).not.toHaveBeenCalled();
+    await act(async () => giveUp()?.());
+    timers.mockRestore();
+    await until(() => mockToast.mock.calls.length > 0);
+    expect(mockToast.mock.calls[0]?.slice(0, 2)).toEqual(["Couldn't confirm your message was sent.", "error"]);
   });
 
   it("holds its draft back before the mailbox is there to ask", async () => {

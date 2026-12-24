@@ -201,7 +201,7 @@ it.each(["succeeded", "failed"])("waits for a refresh that a star interrupted, w
   expect(list.rows).toEqual(["m2", "m3", "m4", "m5"]);
 });
 
-it("says so when the refresh that starts again after a star fails, and loads the page once it is asked for again", async () => {
+it.each(["is still wanted", "was read meanwhile"])("tells of a refresh that fails after a star only while the page %s", async (page) => {
   readPage.mockImplementationOnce(() => new Promise(() => {}));
   await step(() => list.pull());
   await scrollTo(1);
@@ -210,16 +210,15 @@ it("says so when the refresh that starts again after a star fails, and loads the
     resume = await cancelMailMessageReads(client, [["mail", "messages"]]);
   });
   await starFirst();
-  expect(mockToast).not.toHaveBeenCalled();
+  if (page === "was read meanwhile") await scrollTo(1);
   readPage.mockImplementationOnce(() => new Promise((_resolve, reject) => setTimeout(() => reject(new MailServerError("serverFail")), 20)));
   await act(async () => {
     resume().catch(() => undefined);
     await jest.advanceTimersByTimeAsync(100);
   });
-  expect(mockToast).toHaveBeenCalledTimes(1);
+  expect(mockToast).toHaveBeenCalledTimes(page === "is still wanted" ? 1 : 0);
   await scrollTo(1);
-  expect(list.rows).toEqual(["m1", "m2", "m3", "m4"]);
-  expect(mockToast).toHaveBeenCalledTimes(1);
+  expect(list.rows.slice(0, 4)).toEqual(["m1", "m2", "m3", "m4"]);
 });
 
 it("says once per folder that a page failed, and nothing while the connection card says it", async () => {

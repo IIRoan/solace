@@ -21,13 +21,12 @@ import {
   decryptMailMessage,
   decryptPgpMimeMessage,
   clearVaultCache,
-  holdVaultUnlock,
-  releaseVaultUnlock,
   isVaultLoaded,
   isMailVaultCurrent,
   saveVaultLabels,
   type MailDecryptResult,
 } from "./mail-crypto";
+import { holdVaultUnlock, releaseVaultUnlock } from "./vault-unlock-gate";
 import type { MailRuntime } from "./mail-runtime";
 import { resolveDisplayAttachments } from "./message-security";
 

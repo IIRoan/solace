@@ -94,7 +94,7 @@ export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number, l
     paging.isRefreshing = isRefreshing;
     if (!hasEnded) return;
     if (!isError) readOwedPage().catch(() => undefined);
-    else if (paging.isInterrupted) tellOnce(paging, toast, error);
+    else if (paging.isInterrupted && paging.isOwed) tellOnce(paging, toast, error);
     paging.isInterrupted = false;
   }, [error, isError, isRefreshing, listId, toast]);
 

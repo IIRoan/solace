@@ -42,6 +42,7 @@ import {
   saveCachedPrivateKey,
 } from "./mail-password-cache";
 import { unwrapVaultSecret } from "./vault-secret";
+import { releaseVaultUnlock, waitForVaultUnlock } from "./vault-unlock-gate";
 import { extractPgpMimeCiphertextBlobId } from "./message-security";
 import type {
   JmapAttachment,
@@ -106,26 +107,10 @@ let cachedVault: UnlockedVault | null = null;
 let vaultScope: SessionDataScope | null = null;
 let vaultGeneration = 0;
 let vaultLoadingPromise: Promise<UnlockedVault> | null = null;
-let unlockGate: Promise<void> | null = null;
-let openUnlockGate: (() => void) | null = null;
 
 /** Whether the vault still opens with the same key; saving labels replaces the vault object but not the key. */
 export function isMailVaultCurrent(vault: UnlockedVault): boolean {
   return cachedVault?.privateKey === vault.privateKey;
-}
-
-/** Warm starts render mail before the E2EE session exists; unlocks wait for it instead of failing. */
-export function holdVaultUnlock(): void {
-  if (unlockGate) return;
-  unlockGate = new Promise<void>((resolve) => {
-    openUnlockGate = resolve;
-  });
-}
-
-export function releaseVaultUnlock(): void {
-  openUnlockGate?.();
-  openUnlockGate = null;
-  unlockGate = null;
 }
 
 /** Clears the in-memory vault cache; call on sign-out or when the vault must reload. */
@@ -215,7 +200,7 @@ export async function ensureVaultLoaded(): Promise<UnlockedVault> {
     isSessionDataScopeCurrent(scope) && generation === vaultGeneration;
   if (!current()) throw new Error("The mail session ended.");
   if (cachedVault && vaultScope === scope) return cachedVault;
-  if (unlockGate) await unlockGate;
+  await waitForVaultUnlock();
   if (!current()) throw new Error("The mail session ended.");
   if (cachedVault && vaultScope === scope) return cachedVault;
   if (vaultLoadingPromise && vaultScope === scope) return vaultLoadingPromise;

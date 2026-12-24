@@ -9,8 +9,6 @@ import { clearAttachmentCache } from "./mail/attachment-cache";
 import {
   clearVaultCache,
   ensureVaultLoaded,
-  holdVaultUnlock,
-  releaseVaultUnlock,
 } from "./mail/mail-crypto";
 import { createLogger } from "@workspace/logger";
 import { mailApiService } from "@workspace/native-core/lib/api";
@@ -34,6 +32,7 @@ import {
   resetMailSync,
   setMailSyncState,
 } from "./mail/mail-sync";
+import { holdVaultUnlock, releaseVaultUnlock } from "./mail/vault-unlock-gate";
 
 const log = createLogger("mail-session");
 const RUNTIME_STALE_MS = 5 * 60_000;

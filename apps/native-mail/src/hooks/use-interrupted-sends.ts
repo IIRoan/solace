@@ -26,6 +26,7 @@ import {
   takeUnreadableNotice,
   waitingInterruptedSends,
 } from "@/lib/mail/interrupted-sends";
+import { waitForVaultUnlock } from "@/lib/mail/vault-unlock-gate";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import {
   noteOutgoingAccepted,
@@ -41,6 +42,8 @@ import { earlierVersionNotice, MAY_BE_SENT, useFailedSend } from "./use-failed-s
 import { useHeldSendToast } from "./use-held-send-toast";
 
 const log = createLogger("native-interrupted-sends");
+/** Without a connection a device never unlocks, and the user should still hear about the message. */
+const UNLOCK_WAIT_MS = 10_000;
 const NEVER_SUBMITTED = "Solace closed before this message was sent. Press Send to send it now.";
 const MAYBE_SUBMITTED = "Solace closed while this message was being sent, so it may have gone out. Check Sent before you send it again.";
 const ATTACHMENTS_LOST = "Some attachments couldn't be read on this device, so add them again.";
@@ -70,6 +73,8 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
   const settle = async (message: OutgoingCopy, mailbox: MailRuntime, session: SessionDataScope) => {
     const { sendScope, attempt, edited, draft, fields, attachments } = message;
     const isCurrent = () => isSessionDataScopeCurrent(session);
+    if (attempt) await Promise.race([waitForVaultUnlock(), new Promise((resolve) => setTimeout(resolve, UNLOCK_WAIT_MS))]);
+    if (!isCurrent()) return;
     const answer = attempt
       ? await mailbox.client
           .confirmSend(mailbox.session, attempt, {

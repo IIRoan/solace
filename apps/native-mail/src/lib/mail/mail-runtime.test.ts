@@ -1,6 +1,8 @@
 import { resolveMailServerPolicy } from "@workspace/calendar-core";
 import { StalwartJmapClient } from "./jmap-client";
+import { createServerMailTokenManager } from "./mail-api";
 import { refreshMailRuntimePolicy, restoreMailRuntime, type MailRuntime } from "./mail-runtime";
+import { holdVaultUnlock, releaseVaultUnlock } from "./vault-unlock-gate";
 
 jest.mock("./mail-api", () => ({
   createServerMailTokenManager: jest.fn(() => ({ getAccessToken: jest.fn() })),
@@ -76,5 +78,19 @@ describe("mail runtime encryption status", () => {
     const runtime = createRuntime();
     jest.mocked(runtime.client.getAccountSettings).mockResolvedValue({ encryptionAtRest: { "@type": "Aes256" } });
     await expect(refreshMailRuntimePolicy(runtime)).rejects.toThrow("require an update");
+  });
+
+  it("shares no mail token that was asked for before this device unlocked, which the server refuses", async () => {
+    const refused = { getAccessToken: jest.fn(() => new Promise<string>(() => undefined)), clear: jest.fn() };
+    const fresh = { getAccessToken: jest.fn(async () => "fresh-token"), clear: jest.fn() };
+    jest.mocked(createServerMailTokenManager).mockReturnValueOnce(refused).mockReturnValueOnce(fresh);
+    holdVaultUnlock();
+    restoreMailRuntime(createRuntime());
+    const getAccessToken = jest.mocked(StalwartJmapClient).mock.lastCall?.[0].getAccessToken;
+    void getAccessToken?.();
+    expect(refused.getAccessToken).toHaveBeenCalledTimes(1);
+    releaseVaultUnlock();
+    await Promise.resolve();
+    await expect(getAccessToken?.()).resolves.toBe("fresh-token");
   });
 });
