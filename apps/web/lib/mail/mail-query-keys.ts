@@ -48,6 +48,6 @@ export type MailMailboxMessagesCache = {
   messages: JmapEmailMessage[];
   /** The server has older mail than the loaded pages. */
   hasMore: boolean;
-  /** When the last mail of the loaded pages came in; older mail in the list was opened, synced or restored and says nothing about what lies between. */
-  loadedTo?: string;
+  /** The last mail of the loaded pages; older mail in the list was opened, synced or restored and says nothing about what lies between. */
+  loadedTo?: Pick<JmapEmailMessage, "id" | "receivedAt">;
 };

@@ -41,6 +41,7 @@ import {
   type JmapPgpMimeCiphertext,
   type MailSendHold,
   type MailListFilters,
+  type MailMailboxRestore,
   type MailSearchFieldValues,
   type MailUnsubscribeTarget,
   type SentJmapMessage,
@@ -375,6 +376,13 @@ function resolveTrashMailboxId(runtime: MailRuntime | undefined) {
   return getPrimaryMailboxId(runtime?.mailboxes ?? [], "trash");
 }
 
+/** Without a Trash folder nothing moves, because mail that was only thrown away must stay recoverable. */
+function requireTrashMailboxId(runtime: MailRuntime): string {
+  const trashMailboxId = resolveTrashMailboxId(runtime);
+  if (!trashMailboxId) throw new Error("Trash folder not found.");
+  return trashMailboxId;
+}
+
 /** Message ids the user marked unread while viewing — skip mark-as-read until they leave. */
 const suppressMarkAsReadIds = new Set<string>();
 
@@ -402,14 +410,12 @@ function patchSingleMessageInCache(
 /** One message leaving its mailbox; the outcome travels with it because the reader that started it is usually gone by then. */
 export interface MailRemovalInput {
   messageId: string;
-  onRemoved?: (snapshot: MailMoveSnapshot | undefined) => void;
+  /** `left` is the mail a permanent delete left alone because it was no longer in the folder. */
+  onRemoved?: (snapshot: MailMoveSnapshot | undefined, left: MailMailboxRestore[]) => void;
   onRemoveFailed?: (error: Error) => void;
 }
 
-export function useMailMutations(
-  runtime: MailRuntime | undefined,
-  mailboxId: string | null,
-) {
+export function useMailMutations(runtime: MailRuntime | undefined) {
   const queryClient = useQueryClient();
 
   /** Mutations are only reachable with a connected mailbox, but a race must reject cleanly instead of crashing. */
@@ -487,27 +493,23 @@ export function useMailMutations(
 
   const settleRemoval = {
     mutationKey: MAIL_MOVE_MUTATION_KEY,
-    onSuccess: (_data: unknown, input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) => {
-      if (isMoveSessionCurrent(snapshot)) input.onRemoved?.(snapshot);
+    onSuccess: (left: MailMailboxRestore[] | void, input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) => {
+      if (isMoveSessionCurrent(snapshot)) input.onRemoved?.(snapshot, left ?? []);
     },
     onError: (error: Error, input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) => {
       if (!isMoveSessionCurrent(snapshot)) return;
       rollbackOptimisticMove(queryClient, snapshot);
       input.onRemoveFailed?.(error);
     },
-    onSettled: (_data: unknown, _error: unknown, _input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) =>
-      invalidateMoveLists(queryClient, snapshot),
+    onSettled: (left: MailMailboxRestore[] | void, _error: unknown, _input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) =>
+      invalidateMoveLists(queryClient, snapshot, left ?? []),
   };
 
   const moveToTrash = useMutation({
     ...settleRemoval,
     mutationFn: ({ messageId }: MailRemovalInput) => {
       const rt = requireRuntime();
-      return rt.client.moveToTrash(
-        rt.session,
-        messageId,
-        resolveTrashMailboxId(runtime),
-      );
+      return rt.client.moveToMailbox(rt.session, messageId, requireTrashMailboxId(rt));
     },
     onMutate: ({ messageId }) =>
       beginOptimisticMove(
@@ -519,9 +521,9 @@ export function useMailMutations(
 
   const deleteMessage = useMutation({
     ...settleRemoval,
-    mutationFn: ({ messageId }: MailRemovalInput) => {
+    mutationFn: ({ messageId, folderId }: MailRemovalInput & { folderId: string }) => {
       const rt = requireRuntime();
-      return rt.client.deleteMessage(rt.session, messageId);
+      return rt.client.destroyMessagesIn(rt.session, [messageId], folderId);
     },
     onMutate: ({ messageId }) =>
       beginOptimisticMove(queryClient, [messageId], null),
@@ -625,23 +627,14 @@ export function useMailMutations(
     },
   });
 
-  const resolveBulkTrashTarget = () => {
-    const trashId = resolveTrashMailboxId(runtime);
-    return mailboxId === trashId ? null : trashId;
-  };
-
   const bulkMoveToTrash = useMutation({
     mutationKey: MAIL_MOVE_MUTATION_KEY,
     mutationFn: (messageIds: string[]) => {
       const rt = requireRuntime();
-      return rt.client.bulkMoveToTrash(
-        rt.session,
-        messageIds,
-        resolveBulkTrashTarget(),
-      );
+      return rt.client.bulkMoveToMailbox(rt.session, messageIds, requireTrashMailboxId(rt));
     },
     onMutate: (messageIds) =>
-      beginOptimisticMove(queryClient, messageIds, resolveBulkTrashTarget()),
+      beginOptimisticMove(queryClient, messageIds, resolveTrashMailboxId(runtime)),
     onError: (_error, _messageIds, snapshot) =>
       rollbackOptimisticMove(queryClient, snapshot),
     // Resolve only after the refetch so swiped rows are gone before they reset.
@@ -669,16 +662,16 @@ export function useMailMutations(
 
   const bulkDestroyMessages = useMutation({
     mutationKey: MAIL_MOVE_MUTATION_KEY,
-    mutationFn: (messageIds: string[]) => {
+    mutationFn: ({ messageIds, folderId }: { messageIds: string[]; folderId: string }) => {
       const rt = requireRuntime();
-      return rt.client.bulkDestroyMessages(rt.session, messageIds);
+      return rt.client.destroyMessagesIn(rt.session, messageIds, folderId);
     },
-    onMutate: (messageIds) =>
+    onMutate: ({ messageIds }) =>
       beginOptimisticMove(queryClient, messageIds, null),
-    onError: (_error, _messageIds, snapshot) =>
+    onError: (_error, _input, snapshot) =>
       rollbackOptimisticMove(queryClient, snapshot),
-    onSettled: (_data, _error, _messageIds, snapshot) =>
-      invalidateMoveLists(queryClient, snapshot),
+    onSettled: (left, _error, _input, snapshot) =>
+      invalidateMoveLists(queryClient, snapshot, left),
   });
 
   const emptyMailbox = useMutation({

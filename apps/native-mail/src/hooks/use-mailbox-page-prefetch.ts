@@ -1,21 +1,29 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import type { ListViewToken } from "react-native";
+import { mailErrorMessage, onServiceRecovered } from "@workspace/calendar-core";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { shouldPrefetchNextMailboxPage } from "@/lib/mail/mail-pagination";
+import type { useMailboxMessages } from "@/lib/mail/use-mail";
 
-type NextPageQuery = {
-  hasNextPage: boolean;
-  isFetchingNextPage: boolean;
-  fetchNextPage: () => Promise<unknown>;
-};
+type NextPageQuery = Pick<
+  ReturnType<typeof useMailboxMessages>,
+  "hasNextPage" | "isFetching" | "isFetchingNextPage" | "isFetchNextPageError" | "fetchNextPage" | "refetch"
+>;
 
 /** Loads the next mailbox page while a page of rows is still below the viewport. */
 export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number) {
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
+  const { hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError, fetchNextPage, refetch } = query;
+  const { toast } = useToast();
   const requestedRef = useRef(false);
-  const loadAheadRef = useRef<(lastVisibleIndex: number) => void>(() => {});
+  const failedRef = useRef(false);
+  const loadAheadRef = useRef<(lastVisibleIndex: number) => Promise<void>>(async () => {});
 
   useEffect(() => {
-    loadAheadRef.current = (lastVisibleIndex) => {
+    failedRef.current = isFetchNextPageError;
+  }, [isFetchNextPageError]);
+
+  useEffect(() => {
+    loadAheadRef.current = async (lastVisibleIndex) => {
       // Query state lags one render behind a request, so guard against a second call cancelling the first.
       if (requestedRef.current) return;
       if (
@@ -29,17 +37,26 @@ export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number) {
         return;
       }
       requestedRef.current = true;
-      // A failed prefetch just stops loading ahead; pull-to-refresh retries it.
-      void fetchNextPage()
-        .finally(() => {
-          requestedRef.current = false;
-        })
-        .catch(() => undefined);
+      const readOn = async () => {
+        // A next page cancels a refresh under way and starts by its old rows, so mail that moved up since would be skipped.
+        if (isFetching) await refetch({ cancelRefetch: false });
+        const { isFetchNextPageError: failed, error } = await fetchNextPage({ cancelRefetch: false });
+        if (failed) toast(mailErrorMessage(error, "Could not load more messages. Pull down to try again."), "error");
+      };
+      await readOn().finally(() => {
+        requestedRef.current = false;
+      });
     };
-  }, [fetchNextPage, hasNextPage, isFetchingNextPage, rowCount]);
+  }, [fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, refetch, rowCount, toast]);
 
+  const retryFailedPage = useEffectEvent(async () => {
+    if (isFetchNextPageError) await loadAheadRef.current(Number.MAX_SAFE_INTEGER);
+  });
+  useEffect(() => onServiceRecovered("mail", () => retryFailedPage()), []);
+
+  // The loading row that goes away after a failure counts as a new end, so only a scroll or mail answering again retries.
   const onEndReached = () => {
-    loadAheadRef.current(Number.MAX_SAFE_INTEGER);
+    if (!failedRef.current) loadAheadRef.current(Number.MAX_SAFE_INTEGER).catch(() => undefined);
   };
 
   // FlatList rejects a changing onViewableItemsChanged, so this stays stable and reads the latest state via ref.
@@ -54,7 +71,7 @@ export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number) {
         lastVisibleIndex = token.index;
       }
     }
-    if (lastVisibleIndex >= 0) loadAheadRef.current(lastVisibleIndex);
+    if (lastVisibleIndex >= 0) loadAheadRef.current(lastVisibleIndex).catch(() => undefined);
   };
 
   return { onEndReached, onViewableItemsChanged };

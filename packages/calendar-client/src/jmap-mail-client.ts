@@ -1290,24 +1290,6 @@ export abstract class JmapMailClient {
     assertSuccessfulJmapResponses(envelope, context);
   }
 
-  moveToTrash(
-    session: JmapSession,
-    messageId: string,
-    trashMailboxId: string | null,
-  ): Promise<void> {
-    return this.bulkMoveToTrash(session, [messageId], trashMailboxId);
-  }
-
-  bulkMoveToTrash(
-    session: JmapSession,
-    messageIds: string[],
-    trashMailboxId: string | null,
-  ): Promise<void> {
-    return trashMailboxId
-      ? this.bulkMoveToMailbox(session, messageIds, trashMailboxId)
-      : this.bulkDestroyMessages(session, messageIds);
-  }
-
   moveToMailbox(
     session: JmapSession,
     messageId: string,
@@ -1420,18 +1402,6 @@ export abstract class JmapMailClient {
     };
     for (const chunk of chunkArray(messageIds, this.getEmailGetChunkSize())) await changeChunk(chunk, 1);
     return left;
-  }
-
-  async bulkDestroyMessages(
-    session: JmapSession,
-    messageIds: string[],
-  ): Promise<void> {
-    if (!messageIds.length) return;
-    const method = buildEmailDestroyMethodCall(
-      this.requirePrimaryAccountId(session),
-      messageIds,
-    );
-    await this.applyEmailSet(session, method, "Delete messages");
   }
 
   /** Deletes for good what is in a folder now; mail that comes in once `onListed` was called stays, and so does what left the folder first, which is returned with where it is. */

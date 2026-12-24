@@ -936,7 +936,7 @@ describe("lists read around a move", () => {
     const old = { ...row("m9"), receivedAt: "2026-11-01T10:00:00.000Z" };
     queryClient.setQueryData(mailQueryKeys.message("m9"), old);
     const messages = ["m1", "m2", "m3"].map((id) => row(id));
-    const paging = { hasMore: true, loadedTo: row("m3").receivedAt };
+    const paging = { hasMore: true, loadedTo: row("m3") };
     queryClient.setQueryData(mailQueryKeys.mailboxMessages("inbox"), { messages, ...paging });
     await move(["m9"]);
     await flush();

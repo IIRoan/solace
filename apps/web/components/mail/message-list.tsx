@@ -118,6 +118,7 @@ export interface MessageListProps {
   onLoadMore?: () => void;
   hasMore?: boolean;
   isLoadingMore?: boolean;
+  loadMoreFailed?: boolean;
   showLabelChips?: boolean;
   threadExpandEnabled?: boolean;
   onExpandThread?: (threadId: string) => Promise<JmapEmailMessage[]> | void;
@@ -157,6 +158,7 @@ export function MessageList({
   onLoadMore,
   hasMore,
   isLoadingMore,
+  loadMoreFailed,
   showLabelChips = true,
   threadExpandEnabled = true,
   onExpandThread,
@@ -270,7 +272,7 @@ export function MessageList({
         primaryIds={primaryIds}
         interaction={interaction}
         presentation={presentation}
-        pagination={{ hasMore, isLoadingMore, onLoadMore }}
+        pagination={{ hasMore, isLoadingMore, loadMoreFailed, onLoadMore }}
         selectionActive={hasBulkSelection}
       />
       {hasBulkSelection ? (

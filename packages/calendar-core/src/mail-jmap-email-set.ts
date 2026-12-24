@@ -1542,6 +1542,12 @@ export function describeMailRestore(restored: number, total: number): string {
     : "These messages were moved or deleted since, so there is nothing to undo.";
 }
 
+/** Tells how deleting mail for good ended; mail that had left the folder it was deleted from stays. */
+export function describeMailDelete(deleted: number): string {
+  if (deleted === 0) return "Nothing was deleted, because this mail was moved or deleted elsewhere.";
+  return deleted === 1 ? "Message deleted." : `Deleted ${deleted} messages.`;
+}
+
 /** Applies a change to a mailbox's first page until it is drained; stops when a batch makes no progress so a refusing server cannot loop forever. */
 export async function drainMailboxInBatches({
   listIds,

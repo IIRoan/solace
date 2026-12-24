@@ -38,7 +38,7 @@ export function useComposeLeave({
   onClose,
 }: ComposeLeaveInput) {
   const { toast } = useToast();
-  const { moveToTrash } = useMailMutations(runtime, null);
+  const { moveToTrash } = useMailMutations(runtime);
   const { draftId, attachments } = form;
   const isDirty = hasUserContent || attachments.length > 0;
   useUnsavedWork(() => isDirty);

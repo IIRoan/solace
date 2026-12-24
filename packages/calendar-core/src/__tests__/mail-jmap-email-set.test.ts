@@ -5,6 +5,7 @@ import {
   buildEmailRestoreMailboxesMethodCall,
   buildUnreadMailboxQueryMethodCall,
   collectMailboxRestores,
+  describeMailDelete,
   describeMailRestore,
   drainMailboxInBatches,
   mailFoldersKey,
@@ -63,6 +64,14 @@ describe("what an Undo of a move reached", () => {
     expect(describeMailRestore(2, 3)).toBe("Restored 2 of 3 messages. The rest were moved or deleted since.");
     expect(describeMailRestore(0, 1)).toBe("This message was moved or deleted since, so there is nothing to undo.");
     expect(describeMailRestore(0, 2)).toBe("These messages were moved or deleted since, so there is nothing to undo.");
+  });
+
+  it("tells what a permanent delete did", () => {
+    expect([0, 1, 3].map(describeMailDelete)).toEqual([
+      "Nothing was deleted, because this mail was moved or deleted elsewhere.",
+      "Message deleted.",
+      "Deleted 3 messages.",
+    ]);
   });
 });
 

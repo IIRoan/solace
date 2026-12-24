@@ -732,35 +732,16 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     );
     const client = createClient(fetcher);
     await client.restoreMessageMailboxes(session, [], "trash");
-    await client.bulkDestroyMessages(session, []);
+    await client.destroyMessagesIn(session, [], "trash");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("rejects a bulk delete the server refused", async () => {
-    const fetcher = jest.fn(async (_url: string, _init?: RequestInit) =>
-      jsonOk({
-        methodResponses: [
-          [
-            "Email/set",
-            {
-              notDestroyed: {
-                m2: { type: "forbidden", description: "Denied" },
-              },
-            },
-            "c1",
-          ],
-        ],
-      }),
+  it("rejects a delete the server refused, in part too", async () => {
+    const fetcher = answers(
+      ["m1", "m2"].map((id) => ({ id, mailboxIds: { trash: true } })),
+      { destroyed: ["m1"], notDestroyed: { m2: { type: "forbidden", description: "Denied" } } },
     );
-    await expect(
-      createClient(fetcher).bulkDestroyMessages(session, ["m1", "m2"]),
-    ).rejects.toThrow("Denied");
-    expect(
-      parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[0][1],
-    ).toEqual({
-      accountId: "acc1",
-      destroy: ["m1", "m2"],
-    });
+    await expect(createClient(fetcher).destroyMessagesIn(session, ["m1", "m2"], "trash")).rejects.toThrow("Denied");
   });
 
   it("empties a mailbox of what it held, and tells what another device took out of it first", async () => {

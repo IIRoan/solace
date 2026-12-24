@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Alert } from "react-native";
-import { mailErrorMessage } from "@workspace/calendar-core";
+import { describeMailDelete, mailErrorMessage } from "@workspace/calendar-core";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import type { useMailMutations } from "@/lib/mail/use-mail";
 import {
@@ -16,6 +16,8 @@ interface MailBulkActionsParams {
   mutations: ReturnType<typeof useMailMutations>;
   runtime: MailRuntime | undefined;
   mailboxes: JmapMailbox[];
+  /** The folder whose mail is selected. */
+  mailboxId: string | null;
   labels: LabelDef[];
   isInTrash: boolean;
   bulkIds: string[];
@@ -32,6 +34,7 @@ export function useMailBulkActions({
   mutations,
   runtime,
   mailboxes,
+  mailboxId,
   labels,
   isInTrash,
   bulkIds,
@@ -98,19 +101,19 @@ export function useMailBulkActions({
   };
 
   const handleBulkDeleteForever = () => {
-    if (bulkIds.length === 0) return;
+    if (bulkIds.length === 0 || !mailboxId) return;
     closeSheet();
-    const ids = bulkIds;
-    Alert.alert("Delete forever?", deleteForeverPrompt(ids.length), [
+    const input = { messageIds: bulkIds, folderId: mailboxId };
+    Alert.alert("Delete forever?", deleteForeverPrompt(bulkIds.length), [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
         style: "destructive",
         onPress: () =>
-          bulkDestroyMessages.mutate(ids, {
-            onSuccess: () => {
+          bulkDestroyMessages.mutate(input, {
+            onSuccess: (left) => {
               clearSelection();
-              toast(`Permanently deleted ${messageCountLabel(ids.length)}`);
+              toast(describeMailDelete(input.messageIds.length - left.length));
             },
             onError: (error) =>
               toast(

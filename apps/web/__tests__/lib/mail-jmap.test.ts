@@ -203,21 +203,6 @@ describe("StalwartJmapClient", () => {
     });
   });
 
-  it("rejects a partially refused bulk delete even when the HTTP request succeeds", async () => {
-    const client = new StalwartJmapClient({
-      baseUrl: "http://localhost",
-      accessToken: "test-token",
-      fetcher: async () => Response.json({
-        methodResponses: [["Email/set", {
-          destroyed: ["m1"],
-          notDestroyed: { m2: { type: "forbidden" } },
-        }, "c1"]],
-      }),
-    });
-    const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
-    await expect(client.bulkDestroyMessages(session, ["m1", "m2"])).rejects.toThrow("forbidden");
-  });
-
   it("discovers and normalizes the JMAP session through the backend proxy", async () => {
     const fetcher = jest.fn<
       (input: string, init?: RequestInit) => Promise<Response>

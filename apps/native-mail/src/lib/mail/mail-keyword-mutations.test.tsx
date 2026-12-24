@@ -55,7 +55,7 @@ const runtime: MailRuntime = {
 };
 
 function MarkUnread() {
-  const mutations = useMailMutations(runtime, "inbox");
+  const mutations = useMailMutations(runtime);
   return (
     <button
       id="unread"
@@ -69,7 +69,7 @@ function MarkUnread() {
 }
 
 function MarkFolderRead() {
-  const mutations = useMailMutations(runtime, "inbox");
+  const mutations = useMailMutations(runtime);
   return (
     <button
       id="folder-read"
@@ -172,7 +172,7 @@ describe("mail keyword mutations against stale reads", () => {
   it("stars the selection in one mutation and updates both list and detail caches", async () => {
     queryClient.setQueryData(QUERY_KEYS.mailMessage("b"), { id: "b" });
     function Star() {
-      const { bulkSetKeyword } = useMailMutations(runtime, "inbox");
+      const { bulkSetKeyword } = useMailMutations(runtime);
       return <button onClick={() => bulkSetKeyword.mutate({ ids: ["a", "b"], keyword: "$flagged", enabled: true })}>Star</button>;
     }
     await act(async () => root.render(<QueryClientProvider client={queryClient}><Star /></QueryClientProvider>));

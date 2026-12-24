@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { EARLIER_VERSION, EarlierVersionSentError, getMailSendAttemptStore, JmapHttpStatusError, MailServerError, refusedRecipientsNotice, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
+import { EARLIER_VERSION, EarlierVersionSentError, getMailSendAttemptStore, JmapHttpStatusError, MailServerError, refusedRecipientsNotice, reportReachability, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 import { MAIL_LIST_SETTINGS_STORAGE_KEY } from "@/lib/mail/mail-settings-storage";
 
@@ -444,6 +444,7 @@ jest.mock("@/components/mail/message-list", () => ({
     onDelete,
     onArchive,
     hasMore,
+    loadMoreFailed,
     onLoadMore,
     senderListActionFor,
   }: {
@@ -460,13 +461,14 @@ jest.mock("@/components/mail/message-list", () => ({
     onDelete?: (id: string) => void;
     onArchive?: (ids: string[]) => void;
     hasMore?: boolean;
+    loadMoreFailed?: boolean;
     onLoadMore?: () => void;
   }) =>
     messages.length === 0 && !hasMore ? (
       <p>No messages</p>
     ) : (
       <ul>
-        {hasMore ? <li><button type="button" aria-label="Load more" onClick={onLoadMore} /></li> : null}
+        {hasMore ? <li><button type="button" aria-label="Load more" data-failed={loadMoreFailed} onClick={onLoadMore} /></li> : null}
         {messages.map((m) => (
           <li
             key={m.id}
@@ -649,7 +651,7 @@ jest.mock("@/hooks/use-smooth-router", () => ({
 
 import { registerAccountKeyRing } from "@workspace/e2ee";
 import { MailApp } from "@/components/mail/mail-app";
-import { getMailComposeBridge } from "@/components/mail/mail-compose-bridge";
+import { getComposeCloseActionsRef, getMailComposeBridge } from "@/components/mail/mail-compose-bridge";
 import { RouteTransitionProvider } from "@/components/route-transition-provider";
 import { completeAuthNavigation } from "@/lib/auth-navigation";
 import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
@@ -3531,6 +3533,97 @@ describe("MailApp", () => {
       expect(mockJmapClient.getMailboxMessagesAfter).toHaveBeenCalledWith(expect.anything(), "inbox-1", [], 25);
       expect(listedIds()).toEqual(["mail-3"]);
       expect(container.querySelector('[aria-label="Load more"]')).toBeNull();
+    });
+
+    describe("while the next page is on its way", () => {
+      const openFirstPage = async (messages: ReturnType<typeof row>[]) => {
+        await openInbox(messages);
+        mockJmapClient.getMailboxMessages.mockResolvedValue({ messages, total: 9, hasMore: true });
+        await refresh();
+      };
+      const reopenInbox = () =>
+        act(async () => Array.from(container.querySelectorAll("button")).find(({ textContent }) => textContent === "Inbox")?.click());
+      const pagesReadBehind = () =>
+        mockJmapClient.getMailboxMessagesAfter.mock.calls.map(([, , loaded]) => loaded.at(-1)?.id);
+
+      it.each([
+        ["reopening the folder", async () => {
+          mockJmapClient.getMailboxMessageFlags.mockResolvedValue({
+            flags: ["mail-0", "mail-1"].map((id) => ({ id, keywords: {} })), hasMore: true,
+          });
+          mockJmapClient.getMessagesByIds.mockResolvedValue([{ ...row("mail-0"), receivedAt: "2026-05-07T08:00:00.000Z" }]);
+          await reopenInbox();
+        }],
+        ["a manual refresh", async () => {
+          mockJmapClient.getMailboxMessages.mockResolvedValue({
+            messages: [{ ...row("mail-0"), receivedAt: "2026-05-07T08:00:00.000Z" }, row("mail-1")], total: 9, hasMore: true,
+          });
+          await refresh();
+        }],
+      ])("drops it when %s ended the list earlier, and reads behind the new end", async (_, replaceList) => {
+        await openFirstPage([row("mail-1"), row("mail-2")]);
+        const late = deferred<Awaited<ReturnType<StalwartJmapClient["getMailboxMessagesAfter"]>>>();
+        mockJmapClient.getMailboxMessagesAfter.mockReturnValueOnce(late.promise);
+        await press("Load more");
+        await replaceList();
+        const listed = listedIds();
+        expect(listed.slice(0, 2)).toEqual(["mail-0", "mail-1"]);
+
+        await act(async () => late.resolve({ messages: [{ ...row("mail-5"), receivedAt: "2026-01-05T10:00:00.000Z" }], total: 9, hasMore: false }));
+        expect(listedIds()).toEqual(listed);
+        mockJmapClient.getMailboxMessagesAfter.mockResolvedValueOnce({ messages: [row("mail-2")], total: 9, hasMore: true });
+        await press("Load more");
+        expect(pagesReadBehind()).toEqual(["mail-2", "mail-1"]);
+        expect(listedIds()).toEqual(["mail-0", "mail-1", "mail-2"]);
+      });
+
+      it("reads behind the last mail that was loaded, not behind other mail of the same second", async () => {
+        await openFirstPage([row("mail-1"), row("mail-2")]);
+        await deliverSync([row("mail-9")]);
+        expect(listedIds()).toEqual(["mail-1", "mail-2", "mail-9"]);
+        mockJmapClient.getMailboxMessagesAfter.mockResolvedValue({ messages: [], total: 9, hasMore: true });
+        await press("Load more");
+        await press("Trash mail-2");
+        await press("Load more");
+        expect(pagesReadBehind()).toEqual(["mail-2", "mail-1"]);
+      });
+
+      it("waits after a failed page until mail answers again, and says that it stopped", async () => {
+        await openFirstPage([row("mail-1"), row("mail-2")]);
+        const answerAgain = () => act(async () => {
+          reportReachability("mail", false);
+          reportReachability("mail", true);
+        });
+        await answerAgain();
+        expect(pagesReadBehind()).toEqual([]);
+
+        mockJmapClient.getMailboxMessagesAfter.mockRejectedValueOnce(new MailServerError("serverFail"));
+        await press("Load more");
+        expect(container.querySelector('[aria-label="Load more"]')?.getAttribute("data-failed")).toBe("true");
+        expect(mockToastError).toHaveBeenLastCalledWith("Could not load more messages. Refresh to try again.", expect.objectContaining({ id: "mail-load-more" }));
+        mockJmapClient.getMailboxMessagesAfter.mockResolvedValueOnce({ messages: [{ ...row("mail-5"), receivedAt: "2026-01-05T10:00:00.000Z" }], total: 9, hasMore: true });
+        await answerAgain();
+        expect(listedIds()).toEqual(["mail-1", "mail-2", "mail-5"]);
+        expect(container.querySelector('[aria-label="Load more"]')?.getAttribute("data-failed")).toBe("false");
+        await answerAgain();
+        expect(pagesReadBehind()).toEqual(["mail-2", "mail-2"]);
+      });
+
+      it("loads ahead again once the list was refreshed after a failed page", async () => {
+        await openFirstPage([row("mail-1"), row("mail-2")]);
+        mockJmapClient.getMailboxMessagesAfter.mockRejectedValueOnce(new MailServerError("serverFail"));
+        await press("Load more");
+        expect(container.querySelector('[aria-label="Load more"]')?.getAttribute("data-failed")).toBe("true");
+        await refresh();
+        expect(container.querySelector('[aria-label="Load more"]')?.getAttribute("data-failed")).toBe("false");
+      });
+    });
+
+    it("discards a draft only while it is still in Drafts", async () => {
+      await openInbox([row("mail-1")]);
+      mockJmapClient.destroyMessagesIn.mockResolvedValueOnce([]);
+      await act(async () => getComposeCloseActionsRef().current?.discardDraft?.("draft-1"));
+      expect(mockJmapClient.destroyMessagesIn.mock.calls).toEqual([[expect.anything(), ["draft-1"], "drafts-1"]]);
     });
 
     it("leaves mail read that is moved before the server took the read mark", async () => {

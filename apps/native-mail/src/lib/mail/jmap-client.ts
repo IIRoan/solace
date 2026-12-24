@@ -265,10 +265,6 @@ export class StalwartJmapClient extends JmapMailClient {
     );
   }
 
-  deleteMessage(session: JmapSession, messageId: string): Promise<void> {
-    return this.bulkDestroyMessages(session, [messageId]);
-  }
-
   async downloadBlob(
     session: JmapSession,
     blobId: string,

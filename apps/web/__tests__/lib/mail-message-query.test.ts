@@ -105,7 +105,7 @@ describe("mail message query cache", () => {
     const at = (id: string, minute: number, folder = "inbox") =>
       message({ id, mailboxIds: { [folder]: true }, receivedAt: `2026-12-01T10:0${minute}:00.000Z` });
     const held = () => queryClient.getQueryData(mailQueryKeys.mailboxMessages("inbox"));
-    const paging = { hasMore: true, loadedTo: at("old", 2).receivedAt };
+    const paging = { hasMore: true, loadedTo: at("old", 2) };
     seedMailMessageCache(queryClient, "inbox", { messages: [at("new", 3), at("old", 2)], ...paging });
     for (const entry of [at("new", 3, "work"), at("old", 2, "work")]) mergeMessageIntoMailboxCaches(queryClient, entry);
     expect(held()).toEqual({ messages: [], ...paging });

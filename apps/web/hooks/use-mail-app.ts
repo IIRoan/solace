@@ -14,7 +14,9 @@ import {
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  describeMailDelete,
   mailErrorMessage,
+  onServiceRecovered,
   UntrustedMailDomainError,
   createMailSendSessionId,
   createMailSendScopeLifetime,
@@ -221,8 +223,16 @@ function bumpAutoReadNonce(
 const listFromPage = ({ messages, hasMore }: { messages: JmapEmailMessage[]; hasMore: boolean }): MailMailboxMessagesCache => ({
   messages,
   hasMore,
-  loadedTo: messages.at(-1)?.receivedAt,
+  loadedTo: messages.at(-1),
 });
+
+/** The rows that came with pages; behind an older one that was opened or synced, the next page would skip what lies between. */
+function loadedRows({ messages, loadedTo }: MailMailboxMessagesCache): JmapEmailMessage[] {
+  if (!loadedTo) return messages;
+  const end = messages.findIndex(({ id }) => id === loadedTo.id);
+  if (end >= 0) return messages.slice(0, end + 1);
+  return messages.filter(({ receivedAt }) => (receivedAt ?? "") > (loadedTo.receivedAt ?? ""));
+}
 
 /** Rechecks a mailbox page held in memory by its flags and downloads only the messages it does not hold; with none held it loads the first page. */
 async function refreshHeldMailboxPage(
@@ -315,6 +325,7 @@ export function useMailApp() {
   const [isBusy, setIsBusy] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const [loginPassword, setLoginPassword] = useState("");
   const [loadedMailbox, setActiveMailbox] = useState<ActiveMailboxState | null>(
     null,
@@ -1350,6 +1361,7 @@ export function useMailApp() {
     const show = (list: MailMailboxMessagesCache) => {
       if (requestedMailboxRef.current !== mailboxId) return;
       seedMailMessageCache(queryClient, mailboxId, list);
+      setLoadMoreFailed(false);
       setActiveMailbox((cur) =>
         cur ? { ...cur, selectedMailboxId: mailboxId, ...list } : cur,
       );
@@ -1386,37 +1398,44 @@ export function useMailApp() {
   const loadMoreMessages = async () => {
     if (!activeMailbox?.selectedMailboxId || !activeMailbox.hasMore || isLoadingMore) return;
     const { client, session, selectedMailboxId: mailboxId } = activeMailbox;
-    /** The rows that came with pages; behind an older one that was opened or synced, the next page would skip what lies between. */
-    const loadedRows = () => {
-      const current = activeMailboxRef.current;
-      const { messages, loadedTo = "" } = current?.selectedMailboxId === mailboxId ? current : activeMailbox;
-      return messages.filter(({ receivedAt }) => (receivedAt ?? "") >= loadedTo);
-    };
+    const isOpen = (list: ActiveMailboxState | null): list is ActiveMailboxState => list?.selectedMailboxId === mailboxId;
     const pageSize = resolveMailboxMessagesPageSize(
       activeMailbox.mailServerPolicy,
       MAILBOX_MESSAGES_PAGE_SIZE,
     );
     setIsLoadingMore(true);
+    setLoadMoreFailed(false);
     const fetchNextPage = async () => {
-      const page = await mailMoves.readSettled(() =>
-        client.getMailboxMessagesAfter(session, mailboxId, loadedRows(), pageSize),
-      );
+      const page = await mailMoves.readSettled(async () => {
+        const list = isOpen(activeMailboxRef.current) ? activeMailboxRef.current : activeMailbox;
+        const next = await client.getMailboxMessagesAfter(session, mailboxId, loadedRows(list), pageSize);
+        return { ...next, readBehind: list.loadedTo?.id };
+      });
+      // A refresh may have ended the list earlier meanwhile; mail between that end and this page would be missing.
+      const continues = (list: ActiveMailboxState | null): list is ActiveMailboxState =>
+        isOpen(list) && list.loadedTo?.id === page?.readBehind;
       const current = activeMailboxRef.current;
-      if (!page || current?.selectedMailboxId !== mailboxId) return;
+      if (!page || !continues(current)) return;
       const append = ({ messages, loadedTo }: MailMailboxMessagesCache): MailMailboxMessagesCache => ({
         messages: sortMessagesByReceivedAt([...messages, ...appendMailboxMessages(messages, page.messages)]),
         hasMore: page.hasMore,
-        loadedTo: page.messages.at(-1)?.receivedAt ?? loadedTo,
+        loadedTo: page.messages.at(-1) ?? loadedTo,
       });
       seedMailMessageCache(queryClient, mailboxId, append(current));
-      setActiveMailbox((cur) =>
-        cur?.selectedMailboxId === mailboxId ? { ...cur, ...append(cur) } : cur,
-      );
+      setActiveMailbox((cur) => (continues(cur) ? { ...cur, ...append(cur) } : cur));
     };
     await fetchNextPage().catch((error: unknown) => {
       log.error("Failed to load more messages", error);
+      if (!isOpen(activeMailboxRef.current)) return;
+      setLoadMoreFailed(true);
+      toast.error(mailErrorMessage(error, "Could not load more messages. Refresh to try again."), { id: "mail-load-more" });
     }).finally(() => setIsLoadingMore(false));
   };
+
+  const retryFailedPage = useEffectEvent(async () => {
+    if (loadMoreFailed) await loadMoreMessages();
+  });
+  useEffect(() => onServiceRecovered("mail", () => retryFailedPage()), []);
 
   const handleSignIn = async () => {
     const openingSession = getActiveE2eeSession();
@@ -2131,8 +2150,7 @@ export function useMailApp() {
         (inTrash) => activeMailbox.client.destroyMessagesIn(activeMailbox.session, inTrash, trashMailboxId),
         (deleted) => {
           leaveMessages(deleted, options);
-          if (deleted.length === 0) toast("Nothing was deleted, because this mail was moved or deleted elsewhere.");
-          else toast(deleted.length === 1 ? "Message deleted." : `Deleted ${deleted.length} messages.`);
+          toast(describeMailDelete(deleted.length));
         },
       );
     await destroyMessages().catch((error: unknown) => {
@@ -2305,13 +2323,10 @@ export function useMailApp() {
   };
 
   const handleDiscardDraft = async (draftId: string) => {
-    if (!activeMailbox) return;
+    const draftsMailboxId = getPrimaryMailboxId(activeMailbox?.mailboxes ?? [], "drafts");
+    if (!activeMailbox || !draftsMailboxId) return;
     try {
-      await activeMailbox.client.moveToTrash(
-        activeMailbox.session,
-        draftId,
-        null,
-      );
+      await activeMailbox.client.destroyMessagesIn(activeMailbox.session, [draftId], draftsMailboxId);
       setActiveMailbox((current) => {
         if (!current) return current;
         return {
@@ -3235,6 +3250,7 @@ export function useMailApp() {
       const latest = activeMailboxRef.current;
       if (isStillOpen(latest)) {
         seedMailMessageCache(queryClient, mailboxId, mergeInto(latest.messages));
+        setLoadMoreFailed(false);
         setActiveMailbox((current) =>
           isStillOpen(current) ? { ...current, ...mergeInto(current.messages) } : current,
         );
@@ -3607,6 +3623,7 @@ export function useMailApp() {
     loadMoreMessages,
     hasMoreMessages: activeMailbox?.hasMore ?? false,
     isLoadingMore,
+    loadMoreFailed,
     handleManualRefresh,
     isRefreshing,
     handleSignIn,

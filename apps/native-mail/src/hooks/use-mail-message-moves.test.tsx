@@ -3,11 +3,14 @@
 import React, { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MailServerError } from "@workspace/calendar-core";
+import { Alert } from "react-native";
+import { MailServerError, type MailMailboxRestore } from "@workspace/calendar-core";
 import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { MailSelectionProvider, useMailSelection, type MailSelectionContextValue } from "@/providers/MailSelectionProvider";
+import { useMailMutations } from "@/lib/mail/use-mail";
+import { useMailBulkActions } from "./use-mail-bulk-actions";
 import { useMailMessageActions, type MailMessageActions } from "./use-mail-message-actions";
 
 const mockRouter = { back: jest.fn(), canGoBack: jest.fn(() => true), push: jest.fn(), replace: jest.fn() };
@@ -33,24 +36,48 @@ jest.mock("@/lib/mail/account-bootstrap", () => ({}));
 jest.mock("@/lib/mail/outgoing-message-crypto", () => ({}));
 jest.mock("@/lib/search/local-mail-search", () => ({}));
 
-const moveToTrash = jest.fn(async (): Promise<void> => undefined);
 const moveToMailbox = jest.fn(async (): Promise<void> => undefined);
+const bulkMoveToMailbox = jest.fn(async (): Promise<void> => undefined);
+const destroyMessagesIn = jest.fn(async (): Promise<MailMailboxRestore[]> => []);
 const runtime = {
-  client: { moveToTrash, moveToMailbox },
+  client: { moveToMailbox, bulkMoveToMailbox, destroyMessagesIn },
   session: {},
   mailboxes: [{ id: "inbox", role: "inbox" }, { id: "trash", role: "trash" }],
 } as unknown as MailRuntime; // Only the client calls the moves make are exercised.
 
 let actions: MailMessageActions;
+let bulkActions: ReturnType<typeof useMailBulkActions>;
 let selection: MailSelectionContextValue;
 
-function Reader({ id }: { id: string }) {
+function Reader({ id, folder = "inbox" }: { id: string; folder?: string }) {
   const current = useMailMessageActions({
     messageId: id,
-    message: { id, keywords: { $seen: true }, mailboxIds: { inbox: true } },
+    message: { id, keywords: { $seen: true }, mailboxIds: { [folder]: true } },
     runtime,
   });
   useEffect(() => { actions = current; });
+  return null;
+}
+
+function SelectedMail({ ids, folder, connected }: { ids: string[]; folder: string; connected: MailRuntime }) {
+  const mutations = useMailMutations(connected);
+  const current = useMailBulkActions({
+    mutations,
+    runtime: connected,
+    mailboxes: connected.mailboxes,
+    mailboxId: folder,
+    labels: [],
+    isInTrash: folder === "trash",
+    bulkIds: ids,
+    unreadSelectedIds: [],
+    readSelectedIds: [],
+    unflaggedSelectedIds: [],
+    flaggedSelectedIds: [],
+    clearSelection: () => undefined,
+    closeSheet: () => undefined,
+    showMoveToast: mockShowMoveToast,
+  });
+  useEffect(() => { bulkActions = current; });
   return null;
 }
 
@@ -99,18 +126,73 @@ describe("moving the open message with its real mutations", () => {
   const flush = (run: () => void) =>
     act(async () => { run(); await new Promise((resolve) => setTimeout(resolve, 0)); });
 
+  describe("deleting forever", () => {
+    const ELSEWHERE = "Nothing was deleted, because this mail was moved or deleted elsewhere.";
+    const show = (screen: React.ReactNode) =>
+      act(async () => root.render(
+        <QueryClientProvider client={queryClient}><MailSelectionProvider>{screen}</MailSelectionProvider></QueryClientProvider>,
+      ));
+    const confirm = () => flush(() => {
+      const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)?.[2];
+      buttons?.find(({ text }) => text === "Delete")?.onPress?.();
+    });
+    const list = (folder: string) => QUERY_KEYS.mailMessages(folder);
+    const isStale = (folder: string) => queryClient.getQueryState(list(folder))?.isInvalidated;
+    beforeEach(() => {
+      const messages = ["a", "b", "c"].map((id) => ({ id, mailboxIds: { trash: true } }));
+      queryClient.setQueryData(list("trash"), { messages, total: 3 });
+      queryClient.setQueryData(list("inbox"), { messages: [], total: 0 });
+    });
+
+    it.each([
+      ["deletes the open message only from Trash", [], "Message deleted.", false],
+      ["leaves the open message another device took out of Trash", [{ id: "a", mailboxIds: { inbox: true } }], ELSEWHERE, true],
+      ["says so when the open message is gone already", [{ id: "a", mailboxIds: {} }], ELSEWHERE, false],
+    ])("%s", async (_, left, said, isInboxStale) => {
+      destroyMessagesIn.mockResolvedValueOnce(left);
+      await show(<Reader id="a" folder="trash" />);
+      actions.handleMoveToTrash();
+      await confirm();
+      expect(destroyMessagesIn.mock.calls).toEqual([[runtime.session, ["a"], "trash"]]);
+      expect(mockToast.mock.calls).toEqual([[said]]);
+      expect(queryClient.getQueryData(list("trash"))).toMatchObject({ messages: [{ id: "b" }, { id: "c" }] });
+      expect(isStale("inbox")).toBe(isInboxStale);
+    });
+
+    it.each(["trash", "junk"])("deletes selected mail only from %s, and counts what was deleted", async (folder) => {
+      destroyMessagesIn.mockResolvedValueOnce([{ id: "a", mailboxIds: { inbox: true } }]);
+      await show(<SelectedMail ids={["a", "b", "c"]} folder={folder} connected={runtime} />);
+      bulkActions.handleBulkDeleteForever();
+      await confirm();
+      expect(destroyMessagesIn.mock.calls).toEqual([[runtime.session, ["a", "b", "c"], folder]]);
+      expect(mockToast.mock.calls).toEqual([["Deleted 2 messages."]]);
+      expect(isStale("inbox")).toBe(true);
+    });
+
+    it("never deletes mail that was only meant for Trash, also when there is no such folder", async () => {
+      const withoutTrash = { ...runtime, mailboxes: runtime.mailboxes.filter(({ role }) => role !== "trash") };
+      await show(<SelectedMail ids={["a"]} folder="inbox" connected={withoutTrash} />);
+      await flush(() => bulkActions.handleBulkTrash());
+      expect(destroyMessagesIn).not.toHaveBeenCalled();
+      expect(mockToast.mock.calls).toEqual([["Trash folder not found.", "error"]]);
+      await show(<SelectedMail ids={["a"]} folder="inbox" connected={runtime} />);
+      await flush(() => bulkActions.handleBulkTrash());
+      expect(bulkMoveToMailbox.mock.calls).toEqual([[runtime.session, ["a"], "trash"]]);
+    });
+  });
+
   it("goes to the mail list when a push opened the message and nothing is behind it", async () => {
     mockRouter.canGoBack.mockReturnValue(false);
     await open("a");
     await flush(() => actions.handleMoveToTrash());
-    expect(moveToTrash).toHaveBeenCalledTimes(1);
+    expect(moveToMailbox.mock.calls).toEqual([[runtime.session, "a", "trash"]]);
     expect(mockRouter.back).not.toHaveBeenCalled();
     expect(mockRouter.replace.mock.calls).toEqual([["/mail"]]);
   });
 
   it("frees the actions once the move went through, should the reader still be there", async () => {
     const answer = pending<void>();
-    moveToTrash.mockReturnValueOnce(answer.promise);
+    moveToMailbox.mockReturnValueOnce(answer.promise);
     await open("a");
     await flush(() => actions.handleMoveToTrash());
     expect(actions.isActionBusy).toBe(true);
@@ -120,7 +202,7 @@ describe("moving the open message with its real mutations", () => {
   });
 
   it("lists a message again where it was when its move fails", async () => {
-    moveToTrash.mockRejectedValueOnce(new MailServerError("Email/set: forbidden"));
+    moveToMailbox.mockRejectedValueOnce(new MailServerError("Email/set: forbidden"));
     await openFromList("b", ["a", "b", "c"]);
     await flush(() => actions.handleMoveToTrash());
     expect(mockRouter.replace).toHaveBeenCalledWith("/mail/message/c");
@@ -170,7 +252,7 @@ describe("moving the open message with its real mutations", () => {
     "brings nothing back and says nothing when a move is %s after sign-out",
     async (outcome) => {
       const answer = pending<void>();
-      moveToTrash.mockReturnValueOnce(answer.promise);
+      moveToMailbox.mockReturnValueOnce(answer.promise);
       queryClient.setQueryData(QUERY_KEYS.mailMessages("inbox"), { messages: [{ id: "a" }, { id: "b" }], total: 2 });
       await open("a");
       await flush(() => actions.handleMoveToTrash());
