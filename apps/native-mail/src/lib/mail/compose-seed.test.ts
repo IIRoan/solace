@@ -346,14 +346,16 @@ it("quotes a complete cached body but decrypts again for an offline preview", as
 });
 
 it.each([null, " "])("quotes the HTML of an encrypted mail whose text part is %j", async (plaintext) => {
-  const html = "<p>Lunch <b>today</b>?</p>";
-  const cached = { plaintext, html, hasVerifiedSignature: false, signatureVerificationState: "not_signed" as const };
+  const html = '<p>Lunch <b>today</b>?</p><p>Bring:</p><ul><li>bread</li><li><a href="https://example.com/tea">tea</a></li></ul>';
+  const cached = { plaintext, html: `<style>p { color: red }</style>${html}`, hasVerifiedSignature: false, signatureVerificationState: "not_signed" as const };
   const sourceMessage: JmapEmailMessage = { ...source, textBody: [], bodyValues: {}, bodyStructure: { type: "multipart/encrypted" } };
   const sourceContent = await decryptQuoteSource({} as MailRuntime, sourceMessage, cached);
   for (const mode of ["reply", "forward"] as const) {
     const rich = plan({ params: { mode }, sourceMessage, sourceContent, plainTextMode: false });
     expect(rich?.kind === "fields" && rich.fields.htmlBody).toContain(`<div data-quoted-html${mode === "forward" ? '="forward"' : ""}>${html}</div>`);
     const plain = plan({ params: { mode }, sourceMessage, sourceContent });
-    expect(plain?.kind === "fields" && plain.fields.body).toMatch(/Lunch today ?\?/);
+    const quote = "Lunch today?\n\nBring:\n\n- bread\n- tea <https://example.com/tea>";
+    const body = plain?.kind === "fields" ? plain.fields.body : "";
+    expect(body).toContain(`\n${mode === "reply" ? quote.replace(/^/gm, "> ") : quote}`);
   }
 });

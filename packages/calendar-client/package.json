@@ -39,6 +39,7 @@
     "./use-category-delete-pending": "./src/use-category-delete-pending.ts",
     "./use-mail-invitation-event": "./src/use-mail-invitation-event.ts",
     "./use-mail-trust-review": "./src/use-mail-trust-review.ts",
+    "./use-mail-pictures": "./src/use-mail-pictures.ts",
     "./use-sign-out-elsewhere": "./src/use-sign-out-elsewhere.ts",
     "./use-older-key-check": "./src/use-older-key-check.ts",
     "./use-connection-status": "./src/use-connection-status.ts",

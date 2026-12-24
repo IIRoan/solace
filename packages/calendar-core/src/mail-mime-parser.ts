@@ -25,7 +25,7 @@ export type ParsedMailAttachment = {
   content: Uint8Array<ArrayBuffer>;
   /** The HTML already shows this picture where the sender placed it. */
   shownInline?: true;
-  /** Read for what it says, such as an invitation, but no file of its own to list. */
+  /** A nameless calendar part, which belongs to the message; it is a file only when no invitation is shown from it. */
   unlisted?: true;
 };
 
@@ -485,10 +485,11 @@ export function parseMailMimeContent(
       files.push({
         contentId: headers.contentId,
         file: {
-          filename: headers.filename,
           mimeType: headers.type || "application/octet-stream",
           content: decodeLeafBytes(raw, leaf, headers.encoding),
-          ...(headers.disposition !== "attachment" && isInvitationPart(headers) ? { unlisted: true } : {}),
+          ...(headers.disposition !== "attachment" && isInvitationPart(headers)
+            ? { filename: "invite.ics", unlisted: true }
+            : { filename: headers.filename }),
         },
       });
     }

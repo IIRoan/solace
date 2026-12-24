@@ -21,8 +21,8 @@ import { listPreviewSnippet } from "./mail-preview";
 import { classifyMessageEncryption } from "./message-security";
 import type { JmapEmailMessage, LabelDef, MailAccountStatus } from "./types";
 
-// Version 3: snapshots from before the mail domain was pinned are dropped, so a restored config was always checked.
-export const MAIL_OFFLINE_SNAPSHOT_VERSION = 3;
+// Version 4: older snapshots hold decrypted copies without their photos, or with the MIME source as text.
+export const MAIL_OFFLINE_SNAPSHOT_VERSION = 4;
 const MAX_LISTS = 6;
 const MAX_MESSAGES_PER_LIST = MAILBOX_MESSAGES_PAGE_SIZE;
 const MAX_THREADS = 20;
@@ -288,6 +288,8 @@ function captureDecrypted(
       continue;
     }
 
+    // An unencrypted body is in the saved message already, and a restored preview would take its place.
+    if (message.bodyValues && classifyMessageEncryption(message) === "plain") continue;
     const preview = listPreviewSnippet(message, {
       text: result.plaintext,
       html: result.html,

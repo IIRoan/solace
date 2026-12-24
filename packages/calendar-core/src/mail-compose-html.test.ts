@@ -6,6 +6,7 @@ import {
   buildReplyQuoteHtml,
   composeHtmlToPlainText,
   extractComposeInlineImages,
+  finalizeQuotedImages,
   htmlHasUnhydratedInlinePlaceholders,
   INLINE_IMAGE_PLACEHOLDER,
   markComposeCidImages,
@@ -124,6 +125,16 @@ describe("compose seeds", () => {
   });
 });
 
+it("turns a long line into text in linear time and unchanged", () => {
+  const started = performance.now();
+  expect(composeHtmlToPlainText("<".repeat(400_000))).toBe("<".repeat(400_000));
+  expect(composeHtmlToPlainText("<b> a </b>".repeat(100_000))).toBe(" a".repeat(100_000).trim());
+  expect(composeHtmlToPlainText(`<table><tr>${"<td>a</td>".repeat(100_000)}</tr></table>`)).toBe("a\t".repeat(100_000).trim());
+  expect(composeHtmlToPlainText(`<p>${'<a href="https://example.com/x">y</a> '.repeat(50_000)}</p>`)).toBe("y <https://example.com/x> ".repeat(50_000).trim());
+  expect(composeHtmlToPlainText(`a${"<td>".repeat(200_000)}b`)).toBe(`a${"\t".repeat(200_000)}b`);
+  expect(performance.now() - started).toBeLessThan(15_000);
+}, 120_000);
+
 describe("outgoing inline images", () => {
   const image = {
     filename: "chart.png",
@@ -155,4 +166,14 @@ describe("outgoing inline images", () => {
     expect(mime.startsWith("Content-Type: multipart/alternative")).toBe(true);
     expect(mime).toContain("multipart/related");
   });
+});
+
+it("fills loaded quoted pictures and drops only the ones still waiting", () => {
+  const waiting = (cid: string) => `<img src="${INLINE_IMAGE_PLACEHOLDER}" data-cid="${cid}">`;
+  const own = `<img src="data:image/png;base64,${PNG_BASE64}" alt="${INLINE_IMAGE_PLACEHOLDER}">`;
+  const html = `${own}${waiting("a")}<p>${INLINE_IMAGE_PLACEHOLDER}</p>${waiting("b")}`;
+  const sent = finalizeQuotedImages(html, new Map([["a", "data:image/png;base64,AA=="]]));
+  expect(sent).toBe(`${own}<img src="data:image/png;base64,AA==" data-cid="a"><p>${INLINE_IMAGE_PLACEHOLDER}</p>`);
+  expect(htmlHasUnhydratedInlinePlaceholders(html)).toBe(true);
+  expect(htmlHasUnhydratedInlinePlaceholders(sent)).toBe(false);
 });

@@ -704,7 +704,7 @@ describe("mail-crypto", () => {
       expect(result.attachments?.map((file) => file.name)).toEqual(files);
     });
 
-    it("keeps an invitation that came as a calendar part, as text and out of the files", async () => {
+    it("keeps an invitation that came as a calendar part, as text and named as a file", async () => {
       const mime = 'Content-Type: multipart/alternative; boundary="a"\r\n\r\n--a\r\nContent-Type: text/plain\r\n\r\nTrail walk\r\n--a\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n--a--\r\n';
       mockExtractBlobId.mockReturnValue("blob-invitation");
       mockGetBlobAsText.mockResolvedValueOnce("-----BEGIN PGP MESSAGE-----");
@@ -712,8 +712,8 @@ describe("mail-crypto", () => {
       mockDecrypt.mockResolvedValueOnce({ data: mime, signatures: [] });
       mockParseMimeBody.mockImplementationOnce(jest.requireActual("@workspace/calendar-core/mail-mime-parser").parseMailMimeContent);
       const { attachments } = await decryptPgpMimeMessage(buildRuntime(), "invitation", MOCK_BODY_STRUCTURE);
-      expect(attachments).toMatchObject([{ type: "text/calendar", content: "BEGIN:VCALENDAR\nEND:VCALENDAR", unlisted: true }]);
-      expect(resolveDisplayAttachments({ encryption: "pgp_mime", isDecrypting: false, decryptSucceeded: true, decryptedAttachments: attachments })).toEqual([]);
+      expect(attachments).toMatchObject([{ name: "invite.ics", type: "text/calendar", content: "BEGIN:VCALENDAR\nEND:VCALENDAR", unlisted: true }]);
+      expect(resolveDisplayAttachments({ encryption: "pgp_mime", isDecrypting: false, decryptSucceeded: true, decryptedAttachments: attachments })).toEqual(attachments);
     });
 
     it("falls back to raw plaintext when MIME parser throws", async () => {

@@ -8,6 +8,7 @@ import {
   resolveMailReadState,
 } from "@workspace/calendar-core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMailPictures } from "@workspace/calendar-client/use-mail-pictures";
 import { limitMailDisplayContent } from "@workspace/calendar-core/mail-mime-limits";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { useMailMessage, useMailRuntime } from "@/lib/mail/use-mail";
@@ -32,20 +33,19 @@ export function useMailMessageContent(messageId: string) {
 
   const { conversationMessages } =
     useConversationThread(runtime, message);
-  const bodies = message ? extractMessageBodies(message) : null;
+  const { pictures, isLoading: picturesLoading } = useMailPictures(
+    message,
+    runtime
+      ? ({ blobId, name, type }) =>
+          runtime.client.downloadBlob(runtime.session, blobId, name || "inline", type || "application/octet-stream")
+      : null,
+  );
+  const readable = message ? extractMessageBodies(message) : null;
+  const bodies = readable && pictures ? { ...readable, html: pictures.html } : readable;
   const encryption = message ? classifyMessageEncryption(message) : "plain";
   const readsOriginal = Boolean(message && encryption !== "inline_pgp" && mailOriginalBlobId(message));
   const signed = Boolean(message && hasMailMimeSignature(message));
   const isEncrypted = encryption !== "plain" && !readsOriginal && !(signed && encryption === "unknown_encrypted");
-  const unsignedSender = !isEncrypted && !readsOriginal && !signed ? mailSignerAddress(message?.from) : undefined;
-  const { data: savedSigner } = useQuery({
-    queryKey: QUERY_KEYS.mailUnsignedSigner(messageId),
-    enabled: Boolean(runtime && unsignedSender),
-    retry: false,
-    staleTime: 60_000,
-    queryFn: async () => runtime && unsignedSender ? hasSavedExternalSigner(unsignedSender) : false,
-  });
-
   const {
     data: cachedDecryptResult,
     isSuccess: isFreshDecryptSuccess,
@@ -64,6 +64,15 @@ export function useMailMessageContent(messageId: string) {
         throw new Error("Runtime or message not available");
       return decryptEncryptedMessage(runtime, message);
     },
+  });
+
+  const unsignedSender = !isEncrypted && !signed && (!readsOriginal || decryptQueryError) ? mailSignerAddress(message?.from) : undefined;
+  const { data: savedSigner } = useQuery({
+    queryKey: QUERY_KEYS.mailUnsignedSigner(messageId),
+    enabled: Boolean(runtime && unsignedSender),
+    retry: false,
+    staleTime: 60_000,
+    queryFn: async () => runtime && unsignedSender ? hasSavedExternalSigner(unsignedSender) : false,
   });
 
   const hasCompleteCachedBody = Boolean(
@@ -106,9 +115,10 @@ export function useMailMessageContent(messageId: string) {
     truncated: decryptResult ? decryptResult.truncated : bodies?.truncated,
   });
   const isDecrypting =
-    (isEncrypted || readsOriginal) &&
-    !hasCompleteCachedBody &&
-    (isDecryptLoading || isDecryptFetching);
+    picturesLoading ||
+    ((isEncrypted || readsOriginal) &&
+      !hasCompleteCachedBody &&
+      (isDecryptLoading || isDecryptFetching));
   const decryptError =
     isEncrypted && !hasCompleteCachedBody ? decryptQueryError : null;
   const rawHtmlSource = limitMailDisplayContent({
@@ -120,10 +130,9 @@ export function useMailMessageContent(messageId: string) {
     isDecrypting,
     decryptSucceeded: isDecryptSuccess,
     decryptedAttachments: decryptResult?.attachments,
-    messageAttachments: message?.attachments,
+    messageAttachments: pictures?.attachments ?? message?.attachments,
   });
 
-  const invitationParts = decryptResult?.attachments?.filter((attachment) => attachment.unlisted) ?? [];
   const displayAttachmentItems = keyAttachments(messageId, displayAttachments);
   // The conversation the reader's drawer lists; until it loads it is just the open message.
   const threadMessages =
@@ -166,7 +175,7 @@ export function useMailMessageContent(messageId: string) {
     htmlContent,
     plainContent,
     rawHtmlSource,
-    calendarAttachments: [...displayAttachments, ...invitationParts],
+    calendarAttachments: displayAttachments,
     displayAttachmentItems,
   };
 }

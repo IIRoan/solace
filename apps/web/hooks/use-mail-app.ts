@@ -27,7 +27,6 @@ import {
   completeMailSendAttempt,
   normalizeEmailAddress,
   getConversationForMessage,
-  listCalendarAttachmentCandidates,
   collectOwnMailAddresses,
   mailSignerAddress,
   resolveMailSignerReview,
@@ -132,6 +131,7 @@ import { mailQueryKeys, type MailMailboxMessagesCache } from "@/lib/mail/mail-qu
 import { getMailComposeBridge, settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
 import { assertMailVerificationContext, captureMailVerificationContext, resolveMailSenderVerification } from "@/lib/mail/mail-sender-verification";
 import { decryptMessageForCompose } from "@/lib/mail/decrypt-message-for-compose";
+import { useReadableMailParts } from "@/hooks/use-readable-mail-parts";
 import { useConversationDecryptedPreviews } from "@/hooks/use-conversation-decrypted-previews";
 import { replaceSavedDraftInMailboxList } from "@/lib/mail/compose-draft-cache";
 import { getDraftsMailboxId } from "@/lib/mail/draft-utils";
@@ -939,30 +939,40 @@ export function useMailApp() {
       }
       const encState = classifyMessageEncryption(selectedMessage);
       const rawBlob = encState === "inline_pgp" ? null : mailOriginalBlobId(selectedMessage);
+      // The reader shows a checked message only from what was read here, never from the mailbox preview.
+      const showReadableBodies = () => {
+        const shown = limitMailDisplayContent(extractMessageBodies(selectedMessage));
+        setSelectedMessagePlaintext(shown.text);
+        setSelectedMessageDecryptedHtml(shown.html);
+        setSelectedMessageRead({ messageId: selectedMessage.id, state: "decrypted" });
+      };
+      const noteUnsignedSavedSigner = () => {
+        const senderEmail = mailSignerAddress(selectedMessage.from);
+        if (!senderEmail || encState !== "plain" || hasMailMimeSignature(selectedMessage)) return;
+        void (async () => {
+          const verification = await resolveMailSenderVerification({
+            senderEmail, internalDomain: config?.defaultDomain, context: captureMailVerificationContext(), unsigned: true,
+          });
+          if (isCancelled() || verification.senderKeyTrustState?.kind !== "pinned") return;
+          setSelectedMessageSenderKeyTrustState(verification.senderKeyTrustState);
+          showReadableBodies();
+        })().catch(() => { /* An unavailable index cannot establish a saved signer. */ });
+      };
       if (!rawBlob && encState !== "inline_pgp" && encState !== "pgp_mime") {
         queueMicrotask(() => {
           if (isCancelled()) return;
           const signed = hasMailMimeSignature(selectedMessage);
           setSelectedMessagePlaintext(null);
-          setSelectedMessageRead(signed ? { messageId: selectedMessage.id, state: "decrypted" } : null);
           setSelectedMessageDecryptedHtml(null);
+          setSelectedMessageRead(null);
+          if (signed) showReadableBodies();
           setSelectedMessageDecryptedAttachments(null);
           setSelectedMessageSignatureVerificationState(signed ? "unverified" : "not_signed");
           setSelectedMessageSenderKeyTrustState(undefined);
           setSelectedMessageDecryptError(null);
           setSelectedMessageIsDecrypting(false);
         });
-        const senderEmail = mailSignerAddress(selectedMessage.from);
-        if (senderEmail && encState === "plain" && !hasMailMimeSignature(selectedMessage)) {
-          void (async () => {
-            const verification = await resolveMailSenderVerification({
-              senderEmail, internalDomain: config?.defaultDomain, context: captureMailVerificationContext(), unsigned: true,
-            });
-            if (isCancelled() || verification.senderKeyTrustState?.kind !== "pinned") return;
-            setSelectedMessageSenderKeyTrustState(verification.senderKeyTrustState);
-            setSelectedMessageRead({ messageId: selectedMessage.id, state: "decrypted" });
-          })().catch(() => { /* An unavailable index cannot establish a saved signer. */ });
-        }
+        noteUnsignedSavedSigner();
         return;
       }
       queueMicrotask(() => {
@@ -1087,16 +1097,14 @@ export function useMailApp() {
       })().catch((error: unknown) => {
         if (isCancelled()) return;
         if (rawBlob) {
-          const shown = limitMailDisplayContent(extractMessageBodies(selectedMessage));
-          setSelectedMessagePlaintext(shown.text);
-          setSelectedMessageDecryptedHtml(shown.html);
+          showReadableBodies();
           setSelectedMessageDecryptedAttachments(null);
-          setSelectedMessageRead({ messageId: selectedMessage.id, state: "decrypted" });
           setSelectedMessageSignatureVerificationState(
             hasMailMimeSignature(selectedMessage) ? "unverified" : "not_signed",
           );
           setSelectedMessageSenderKeyTrustState(undefined);
           setSelectedMessageIsDecrypting(false);
+          noteUnsignedSavedSigner();
           return;
         }
         log.warn("Failed to decrypt message", error);
@@ -1127,6 +1135,8 @@ export function useMailApp() {
     };
   }, [selectedMessage?.id, selectedMessageBodyLoaded, config, signerRevision]);
 
+  const readableParts = useReadableMailParts(selectedMessageBodyLoaded ? selectedMessage : null, activeMailbox);
+
   const {
     previews: conversationDecryptedPreviews,
     attachments: conversationAttachments,
@@ -1138,65 +1148,6 @@ export function useMailApp() {
     config,
     selectedMessageId: selectedMessage?.id ?? null,
   });
-
-  const loadSelectedCalendarAttachments = useEffectEvent(
-    (isCancelled: () => boolean) => {
-      const mailbox = activeMailboxRef.current;
-      if (!selectedMessage || !mailbox || !selectedMessageBodyLoaded) {
-        return;
-      }
-
-      const encState = classifyMessageEncryption(selectedMessage);
-      if (encState !== "plain") {
-        return;
-      }
-
-      const candidates = listCalendarAttachmentCandidates(selectedMessage);
-      queueMicrotask(() => {
-        if (!isCancelled()) {
-          setSelectedMessageDecryptedAttachments(
-            candidates.length > 0 ? [] : null,
-          );
-        }
-      });
-      if (candidates.length === 0) {
-        return;
-      }
-      void Promise.all(
-        candidates.map(async (candidate) => {
-          const content = await mailbox.client.getBlobAsText(
-            mailbox.session,
-            candidate.blobId,
-          );
-          return {
-            blobId: candidate.blobId,
-            name: candidate.name ?? "invite.ics",
-            type: candidate.type ?? "text/calendar",
-            content,
-          } satisfies MailAttachment;
-        }),
-      )
-        .then((loaded) => {
-          if (!isCancelled()) {
-            setSelectedMessageDecryptedAttachments(loaded);
-          }
-        })
-        .catch((error: unknown) => {
-          if (!isCancelled()) {
-            log.warn("Failed to load calendar invite attachment", error);
-            setSelectedMessageDecryptedAttachments(null);
-          }
-        });
-    },
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    loadSelectedCalendarAttachments(() => cancelled);
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedMessage?.id, selectedMessageBodyLoaded]);
 
   useEffect(() => {
     if (!selectedMessageId) return;
@@ -3564,9 +3515,9 @@ export function useMailApp() {
     selectedMessageRead !== null &&
     selectedMessageRead.messageId === selectedMessage.id &&
     selectedMessageRead.state !== "pending";
-  const selectedDecryptSettled =
-    (selectedEncryption !== "inline_pgp" && selectedEncryption !== "pgp_mime" &&
-      !(selectedMessage && mailOriginalBlobId(selectedMessage))) || selectedReadSettled;
+  const selectedDecryptSettled = !readableParts.picturesLoading &&
+    ((selectedEncryption !== "inline_pgp" && selectedEncryption !== "pgp_mime" &&
+      !(selectedMessage && mailOriginalBlobId(selectedMessage))) || selectedReadSettled);
   // The reader opens only once the thread's earlier messages, the body and its decryption are in, so it never shows half loaded.
   const isSelectedConversationReady =
     selectedMessage !== null &&
@@ -3611,8 +3562,8 @@ export function useMailApp() {
     loadConversationThread,
     setSelectedConversationMessageId: handleSelectConversationMessageId,
     selectedMessagePlaintext,
-    selectedMessageDecryptedHtml,
-    selectedMessageDecryptedAttachments,
+    selectedMessageDecryptedHtml: readableParts.html ?? selectedMessageDecryptedHtml,
+    selectedMessageDecryptedAttachments: selectedMessageDecryptedAttachments ?? readableParts.attachments,
     attachmentPreview,
     selectedMessageSignatureVerificationState,
     selectedMessageSenderKeyTrustState,

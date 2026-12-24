@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { parseIcsImport } from "../ics-import";
-import { describeMailInviteTime, parseMailCalendarInviteFromIcs } from "../mail-calendar-invite";
+import { describeMailInviteTime, extractMailCalendarInvite, parseMailCalendarInviteFromIcs } from "../mail-calendar-invite";
 
 const NOW = new Date("2026-12-03T10:00:00.000Z");
 const ZONE = "Europe/Amsterdam";
@@ -121,5 +121,20 @@ describe("a zone the file defines itself", () => {
         expect([start, parsed && describeMailInviteTime(parsed, "UTC", "24h", NOW)?.when.slice(-5)]).toEqual([start, expected]);
       }
     }
+  });
+});
+
+describe("extractMailCalendarInvite", () => {
+  const ics = ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:walk@example.com", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  const others = [
+    { name: "server.log", type: "text/x-log", content: `PRIVATE LOG\r\n${ics}` },
+    { name: "Attachment", type: "application/octet-stream", content: new TextEncoder().encode(`PRIVATE\r\n${ics}`) },
+    { name: "message.eml", type: "message/rfc822", content: `Subject: PRIVATE\r\n\r\n${ics}` },
+  ];
+
+  it("reads no file that merely contains a calendar, since the invitation is sent to the server whole", () => {
+    for (const file of others) expect(extractMailCalendarInvite({ attachments: [file] })).toBeNull();
+    expect(extractMailCalendarInvite({ attachments: [...others, { type: "text/calendar; method=REQUEST", content: ics }] })?.icsContent).toBe(ics);
+    expect(extractMailCalendarInvite({ attachments: [...others, { name: "invite.ics", type: "application/octet-stream", content: ics }] })?.icsContent).toBe(ics);
   });
 });

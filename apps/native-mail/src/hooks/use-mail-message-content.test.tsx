@@ -5,11 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { getMailSecurityNotice } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import type { MailDecryptResult } from "@/lib/mail/mail-crypto";
+import type { JmapEmailMessage } from "@/lib/mail/types";
 import { useMailMessageContent } from "./use-mail-message-content";
 
 let mockSigned = false;
 let mockUnsigned = false;
 let mockSize = 1024;
+let mockMessage: JmapEmailMessage | null = null;
+const mockDownload = jest.fn(async () => new TextEncoder().encode("GIF89a"));
 const mockRecheckError = jest.fn();
 const mockDecrypt = jest.fn<Promise<MailDecryptResult>, []>();
 jest.mock("@/lib/mail/mail-sender-key", () => ({
@@ -17,23 +20,26 @@ jest.mock("@/lib/mail/mail-sender-key", () => ({
   hasSavedExternalSigner: async () => true,
 }));
 jest.mock("@/lib/mail/use-mail", () => ({
-  useMailRuntime: () => ({ data: { mailboxes: [] } }),
+  useMailRuntime: () => ({ data: { mailboxes: [], session: {}, client: { downloadBlob: mockDownload } } }),
   useMailMessage: () => ({
-    data: mockSigned
+    data: mockMessage ?? (mockSigned
       ? {
           id: "synthetic-message",
           blobId: "original", size: mockSize,
           bodyStructure: { type: "multipart/signed", subParts: [{ type: "text/plain" }, { type: "application/pgp-signature" }] },
         }
-      : { id: "synthetic-message", from: mockUnsigned ? [{ email: "saved@example.test" }] : [] },
+      : { id: "synthetic-message", from: mockUnsigned ? [{ email: "saved@example.test" }] : [] }),
     isLoading: false,
     isError: false,
   }),
 }));
 jest.mock("@/lib/mail/message-security", () => ({
-  classifyMessageEncryption: () => mockSigned || mockUnsigned ? "plain" : "pgp_mime",
-  extractMessageBodies: () => ({ html: null, text: mockSigned ? "Unverified preview" : null }),
-  resolveDisplayAttachments: () => [],
+  ...jest.requireActual("@/lib/mail/message-security"),
+  classifyMessageEncryption: () => mockSigned || mockUnsigned || mockMessage ? "plain" : "pgp_mime",
+  extractMessageBodies: (message: JmapEmailMessage) =>
+    mockMessage
+      ? jest.requireActual("@/lib/mail/message-security").extractMessageBodies(message)
+      : { html: null, text: mockSigned ? "Unverified preview" : null },
 }));
 jest.mock("@/lib/mail/use-conversation-thread", () => ({
   useConversationThread: () => ({ conversationMessages: [], isLoading: false }),
@@ -59,7 +65,7 @@ function Reader() {
     senderKeyTrustState: content.decryptResult?.senderKeyTrustState,
   });
   return (
-    <output data-signer={content.decryptResult?.senderKeyTrustState?.kind} data-signature={content.decryptResult?.signatureVerificationState}>
+    <output data-html={content.htmlContent ?? undefined} data-files={content.displayAttachmentItems.map(({ attachment }) => attachment.name).join()} data-calendars={content.calendarAttachments.map(({ blobId }) => blobId).join()} data-signer={content.decryptResult?.senderKeyTrustState?.kind} data-signature={content.decryptResult?.signatureVerificationState}>
       {content.isDecrypting
         ? "loading"
         : content.decryptError
@@ -82,6 +88,7 @@ beforeEach(() => {
   mockSigned = false;
   mockUnsigned = false;
   mockSize = 1024;
+  mockMessage = null;
   jest.useFakeTimers();
   client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0, gcTime: Infinity } },
@@ -207,4 +214,54 @@ it("keeps a readable preview explicitly unverified when the original signed mess
     await jest.advanceTimersByTimeAsync(100);
   });
   expect(container.textContent).toBe("Unverified preview|PGP signature not verified");
+});
+
+const readable: JmapEmailMessage = {
+  id: "synthetic-message",
+  blobId: "original",
+  size: 1024,
+  from: [{ email: "saved@example.test" }],
+  textBody: [{ partId: "t", type: "text/plain" }],
+  htmlBody: [{ partId: "h", type: "text/html" }],
+  bodyValues: { t: { value: "Caf\u00e9" }, h: { value: '<p>Caf\u00e9</p><img src="cid:logo">' } },
+  attachments: [
+    { blobId: "logo", cid: "logo", type: "image/gif", name: "logo.gif" },
+    { blobId: "table", type: "text/csv", name: "table.csv" },
+  ],
+};
+
+it("puts the pictures of an unencrypted mail in place and keeps its text and files as the server decoded them", async () => {
+  mockMessage = readable;
+  await open(null);
+  await act(async () => jest.advanceTimersByTimeAsync(100));
+  expect(mockDecrypt).not.toHaveBeenCalled();
+  expect(container.querySelector("output")?.dataset).toMatchObject({
+    html: '<p>Caf\u00e9</p><img src="data:image/gif;base64,R0lGODlh">',
+    files: "table.csv",
+    signer: "pinned",
+  });
+  expect(container.textContent).toContain("Caf\u00e9");
+});
+
+it("still names a saved sender's unsigned mail when its original cannot be read", async () => {
+  mockMessage = { ...readable, attachments: [{ blobId: "key", name: "key.asc", type: "application/pgp-keys" }] };
+  await open(null);
+  await act(async () => {
+    rejectRead(new Error("Original unavailable"));
+    await jest.advanceTimersByTimeAsync(100);
+  });
+  expect(container.querySelector("output")?.dataset).toMatchObject({ signer: "pinned", signature: "not_signed" });
+});
+
+it("offers calendar parts in the order of the message, so both apps read the same invitation", async () => {
+  const attachments = [
+    { blobId: "part", name: "invite.ics", type: "text/calendar", content: "BEGIN:VCALENDAR", unlisted: true },
+    { blobId: "file", name: "other.ics", type: "text/calendar", content: "BEGIN:VCALENDAR" },
+  ];
+  await open({ ...cached, attachments });
+  await act(async () => {
+    resolveRead({ ...cached, attachments });
+    await jest.advanceTimersByTimeAsync(100);
+  });
+  expect(container.querySelector("output")?.dataset.calendars).toBe("part,file");
 });

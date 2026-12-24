@@ -400,7 +400,7 @@ describe("snapshot guards", () => {
     });
     expect(isMailOfflineSnapshot(valid)).toBe(true);
     expect(isMailOfflineSnapshot({ ...valid, version: 1 })).toBe(false);
-    expect(isMailOfflineSnapshot({ ...valid, version: 2 })).toBe(false);
+    expect(isMailOfflineSnapshot({ ...valid, version: 3 })).toBe(false);
     expect(isMailOfflineSnapshot({ ...valid, lists: [{}] })).toBe(false);
     expect(
       isMailOfflineSnapshot({ ...valid, decrypted: [{ messageId: "a" }] }),
@@ -436,11 +436,11 @@ describe("decrypted content in the snapshot", () => {
     } satisfies MailDecryptResult;
   }
 
-  function clientWithInbox(ids: string[]) {
+  function clientWithInbox(ids: string[], type = "multipart/encrypted") {
     const queryClient = seededClient();
     queryClient.setQueryData(
       QUERY_KEYS.mailMessages("inbox"),
-      listData(ids.map((id) => message(id))),
+      listData(ids.map((id) => ({ ...message(id), bodyStructure: { type } }))),
     );
     return queryClient;
   }
@@ -494,6 +494,17 @@ describe("decrypted content in the snapshot", () => {
     queryClient.setQueryData(QUERY_KEYS.mailDecrypted("invited"), decrypted("Trail walk", { attachments }));
     const snapshot = captureMailOfflineSnapshot(queryClient, { userId: "u1", emailState: "s1" });
     expect(snapshot?.decrypted).toMatchObject([{ messageId: "invited", partial: false, result: { plaintext: "Trail walk", attachments } }]);
+  });
+
+  it("never hides an unencrypted body saved in full behind the preview of its signature check", () => {
+    const queryClient = clientWithInbox(["signed"], "multipart/signed");
+    queryClient.setQueryData(
+      QUERY_KEYS.mailDecrypted("signed"),
+      decrypted("hello", { attachments: [{ name: "a.pdf", content: new Uint8Array([1, 2]) }] }),
+    );
+    const snapshot = captureMailOfflineSnapshot(queryClient, { userId: "u1", emailState: "s1" });
+    expect(snapshot?.decrypted).toEqual([]);
+    expect(snapshot?.lists[0]?.messages[0]?.bodyValues).toEqual({ "1": { value: "hello" } });
   });
 
   it("keeps only a preview for oversized bodies or ones carrying attachment bytes", () => {

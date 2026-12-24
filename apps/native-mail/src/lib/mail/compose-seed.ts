@@ -270,7 +270,7 @@ async function decryptMessageContent(
       : await decryptPgpMimeMessage(runtime, message.id, message.bodyStructure, undefined, limits);
   const { plaintext: text, html = null, truncated } = decrypted;
   if (forDraft && isUneditableDraft({ ...decrypted, text })) {
-    throw new Error("This draft could not be opened safely here. Edit it on the web. The saved draft has not been changed.");
+    throw new Error("This draft could not be opened safely here. The saved draft has not been changed.");
   }
   return { text, html, truncated };
 }

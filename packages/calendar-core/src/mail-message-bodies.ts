@@ -6,6 +6,7 @@ import {
 } from "./mail-pgp-layers";
 import { htmlPartToText, plainPartToHtml } from "./mail-body-parts";
 import { mailFileName } from "./mail-file-name";
+import { embedCidPictures, normalizeContentId, readCidNames, type PictureFile } from "./mail-inline-pictures";
 import type {
   JmapAttachment,
   JmapBodyPartRef,
@@ -16,6 +17,7 @@ import type {
 } from "./mail-jmap-types";
 import type { MessageEncryptionState } from "./mail-types";
 import { stripHtmlTags } from "./html-text";
+import { MAX_MAIL_DISPLAY_HTML_CHARACTERS } from "./mail-mime-limits";
 
 type BodyPart = { html: boolean; value: string; isTruncated: boolean };
 
@@ -190,9 +192,9 @@ export function isUneditableDraft(draft: {
   rawMimeFallback?: boolean;
   text: string | null;
   html?: string | null;
-  attachments?: readonly ListedFile[] | null;
+  attachments?: readonly unknown[] | null;
 }): boolean {
-  return draft.rawMimeFallback === true || (!draft.text && !draft.html && hasDecryptedFile(draft.attachments));
+  return draft.rawMimeFallback === true || (!draft.text && !draft.html && Boolean(draft.attachments?.length));
 }
 
 /** The server counts the envelope parts of encrypted mail as attachments, so its files are known only once this device decrypted it. */
@@ -244,13 +246,7 @@ export function hasMailMimeSignature(message: JmapEmailMessage): boolean {
 // Automatic reads load the complete original into memory in addition to the displayed JMAP body.
 export const MAX_MAIL_ORIGINAL_BYTES = 8 * 1024 * 1024;
 
-/** JMAP body values leave the pictures an HTML body names by `cid:` out. */
-function hasCidPicture(message: JmapEmailMessage): boolean {
-  return Boolean(message.attachments?.some((part) => part.cid)) &&
-    readBodyParts(message.htmlBody, "text/html", message.bodyValues).some((part) => part.html && /\bcid:/i.test(part.value));
-}
-
-/** The original of a readable message that JMAP body values cannot show in full: a detached signature covers its bytes, and its pictures are placed from its parts. */
+/** The original of a message to verify: a detached signature covers its bytes, never a reconstruction from JMAP body values. */
 export function mailOriginalBlobId(message: JmapEmailMessage): string | null {
   const { size } = message;
   if (!message.blobId || !size || !Number.isSafeInteger(size) || size < 1 || size > MAX_MAIL_ORIGINAL_BYTES) return null;
@@ -259,7 +255,7 @@ export function mailOriginalBlobId(message: JmapEmailMessage): string | null {
   const candidate = message.attachments?.some((part) =>
     isKeyOrSignature(part) || (hasMailKeyFileHint(part.name) && part.type?.toLowerCase() !== "application/pgp-encrypted")
   );
-  return hasMailMimeSignature(message) || candidate || hasCidPicture(message) ? message.blobId : null;
+  return hasMailMimeSignature(message) || candidate ? message.blobId : null;
 }
 
 /** Every file of a message under a safe name; JMAP names a picture placed between texts only in the body lists. */
@@ -286,4 +282,37 @@ export function classifyMessageEncryption(
   return message.attachments?.some((part) => isPgpAttachment(part) && !isKeyOrSignature(part))
     ? "unknown_encrypted"
     : "plain";
+}
+
+export type CidPicturePart = JmapAttachment & { blobId: string; cid: string };
+
+/** The parts whose pictures the HTML of an unencrypted mail names by `cid:`; mail to verify takes its own from the original. */
+export function listCidPictures(message: JmapEmailMessage): CidPicturePart[] {
+  const parts = (message.attachments ?? []).filter((part): part is CidPicturePart => Boolean(part.cid && part.blobId));
+  if (parts.length === 0 || classifyMessageEncryption(message) !== "plain" || mailOriginalBlobId(message)) return [];
+  const names = readCidNames(extractMessageBodies(message).html ?? "");
+  let room = MAX_MAIL_ORIGINAL_BYTES;
+  return parts.filter(({ cid, size }) => {
+    if ((size ?? 0) > room || !names.delete(normalizeContentId(cid))) return false;
+    room -= size ?? 0;
+    return true;
+  });
+}
+
+/** An unencrypted mail's HTML with its loaded pictures in place, and its files with those pictures marked as shown. */
+export function showCidPictures(
+  message: JmapEmailMessage,
+  loaded: ReadonlyMap<CidPicturePart, Uint8Array>,
+): { html: string | null; attachments: JmapAttachment[] } {
+  const { html } = extractMessageBodies(message);
+  const pictures = Array.from(loaded, ([part, content]) => {
+    const file: PictureFile = { mimeType: part.type?.toLowerCase() ?? "", content };
+    return { part, contentId: part.cid, file };
+  });
+  const shownHtml = html && embedCidPictures(html, pictures, MAX_MAIL_DISPLAY_HTML_CHARACTERS);
+  const shown = new Set<JmapAttachment>(pictures.flatMap(({ part, file }) => (file.shownInline ? [part] : [])));
+  return {
+    html: shownHtml,
+    attachments: (message.attachments ?? []).map((part) => (shown.has(part) ? { ...part, shownInline: true } : part)),
+  };
 }

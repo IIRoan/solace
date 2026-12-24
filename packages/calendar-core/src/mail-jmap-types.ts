@@ -80,7 +80,7 @@ export type MailAttachment = {
   content?: MailAttachmentContent | null;
   /** The HTML already shows this picture where the sender placed it. */
   shownInline?: boolean;
-  /** Read for what it says, such as an invitation, but no file of its own to list. */
+  /** A nameless calendar part, which belongs to the message; it is a file only when no invitation is shown from it. */
   unlisted?: boolean;
 };
 

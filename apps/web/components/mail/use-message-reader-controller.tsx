@@ -342,14 +342,14 @@ export function useMessageReaderController(props: MessageReaderProps) {
   const isEventFile = ({ type, name }: MailAttachment) =>
     showsCalendarSection && isCalendarAttachmentMeta(type, name) && !(detailsBeside && name?.trim());
   const showAttachment = (attachment: MailAttachment) =>
-    !attachment.unlisted && (!displaySettings.hideInlineImageAttachments || !attachment.shownInline);
+    !displaySettings.hideInlineImageAttachments || !attachment.shownInline;
   const displayAttachments: MailAttachment[] = (
     attachments ??
     message?.attachments ??
     []
   ).filter(
     (attachment) =>
-      showAttachment(attachment) && !isEventFile(attachment),
+      showAttachment(attachment) && !isEventFile(attachment) && !(showsCalendarSection && attachment.unlisted),
   );
 
   const handleLoadAttachmentHoverPreview = (
@@ -549,7 +549,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
             threadMessage.id === message.id
               ? displayAttachments
               : (conversationAttachments?.[threadMessage.id] ?? []).filter(
-                  showAttachment,
+                  (attachment) => showAttachment(attachment) && !attachment.unlisted,
                 ),
           ),
         )

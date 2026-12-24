@@ -185,8 +185,16 @@ export function dropInlineImagePlaceholders(html: string, cids: ReadonlySet<stri
   });
 }
 
+const isWaitingImage = (tag: string) =>
+  tag.includes(INLINE_IMAGE_PLACEHOLDER) && attributeOf(readImageAttributes(tag), "src") === INLINE_IMAGE_PLACEHOLDER;
+
+/** Fills a quote's loaded images and drops every image still waiting; call it only once loading is done. */
+export function finalizeQuotedImages(html: string, loaded: ReadonlyMap<string, string>): string {
+  return replaceInlineImagePlaceholders(html, loaded).replace(IMG_TAG, (tag) => (isWaitingImage(tag) ? "" : tag));
+}
+
 export function htmlHasUnhydratedInlinePlaceholders(html: string): boolean {
-  return html.includes("data-cid") && html.includes(INLINE_IMAGE_PLACEHOLDER);
+  return html.includes(INLINE_IMAGE_PLACEHOLDER) && (html.match(IMG_TAG) ?? []).some(isWaitingImage);
 }
 
 type ComposeInlineImagePart = {
@@ -243,9 +251,26 @@ const LINE_TAGS = new Set(["tr", "li", "dt", "dd", "section", "article", "header
 /** Deeper quotes and lists keep this prefix, so hostile nesting cannot grow the text quadratically. */
 const MAX_PLAIN_TEXT_DEPTH = 8;
 
+/** Reading a growing string back copies all of it each time, so a line keeps its pieces and what is asked of them. */
+type Line = { depth: number; pieces: string[]; length: number; last: string; blank: boolean };
 type ListFrame = { ordered: boolean; next: number };
 type LinkFrame = { href: string; start: number };
 type QuoteMarker = "plain" | "reply" | "forward";
+
+/** A link's text, read back only as far as needed to tell it from the address. */
+function linkLabel({ pieces, length }: Line, { start, href }: LinkFrame): string {
+  let label = "";
+  let at = length;
+  let solid = 0;
+  for (let index = pieces.length - 1; index >= 0 && at > start && solid <= href.length; index -= 1) {
+    const whole = pieces[index] ?? "";
+    at -= whole.length;
+    const piece = whole.slice(Math.max(0, start - at));
+    label = piece + label;
+    solid += piece.trim().length;
+  }
+  return label.trim();
+}
 
 function quoteMarkerOf(divTag: string): QuoteMarker {
   if (!/\bdata-quoted-html\b/i.test(divTag)) return "plain";
@@ -254,7 +279,8 @@ function quoteMarkerOf(divTag: string): QuoteMarker {
 
 /** The text/plain alternative of compose HTML: `>`-quoted replies, list markers, link targets and the `-- ` signature line survive. */
 export function composeHtmlToPlainText(html: string): string {
-  const lines: Array<{ depth: number; text: string }> = [{ depth: 0, text: "" }];
+  const newLine = (level: number): Line => ({ depth: level, pieces: [], length: 0, last: "", blank: true });
+  const lines = [newLine(0)];
   const lists: ListFrame[] = [];
   const links: LinkFrame[] = [];
   const divs: QuoteMarker[] = [];
@@ -262,13 +288,10 @@ export function composeHtmlToPlainText(html: string): string {
   let pre = 0;
   let pendingBlank = false;
 
-  const current = () => lines[lines.length - 1] ?? { depth, text: "" };
+  const current = () => lines[lines.length - 1] ?? newLine(depth);
   const breakLine = () => {
-    if (!current().text.trim() && lines.length > 0 && current().depth === depth) {
-      current().text = "";
-      return;
-    }
-    lines.push({ depth, text: "" });
+    if (current().blank && lines.length > 0 && current().depth === depth) lines.pop();
+    lines.push(newLine(depth));
   };
   const blankLine = () => {
     breakLine();
@@ -278,12 +301,15 @@ export function composeHtmlToPlainText(html: string): string {
     if (!text) return;
     if (pendingBlank) {
       const last = lines[lines.length - 2];
-      if (last && last.text.trim()) lines.splice(lines.length - 1, 0, { depth: Math.min(depth, last.depth), text: "" });
+      if (last && !last.blank) lines.splice(lines.length - 1, 0, newLine(Math.min(depth, last.depth)));
       pendingBlank = false;
     }
     const line = current();
-    if (line.depth !== depth && !line.text) line.depth = depth;
-    line.text += text;
+    if (line.depth !== depth && !line.length) line.depth = depth;
+    line.pieces.push(text);
+    line.length += text.length;
+    line.last = text.slice(-1);
+    line.blank &&= !text.trim();
   };
 
   for (const [token] of html.replace(DROPPED_CONTENT, "").matchAll(TOKEN)) {
@@ -296,7 +322,8 @@ export function composeHtmlToPlainText(html: string): string {
         });
       } else {
         const collapsed = decoded.replace(/\s+/g, " ");
-        write(current().text && !current().text.endsWith(" ") ? collapsed : collapsed.replace(/^ /, ""));
+        const { last } = current();
+        write(last && last !== " " ? collapsed : collapsed.replace(/^ /, ""));
       }
       continue;
     }
@@ -321,19 +348,19 @@ export function composeHtmlToPlainText(html: string): string {
     if (name === "a") {
       if (!closing) {
         const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(token);
-        links.push({ href: decodeMailHtmlEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ""), start: current().text.length });
+        links.push({ href: decodeMailHtmlEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ""), start: current().length });
         continue;
       }
       const link = links.pop();
       if (!link?.href || /^(?:#|javascript:)/i.test(link.href)) continue;
-      const label = current().text.slice(link.start).trim();
+      const label = linkLabel(current(), link);
       const target = link.href.replace(/^(?:mailto:|https?:\/\/)/i, "").replace(/\/$/, "");
       if (label && label !== target && label !== link.href) write(` <${link.href}>`);
       else if (!label) write(link.href);
       continue;
     }
     if (name === "td" || name === "th") {
-      if (!closing && current().text.trim()) write("\t");
+      if (!closing && !current().blank) write("\t");
       continue;
     }
     if (name === "div") {
@@ -383,22 +410,25 @@ export function composeHtmlToPlainText(html: string): string {
   }
 
   // One blank line at most, none after the `-- ` delimiter (the signature follows on the next line) and none at the ends.
-  const compact: typeof lines = [];
+  const compact: Line[] = [];
   for (const line of lines) {
     const previous = compact[compact.length - 1];
-    if (line.text.trim()) {
-      if (previous && !previous.text.trim()) previous.depth = Math.min(previous.depth, line.depth);
+    if (!line.blank) {
+      if (previous?.blank) previous.depth = Math.min(previous.depth, line.depth);
       compact.push(line);
-    } else if (previous && previous.text !== "-- ") {
-      if (previous.text.trim()) compact.push({ depth: line.depth, text: "" });
+    } else if (previous && !(previous.length === 3 && previous.pieces.join("") === "-- ")) {
+      if (!previous.blank) compact.push(newLine(line.depth));
       else previous.depth = Math.min(previous.depth, line.depth);
     }
   }
-  while (compact.length > 0 && !compact[compact.length - 1]?.text.trim()) compact.pop();
+  while (compact[compact.length - 1]?.blank) compact.pop();
   return compact
-    .map(({ depth: level, text }) => {
-      const body = text === "-- " ? text : text.replace(/[ \t]+$/, "");
-      return level === 0 ? body : `${"> ".repeat(Math.min(level, MAX_PLAIN_TEXT_DEPTH))}${body}`.replace(/ +$/, body ? "$&" : "");
+    .map(({ depth: level, pieces }) => {
+      const text = pieces.join("");
+      let end = text.length;
+      while (text !== "-- " && /[ \t]/.test(text.charAt(end - 1))) end -= 1;
+      const quote = "> ".repeat(Math.min(level, MAX_PLAIN_TEXT_DEPTH));
+      return end ? quote + text.slice(0, end) : quote.trimEnd();
     })
     .join("\n");
 }

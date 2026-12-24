@@ -5,9 +5,9 @@ import {
   formatQuotedMailDate,
   formatReplyQuoteHeader,
   prepareQuotedComposeHtml,
+  quotableText,
   quotedMailBodies,
   resolveReplyRecipients,
-  stripHtmlTags,
   type MailQuoteSource,
   type QuotedDateOptions,
 } from "@workspace/calendar-core";
@@ -44,8 +44,7 @@ function getReplyRecipients(
 }
 
 function messageText(message: JmapEmailMessage, decrypted?: MailQuoteSource): string {
-  const bodies = limitMailQuoteContent(quotedMailBodies(message, decrypted));
-  return bodies.text?.trim() || stripHtmlToText(bodies.html);
+  return quotableText(limitMailQuoteContent(quotedMailBodies(message, decrypted))).trim();
 }
 
 function replySender(message: JmapEmailMessage): string {
@@ -124,14 +123,4 @@ export function buildForwardBody(
     "",
     textBody,
   ].join("\n");
-}
-
-function stripHtmlToText(html: string | null | undefined): string {
-  if (!html) {
-    return "";
-  }
-
-  return stripHtmlTags(html)
-    .replace(/\s+/g, " ")
-    .trim();
 }

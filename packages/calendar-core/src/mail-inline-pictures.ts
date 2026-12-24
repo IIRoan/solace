@@ -1,6 +1,7 @@
 import { bytesToBase64 } from "./byte-encoding";
 import { decodeMailHtmlEntities } from "./mail-html-entities";
-import type { ParsedMailAttachment } from "./mail-mime-parser";
+
+export type PictureFile = { mimeType: string; content: Uint8Array; shownInline?: true };
 
 /** Finds each image tag's start outside the elements the reader drops whole; every alternative also ends at the end of input. */
 const IMAGE_OR_SKIPPED = /<!--[\s\S]*?(?:-->|$)|<(script|style|template|iframe|object|applet|noscript|noembed|noframes|textarea|select|title|xmp|svg|math)\b[\s\S]*?(?:<\/\1\s*>|$)|<img(?=[\s/])/gi;
@@ -8,7 +9,7 @@ const IMAGE_OR_SKIPPED = /<!--[\s\S]*?(?:-->|$)|<(script|style|template|iframe|o
 const ATTRIBUTE = /[\s/]*([^\s/>=]+|=)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]*)))?/y;
 const MAX_CID_SOURCE_CHARACTERS = 2000;
 
-function normalizeContentId(value: string): string {
+export function normalizeContentId(value: string): string {
   const id = value.trim().replace(/^<|>$/g, "");
   try {
     return decodeURIComponent(id);
@@ -43,8 +44,18 @@ function replaceCidSources(html: string, urlFor: (contentId: string) => string |
   return pieces.length > 0 ? pieces.join("") + html.slice(copied) : html;
 }
 
+/** The content ids an HTML body names for its pictures. */
+export function readCidNames(html: string): Set<string> {
+  const names = new Set<string>();
+  replaceCidSources(html, (contentId) => {
+    names.add(contentId);
+    return undefined;
+  });
+  return names;
+}
+
 /** Only raster formats every browser draws, read from the bytes, so nothing active or mislabelled reaches the page. */
-function rasterImageType({ content, mimeType }: ParsedMailAttachment): string | null {
+function rasterImageType({ content, mimeType }: PictureFile): string | null {
   const start = String.fromCharCode(...content.subarray(0, 12));
   if (start.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
   if (start.startsWith("\xff\xd8\xff")) return "image/jpeg";
@@ -57,7 +68,7 @@ function rasterImageType({ content, mimeType }: ParsedMailAttachment): string | 
 /** Shows the pictures the HTML names by `cid:` in place while it stays within `maxCharacters`, and marks those files as shown. */
 export function embedCidPictures(
   html: string,
-  files: readonly { contentId: string; file: ParsedMailAttachment }[],
+  files: readonly { contentId: string; file: PictureFile }[],
   maxCharacters: number,
 ): string {
   if (!files.some(({ contentId }) => contentId)) return html;

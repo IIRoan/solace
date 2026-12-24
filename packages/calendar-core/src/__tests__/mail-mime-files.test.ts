@@ -76,8 +76,10 @@ describe("files without an attachment disposition", () => {
   ])("reads an invitation from a nameless calendar part, %s", (_name, others, listed) => {
     const calendar = part(["Content-Type: text/calendar; method=REQUEST; charset=utf-8", B64], btoa(ics("walk@example.com")));
     const { attachments } = parseMailMimeContent(multipart("mixed", ...others, multipart("alternative", plain("Trail walk"), calendar)));
-    expect(extractMailCalendarInvite({ attachments })).toMatchObject({ uid: "walk@example.com", method: "REQUEST", title: "Trail walk" });
+    const files = attachments.map(({ filename, mimeType, content }) => ({ name: filename, type: mimeType, content }));
+    expect(extractMailCalendarInvite({ attachments: files })).toMatchObject({ uid: "walk@example.com", method: "REQUEST", title: "Trail walk" });
     expect(attachments.filter((entry) => !entry.unlisted).map((entry) => entry.filename)).toEqual(listed);
+    expect(attachments.filter((entry) => entry.unlisted).map((entry) => entry.filename)).toContain("invite.ics");
   });
 
   it("does not list PGP and S/MIME control parts, keys or protected headers", () => {

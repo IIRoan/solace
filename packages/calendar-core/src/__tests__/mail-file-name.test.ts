@@ -18,6 +18,14 @@ describe("mailFileName", () => {
   });
 
   it.each([
+    ["joiners", "invoice.pdf" + " \u200c".repeat(30) + ".exe"],
+    ["variation selectors", "invoice.pdf" + " \ufe0f\u200d\u2060\ufe00".repeat(30) + ".exe"],
+    ["blank braille and joiners", "invoice.pdf" + "\u2800\u200d".repeat(30) + ".exe"],
+  ])("collapses padding made of %s", (_name, padded) => {
+    expect(mailFileName(padded, "application/octet-stream")).toBe("invoice.pdf .exe");
+  });
+
+  it.each([
     "تقرير ٢٠٢٦.pdf",
     "می\u200cخواهم.docx",
     "דוח שנתי.pdf",

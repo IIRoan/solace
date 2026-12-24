@@ -89,7 +89,7 @@ export async function decryptMessageForCompose(
     text: decrypted.plaintext,
     truncated: decrypted.truncated,
     html: decrypted.html ?? null,
-    attachments: encState === "pgp_mime" ? listedDecryptedAttachments(decrypted.attachments) : [],
+    attachments: encState === "pgp_mime" || input.editable ? listedDecryptedAttachments(decrypted.attachments) : [],
     senderKeyTrustState: verification.senderKeyTrustState,
     signatureVerificationState: decrypted.signatureVerificationState,
     signatureVerificationLayers: decrypted.signatureVerificationLayers,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { classifyMessageEncryption, extractMessageBodies, hasDecryptedFile, hasMailMimeSignature, mailOriginalBlobId, MAX_MAIL_ORIGINAL_BYTES, messageHasVisibleAttachments, resolveMailAttachmentEncryption, withListedMailFiles } from "../mail-message-bodies";
+import { classifyMessageEncryption, extractMessageBodies, hasDecryptedFile, hasMailMimeSignature, isUneditableDraft, listCidPictures, mailOriginalBlobId, MAX_MAIL_ORIGINAL_BYTES, messageHasVisibleAttachments, resolveMailAttachmentEncryption, showCidPictures, withListedMailFiles } from "../mail-message-bodies";
 
 const ENCRYPTED = 'multipart/encrypted; protocol="application/pgp-encrypted"; boundary="x"';
 
@@ -180,17 +180,49 @@ describe("withListedMailFiles", () => {
   });
 });
 
-it("reads the original of a readable message whose HTML names an attached picture", () => {
+describe("pictures an unencrypted mail names by content id", () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+  const logo = { blobId: "p", type: "image/png", cid: "logo", size: 9 };
+  const table = { blobId: "t", type: "text/csv", name: "table.csv" };
   const message = {
     id: "m",
     blobId: "original",
     size: 1000,
     htmlBody: [{ partId: "1", type: "text/html" }],
-    bodyValues: { 1: { value: '<img src="cid:logo">' } },
-    attachments: [{ blobId: "p", type: "image/png", cid: "logo" }],
+    bodyValues: { 1: { value: '<p>Caf\u00e9</p><img src="cid:logo"><img src="cid:gone">' } },
+    attachments: [logo, table],
   };
-  expect(mailOriginalBlobId(message)).toBe("original");
-  expect(mailOriginalBlobId({ ...message, size: MAX_MAIL_ORIGINAL_BYTES + 1 })).toBeNull();
-  expect(mailOriginalBlobId({ ...message, attachments: [{ blobId: "p", type: "image/png" }] })).toBeNull();
-  expect(mailOriginalBlobId({ ...message, bodyValues: { 1: { value: "<p>No picture</p>" } } })).toBeNull();
+
+  it("never reads the original for them, whose bytes would lose their charset", () => {
+    expect(mailOriginalBlobId(message)).toBeNull();
+    expect(listCidPictures(message)).toEqual([logo]);
+  });
+
+  it("asks only for the parts the HTML names, each once and within the size limit", () => {
+    expect(listCidPictures({ ...message, bodyValues: { 1: { value: "<p>No picture</p>" } } })).toEqual([]);
+    expect(listCidPictures({ ...message, attachments: [logo, { ...logo, blobId: "again" }, { ...logo, cid: "other" }] })).toEqual([logo]);
+    expect(listCidPictures({ ...message, attachments: [{ ...logo, size: MAX_MAIL_ORIGINAL_BYTES + 1 }] })).toEqual([]);
+    expect(listCidPictures({ ...message, attachments: [logo, { type: "application/pgp-signature", name: "signature.asc" }] })).toEqual([]);
+    expect(listCidPictures({ ...message, bodyStructure: { type: "multipart/encrypted" } })).toEqual([]);
+  });
+
+  it("puts them in the HTML the server decoded and leaves every other file as it was", () => {
+    const shown = showCidPictures(message, new Map([[logo, png]]));
+    expect(shown.html).toBe('<p>Caf\u00e9</p><img src="data:image/png;base64,iVBORw0KGgoB"><img src="cid:gone">');
+    expect(shown.attachments).toEqual([{ ...logo, shownInline: true }, table]);
+    expect(showCidPictures(message, new Map([[logo, new TextEncoder().encode("<svg/>")]]))).toEqual({
+      html: message.bodyValues[1].value,
+      attachments: [logo, table],
+    });
+  });
+});
+
+it.each([
+  ["a photo", { name: "a.jpg", type: "image/jpeg" }],
+  ["a nameless calendar part", { type: "text/calendar", unlisted: true }],
+  ["a key", { name: "notes.asc", type: "application/octet-stream" }],
+])("refuses to open a draft that holds only %s, which autosave would replace", (_name, file) => {
+  expect(isUneditableDraft({ text: null, attachments: [file] })).toBe(true);
+  expect(isUneditableDraft({ text: "Hi", attachments: [file] })).toBe(false);
+  expect(isUneditableDraft({ text: null, attachments: [] })).toBe(false);
 });
