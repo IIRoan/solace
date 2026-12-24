@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useUnlockedUserId } from "@/hooks/use-unlocked-user-id";
 import { mailDemoApiService } from "@/lib/mail/api-service";
-import { ensureMailOpenPrefetch } from "@/lib/mail/mail-open-prefetch";
 import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
 import type { JmapEmailMessage, MailDemoConfig } from "@/lib/mail/types";
 
@@ -9,6 +8,8 @@ const RECENT_MESSAGES = 50;
 const REFRESH_MS = 2 * 60 * 1000;
 
 async function loadInboxSummary(userId: string, config: MailDemoConfig) {
+  // Home and Calendar show this too, so the mail client is no part of their first load.
+  const { ensureMailOpenPrefetch } = await import("@/lib/mail/mail-open-prefetch");
   const { client, discoveryPromise } = ensureMailOpenPrefetch({ userId, config });
   const session = await discoveryPromise;
   const mailboxes = await client.getMailboxes(session);

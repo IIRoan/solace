@@ -530,6 +530,10 @@ export function useMailApp() {
     }
   }, [activeMailbox, encryptionUnlocked, loginPassword]);
 
+  useEffect(() => {
+    if (encryptionUnlocked && accountUserId) mailCryptoWorkerClient.warm();
+  }, [accountUserId, encryptionUnlocked]);
+
   // Token issuance requires the account keys to be unlocked, including after a page reload.
   useEffect(() => {
     if (!encryptionUnlocked || isSessionPending || !session?.user?.id || !config) {

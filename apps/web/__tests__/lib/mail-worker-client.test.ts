@@ -75,6 +75,28 @@ describe("MailCryptoWorkerClient", () => {
     jest.useRealTimers();
   });
 
+  it("starts one worker early, which the first request then uses", () => {
+    const client = new MailCryptoWorkerClient(
+      () =>
+        new MockWorker(new URL("https://example.com/mail-crypto.worker.ts"), {
+          type: "module",
+        }) as unknown as Worker,
+    );
+    client.warm();
+    client.warm();
+    expect(MockWorker.instances).toHaveLength(1);
+    client.decryptMessage({ armoredMessage: "synthetic ciphertext" }).catch(() => undefined);
+    expect(MockWorker.instances).toHaveLength(1);
+    expect(spawnedWorker(0).postMessage).toHaveBeenCalledTimes(1);
+    client.dispose();
+    expect(spawnedWorker(0).terminate).toHaveBeenCalledTimes(1);
+
+    const unavailable = new MailCryptoWorkerClient(() => {
+      throw new Error("Web Workers are not available in this runtime.");
+    });
+    expect(() => unavailable.warm()).not.toThrow();
+  });
+
   it("terminates a failed worker and spawns a fresh one for the next request", async () => {
     const client = new MailCryptoWorkerClient(
       () =>
