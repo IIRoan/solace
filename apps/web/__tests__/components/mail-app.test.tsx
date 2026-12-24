@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { getMailSendAttemptStore, JmapHttpStatusError, MailServerError, refusedRecipientsNotice, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
+import { EARLIER_VERSION, EarlierVersionSentError, getMailSendAttemptStore, JmapHttpStatusError, MailServerError, refusedRecipientsNotice, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 import { MAIL_LIST_SETTINGS_STORAGE_KEY } from "@/lib/mail/mail-settings-storage";
 
@@ -3215,8 +3215,9 @@ describe("MailApp", () => {
     await waitForExpectation(() => expect(shown()).toEqual(["Could not send reply.", "Could not load messages."]));
   });
 
-  it("says who will not get a sent reply until the notice is closed", async () => {
-    mockJmapClient.sendMessage.mockResolvedValueOnce({ emailId: "sent", threadId: null, submissionId: "submission", refusedRecipients: ["gone@example.com"] });
+  it.each([false, true])("says who will not get a reply until the notice is closed, edited after it was sent: %p", async (edited) => {
+    if (edited) mockJmapClient.sendMessage.mockRejectedValueOnce(new EarlierVersionSentError(["gone@example.com"]));
+    else mockJmapClient.sendMessage.mockResolvedValueOnce({ emailId: "sent", threadId: null, submissionId: "submission", refusedRecipients: ["gone@example.com"] });
     await renderApp();
     await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
     for (const label of ["Encrypted hello", "Send reply"]) {
@@ -3226,7 +3227,10 @@ describe("MailApp", () => {
       });
     }
     await waitForExpectation(() =>
-      expect(mockToastError.mock.calls).toEqual([[refusedRecipientsNotice(["gone@example.com"]), expect.objectContaining({ duration: Infinity })]]),
+      expect(mockToastError.mock.calls).toEqual([
+        ...(edited ? [[EARLIER_VERSION, expect.anything()]] : []),
+        [refusedRecipientsNotice(["gone@example.com"]), expect.objectContaining({ duration: Infinity })],
+      ]),
     );
     expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1);
   });

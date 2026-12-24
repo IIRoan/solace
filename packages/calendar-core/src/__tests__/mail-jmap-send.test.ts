@@ -16,7 +16,7 @@ import {
   getCurrentMailComposeDraftId,
   hasUnansweredMailSend,
   refusedRecipientsNotice,
-  isEarlierVersionSent,
+  EarlierVersionSentError,
   isUnconfirmedMailSend,
   isMailSendScopeOpen,
   bindMailSendOwner,
@@ -1029,7 +1029,8 @@ describe("compose submission receipts", () => {
         "couldn't confirm whether",
       );
       const refused = await sendJmapMessage({ ...message, ...edit }, context).catch((error: unknown) => error);
-      expect([isEarlierVersionSent(refused), isUnconfirmedMailSend(refused)]).toEqual([true, false]);
+      expect(refused).toBeInstanceOf(EarlierVersionSentError);
+      expect(isUnconfirmedMailSend(refused)).toBe(false);
       expect(imports()).toBe(1);
       expect(uploadMessage).toHaveBeenCalledTimes(1);
       expect(
@@ -1395,6 +1396,13 @@ describe("external single-batch nonce receipts", () => {
     const h = harness({ loseResponse: true, deliveryStatus: { "gone@example.com": { delivered: "no", smtpReply: "550 5.1.1 Mailbox does not exist." }, "to@example.com": { delivered: "yes", smtpReply: "250 2.1.5 OK" } } });
     await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
     await expect(sendJmapMessage(message, h.context)).resolves.toMatchObject({ submissionId: "submission", refusedRecipients: ["gone@example.com"] });
+    expect(h.batches()).toBe(1);
+  });
+
+  it("names who the earlier version was refused for when the message was edited since", async () => {
+    const h = harness({ loseResponse: true, deliveryStatus: { "gone@example.com": { delivered: "no", smtpReply: "550 5.1.1 Mailbox does not exist." }, "to@example.com": { delivered: "yes", smtpReply: "250 2.1.5 OK" } } });
+    await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
+    await expect(sendJmapMessage({ ...message, textBody: "New edits" }, h.context)).rejects.toMatchObject({ name: "EarlierVersionSentError", refusedRecipients: ["gone@example.com"] });
     expect(h.batches()).toBe(1);
   });
 

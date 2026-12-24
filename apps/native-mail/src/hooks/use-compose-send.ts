@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   discardMailSendAttempt,
   hasUnansweredMailSend,
-  isEarlierVersionSent,
+  EarlierVersionSentError,
   isMailSendScopeOpen,
   isUnconfirmedMailSend,
   MailRecipientsRefusedError,
@@ -27,6 +27,7 @@ import {
   type JmapAttachmentInput,
   type MailComposeSettings,
   type OutgoingMimeAttachment,
+  type SentJmapMessage,
 } from "@workspace/calendar-core";
 import { EARLIER_VERSION_SENT, MAY_BE_SENT, useFailedSend } from "./use-failed-send";
 import { useHeldSendToast } from "./use-held-send-toast";
@@ -126,7 +127,13 @@ export function useComposeSend({
   const { to, cc, bcc, subject, body, attachments, replyContext } = form;
   const htmlBody = settings.plainTextMode ? "" : form.htmlBody;
 
-  const reportSendFailure = (err: unknown) => setError(mailErrorMessage(err, "Failed to send message"));
+  const announceRefused = ({ refusedRecipients }: Pick<SentJmapMessage, "refusedRecipients">) => {
+    if (refusedRecipients) toast(refusedRecipientsNotice(refusedRecipients), "error", { duration: null });
+  };
+  const reportSendFailure = (err: unknown) => {
+    setError(mailErrorMessage(err, "Failed to send message"));
+    if (err instanceof EarlierVersionSentError) announceRefused(err);
+  };
   /** Compose is gone, so the message waits in a toast that reopens it as it was. */
   const reportBackgroundFailure = async (err: unknown, { reopen, draft }: HandedOffSend, isSessionCurrent: () => boolean) => {
     const { draftId, saved } = await draft;
@@ -134,10 +141,11 @@ export function useComposeSend({
     const unconfirmed = isUnconfirmedMailSend(err) || hasUnansweredMailSend(sendScope);
     const error = unconfirmed ? UNKNOWN_SUBMISSION : mailErrorMessage(err, "Failed to send message");
     const maybeSent = unconfirmed ? MAY_BE_SENT : null;
-    const sent = isEarlierVersionSent(err) ? EARLIER_VERSION_SENT : maybeSent;
+    const sent = err instanceof EarlierVersionSentError ? EARLIER_VERSION_SENT : maybeSent;
     const refused = err instanceof MailRecipientsRefusedError ? err.message : null;
     (refused ? noteOutgoingRefused : noteOutgoingAttempt)(sendScope).catch(() => undefined);
     holdFailedSend(sendScope, reopen(draftId, { sendScope, error, draftSaved: saved }), { sent, refused, saved, hasAttachments: attachments.length > 0 });
+    if (err instanceof EarlierVersionSentError) announceRefused(err);
   };
   const sendNow = async (sendAt?: string) => {
     if (preparingRef.current) return;
@@ -335,7 +343,7 @@ export function useComposeSend({
         .catch((err: unknown) => {
           if (!isUnconfirmedMailSend(err)) throw err;
           return sendComposedMessage(queryClient, runtime, submission).catch((again: unknown) => {
-            throw isEarlierVersionSent(again) || again instanceof MailRecipientsRefusedError ? again : err;
+            throw again instanceof EarlierVersionSentError || again instanceof MailRecipientsRefusedError ? again : err;
           });
         })
         .then((receipt) => {
@@ -374,7 +382,7 @@ export function useComposeSend({
           } else {
             toast(sentMessage);
           }
-          if (receipt.refusedRecipients) toast(refusedRecipientsNotice(receipt.refusedRecipients), "error", { duration: null });
+          announceRefused(receipt);
         });
     };
     const sendAndReport = () =>
