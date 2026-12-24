@@ -16,6 +16,7 @@ import {
   getCurrentMailComposeDraftId,
   hasUnansweredMailSend,
   refusedRecipientsNotice,
+  EARLIER_VERSION_SCHEDULED,
   EarlierVersionSentError,
   isUnconfirmedMailSend,
   isMailSendScopeOpen,
@@ -1352,7 +1353,7 @@ describe("external single-batch nonce receipts", () => {
         return { methodResponses: [created, ["EmailSubmission/set", { created: { s1: { id: "submission" } } }, "c2"]] };
       }
       if (method === "EmailSubmission/query") {
-        expect(params.filter).toEqual({ after: new Date((attempt.requestedAt ?? 0) - 48 * 60 * 60_000).toISOString(), before: new Date((attempt.requestedAt ?? 0) + 48 * 60 * 60_000).toISOString() });
+        expect(params.filter).toEqual({ after: new Date((attempt.requestedAt ?? 0) - 48 * 60 * 60_000).toISOString(), before: new Date((attempt.requestedAt ?? 0) + (7 * 24 + 48) * 60 * 60_000).toISOString() });
         expect(params).not.toHaveProperty("sort");
         const position = Number(params.position ?? 0);
         if (options.windowSize) {
@@ -1613,6 +1614,54 @@ describe("held sends", () => {
     await expect(sendJmapMessage({ ...external, hold: { forSeconds: 5 } }, {
       attempt: createMailSendAttempt(base.fromEmail), mailAccountId: "acc", submissionAccountId: "acc", policy: null, request, onCleanupError: jest.fn(),
     })).resolves.toEqual({ emailId: "copy", threadId: "t", submissionId: "sub" });
+  });
+
+  /** A server that queued the message and lost its answer; like Stalwart it compares a query's dates with the send time. */
+  function queuedWithoutAnswer(undoStatus: "pending" | "final" = "pending") {
+    let queued: { sendAt: string; envelope: unknown } | undefined;
+    const request = jest.fn<JmapRequest>(async (_using, calls) => {
+      const [method, params, id] = calls[0] ?? ["", {}, ""];
+      const reply = (result: Record<string, unknown>) => ({ methodResponses: [[method, result, id] as JmapMethodCallLike] });
+      if (params.create) {
+        const { envelope } = (calls[1]?.[1].create as { s1: { envelope: { mailFrom: { parameters: Record<string, string> } } } }).s1;
+        queued = { sendAt: envelope.mailFrom.parameters.HOLDUNTIL ?? new Date().toISOString(), envelope };
+        throw new Error("Lost response");
+      }
+      if (method === "EmailSubmission/query") {
+        const { after, before } = params.filter as { after: string; before: string };
+        const ids = queued && queued.sendAt > after && queued.sendAt < before ? ["queued"] : [];
+        return reply({ ids, total: ids.length, position: 0 });
+      }
+      if (method === "EmailSubmission/get") return reply({ list: [{ id: "queued", emailId: "copy", undoStatus, envelope: queued?.envelope }] });
+      return reply({ ids: [], total: 0, position: 0, list: [] });
+    });
+    return { attempt: createMailSendAttempt(base.fromEmail), mailAccountId: "acc", submissionAccountId: "acc", policy: null, request, onCleanupError: jest.fn() };
+  }
+  const daysFromNow = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+  it("finds a message scheduled days ahead again after its answer was lost, and says when it goes out", async () => {
+    const context = queuedWithoutAnswer();
+    const until = daysFromNow(6.9);
+    await expect(sendJmapMessage({ ...internal, hold: { until } }, context)).rejects.toThrow("couldn't confirm whether");
+    await expect(sendJmapMessage({ ...internal, hold: { until } }, context)).resolves.toMatchObject({ submissionId: "queued", scheduledFor: until });
+    expect(mailSendRecordSchema.shape.acknowledged.parse(context.attempt.acknowledged)).toMatchObject({ scheduledFor: until });
+    expect(context.request.mock.calls.filter(([, calls]) => calls.length > 1)).toHaveLength(1);
+  });
+
+  it("calls the earlier version of an edited message scheduled, not sent, while it waits", async () => {
+    const context = queuedWithoutAnswer();
+    const hold = { until: daysFromNow(3) };
+    await expect(sendJmapMessage({ ...internal, hold }, context)).rejects.toThrow("couldn't confirm whether");
+    await expect(sendJmapMessage({ ...internal, subject: "Edited", hold }, context)).rejects.toMatchObject({ message: EARLIER_VERSION_SCHEDULED, scheduledFor: hold.until });
+  });
+
+  it.each([
+    ["released", "final", { until: daysFromNow(1) }],
+    ["in its undo window", "pending", { forSeconds: 30 }],
+  ] as const)("calls a message that is %s sent, not scheduled", async (_state, undoStatus, hold) => {
+    const context = queuedWithoutAnswer(undoStatus);
+    await expect(sendJmapMessage({ ...internal, hold }, context)).rejects.toThrow("couldn't confirm whether");
+    expect(await sendJmapMessage({ ...internal, hold }, context)).not.toHaveProperty("scheduledFor");
   });
 
   function cancel(responses: { methodResponses: JmapMethodCallLike[] }[]) {
