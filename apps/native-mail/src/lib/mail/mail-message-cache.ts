@@ -28,6 +28,15 @@ export function flattenMailboxMessagesCache(
   return data.messages;
 }
 
+/** Where the next page starts: behind every row listed now, not where the last page once ended, because rows may have left since. */
+export function nextMailboxPosition(
+  lastPage: MailboxMessagesPage,
+  pages: MailboxMessagesPage[],
+): number | undefined {
+  const listed = pages.reduce((count, page) => count + page.messages.length, 0);
+  return listed < lastPage.total ? listed : undefined;
+}
+
 export function patchMailboxMessagesCache(
   data: MailboxMessagesCacheData,
   messageIds: Set<string>,
@@ -62,18 +71,17 @@ export function removeMessagesFromMailboxCache(
   messageIds: Set<string>,
 ): MailboxMessagesCacheData | null {
   if ("pages" in data) {
-    let changed = false;
-    const pages = data.pages.map((page) => {
-      const messages = page.messages.filter((message) => {
-        if (!messageIds.has(message.id)) return true;
-        changed = true;
-        return false;
-      });
-      return messages.length === page.messages.length
-        ? page
-        : { ...page, messages, total: Math.max(0, page.total - (page.messages.length - messages.length)) };
-    });
-    return changed ? { ...data, pages } : null;
+    const pages = data.pages.map((page) => ({
+      ...page,
+      messages: page.messages.filter((message) => !messageIds.has(message.id)),
+    }));
+    const removed =
+      flattenMailboxMessagesCache(data).length - flattenMailboxMessagesCache({ ...data, pages }).length;
+    if (removed === 0) return null;
+    return {
+      ...data,
+      pages: pages.map((page) => ({ ...page, total: Math.max(0, page.total - removed) })),
+    };
   }
 
   const messages = data.messages.filter((message) => !messageIds.has(message.id));

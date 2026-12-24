@@ -25,7 +25,7 @@ jest.mock("@/lib/e2ee-session", () => ({
 import { useMailMoves } from "@/hooks/use-mail-moves";
 import { StalwartJmapClient } from "@/lib/mail/jmap-client";
 import type { ActiveMailboxState } from "@/lib/mail/mail-app-helpers";
-import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
+import { mailQueryKeys, type MailMailboxMessagesCache } from "@/lib/mail/mail-query-keys";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -62,6 +62,11 @@ const row = (id: string, folders: Folders = server.get(id) ?? {}): JmapEmailMess
 
 function answer(call: Call): unknown[] {
   const [name, args, id] = call;
+  if (name === "Email/query") {
+    const { inMailbox } = args.filter as { inMailbox: string };
+    const ids = [...server].flatMap(([key, folders]) => (folders[inMailbox] ? key : []));
+    return [name, { ids: ids.slice(Number(args.position ?? 0)), position: args.position ?? 0, total: ids.length }, id];
+  }
   if (name === "Email/get") {
     const ids = args.ids as string[];
     return [name, { state: "s1", list: ids.filter((key) => server.has(key)).map((key) => row(key)), notFound: [] }, id];
@@ -75,13 +80,15 @@ function answer(call: Call): unknown[] {
   const taken: Record<string, Folders> = {};
   for (const [key, { mailboxIds }] of Object.entries(update)) {
     if (refused.has(key)) notUpdated[key] = { type: "forbidden" };
+    else if (!server.has(key)) notUpdated[key] = { type: "notFound" };
     else {
       server.set(key, mailboxIds);
       taken[key] = mailboxIds;
     }
   }
   writes.push(taken);
-  return [name, { updated: {}, ...(refused.size > 0 && { notUpdated }) }, id];
+  const updated = Object.fromEntries(Object.keys(taken).map((key) => [key, null]));
+  return [name, { updated, ...(Object.keys(notUpdated).length > 0 && { notUpdated }) }, id];
 }
 
 const client = new StalwartJmapClient({
@@ -110,6 +117,7 @@ const mailboxFor = (accountId: string, folder: string): ActiveMailboxState => ({
   pickerIdentities: [],
   email: "owner@solace.test",
   selectedMailboxId: folder,
+  hasMore: false,
   accountEncryptedAtRest: false,
   mailServerPolicy: resolveMailServerPolicy({}),
   storedVault: { vaultVersion: 1, encryptedVaultB64: "synthetic", kdf: "argon2id", kdfParams: { saltB64: "synthetic", memoryKiB: 8, iterations: 1, parallelism: 1 } },
@@ -127,9 +135,7 @@ const mailboxFor = (accountId: string, folder: string): ActiveMailboxState => ({
 let view: {
   moves: ReturnType<typeof useMailMoves>;
   rows: string[];
-  total: number;
   selected: string | null;
-  setTotal: (total: number) => void;
   open: (mailbox: ActiveMailboxState | null) => void;
   select: (id: string | null) => void;
 };
@@ -138,10 +144,9 @@ let queryClient: QueryClient;
 
 function Probe({ initial }: { initial: ActiveMailboxState }) {
   const [loadedMailbox, setActiveMailbox] = useState<ActiveMailboxState | null>(initial);
-  const [total, setTotalMessages] = useState(initial.messages.length);
   const [selected, setSelectedMessageId] = useState<string | null>(null);
   const activeMailboxRef = useRef<ActiveMailboxState | null>(null);
-  const moves = useMailMoves({ loadedMailbox, activeMailboxRef, setActiveMailbox, setTotalMessages, setSelectedMessageId });
+  const moves = useMailMoves({ loadedMailbox, activeMailboxRef, setActiveMailbox, setSelectedMessageId });
   const { activeMailbox } = moves;
   useLayoutEffect(() => {
     activeMailboxRef.current = activeMailbox;
@@ -150,13 +155,11 @@ function Probe({ initial }: { initial: ActiveMailboxState }) {
     view = {
       moves,
       rows: activeMailbox?.messages.map((message) => message.id) ?? [],
-      total,
       selected,
-      setTotal: setTotalMessages,
       open: setActiveMailbox,
       select: setSelectedMessageId,
     };
-  }, [moves, activeMailbox, total, selected]);
+  }, [moves, activeMailbox, selected]);
   return null;
 }
 
@@ -168,19 +171,18 @@ const toWork = { id: "work", done: "Moved to Work", failed: "Failed to move the 
 const onDeleted = jest.fn<(ids: string[]) => void>();
 const deleteFrom = (mailboxId: string, ids: string[]) =>
   view.moves.destroy(ids, mailboxId, (found) => client.destroyMessagesIn(sessionFor("acc"), found, mailboxId), onDeleted);
-/** Empties Trash on the server the way the client does: in batches, each read anew. */
-const emptyTrash = (betweenBatches?: () => Promise<void>) =>
-  view.moves.empty("trash", async () => {
-    let deleted = 0;
-    for (const _batch of [1, 2]) {
-      const [id] = [...server].find(([, folders]) => folders.trash) ?? [];
-      if (id === undefined) break;
-      server.delete(id);
-      deleted += 1;
-      await betweenBatches?.();
-    }
-    return deleted;
-  });
+/** A folder's list as held in memory. */
+const hold = (folder: string, messages: JmapEmailMessage[], hasMore = false) =>
+  queryClient.setQueryData<MailMailboxMessagesCache>(mailQueryKeys.mailboxMessages(folder), { messages, hasMore });
+const heldIds = (folder: string) =>
+  queryClient.getQueryData<MailMailboxMessagesCache>(mailQueryKeys.mailboxMessages(folder))?.messages.map(({ id }) => id);
+
+/** Starts emptying Trash without waiting for it. */
+async function startEmptying() {
+  let done: Promise<number | null> = Promise.resolve(null);
+  await act(async () => { done = view.moves.empty("trash"); });
+  return { done };
+}
 
 async function move(ids: string[], target = toTrash) {
   await act(async () => { view.moves.move(ids, target); });
@@ -194,12 +196,15 @@ async function undo(nth = 0) {
   await act(async () => { options.action.onClick(); });
 }
 
-/** Holds the next folder write until released. */
-function holdNextWrite() {
+const isWrite = ([name]: Call) => name === "Email/set";
+const isDestroy = ([name, args]: Call) => name === "Email/set" && args.destroy !== undefined;
+
+/** Holds the next folder write, or another request, until released. */
+function holdNextWrite(isHeld: (call: Call) => boolean = isWrite) {
   let release: () => void = () => undefined;
   const held = new Promise<void>((resolve) => { release = resolve; });
   beforeCall = (call) => {
-    if (call[0] !== "Email/set") return undefined;
+    if (!isHeld(call)) return undefined;
     beforeCall = null;
     return held;
   };
@@ -239,7 +244,7 @@ describe("moving mail", () => {
     const release = holdNextWrite();
     await act(async () => view.select("m1"));
     await move(["m1"]);
-    expect(view).toMatchObject({ rows: ["m2", "m3"], total: 2, selected: null });
+    expect(view).toMatchObject({ rows: ["m2", "m3"], selected: null });
     expect(said()).toEqual(["Moved to trash"]);
     expect(writes).toEqual([]);
     expect(view.moves.isMoving()).toBe(true);
@@ -255,7 +260,7 @@ describe("moving mail", () => {
     await undo();
     await flush();
     expect(server.get("m2")).toEqual({ inbox: true, work: true });
-    expect(view).toMatchObject({ rows: ["m1", "m2", "m3"], total: 3, selected: null });
+    expect(view).toMatchObject({ rows: ["m1", "m2", "m3"], selected: null });
     expect(said()).toEqual(["Moved to trash", "Message restored"]);
   });
 
@@ -277,7 +282,7 @@ describe("moving mail", () => {
     refused.add("m1");
     await move(["m1"]);
     await flush();
-    expect(view).toMatchObject({ rows: ["m1", "m2", "m3"], total: 3 });
+    expect(view.rows).toEqual(["m1", "m2", "m3"]);
     expect(mockToastError).toHaveBeenCalledWith("Failed to move message to trash.", expect.objectContaining({
       id: (mockToast.mock.calls[0]?.[1] as { id: string }).id,
       description: "The message is back where it was.",
@@ -307,7 +312,7 @@ describe("moving mail", () => {
     refused.add("m3");
     await move(["m1", "m2", "m3"]);
     await flush();
-    expect(view).toMatchObject({ rows: ["m3"], total: 1 });
+    expect(view.rows).toEqual(["m3"]);
     // The first toast stays, because Undo still applies to the rest.
     expect(mockToastError).toHaveBeenCalledWith(
       "Failed to move message to trash.",
@@ -316,7 +321,26 @@ describe("moving mail", () => {
     await undo();
     await flush();
     expect(server.get("m2")).toEqual({ inbox: true, work: true });
-    expect(view).toMatchObject({ rows: ["m1", "m2", "m3"], total: 3 });
+    expect(view.rows).toEqual(["m1", "m2", "m3"]);
+    expect(said().at(-1)).toBe("Restored 2 messages");
+  });
+
+  it("keeps Undo for the mail that moved when some was refused and the connection drops right after", async () => {
+    refused.add("m3");
+    afterCall = (call) => { if (isWrite(call)) offline = true; };
+    await move(["m1", "m2", "m3"]);
+    await flush();
+    expect(view.rows).toEqual(["m3"]);
+    expect(mockToastError).toHaveBeenCalledWith(
+      "Failed to move message to trash.",
+      expect.objectContaining({ id: undefined, description: "1 message is back where it was." }),
+    );
+    offline = false;
+    afterCall = null;
+    await undo();
+    await flush();
+    expect([server.get("m1"), server.get("m2")]).toEqual([{ inbox: true }, { inbox: true, work: true }]);
+    expect(view.rows).toEqual(["m1", "m2", "m3"]);
     expect(said().at(-1)).toBe("Restored 2 messages");
   });
 
@@ -403,7 +427,7 @@ describe("moving mail", () => {
     await flush();
     const cached = queryClient.getQueryData<JmapEmailMessage>(mailQueryKeys.message("m1"));
     queryClient.setQueryData(mailQueryKeys.message("m1"), { ...cached, keywords: { $seen: true } });
-    queryClient.setQueryData(mailQueryKeys.mailboxMessages("inbox"), { messages: [row("m2")], total: 1 });
+    hold("inbox", [row("m2")]);
     await undo();
     await flush();
     const held = queryClient.getQueryData<{ messages: JmapEmailMessage[] }>(mailQueryKeys.mailboxMessages("inbox"));
@@ -425,15 +449,6 @@ describe("moving mail", () => {
     await act(async () => { view.moves.trustedRecords("acc", []); });
     await flush();
     expect(view.rows).toEqual(["m2", "m3"]);
-  });
-
-  it("keeps an unknown number of messages unknown", async () => {
-    await act(async () => view.setTotal(0));
-    await move(["m1"]);
-    await flush();
-    await undo();
-    await flush();
-    expect(view).toMatchObject({ rows: ["m1", "m2", "m3"], total: 0 });
   });
 
   it("does not guess where mail was when the answer to its move got lost", async () => {
@@ -518,7 +533,7 @@ describe("moving mail", () => {
     await flush();
     expect(server.get("m1")).toEqual({ work: true });
     expect(server.get("m2")).toEqual({ inbox: true, work: true });
-    expect(view).toMatchObject({ rows: ["m2"], total: 1 });
+    expect(view.rows).toEqual(["m2"]);
     expect(said().at(-1)).toBe("Restored 1 of 3 messages. The rest were moved or deleted since.");
   });
 
@@ -643,12 +658,24 @@ describe("deleting for good", () => {
   it("takes the mail out of every list, a search over all folders included", async () => {
     server.set("m3", { trash: true });
     await act(async () => view.open(mailboxFor("acc", "trash")));
-    queryClient.setQueryData(mailQueryKeys.mailboxMessages("trash"), { messages: [row("m3")], total: 1 });
+    hold("trash", [row("m3")]);
     await act(async () => deleteFrom("trash", ["m3"]));
-    expect(view).toMatchObject({ rows: [] });
+    expect(view.rows).toEqual([]);
     expect(view.moves.isInMailbox("m3", null)).toBe(false);
     expect(view.moves.isInMailbox("m1", null)).toBe(true);
-    expect(queryClient.getQueryData(mailQueryKeys.mailboxMessages("trash"))).toMatchObject({ messages: [], total: 0 });
+    expect(heldIds("trash")).toEqual([]);
+  });
+
+  it("says nothing about a second press while the first delete is under way", async () => {
+    server.set("m3", { trash: true });
+    await act(async () => view.open(mailboxFor("acc", "trash")));
+    const release = holdNextWrite();
+    let done: Promise<void[]> = Promise.resolve([]);
+    await act(async () => { done = Promise.all([deleteFrom("trash", ["m3"]), deleteFrom("trash", ["m3"])]); });
+    await release();
+    await act(async () => { await done; });
+    expect(server.has("m3")).toBe(false);
+    expect(onDeleted.mock.calls).toEqual([[["m3"]]]);
   });
 
   it("keeps the mail and passes the error on when the server cannot be reached", async () => {
@@ -664,33 +691,51 @@ describe("deleting for good", () => {
 describe("emptying a folder", () => {
   it("does not take along mail that is moved there meanwhile, whose Undo still works", async () => {
     server.set("m9", { trash: true });
-    let deleted: number | null = null;
-    await act(async () => {
-      deleted = await emptyTrash(async () => {
-        if (said().length === 0) await move(["m1"]);
-        await flush();
-      });
-    });
+    const release = holdNextWrite(isDestroy);
+    const { done } = await startEmptying();
     await flush();
-    expect(deleted).toBe(1);
-    expect(server.get("m1")).toEqual({ trash: true });
+    await move(["m1"]);
+    await flush();
+    // It is certain by now what goes, so the move does not wait for the rest.
+    expect(writes).toEqual([{ m1: { trash: true } }]);
+    await release();
+    await expect(done).resolves.toBe(1);
+    expect([...server.keys()]).toEqual(["m1", "m2", "m3"]);
     await undo();
     await flush();
     expect(server.get("m1")).toEqual({ inbox: true });
     expect(said().at(-1)).toBe("Message restored");
   });
 
-  it("takes mail along that was on its way there, and holds back what is moved while it waits", async () => {
+  it("takes mail along that was on its way there, and holds back only what is moved there while it waits", async () => {
     const release = holdNextWrite();
     await move(["m1"]);
-    let done: Promise<number | null> = Promise.resolve(null);
-    await act(async () => { done = emptyTrash(); });
+    const { done } = await startEmptying();
     await move(["m2"]);
+    await move(["m3"], toWork);
+    await flush();
+    expect(writes).toEqual([{ m3: { work: true } }]);
     await release();
     await expect(done).resolves.toBe(1);
     await flush();
-    expect([...server]).toEqual([["m2", { trash: true }], ["m3", { inbox: true }]]);
-    expect(view).toMatchObject({ rows: ["m3"], total: 1 });
+    expect([...server]).toEqual([["m2", { trash: true }], ["m3", { work: true }]]);
+    expect(view.rows).toEqual([]);
+  });
+
+  it("neither counts nor hides mail that another device takes out while it empties", async () => {
+    server.set("m7", { trash: true }).set("m8", { trash: true }).set("m9", { trash: true });
+    await act(async () => view.open(mailboxFor("acc", "trash")));
+    hold("inbox", ["m1", "m2", "m3"].map((id) => row(id)));
+    // One is gone from Trash before the server lists it, the other right after.
+    server.set("m7", { inbox: true });
+    afterCall = ([name]) => { if (name === "Email/query") server.set("m8", { inbox: true }); };
+    const { done } = await startEmptying();
+    await expect(done).resolves.toBe(1);
+    await flush();
+    expect([...server.keys()]).toEqual(["m1", "m2", "m3", "m7", "m8"]);
+    expect(view.rows).toEqual([]);
+    expect(heldIds("inbox")).toEqual(["m1", "m2", "m3", "m7", "m8"]);
+    expect(["m7", "m8", "m9"].map((id) => view.moves.isInMailbox(id, "inbox"))).toEqual([true, true, false]);
   });
 
   it("deletes nothing when mail that Undo was taking out is still there", async () => {
@@ -699,8 +744,7 @@ describe("emptying a folder", () => {
     const release = holdNextWrite();
     refused.add("m1");
     await undo();
-    let done: Promise<number | null> = Promise.resolve(null);
-    await act(async () => { done = emptyTrash(); });
+    const { done } = await startEmptying();
     const failed = expect(done).rejects.toThrow("Some mail could not be moved out of this folder");
     await release();
     await failed;
@@ -714,8 +758,7 @@ describe("emptying a folder", () => {
     const release = holdNextWrite();
     await move(["m1"]);
     await undo();
-    let done: Promise<number | null> = Promise.resolve(null);
-    await act(async () => { done = emptyTrash(); });
+    const { done } = await startEmptying();
     const failed = expect(done).rejects.toThrow("Some mail could not be moved out of this folder");
     // The move gets through, but its answer, the check after it and the Undo do not.
     let failures = 0;
@@ -741,8 +784,7 @@ describe("emptying a folder", () => {
     const release = holdNextWrite();
     refused.add("m1");
     await move(["m1"], toWork);
-    let done: Promise<number | null> = Promise.resolve(null);
-    await act(async () => { done = emptyTrash(); });
+    const { done } = await startEmptying();
     await release();
     await done;
     expect(view.rows).toEqual(["m1", "m2", "m3"]);
@@ -752,19 +794,20 @@ describe("emptying a folder", () => {
   it("clears the folder it emptied and leaves another one that was opened since alone", async () => {
     server.set("m3", { trash: true });
     const inbox = mailboxFor("acc", "inbox");
-    await act(async () => { view.open(mailboxFor("acc", "trash")); view.setTotal(1); view.select("m3"); });
-    queryClient.setQueryData(mailQueryKeys.mailboxMessages("trash"), { messages: [row("m3")], total: 90 });
-    await act(async () => { await emptyTrash(); });
-    expect(view).toMatchObject({ rows: [], total: 0, selected: null });
-    expect(queryClient.getQueryData(mailQueryKeys.mailboxMessages("trash"))).toEqual({ messages: [], total: 0 });
+    await act(async () => { view.open(mailboxFor("acc", "trash")); view.select("m3"); });
+    hold("trash", [row("m3")]);
+    await startEmptying();
+    await flush();
+    expect(view).toMatchObject({ rows: [], selected: null });
+    expect(heldIds("trash")).toEqual([]);
 
     server.set("m4", { trash: true });
-    let release: () => void = () => undefined;
-    let done: Promise<number | null> = Promise.resolve(null);
-    await act(async () => { done = emptyTrash(() => new Promise((resolve) => { release = resolve; })); });
-    await act(async () => { view.open(inbox); view.setTotal(2); view.select("m1"); });
-    await act(async () => { release(); await done; });
-    expect(view).toMatchObject({ rows: ["m1", "m2"], total: 2, selected: "m1" });
+    const release = holdNextWrite(isDestroy);
+    const { done } = await startEmptying();
+    await act(async () => { view.open(inbox); view.select("m1"); });
+    await release();
+    await expect(done).resolves.toBe(1);
+    expect(view).toMatchObject({ rows: ["m1", "m2"], selected: "m1" });
   });
 });
 
@@ -783,6 +826,17 @@ describe("lists read around a move", () => {
     }
   });
 
+  it("asks for a page once, however many moves it waited for", async () => {
+    const release = holdNextWrite();
+    await move(["m1"]);
+    await move(["m2"]);
+    const page = jest.fn(async () => ({ messages: mailboxFor("acc", "inbox").messages }));
+    const read = view.moves.readSettled(page);
+    await release();
+    await act(async () => { await read; });
+    expect((await read)?.messages.map(({ id }) => id)).toEqual(["m3"]);
+    expect(page).toHaveBeenCalledTimes(1);
+  });
 
   it("lists mail again whose Undo took longer than a page was willing to wait", async () => {
     await move(["m1"]);
@@ -791,7 +845,7 @@ describe("lists read around a move", () => {
     await undo();
     // The page read meanwhile has no m1, and the app shows and holds what it read.
     await act(async () => view.open(mailboxFor("acc", "inbox")));
-    queryClient.setQueryData(mailQueryKeys.mailboxMessages("inbox"), { messages: [row("m2"), row("m3")], total: 2 });
+    hold("inbox", [row("m2"), row("m3")]);
     expect(view.rows).toEqual(["m2", "m3"]);
     await release();
     expect(server.get("m1")).toEqual({ inbox: true });
@@ -800,10 +854,9 @@ describe("lists read around a move", () => {
 
   it("reads a page again that was read while a slow write finished", async () => {
     server.set("m9", { trash: true });
-    let finish: () => void = () => undefined;
-    let done: Promise<number | null> = Promise.resolve(null);
-    await act(async () => { done = emptyTrash(() => new Promise((resolve) => { finish = resolve; })); });
-    server.set("m9", { trash: true });
+    const finish = holdNextWrite(isDestroy);
+    const { done } = await startEmptying();
+    await flush();
     jest.useFakeTimers();
     let answer: () => void = () => undefined;
     let pages = 0;
@@ -815,8 +868,8 @@ describe("lists read around a move", () => {
     });
     await act(async () => { await jest.advanceTimersByTimeAsync(5_000); });
     jest.useRealTimers();
-    server.delete("m9");
-    await act(async () => { finish(); await done; });
+    await finish();
+    await done;
     await act(async () => { answer(); await read; });
     expect((await read)?.messages).toEqual([]);
   });
@@ -878,18 +931,20 @@ describe("lists read around a move", () => {
     expect(view.rows).toEqual(["m2", "m3"]);
   });
 
-  it("does not list restored mail below the pages loaded so far, where it would hide another one", async () => {
+  it("lists restored mail from below the pages loaded so far without saying that they reach that far", async () => {
     server.set("m9", { inbox: true });
     const old = { ...row("m9"), receivedAt: "2026-11-01T10:00:00.000Z" };
     queryClient.setQueryData(mailQueryKeys.message("m9"), old);
-    queryClient.setQueryData(mailQueryKeys.mailboxMessages("inbox"), { messages: ["m1", "m2", "m3"].map((id) => row(id)), total: 40 });
+    const messages = ["m1", "m2", "m3"].map((id) => row(id));
+    const paging = { hasMore: true, loadedTo: row("m3").receivedAt };
+    queryClient.setQueryData(mailQueryKeys.mailboxMessages("inbox"), { messages, ...paging });
     await move(["m9"]);
     await flush();
     await undo();
     await flush();
     expect(server.get("m9")).toEqual({ inbox: true });
-    expect(view.rows).toEqual(["m1", "m2", "m3"]);
-    expect(queryClient.getQueryData(mailQueryKeys.mailboxMessages("inbox"))).toMatchObject({ total: 40 });
+    expect(view.rows).toEqual(["m1", "m2", "m3", "m9"]);
+    expect(queryClient.getQueryData(mailQueryKeys.mailboxMessages("inbox"))).toMatchObject(paging);
   });
 
   it("does not bring moved mail back from an older snapshot, and shows it when another device does", async () => {
@@ -904,7 +959,7 @@ describe("lists read around a move", () => {
     server.set("m1", { inbox: true });
     await act(async () => { view.moves.trustedRecords("acc", [row("m1")]); });
     await flush();
-    expect(view).toMatchObject({ rows: ["m1", "m2", "m3"], total: 3 });
+    expect(view.rows).toEqual(["m1", "m2", "m3"]);
   });
 
   it("hides moved mail in a list loaded before the move, also in a held folder and a search", async () => {
@@ -917,19 +972,15 @@ describe("lists read around a move", () => {
     expect(view.moves.isInMailbox("m1", "trash")).toBe(true);
   });
 
-  it("moves the mail between the lists held for other folders and keeps their counts right", async () => {
-    queryClient.setQueryData(mailQueryKeys.mailboxMessages("inbox"), { messages: ["m1", "m2", "m3"].map((id) => row(id)), total: 40 });
-    queryClient.setQueryData(mailQueryKeys.mailboxMessages("trash"), { messages: [row("m3", { trash: true })], total: 7 });
-    const held = (folder: string) => {
-      const data = queryClient.getQueryData<{ messages: JmapEmailMessage[]; total: number }>(mailQueryKeys.mailboxMessages(folder));
-      return [data?.messages.map((message) => message.id), data?.total];
-    };
+  it("moves the mail between the lists held for other folders", async () => {
+    hold("inbox", ["m1", "m2", "m3"].map((id) => row(id)), true);
+    hold("trash", [row("m3", { trash: true })]);
     await move(["m1"]);
     await flush();
-    expect([held("inbox"), held("trash")]).toEqual([[["m2", "m3"], 39], [["m1", "m3"], 8]]);
+    expect([heldIds("inbox"), heldIds("trash")]).toEqual([["m2", "m3"], ["m1", "m3"]]);
     await undo();
     await flush();
-    expect([held("inbox"), held("trash")]).toEqual([[["m1", "m2", "m3"], 40], [["m3"], 7]]);
+    expect([heldIds("inbox"), heldIds("trash")]).toEqual([["m1", "m2", "m3"], ["m3"]]);
   });
 
   it("reads a page again when a move began meanwhile, so the page cannot be older than the move", async () => {

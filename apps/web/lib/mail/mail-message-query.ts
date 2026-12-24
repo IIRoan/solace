@@ -57,15 +57,14 @@ export function findCachedMailMessage(
 export function seedMailMessageCache(
   queryClient: QueryClient,
   mailboxId: string,
-  messages: JmapEmailMessage[],
-  total: number,
+  list: MailMailboxMessagesCache,
 ): void {
   queryClient.setQueryData<MailMailboxMessagesCache>(
     mailQueryKeys.mailboxMessages(mailboxId),
-    { messages, total },
+    list,
   );
 
-  for (const message of messages) {
+  for (const message of list.messages) {
     const existing = queryClient.getQueryData<JmapEmailMessage>(
       mailQueryKeys.message(message.id),
     );
@@ -94,16 +93,11 @@ export function mergeMessageIntoMailboxCaches(
     const mailboxId = mailboxIdFromMessagesQueryKey(key);
     const alreadyPresent = data.messages.some((entry) => entry.id === merged.id);
     const belongsHere = Boolean(mailboxId && belongingIds.has(mailboxId));
-    // The server may not have said how many there are, which 0 beside loaded mail means.
-    const isTotalUnknown = data.total === 0 && data.messages.length > 0;
-    const totalAfter = (change: number) => (isTotalUnknown ? 0 : Math.max(0, data.total + change));
-    const loadedTo = data.loadedTo ?? data.messages.at(-1)?.receivedAt;
 
     if (alreadyPresent && merged.mailboxIds && !belongsHere) {
       queryClient.setQueryData<MailMailboxMessagesCache>(key, {
+        ...data,
         messages: data.messages.filter((entry) => entry.id !== merged.id),
-        total: totalAfter(-1),
-        loadedTo,
       });
       continue;
     }
@@ -119,13 +113,10 @@ export function mergeMessageIntoMailboxCaches(
     }
 
     if (!belongsHere) continue;
-    // Listing mail older than the pages loaded so far would shift where the next page starts, so that page brings it.
-    if (data.messages.length < data.total && loadedTo !== undefined && (merged.receivedAt ?? "") < loadedTo) continue;
 
     queryClient.setQueryData(key, {
       ...data,
       messages: sortMessagesNewestFirst([...data.messages, merged]),
-      total: totalAfter(1),
     });
   }
 }

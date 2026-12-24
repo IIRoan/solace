@@ -54,6 +54,7 @@ import { sendMailCommand } from "./send-mail-command";
 import { MAILBOX_MESSAGES_PAGE_SIZE } from "./mail-pagination";
 import {
   flattenMailboxMessagesCache,
+  nextMailboxPosition,
   patchMailboxMessagesCache,
   patchSingleMailboxMessageCache,
   removeMessagesFromMailboxCache,
@@ -189,13 +190,7 @@ export function useMailboxMessages(
         position: pageParam,
       };
     },
-    getNextPageParam: (lastPage) => {
-      const nextPosition = lastPage.position + lastPage.messages.length;
-      if (lastPage.total > 0) {
-        return nextPosition < lastPage.total ? nextPosition : undefined;
-      }
-      return lastPage.messages.length >= pageSize ? nextPosition : undefined;
-    },
+    getNextPageParam: nextMailboxPosition,
   });
 }
 
@@ -251,17 +246,7 @@ export function useMailboxFieldSearch(
         coverage: null,
       };
     },
-    getNextPageParam: (lastPage) => {
-      const next = lastPage.position + lastPage.messages.length;
-      if (!lastPage.messages.length) return undefined;
-      return lastPage.total > 0
-        ? next < lastPage.total
-          ? next
-          : undefined
-        : lastPage.messages.length >= pageSize
-          ? next
-          : undefined;
-    },
+    getNextPageParam: nextMailboxPosition,
   });
 }
 
@@ -697,9 +682,10 @@ export function useMailMutations(
   });
 
   const emptyMailbox = useMutation({
-    mutationFn: (targetMailboxId: string) => {
+    mutationFn: async (targetMailboxId: string) => {
       const rt = requireRuntime();
-      return rt.client.emptyMailbox(rt.session, targetMailboxId);
+      const { deletedIds } = await rt.client.emptyMailbox(rt.session, targetMailboxId);
+      return deletedIds.length;
     },
     onSettled: (_count, _error, targetMailboxId) =>
       queryClient.invalidateQueries({

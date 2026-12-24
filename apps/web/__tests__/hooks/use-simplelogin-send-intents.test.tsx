@@ -39,7 +39,7 @@ it("runs, undoes and runs SimpleLogin again using distinct real transport attemp
   client.setMailServerPolicy(resolveMailServerPolicy({}));
   const mailbox: ActiveMailboxState = {
     client, session: { apiUrl: "http://localhost:4001/api/mail/jmap/", accounts: { owner: {} }, primaryAccounts: { "urn:ietf:params:jmap:mail": "owner" } },
-    identities: [{ id: "identity", email: "owner@solace.test" }], pickerIdentities: [], messages: [], email: "owner@solace.test", selectedMailboxId: null,
+    identities: [{ id: "identity", email: "owner@solace.test" }], pickerIdentities: [], messages: [], hasMore: false, email: "owner@solace.test", selectedMailboxId: null,
     mailboxes: [{ id: "drafts", name: "Drafts", role: "drafts" }, { id: "sent", name: "Sent", role: "sent" }], accountEncryptedAtRest: false, mailServerPolicy: resolveMailServerPolicy({}),
     storedVault: { vaultVersion: 1, encryptedVaultB64: "synthetic", kdf: "argon2id", kdfParams: { saltB64: "synthetic", memoryKiB: 8, iterations: 1, parallelism: 1 } },
     unlockedVault: { userId: "opaque-user", email: "owner@solace.test", publicKeyArmored: "synthetic", publicKeyFingerprint: "synthetic", encryptedPrivateKeyArmored: "synthetic", kdf: "argon2id", kdfParams: { saltB64: "synthetic", memoryKiB: 8, iterations: 1, parallelism: 1 }, vaultVersion: 1, createdAt: "2026-11-10T00:00:00Z" },

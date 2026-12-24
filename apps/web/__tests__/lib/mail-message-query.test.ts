@@ -20,6 +20,8 @@ function message(
   };
 }
 
+const list = (...messages: JmapEmailMessage[]) => ({ messages, hasMore: false });
+
 describe("mail message query cache", () => {
   it("batches missing bodies and preserves locally edited keywords", async () => {
     const queryClient = new QueryClient();
@@ -42,12 +44,7 @@ describe("mail message query cache", () => {
 
   it("finds a message from mailbox list cache", () => {
     const queryClient = new QueryClient();
-    seedMailMessageCache(
-      queryClient,
-      "mb-inbox",
-      [message({ id: "message-1" })],
-      1,
-    );
+    seedMailMessageCache(queryClient, "mb-inbox", list(message({ id: "message-1" })));
 
     expect(findCachedMailMessage(queryClient, "message-1")?.id).toBe(
       "message-1",
@@ -68,8 +65,7 @@ describe("mail message query cache", () => {
     seedMailMessageCache(
       queryClient,
       "mb-inbox",
-      [message({ id: "message-1", mailboxIds: { "mb-inbox": true } })],
-      1,
+      list(message({ id: "message-1", mailboxIds: { "mb-inbox": true } })),
     );
 
     mergeMessageIntoMailboxCaches(
@@ -95,43 +91,30 @@ describe("mail message query cache", () => {
     const queryClient = new QueryClient();
     const at = (id: string, minute: number) =>
       message({ id, mailboxIds: { inbox: true }, receivedAt: `2026-12-01T10:0${minute}:00.000Z` });
-    const held = () =>
-      queryClient.getQueryData<{ messages: JmapEmailMessage[]; total: number }>(mailQueryKeys.mailboxMessages("inbox"));
-    seedMailMessageCache(queryClient, "inbox", [at("new", 3), at("middle", 2), at("old", 1)], 3);
+    const held = () => queryClient.getQueryData(mailQueryKeys.mailboxMessages("inbox"));
+    seedMailMessageCache(queryClient, "inbox", list(at("new", 3), at("middle", 2), at("old", 1)));
 
     mergeMessageIntoMailboxCaches(queryClient, { ...at("middle", 2), mailboxIds: {} });
-    expect(held()).toMatchObject({ messages: [{ id: "new" }, { id: "old" }], total: 2 });
+    expect(held()).toMatchObject({ messages: [{ id: "new" }, { id: "old" }] });
     mergeMessageIntoMailboxCaches(queryClient, at("middle", 2));
-    expect(held()).toMatchObject({ messages: [{ id: "new" }, { id: "middle" }, { id: "old" }], total: 3 });
+    expect(held()).toMatchObject({ messages: [{ id: "new" }, { id: "middle" }, { id: "old" }] });
   });
 
-  it("lists every loaded message again after all of them left, and leaves older ones to their page", () => {
+  it("lists every loaded message again after all of them left, and says nothing new about what is loaded", () => {
     const queryClient = new QueryClient();
     const at = (id: string, minute: number, folder = "inbox") =>
       message({ id, mailboxIds: { [folder]: true }, receivedAt: `2026-12-01T10:0${minute}:00.000Z` });
-    const held = () => {
-      const data = queryClient.getQueryData<{ messages: JmapEmailMessage[]; total: number }>(mailQueryKeys.mailboxMessages("inbox"));
-      return [data?.messages.map(({ id }) => id), data?.total];
-    };
-    seedMailMessageCache(queryClient, "inbox", [at("new", 3), at("old", 2)], 40);
+    const held = () => queryClient.getQueryData(mailQueryKeys.mailboxMessages("inbox"));
+    const paging = { hasMore: true, loadedTo: at("old", 2).receivedAt };
+    seedMailMessageCache(queryClient, "inbox", { messages: [at("new", 3), at("old", 2)], ...paging });
     for (const entry of [at("new", 3, "work"), at("old", 2, "work")]) mergeMessageIntoMailboxCaches(queryClient, entry);
-    expect(held()).toEqual([[], 38]);
+    expect(held()).toEqual({ messages: [], ...paging });
     for (const entry of [at("old", 2), at("new", 3)]) mergeMessageIntoMailboxCaches(queryClient, entry);
-    expect(held()).toEqual([["new", "old"], 40]);
+    expect(held()).toMatchObject({ messages: [{ id: "new" }, { id: "old" }], ...paging });
 
-    // Reading or starring mail from a later page, found by search, says nothing new about the folder.
+    // Mail from a later page, found by search, may be listed, but the next page still starts behind "old".
     mergeMessageIntoMailboxCaches(queryClient, at("older", 1));
-    mergeMessageIntoMailboxCaches(queryClient, at("older", 1));
-    expect(held()).toEqual([["new", "old"], 40]);
-  });
-
-  it("keeps an unknown total unknown", () => {
-    const queryClient = new QueryClient();
-    const at = (id: string, folder = "inbox") => message({ id, mailboxIds: { [folder]: true } });
-    seedMailMessageCache(queryClient, "inbox", [at("a"), at("b")], 0);
-    mergeMessageIntoMailboxCaches(queryClient, at("a", "work"));
-    mergeMessageIntoMailboxCaches(queryClient, at("a"));
-    expect(queryClient.getQueryData(mailQueryKeys.mailboxMessages("inbox"))).toMatchObject({ messages: [{}, {}], total: 0 });
+    expect(held()).toMatchObject({ messages: [{ id: "new" }, { id: "old" }, { id: "older" }], ...paging });
   });
 
   it("does not insert sent mail into the inbox mailbox cache", () => {
@@ -139,10 +122,9 @@ describe("mail message query cache", () => {
     seedMailMessageCache(
       queryClient,
       "mb-inbox",
-      [message({ id: "inbox-1", mailboxIds: { "mb-inbox": true } })],
-      1,
+      list(message({ id: "inbox-1", mailboxIds: { "mb-inbox": true } })),
     );
-    seedMailMessageCache(queryClient, "mb-sent", [], 0);
+    seedMailMessageCache(queryClient, "mb-sent", list());
 
     mergeMessageIntoMailboxCaches(
       queryClient,
@@ -223,12 +205,7 @@ describe("mail message query cache", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    seedMailMessageCache(
-      queryClient,
-      "mb-inbox",
-      [message({ id: "message-5", preview: "Snippet" })],
-      1,
-    );
+    seedMailMessageCache(queryClient, "mb-inbox", list(message({ id: "message-5", preview: "Snippet" })));
 
     const fetched = message({
       id: "message-5",

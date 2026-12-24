@@ -675,8 +675,9 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     const client = createClient(fetcher);
     // Split over two requests, the move could reach the server before the read.
     client.setMailServerPolicy(resolveMailServerPolicy({ jmapSettings: { maxMethodCalls: 1 } }));
-    const { origins, error } = await client.moveMessages(session, ["m1", "m2"], "trash");
+    const { origins, moved, refused, error } = await client.moveMessages(session, ["m1", "m2"], "trash");
     expect(origins).toEqual(list);
+    expect([moved, refused]).toEqual([["m1"], ["m2"]]);
     expect(error).toMatchObject({ type: "forbidden" });
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls.map(([name]) => name)).toEqual(["Email/get", "Email/set"]);
@@ -689,12 +690,14 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
       if (asked.includes("m500")) throw new TypeError("Failed to fetch");
       return jsonOk({ methodResponses: [
         ["Email/get", { state: "s1", list: asked.map((id: string) => ({ id, mailboxIds: { inbox: true } })) }, "g1"],
-        ["Email/set", { updated: {} }, "c1"],
+        ["Email/set", { updated: Object.fromEntries(asked.map((id: string) => [id, null])) }, "c1"],
       ] });
     });
-    const { origins, error } = await createClient(fetcher).moveMessages(session, ids, "trash");
+    const { origins, moved, refused, error } = await createClient(fetcher).moveMessages(session, ids, "trash");
     expect(origins.length).toBeGreaterThan(0);
     expect(origins.length).toBeLessThan(ids.length);
+    expect(moved).toEqual(origins.map(({ id }) => id));
+    expect(refused).toEqual([]);
     expect(error).toBeInstanceOf(TypeError);
   });
 
@@ -760,7 +763,7 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     });
   });
 
-  it("empties a mailbox by querying and destroying until no ids remain", async () => {
+  it("empties a mailbox of what it held, and tells what another device took out of it first", async () => {
     const fetcher = jest
       .fn<Promise<Response>, [string, RequestInit?]>()
       .mockResolvedValueOnce(
@@ -785,7 +788,10 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
           methodResponses: [["Email/set", { destroyed: ["m1", "m2"] }, "c1"]],
         }),
       );
-    await createClient(fetcher).emptyMailbox(session, "trash");
+    await expect(createClient(fetcher).emptyMailbox(session, "trash")).resolves.toEqual({
+      deletedIds: ["m1", "m2"],
+      left: [{ id: "m3", mailboxIds: { inbox: true } }],
+    });
 
     expect(fetcher).toHaveBeenCalledTimes(3);
     const query = parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[0];
@@ -798,6 +804,32 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
       ifInState: "s1",
       destroy: ["m1", "m2"],
     });
+  });
+
+  it("lists a large folder first and leaves mail that comes in while it is being emptied", async () => {
+    const trash = Array.from({ length: 1150 }, (_, index) => `m${index}`);
+    const destroyed: string[] = [];
+    let hasListed = false;
+    const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
+      const [name, args] = parseJmapRequest(init).methodCalls[0];
+      if (name === "Email/query") {
+        const ids = trash.slice(args.position, args.position + args.limit);
+        return jsonOk({ methodResponses: [[name, { ids, position: args.position, total: trash.length }, "q1"]] });
+      }
+      if (name === "Email/get") {
+        const list = args.ids.map((id: string) => ({ id, mailboxIds: { trash: true } }));
+        return jsonOk({ methodResponses: [[name, { state: "s1", list }, "c1"]] });
+      }
+      expect(hasListed).toBe(true);
+      destroyed.push(...args.destroy);
+      if (!trash.includes("late")) trash.unshift("late");
+      return jsonOk({ methodResponses: [[name, { destroyed: args.destroy }, "c1"]] });
+    });
+    const { deletedIds, left } = await createClient(fetcher).emptyMailbox(session, "trash", () => { hasListed = true; });
+    expect(deletedIds).toHaveLength(1150);
+    expect(destroyed).toEqual(deletedIds);
+    expect(destroyed).not.toContain("late");
+    expect(left).toEqual([]);
   });
 
   it("asks for the sender authentication and forwarding headers in the inbox and both server searches", async () => {
@@ -938,7 +970,7 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
       });
     });
     const result = await createClient(fetcher).getMailboxMessagesForIndex(session, "inbox");
-    expect(result).toEqual({ messages: [{ id: "m1" }], total: 3, queryState: "q" });
+    expect(result).toEqual({ messages: [{ id: "m1" }], total: 3, hasMore: true, queryState: "q" });
     expect(fetcher).toHaveBeenCalledTimes(1);
     const get = parseJmapRequest(fetcher.mock.calls[0][1]).methodCalls[1][1];
     expect(get.properties).toContain("preview");
@@ -1034,7 +1066,7 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     });
     await expect(createClient(fetcher).getMailboxMessagesForIndex(session, "inbox", {
       position: 100, limit: 100,
-    })).resolves.toEqual({ messages: [{ id: "older" }], total: 101 });
+    })).resolves.toEqual({ messages: [{ id: "older" }], total: 101, hasMore: false });
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 

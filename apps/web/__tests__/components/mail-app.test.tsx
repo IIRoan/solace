@@ -263,6 +263,7 @@ const mockJmapClient = {
         ...args: Parameters<StalwartJmapClient["getMailboxMessages"]>
       ) => Promise<unknown>
     >(),
+  getMailboxMessagesAfter: jest.fn<StalwartJmapClient["getMailboxMessagesAfter"]>(),
   getMessagesByIds:
     jest.fn<
       (...args: Parameters<StalwartJmapClient["getMessagesByIds"]>) => Promise<any>
@@ -296,6 +297,8 @@ const mockJmapClient = {
   getBlobAsText: jest.fn<(session: unknown, blobId: string) => Promise<any>>(),
   moveMessages: jest.fn<StalwartJmapClient["moveMessages"]>().mockImplementation(async (_session, ids) => ({
     origins: ids.map((id) => ({ id, mailboxIds: { "inbox-1": true } })),
+    moved: ids,
+    refused: [],
     error: null,
   })),
   restoreMessageMailboxes: jest.fn<StalwartJmapClient["restoreMessageMailboxes"]>().mockResolvedValue([]),
@@ -441,6 +444,7 @@ jest.mock("@/components/mail/message-list", () => ({
     onDelete,
     onArchive,
     hasMore,
+    onLoadMore,
     senderListActionFor,
   }: {
     messages: {
@@ -456,11 +460,13 @@ jest.mock("@/components/mail/message-list", () => ({
     onDelete?: (id: string) => void;
     onArchive?: (ids: string[]) => void;
     hasMore?: boolean;
+    onLoadMore?: () => void;
   }) =>
-    messages.length === 0 ? (
+    messages.length === 0 && !hasMore ? (
       <p>No messages</p>
     ) : (
-      <ul data-more-mail={hasMore ? "" : undefined}>
+      <ul>
+        {hasMore ? <li><button type="button" aria-label="Load more" onClick={onLoadMore} /></li> : null}
         {messages.map((m) => (
           <li
             key={m.id}
@@ -2900,7 +2906,7 @@ describe("MailApp", () => {
     await act(async () => {
       mockE2eeSession.unlocked = false;
       for (const listener of mockE2eeSession.listeners) listener();
-      finish({ messages: [{ id: "synthetic-delayed-message", subject: "Synthetic delayed inbox", from: [], receivedAt: "2026-04-04T00:00:00Z" }], total: 1 });
+      finish({ messages: [{ id: "synthetic-delayed-message", subject: "Synthetic delayed inbox", from: [], receivedAt: "2026-04-04T00:00:00Z" }], total: 1, hasMore: false });
     });
     expect(container.textContent).not.toContain("Synthetic delayed inbox");
     expect(JSON.stringify(queryClient.getQueryCache().getAll().map((entry) => entry.state.data))).not.toContain("synthetic-delayed-message");
@@ -2931,7 +2937,7 @@ describe("MailApp", () => {
     await act(async () => {
       mockActiveE2eeSession = { ...mockActiveE2eeSession, accountKey: {} };
       for (const listener of mockE2eeSession.listeners) listener();
-      finish({ messages: [], total: 0 });
+      finish({ messages: [], total: 0, hasMore: false });
     });
     await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
     expect(mockToastError).not.toHaveBeenCalled();
@@ -3445,7 +3451,7 @@ describe("MailApp", () => {
       await deliverSync([row("mail-1"), row("mail-2")]);
       expect(listedIds()).toEqual(["mail-2"]);
       mockJmapClient.getMessagesByIds.mockResolvedValue([{ ...row("mail-1"), mailboxIds: { "trash-1": true } }]);
-      await act(async () => write.resolve({ origins: [], error: null }));
+      await act(async () => write.resolve({ origins: [], moved: [], refused: [], error: null }));
       expect(listedIds()).toEqual(["mail-2"]);
     });
 
@@ -3490,14 +3496,41 @@ describe("MailApp", () => {
       expect(isUnread("mail-3")).toBe(false);
     });
 
-    it("still loads older mail after mail that arrived by sync was moved away", async () => {
-      await openInbox([row("mail-1")]);
-      mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [row("mail-1")], total: 2 });
+    it("reads the next page behind the last one that was loaded, whatever a sync brought below it", async () => {
+      const at = (id: string, day: number) => ({ ...row(id), receivedAt: `2026-01-0${day}T10:00:00.000Z` });
+      await openInbox([row("mail-1"), row("mail-2")]);
+      mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [row("mail-1"), row("mail-2")], total: 5, hasMore: true });
       await refresh();
-      await deliverSync([row("mail-3")]);
-      await press("Trash mail-3");
-      expect(listedIds()).toEqual(["mail-1"]);
-      expect(container.querySelector("[data-more-mail]")).not.toBeNull();
+      // Put back in the inbox on another device.
+      await deliverSync([at("mail-9", 1)]);
+      expect(listedIds()).toEqual(["mail-1", "mail-2", "mail-9"]);
+
+      mockJmapClient.getMailboxMessagesAfter.mockResolvedValueOnce({ messages: [at("mail-5", 5)], total: 5, hasMore: true });
+      await press("Load more");
+      mockJmapClient.getMailboxMessagesAfter.mockResolvedValueOnce({ messages: [at("mail-6", 4), at("mail-9", 1)], total: 5, hasMore: false });
+      await press("Load more");
+      expect(listedIds()).toEqual(["mail-1", "mail-2", "mail-5", "mail-6", "mail-9"]);
+      expect(mockJmapClient.getMailboxMessagesAfter.mock.calls.map(([, folder, loaded]) => [folder, loaded.at(-1)?.id])).toEqual([
+        ["inbox-1", "mail-2"],
+        ["inbox-1", "mail-5"],
+      ]);
+      expect(container.querySelector('[aria-label="Load more"]')).toBeNull();
+    });
+
+    it("goes on loading older mail after some or all of what was loaded was moved away", async () => {
+      await openInbox([row("mail-1"), row("mail-2")]);
+      mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [row("mail-1"), row("mail-2")], total: 3, hasMore: true });
+      await refresh();
+      await press("Trash mail-2");
+      expect(container.querySelector('[aria-label="Load more"]')).not.toBeNull();
+      await press("Trash mail-1");
+      expect(container.textContent).not.toContain("No messages");
+
+      mockJmapClient.getMailboxMessagesAfter.mockResolvedValueOnce({ messages: [row("mail-3")], total: 1, hasMore: false });
+      await press("Load more");
+      expect(mockJmapClient.getMailboxMessagesAfter).toHaveBeenCalledWith(expect.anything(), "inbox-1", [], 25);
+      expect(listedIds()).toEqual(["mail-3"]);
+      expect(container.querySelector('[aria-label="Load more"]')).toBeNull();
     });
 
     it("leaves mail read that is moved before the server took the read mark", async () => {
@@ -3539,7 +3572,7 @@ describe("MailApp", () => {
       mockJmapClient.searchMailboxMessages.mockImplementation(async () => ({ messages: isInInbox ? [row("mail-2")] : [], total: 0 }));
       const trash = async () => {
         isInInbox = false;
-        return { origins: [{ id: "mail-2", mailboxIds: { "inbox-1": true } }], error: null };
+        return { origins: [{ id: "mail-2", mailboxIds: { "inbox-1": true } }], moved: ["mail-2"], refused: [], error: null };
       };
       mockJmapClient.moveMessages.mockImplementationOnce(trash).mockImplementationOnce(trash);
       mockJmapClient.restoreMessageMailboxes.mockImplementationOnce(async () => {

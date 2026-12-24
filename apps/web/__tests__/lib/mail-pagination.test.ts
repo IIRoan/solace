@@ -1,9 +1,6 @@
 import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { StalwartJmapClient } from "@/lib/mail/jmap-client";
-import {
-  appendMailboxMessages,
-  hasMoreMailboxMessages,
-} from "@workspace/calendar-core";
+import { appendMailboxMessages } from "@workspace/calendar-core";
 import { MAILBOX_MESSAGES_PAGE_SIZE } from "@/lib/mail/mail-pagination";
 import type { JmapSession } from "@/lib/mail/types";
 
@@ -99,6 +96,57 @@ describe("StalwartJmapClient.getMailboxMessages pagination", () => {
 
     const result = await client.getMailboxMessages(mockSession, "mailbox1");
     expect(result.total).toBe(99);
+  });
+
+  it.each([
+    ["the first page of a longer folder", 0, 2, 3, true],
+    ["a first page that holds everything", 0, 2, 2, false],
+    ["the last page", 40, 2, 42, false],
+    ["a page behind the last message", 42, 0, 42, false],
+  ])("asks the server how much there is, so it knows whether more follows %s", async (_page, position, size, total, hasMore) => {
+    const ids = Array.from({ length: size }, (_, index) => `m${index}`);
+    fetchMock.mockResolvedValue(makeOkResponse(ids, total, ids.map(makeMessage)));
+    const result = await client.getMailboxMessages(mockSession, "mailbox1", { position });
+    expect(result.hasMore).toBe(hasMore);
+    expect(String(fetchMock.mock.calls[0]?.[1]?.body)).toContain('"calculateTotal":true');
+  });
+
+  it("reads the next page behind the last loaded message, or the one before it when that left the folder", async () => {
+    const asked: Record<string, unknown>[] = [];
+    fetchMock.mockImplementation(async (_url, init) => {
+      const [[, query]] = JSON.parse(String(init?.body)).methodCalls;
+      asked.push(query);
+      if (query.anchor?.startsWith("gone")) {
+        return { ok: true, json: async () => ({ methodResponses: [
+          ["error", { type: "anchorNotFound" }, "q1"],
+          ["error", { type: "invalidResultReference" }, "g1"],
+        ] }) } as unknown as Response;
+      }
+      return { ok: true, json: async () => ({ methodResponses: [
+        ["Email/query", { ids: ["next"], position: 25, total: 26 }, "q1"],
+        ["Email/get", { list: [makeMessage("next")] }, "g1"],
+      ] }) } as unknown as Response;
+    });
+    const page = await client.getMailboxMessagesAfter(mockSession, "mailbox1", [{ id: "kept" }, { id: "gone" }], 25);
+    expect(page).toMatchObject({ messages: [{ id: "next" }], hasMore: false });
+    expect(asked.map(({ anchor, anchorOffset, position, limit }) => ({ anchor, anchorOffset, position, limit }))).toEqual([
+      { anchor: "gone", anchorOffset: 1, position: undefined, limit: 25 },
+      { anchor: "kept", anchorOffset: 1, position: undefined, limit: 25 },
+    ]);
+
+    asked.length = 0;
+    const emptiedElsewhere = Array.from({ length: 200 }, (_, index) => ({ id: `gone-${index}` }));
+    await client.getMailboxMessagesAfter(mockSession, "mailbox1", emptiedElsewhere, 25);
+    expect(asked.at(-1)).toMatchObject({ position: 0 });
+    expect(asked.length).toBeLessThan(10);
+  });
+
+  it("reads the first page again once nothing that was loaded is left", async () => {
+    fetchMock.mockResolvedValue(makeOkResponse(["m1"], 9, [makeMessage("m1")]));
+    await expect(client.getMailboxMessagesAfter(mockSession, "mailbox1", [], 25)).resolves.toMatchObject({ hasMore: true });
+    const [[, query]] = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).methodCalls;
+    expect(query).toMatchObject({ position: 0, limit: 25 });
+    expect(query).not.toHaveProperty("anchor");
   });
 
   it("returns total=0 and empty messages when mailbox is empty", async () => {
@@ -209,16 +257,6 @@ describe("StalwartJmapClient.getMessagesByIds", () => {
 });
 
 describe("mail pagination helpers", () => {
-  it("uses total count when the server reports one", () => {
-    expect(hasMoreMailboxMessages(25, 120, 25)).toBe(true);
-    expect(hasMoreMailboxMessages(120, 120, 25)).toBe(false);
-  });
-
-  it("falls back to full-page heuristics when total is unknown", () => {
-    expect(hasMoreMailboxMessages(25, 0, 25)).toBe(true);
-    expect(hasMoreMailboxMessages(23, 0, 25)).toBe(false);
-  });
-
   it("deduplicates appended mailbox pages", () => {
     const merged = appendMailboxMessages(
       [{ id: "a" }, { id: "b" }],

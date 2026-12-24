@@ -31,8 +31,10 @@ jest.mock("@workspace/ui/components/ui", () => ({
   PageLoadingOverlay: () => null,
 }));
 jest.mock("@workspace/ui/components/ui/dialog", () => ({
-  Dialog: () => null,
-  ConfirmationDialogContent: () => null,
+  Dialog: ({ open, children }: React.PropsWithChildren<{ open: boolean }>) => (open ? children : null),
+  ConfirmationDialogContent: ({ title, description }: { title: string; description: string }) => (
+    <p>{title} {description}</p>
+  ),
 }));
 
 import { MailAppOverlays } from "@/components/mail/mail-app/mail-app-overlays";
@@ -58,5 +60,20 @@ it("tells the label form when a label could not be saved", async () => {
   await expect(
     mockPalette.onUpdateLabel?.("label-1", { name: "Work", color: "#3b82f6" }),
   ).rejects.toThrow("offline");
+  act(() => root.unmount());
+});
+
+it("names no number before a folder is emptied, because it can only know the mail that is loaded", () => {
+  const controller: Partial<MailAppContentController> = {
+    activeMailbox: null,
+    labels: [],
+    emptyFolderOpen: true,
+    emptyFolderLabel: "Empty trash",
+    selectedMailbox: { id: "trash-1", name: "Trash", role: "trash" },
+  };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<MailAppOverlays controller={controller as MailAppContentController} />));
+  expect(container.textContent).toBe("Empty trash? Every message in Trash is permanently deleted. You can’t undo this.");
   act(() => root.unmount());
 });

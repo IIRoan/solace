@@ -18,8 +18,7 @@ export function restoreMailboxMessage(messages: JmapEmailMessage[], message: Jma
 export function mergeRefreshedMailboxMessages(
   currentMessages: JmapEmailMessage[],
   refreshedFirstPage: JmapEmailMessage[],
-  previousTotal: number,
-  newTotal: number,
+  hasMore: boolean,
 ): JmapEmailMessage[] {
   if (currentMessages.length === 0) {
     return sortMessagesByReceivedAt(refreshedFirstPage);
@@ -32,20 +31,11 @@ export function mergeRefreshedMailboxMessages(
     return existing ? mergeMailMessage(existing, message) : message;
   });
 
-  const insertedCount = Math.max(newTotal - previousTotal, 0);
-  const appendFromIndex = Math.max(
-    refreshedFirstPage.length - insertedCount,
-    0,
-  );
+  const pageEnd = refreshedFirstPage.at(-1)?.receivedAt ?? "";
+  const isBehindPage = (message: JmapEmailMessage) =>
+    hasMore && !refreshedIds.has(message.id) && (message.receivedAt ?? "") <= pageEnd;
 
-  for (const message of currentMessages.slice(appendFromIndex)) {
-    if (!refreshedIds.has(message.id)) {
-      merged.push(message);
-      refreshedIds.add(message.id);
-    }
-  }
-
-  return sortMessagesByReceivedAt(merged);
+  return sortMessagesByReceivedAt([...merged, ...currentMessages.filter(isBehindPage)]);
 }
 
 /** Applies a first page requested earlier to the list as it is now, so rows removed or added while it was in flight keep their local fate. */
@@ -53,8 +43,8 @@ export function mergeRefreshedIntoCurrentMessages(input: {
   started: JmapEmailMessage[];
   current: JmapEmailMessage[];
   refreshed: JmapEmailMessage[];
-  previousTotal: number;
-  newTotal: number;
+  /** The server has older mail than the refreshed page. */
+  hasMore: boolean;
   keywordGuard?: MailKeywordGuard;
 }): JmapEmailMessage[] {
   const { keywordGuard } = input;
@@ -81,12 +71,7 @@ export function mergeRefreshedIntoCurrentMessages(input: {
     (message) => !startedIds.has(message.id) && !refreshedIds.has(message.id),
   );
   return sortMessagesByReceivedAt([
-    ...mergeRefreshedMailboxMessages(
-      known,
-      refreshed,
-      input.previousTotal,
-      input.newTotal,
-    ),
+    ...mergeRefreshedMailboxMessages(known, refreshed, input.hasMore),
     ...arrived,
   ]);
 }

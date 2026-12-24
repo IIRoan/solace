@@ -52,18 +52,28 @@ type AccountMoves = {
   messages: Map<string, MovedMessage>;
   lastStep: number;
   lastRead: number;
-  /** Settles once the folder being emptied is empty; every later step waits for it. */
-  emptying: Promise<unknown> | null;
+  /** Per folder being emptied: `listed` settles once it is certain what goes, which later steps for that folder wait for. */
+  emptying: Map<string, { listed: Promise<unknown>; done: Promise<unknown> }>;
+  /** Mail being deleted for good, so a second press does not report on it again. */
+  deleting: Set<string>;
   writing: number;
   /** Mail that a pushed snapshot or a lost connection left in doubt, until the server has said where it is. */
   disputed: Set<string>;
 };
 
+type StepAnswer = {
+  /** Where the server has a message now, or undefined when it did not say. */
+  foldersNow: (messageId: string) => MailFolders | undefined;
+  error?: unknown;
+};
+
 const READ_WAIT_MS = 5_000;
 const noop = () => undefined;
 
-const underWay = (state: AccountMoves) =>
-  [state.emptying, ...Array.from(state.messages.values(), ({ settled }) => settled)];
+const underWay = (state: AccountMoves) => [
+  ...Array.from(state.emptying.values(), ({ done }) => done),
+  ...Array.from(state.messages.values(), ({ settled }) => settled),
+];
 
 /** Waits for writes, but not for one that hangs, which must not keep a folder from opening. */
 const settledOrSlow = (writes: (Promise<unknown> | null)[]) =>
@@ -95,14 +105,12 @@ export function useMailMoves(input: {
   /** The open mailbox as shown. */
   activeMailboxRef: RefObject<ActiveMailboxState | null>;
   setActiveMailbox: Dispatch<SetStateAction<ActiveMailboxState | null>>;
-  setTotalMessages: Dispatch<SetStateAction<number>>;
   setSelectedMessageId: Dispatch<SetStateAction<string | null>>;
 }) {
   const {
     loadedMailbox,
     activeMailboxRef,
     setActiveMailbox,
-    setTotalMessages,
     setSelectedMessageId,
   } = input;
   const queryClient = useQueryClient();
@@ -139,7 +147,7 @@ export function useMailMoves(input: {
     const userId = getActiveE2eeSession()?.userId;
     if (!openAccountId || !userId) stateRef.current = null;
     else if (stateRef.current?.accountId !== openAccountId || stateRef.current.userId !== userId)
-      stateRef.current = { accountId: openAccountId, userId, messages: new Map(), lastStep: 0, lastRead: 0, emptying: null, writing: 0, disputed: new Set() };
+      stateRef.current = { accountId: openAccountId, userId, messages: new Map(), lastStep: 0, lastRead: 0, emptying: new Map(), deleting: new Set(), writing: 0, disputed: new Set() };
     return stateRef.current;
   };
   const isOpen = (state: AccountMoves) => activeState() === state;
@@ -185,16 +193,10 @@ export function useMailMoves(input: {
       accountId: state.accountId,
       folders: new Map(Array.from(state.messages, ([id, { folders }]) => [id, folders])),
     });
-    // Mail older than the loaded pages is not in the held list either; the page it is on brings it.
-    const held = queryClient.getQueryData<MailMailboxMessagesCache>(mailQueryKeys.mailboxMessages(mailboxId));
-    const listed = held ? returned.filter(({ id }) => held.messages.some((entry) => entry.id === id)) : returned;
-    const change = listed.length - Array.from(left).filter((id) => openIds.has(id)).length;
-    // The server may not have said how many there are, which 0 beside loaded mail means.
-    setTotalMessages((total) => (total === 0 && openIds.size > 0 ? 0 : Math.max(0, total + change)));
     setSelectedMessageId((current) => (current && left.has(current) ? null : current));
     setActiveMailbox((current) =>
       current?.selectedMailboxId === mailboxId
-        ? { ...current, messages: listed.reduce(restoreMailboxMessage, current.messages) }
+        ? { ...current, messages: returned.reduce(restoreMailboxMessage, current.messages) }
         : current,
     );
   };
@@ -205,9 +207,10 @@ export function useMailMoves(input: {
   ): Promise<T | null> => {
     const state = activeState();
     while (state && isOpen(state)) {
-      const step = state.lastStep;
       await settledOrSlow(underWay(state));
       if (!isOpen(state)) break;
+      // Taken after the wait, because each write that finishes counts as a step too.
+      const step = state.lastStep;
       const undecided = new Set(Array.from(state.messages).flatMap(([id, { settled }]) => (settled ? id : [])));
       const order = ++state.lastRead;
       const page = await read();
@@ -294,28 +297,25 @@ export function useMailMoves(input: {
     step: number,
     earlier: Promise<unknown>,
     affected: () => JmapEmailMessage[],
-    write: () => Promise<(messageId: string) => MailFolders>,
+    write: () => Promise<StepAnswer>,
   ) => {
     const run = async () => {
       await earlier;
       if (!isOpen(state)) return null;
-      const { error, messages, foldersNow } = await write().then(
-        (folders) => ({ error: null, messages: affected(), foldersNow: folders }),
-        async (failure: unknown) => {
-          // The answer can get lost once the work is done, so after a failure the server says where the mail is.
-          const inDoubt = affected();
-          const folders = await readFolders(state, inDoubt.map(({ id }) => id)).catch(() => null);
-          return { error: failure, messages: inDoubt, foldersNow: folders };
-        },
-      );
+      const { foldersNow, error } = await write().catch((failure: unknown): StepAnswer => ({ foldersNow: noop, error: failure }));
+      const messages = affected();
+      const inDoubt = messages.flatMap(({ id }) => (foldersNow(id) ? [] : id));
+      // An answer can get lost once the work is done, so the server says where the mail without one is.
+      const found = inDoubt.length > 0 ? await readFolders(state, inDoubt).catch(() => null) : null;
       if (!isOpen(state)) return null;
       for (const message of messages) {
-        if (foldersNow) track(state, message).confirmed = foldersNow(message.id);
+        const folders = foldersNow(message.id) ?? found?.(message.id);
+        if (folders) track(state, message).confirmed = folders;
         else state.disputed.add(message.id);
       }
       const decided = latest(messages).filter((message) => track(state, message).step <= step);
       place(state, decided, (id) => state.messages.get(id)?.confirmed ?? {});
-      return { error, isConfirmed: foldersNow !== null, decided };
+      return { error, isConfirmed: inDoubt.length === 0 || found !== null, decided };
     };
     state.writing += 1;
     return run().finally(() => {
@@ -331,11 +331,17 @@ export function useMailMoves(input: {
     state: AccountMoves,
     messages: JmapEmailMessage[],
     shownIn: (messageId: string) => MailFolders,
-    write: () => Promise<(messageId: string) => MailFolders>,
+    write: () => Promise<StepAnswer>,
   ) => {
     const step = ++state.lastStep;
     const tracked = messages.map((message) => track(state, message));
-    const earlier = Promise.all([state.emptying, ...tracked.map(({ settled }) => settled)]);
+    // Mail this client does not know could be in any folder.
+    const touches = (folder: string) =>
+      messages.length === 0 ||
+      tracked.some(({ folders, confirmed }) => folders[folder] || confirmed[folder]) ||
+      messages.some(({ id }) => shownIn(id)[folder]);
+    const listings = Array.from(state.emptying).flatMap(([folder, { listed }]) => (touches(folder) ? listed : []));
+    const earlier = Promise.all([...listings, ...tracked.map(({ settled }) => settled)]);
     const done = writeStep(state, step, earlier, () => messages, write);
     const settled = done.then(noop, noop).then(() => {
       for (const entry of tracked) if (entry.settled === settled) entry.settled = null;
@@ -361,13 +367,16 @@ export function useMailMoves(input: {
     const moving = runStep(state, messages, () => targetFolders, async () => {
       // An earlier move of this mail may have failed since, and another device may have moved it.
       for (const message of messages) originals.set(message.id, track(state, message).confirmed);
-      const { origins, error } = await client.moveMessages(session, messageIds, target.id);
+      const { origins, moved, refused, error } = await client.moveMessages(session, messageIds, target.id);
+      const foldersNow = new Map<string, MailFolders>(moved.map((messageId) => [messageId, targetFolders]));
+      // Refused mail that the same request did not find is gone.
+      for (const messageId of refused) foldersNow.set(messageId, {});
       for (const { id: messageId, mailboxIds } of origins) {
         answered.add(messageId);
         if (mailFoldersKey(mailboxIds) !== mailFoldersKey(targetFolders)) originals.set(messageId, mailboxIds);
+        if (refused.includes(messageId)) foldersNow.set(messageId, mailboxIds);
       }
-      if (error) throw error;
-      return () => targetFolders;
+      return { foldersNow: (messageId) => foldersNow.get(messageId), error };
     });
 
     let refused: JmapEmailMessage[] = [];
@@ -387,10 +396,12 @@ export function useMailMoves(input: {
         if (restores.length === 0 && moved.length > 0) throw new Error("Could not undo the move.");
         const elsewhere = await client.restoreMessageMailboxes(session, collectMailboxRestores(restores), target.id);
         const foldersNow = new Map(elsewhere.map((restore) => [restore.id, restore.mailboxIds]));
-        return (messageId) =>
-          foldersNow.get(messageId) ??
-          (answered.has(messageId) ? originals.get(messageId) : state.messages.get(messageId)?.confirmed) ??
-          {};
+        return {
+          foldersNow: (messageId) =>
+            foldersNow.get(messageId) ??
+            (answered.has(messageId) ? originals.get(messageId) : state.messages.get(messageId)?.confirmed) ??
+            {},
+        };
       });
       if (!result) return;
       const restored = moved.filter((message) => isIn(message.id, originals.get(message.id))).length;
@@ -442,8 +453,10 @@ export function useMailMoves(input: {
   ) => {
     const state = activeState();
     if (!state) return;
-    const messages = findMessages(messageIds);
-    const result = await runStep(state, messages, (id) => state.messages.get(id)?.folders ?? {}, async () => {
+    const messages = findMessages(messageIds.filter((id) => !state.deleting.has(id)));
+    if (messages.length === 0) return;
+    for (const { id } of messages) state.deleting.add(id);
+    const deleting = runStep(state, messages, (id) => state.messages.get(id)?.folders ?? {}, async () => {
       const inMailbox = messages.flatMap((message) => (track(state, message).confirmed[mailboxId] ? message.id : []));
       const left = await send(inMailbox).catch(async (error: unknown) => {
         const folders = await readFolders(state, inMailbox).catch(() => null);
@@ -453,26 +466,33 @@ export function useMailMoves(input: {
       });
       const elsewhere = new Map(left.map(({ id, mailboxIds }) => [id, mailboxIds]));
       if (isOpen(state)) onDeleted(inMailbox.filter((id) => !elsewhere.has(id)));
-      return (id) => elsewhere.get(id) ?? (inMailbox.includes(id) ? {} : (state.messages.get(id)?.confirmed ?? {}));
+      return {
+        foldersNow: (id) => elsewhere.get(id) ?? (inMailbox.includes(id) ? {} : (state.messages.get(id)?.confirmed ?? {})),
+      };
+    });
+    const result = await deleting.finally(() => {
+      for (const { id } of messages) state.deleting.delete(id);
     });
     if (result?.error) throw result.error;
   };
 
-  /** Deletes everything in a folder for good, after the steps under way and before any later one, so mail moved there meanwhile is not taken along. */
-  const empty = async (mailboxId: string, send: () => Promise<number>): Promise<number | null> => {
+  /** Deletes what is in a folder for good once the steps under way are done; mail moved there after that is not taken along. */
+  const empty = async (mailboxId: string): Promise<number | null> => {
+    const mailbox = activeMailboxRef.current;
     const state = activeState();
-    if (!state) return null;
-    const heldKey = mailQueryKeys.mailboxMessages(mailboxId);
-    const listed = () => queryClient.getQueryData<MailMailboxMessagesCache>(heldKey)?.messages ?? [];
+    if (!mailbox || !state) return null;
     const inFolder = () => {
       const open = activeMailboxRef.current;
       const shown = open?.selectedMailboxId === mailboxId ? open.messages : [];
-      const ids = new Set([...state.messages.keys(), ...[...shown, ...listed()].map(({ id }) => id)]);
+      const held = queryClient.getQueryData<MailMailboxMessagesCache>(mailQueryKeys.mailboxMessages(mailboxId))?.messages ?? [];
+      const ids = new Set([...state.messages.keys(), ...[...shown, ...held].map(({ id }) => id)]);
       return findMessages([...ids]).filter((message) => track(state, message).confirmed[mailboxId]);
     };
     const elsewhere = Array.from(state.messages).flatMap(([id, { folders }]) => (folders[mailboxId] ? [] : id));
     let deleted = 0;
-    const done = writeStep(state, ++state.lastStep, Promise.all(underWay(state)), inFolder, async () => {
+    let onListed: () => void = noop;
+    const listing = new Promise<void>((resolve) => { onListed = resolve; });
+    const emptying = writeStep(state, ++state.lastStep, Promise.all(underWay(state)), inFolder, async () => {
       // Mail whose move or Undo was never answered may be here after all.
       const inDoubt = elsewhere.filter((id) => state.disputed.has(id));
       const folders = inDoubt.length > 0 ? await readFolders(state, inDoubt) : null;
@@ -480,17 +500,18 @@ export function useMailMoves(input: {
         (folders && state.disputed.has(id) ? folders(id) : state.messages.get(id)?.confirmed)?.[mailboxId] === true;
       if (elsewhere.some(isStillIn))
         throw new Error("Some mail could not be moved out of this folder, so nothing was deleted.");
-      deleted = await send();
-      return () => ({});
+      const { deletedIds, left } = await mailbox.client.emptyMailbox(mailbox.session, mailboxId, onListed);
+      deleted = deletedIds.length;
+      const foldersNow = new Map<string, MailFolders>(left.map((message) => [message.id, message.mailboxIds]));
+      for (const id of deletedIds) foldersNow.set(id, {});
+      // Mail shown here that the server no longer listed was moved or deleted elsewhere, and is looked up.
+      return { foldersNow: (id) => foldersNow.get(id) };
     });
-    state.emptying = done.then(noop, noop);
-    const result = await done;
+    const done = emptying.then(noop, noop);
+    state.emptying.set(mailboxId, { listed: Promise.race([listing, done]), done });
+    const result = await emptying;
     if (!result) return null;
     if (result.error) throw result.error;
-    // Only mail that a later step moved here is left.
-    const rest = listed();
-    queryClient.setQueryData<MailMailboxMessagesCache>(heldKey, { messages: rest, total: rest.length });
-    if (activeMailboxRef.current?.selectedMailboxId === mailboxId) setTotalMessages(rest.length);
     return deleted;
   };
 

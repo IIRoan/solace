@@ -32,7 +32,7 @@ describe("mergeRefreshedMailboxMessages", () => {
     ];
 
     expect(
-      mergeRefreshedMailboxMessages([], refreshed, 0, refreshed.length),
+      mergeRefreshedMailboxMessages([], refreshed, false),
     ).toEqual([
       message("b", "2026-06-13T10:00:00.000Z"),
       message("a", "2026-06-13T09:00:00.000Z"),
@@ -51,12 +51,7 @@ describe("mergeRefreshedMailboxMessages", () => {
       message("2", "2026-06-13T11:00:00.000Z"),
     ];
 
-    const merged = mergeRefreshedMailboxMessages(
-      current,
-      refreshed,
-      4,
-      5,
-    );
+    const merged = mergeRefreshedMailboxMessages(current, refreshed, true);
 
     expect(merged.map((entry) => entry.id)).toEqual(["new", "2", "3", "4"]);
   });
@@ -71,12 +66,7 @@ describe("mergeRefreshedMailboxMessages", () => {
       message("fresh", "2026-06-13T12:10:00.000Z"),
     ];
 
-    const merged = mergeRefreshedMailboxMessages(
-      current,
-      refreshed,
-      2,
-      2,
-    );
+    const merged = mergeRefreshedMailboxMessages(current, refreshed, false);
 
     expect(merged.map((entry) => entry.id)).toEqual(["fresh", "1"]);
     expect(merged.find((entry) => entry.id === "1")?.receivedAt).toBe(
@@ -99,10 +89,9 @@ describe("mergeRefreshedIntoCurrentMessages", () => {
         started,
         current: started,
         refreshed,
-        previousTotal: 3,
-        newTotal: 4,
+        hasMore: true,
       }),
-    ).toEqual(mergeRefreshedMailboxMessages(started, refreshed, 3, 4));
+    ).toEqual(mergeRefreshedMailboxMessages(started, refreshed, true));
   });
 
   it("does not bring back a row that was moved or deleted here after the request began", () => {
@@ -110,8 +99,7 @@ describe("mergeRefreshedIntoCurrentMessages", () => {
       started: [first, second, third],
       current: [first, third],
       refreshed: [first, second, third],
-      previousTotal: 3,
-      newTotal: 3,
+      hasMore: false,
     });
     expect(ids(merged)).toEqual(["1", "3"]);
   });
@@ -122,8 +110,7 @@ describe("mergeRefreshedIntoCurrentMessages", () => {
       started: [first, second],
       current: [arrived, first, second],
       refreshed: [first, second],
-      previousTotal: 2,
-      newTotal: 2,
+      hasMore: false,
     });
     expect(ids(merged)).toEqual(["arrived", "1", "2"]);
   });
@@ -134,8 +121,7 @@ describe("mergeRefreshedIntoCurrentMessages", () => {
       started: [first, second],
       current: [first, second],
       refreshed: [fresh, first, second],
-      previousTotal: 2,
-      newTotal: 3,
+      hasMore: false,
     });
     expect(ids(merged)).toEqual(["fresh", "1", "2"]);
   });
@@ -155,8 +141,7 @@ describe("mergeRefreshedIntoCurrentMessages", () => {
       started: [first, second],
       current,
       refreshed,
-      previousTotal: 2,
-      newTotal: 2,
+      hasMore: false,
       keywordGuard: planMailKeywordMerge(ledger, ["1", "2"], startedAt),
     });
     expect(merged.map((entry) => entry.keywords)).toEqual([

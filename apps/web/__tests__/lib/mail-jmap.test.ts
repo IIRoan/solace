@@ -173,7 +173,7 @@ describe("StalwartJmapClient", () => {
     });
     const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
     expect(await client.getMailboxMessagesForIndex(session, "inbox", { position: 100 })).toEqual({
-      messages: [{ id: "a" }], total: 101, queryState: "q",
+      messages: [{ id: "a" }], total: 101, hasMore: false, queryState: "q",
     });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain('"calculateTotal":true');
@@ -199,7 +199,7 @@ describe("StalwartJmapClient", () => {
     const session = { apiUrl: "http://localhost/jmap", accounts: { a: {} }, primaryAccounts: {} };
     await expect(client.getMailboxMessageFlags(session, "inbox", { limit: 2 })).resolves.toEqual({
       flags: [{ id: "draft", keywords: { $draft: true, $seen: true } }, { id: "unread", keywords: {} }],
-      total: 2,
+      hasMore: false,
     });
   });
 
@@ -630,6 +630,7 @@ describe("StalwartJmapClient", () => {
     ).resolves.toEqual({
       messages: [{ id: "m1", subject: "hi me!" }],
       total: 1,
+      hasMore: false,
     });
 
     const request = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)) as {
@@ -798,7 +799,7 @@ describe("StalwartJmapClient", () => {
       primaryAccounts: { "urn:ietf:params:jmap:mail": "account" },
     };
 
-    await expect(client.emptyMailbox(session, "trash")).resolves.toBe(2);
+    await expect(client.emptyMailbox(session, "trash")).resolves.toEqual({ deletedIds: ["m1", "m2"], left: [] });
     expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 

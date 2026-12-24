@@ -58,6 +58,7 @@ function mailboxFor(
     },
     client,
     messages,
+    hasMore: false,
     mailboxes: [],
     identities: [],
     pickerIdentities: [],
