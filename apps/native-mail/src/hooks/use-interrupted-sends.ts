@@ -83,6 +83,7 @@ export function useInterruptedSends(runtime: MailRuntime | undefined) {
   const settle = useEffectEvent(async (message: OutgoingCopy, mailbox: MailRuntime, session: SessionDataScope) => {
     const { sendScope, attempt, edited, draft, fields, attachments } = message;
     const isCurrent = () => isSessionDataScopeCurrent(session);
+    if (onlyDraftLeft(message)) await waitForVaultUnlock();
     const canAsk = !attempt || Boolean(attempt.acknowledged) || await isUnlockedInTime();
     if (!isCurrent()) return;
     const answer = attempt

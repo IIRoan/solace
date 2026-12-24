@@ -735,13 +735,19 @@ describe("a message that was being sent when the app ended", () => {
     expect(mockToast.mock.calls.map(([text]) => text)).toEqual(["An earlier version was sent, without your last changes.", refusedRecipientsNotice(["gone@solace.test"])]);
   });
 
-  it("tries to remove the draft of an accepted message again at the next launch, without a word", async () => {
+  it("tries to remove the draft of an accepted message again at the next launch once unlocked, without a word", async () => {
     await inAnEarlierLaunch(async (app) => {
       await submit(app);
       await app.store.noteOutgoingAccepted(SCOPE, SUBMISSION, { emailId: "sent", threadId: null, submissionId: "queued", refusedRecipients: ["gone@solace.test"] });
     });
     expect(stored()).toHaveLength(1);
+    holdVaultUnlock();
     const { destroyed, request } = await launch({ online: true, accepted: false });
+    await until(() => Boolean(findOutgoingDraft("draft-final")));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(request).not.toHaveBeenCalled();
+    expect(queryClient.isMutating()).toBe(0);
+    releaseVaultUnlock();
     await until(() => stored().length === 0);
     expect(destroyed).toEqual([["draft-final"]]);
     expect(request).toHaveBeenCalledTimes(1);
