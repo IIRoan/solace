@@ -160,7 +160,7 @@ export function MailWritingSettings({
         />
         <SettingToggleRow
           label="Auto-select reply identity"
-          description="Use the identity that matches the address you are replying from"
+          description="Reply from the address the message was sent to, plus addresses included"
           checked={settings.autoSelectReplyIdentity}
           onToggle={() =>
             updateSettings({

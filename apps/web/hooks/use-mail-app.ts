@@ -23,6 +23,8 @@ import {
   isMailSendScopeOpen,
   isUnconfirmedMailSend,
   UNKNOWN_SUBMISSION_WITHOUT_DRAFT,
+  refusedRecipientsNotice,
+  type SentJmapMessage,
   completeMailSendAttempt,
   normalizeEmailAddress,
   getConversationForMessage,
@@ -34,6 +36,7 @@ import {
   hasMailMimeSignature,
   parsedAddressesToEmails,
   capIdentitiesForPicker,
+  findMailSender,
   resolveMailServerPolicy,
   resolveMessageReplyFrom,
   resolveMessageReplyRecipients,
@@ -66,6 +69,8 @@ import {
   resolveOutgoingComposeBodies,
   htmlHasUnhydratedInlinePlaceholders,
   mailFoldersKey,
+  isSealedMailboxName,
+  openMailboxNames,
 } from "@workspace/calendar-core";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
@@ -99,6 +104,7 @@ import {
   ensureMailOpenPrefetch,
 } from "@/lib/mail/mail-open-prefetch";
 import { deleteStoredDerivedVaultKey } from "@/lib/mail/derived-vault-key-storage";
+import { getMailboxNameCipher } from "@/lib/mail/mailbox-name-cipher";
 import {
   loadMailVaultBackup,
   openMailVaultBackup,
@@ -191,6 +197,7 @@ import {
   type MailAttachmentPreviewState,
   type MailAttachmentHoverPreview,
 } from "@/lib/mail/mail-app-helpers";
+import { resealSavedMailKeys } from "@/lib/mail/mail-trust";
 
 export type { ActiveMailboxState } from "@/lib/mail/mail-app-helpers";
 
@@ -281,6 +288,11 @@ const PROTECTED_ROLES = new Set([
   "spam",
 ]);
 
+/** Stays until it is closed: no bounce follows, and the confirmation shown over it passes. */
+function announceRefusedRecipients({ refusedRecipients }: SentJmapMessage): void {
+  if (refusedRecipients) toast.error(refusedRecipientsNotice(refusedRecipients), { duration: Infinity });
+}
+
 export function useMailApp() {
   const { data: session, isPending: isSessionPending } = useSession();
   const router = useSmoothRouter();
@@ -359,6 +371,7 @@ export function useMailApp() {
     setSelectedMessageId,
   });
   const { activeMailbox } = mailMoves;
+  const syncQueueRef = useRef(Promise.resolve());
   const keywordReconciliation = useMailKeywordReconciliation({
     accountId: activeMailbox
       ? getPrimaryMailAccountId(activeMailbox.session)
@@ -1587,6 +1600,7 @@ export function useMailApp() {
       });
       setSelectedMessageId(null);
       setLoginPassword(effectivePassphrase);
+      resealSavedMailKeys(queryClient).catch(() => log.warn("Saved mail keys wait for the next start"));
     };
     await openMailbox().catch((error: unknown) => {
       if (!isCurrent()) return;
@@ -1766,9 +1780,7 @@ export function useMailApp() {
     );
     const sentMailboxId = getPrimaryMailboxId(activeMailbox.mailboxes, "sent");
     const identity =
-      activeMailbox.identities.find(
-        (entry) => entry.id === composeIdentityId,
-      ) ?? activeMailbox.identities[0];
+      findMailSender(activeMailbox.identities, composeIdentityId) ?? activeMailbox.identities[0];
     const identityId = identity?.id;
     if (!draftsMailboxId || !identityId) {
       toast.error(
@@ -2008,8 +2020,10 @@ export function useMailApp() {
         references: composeReplyContext?.references,
         previousDraftId,
         hold,
+        answersMasked: composeReplyContext?.answersMasked,
       });
       completeMailSendAttempt(getPrimaryMailAccountId(mailbox.session), `compose:${composeSessionId}`);
+      announceRefusedRecipients(sendResult);
       const sentMessage = encrypted ? "Encrypted message sent." : signedMimeMessage ? "Signed message sent." : "Message sent.";
       const announceSent = () => {
         if (!isMailSendHeld(hold, Date.now()) || !sendResult.emailId) {
@@ -2048,7 +2062,7 @@ export function useMailApp() {
       if (composeReplyContext) {
         appendConversationMessage(
           createOptimisticReplyMessage({
-            fromEmail: mailbox.email,
+            fromEmail,
             to: recipients,
             subject: composeSubject.trim(),
             textBody: outgoingText,
@@ -2369,9 +2383,7 @@ export function useMailApp() {
       selectedMessage,
     );
     const identity =
-      activeMailbox.identities.find(
-        (entry) => entry.id === replyFrom?.identityId,
-      ) ?? activeMailbox.identities[0];
+      findMailSender(activeMailbox.identities, replyFrom?.identityId) ?? activeMailbox.identities[0];
     const draftsMailboxId = getPrimaryMailboxId(
       activeMailbox.mailboxes,
       "drafts",
@@ -2496,6 +2508,7 @@ export function useMailApp() {
         references: replyContext.references,
       });
       completeMailSendAttempt(getPrimaryMailAccountId(mailbox.session), sendScope);
+      announceRefusedRecipients(sendResult);
       if (quickReplyScopeRef.current?.scope !== sendScope || !isMailSendScopeOpen(sendScope)) {
         toast(encrypted ? "Encrypted reply sent." : "Reply sent.");
         return false;
@@ -3191,6 +3204,25 @@ export function useMailApp() {
     }
   };
 
+  /** A sync carries folder names as the server stores them, so they are opened before the list shows them. */
+  const applySyncResult = async (result: MailSyncResponse) => {
+    const { records } = result.mailbox;
+    if (!records.some(({ name }) => isSealedMailboxName(name))) {
+      handleRealtimeSync(result);
+      return;
+    }
+    const cipher = await getMailboxNameCipher().catch(() => null);
+    const opened = await openMailboxNames(records, cipher).catch(() => openMailboxNames(records, null));
+    handleRealtimeSync({ ...result, mailbox: { ...result.mailbox, records: opened } });
+  };
+
+  /** One after another, because opening a name takes time and a newer sync must not be applied before an older one. */
+  const handleSyncResult = (result: MailSyncResponse): Promise<void> => {
+    const applied = syncQueueRef.current.then(() => applySyncResult(result));
+    syncQueueRef.current = applied.catch(() => undefined);
+    return applied;
+  };
+
   const handleManualRefresh = async () => {
     if (!activeMailbox?.selectedMailboxId || isRefreshing) return;
     const mailboxId = activeMailbox.selectedMailboxId;
@@ -3259,7 +3291,7 @@ export function useMailApp() {
 
       if (accountId) {
         const result = await mailDemoApiService.syncAccount(accountId);
-        handleRealtimeSync(parseMailSyncResponse(result));
+        await handleSyncResult(parseMailSyncResponse(result));
       }
     };
     setIsRefreshing(true);
@@ -3276,7 +3308,7 @@ export function useMailApp() {
   useMailRealtime({
     accountId: realtimeAccountId,
     enabled: Boolean(activeMailbox && session?.user),
-    onSync: handleRealtimeSync,
+    onSync: handleSyncResult,
   });
 
   const handleDisconnect = async () => {

@@ -339,7 +339,7 @@ describe("StalwartJmapClient", () => {
     expect(bodies[0].methodCalls[0]).toEqual(["EmailSubmission/set", { accountId: "sub-acc", update: { sub1: { undoStatus: "canceled" } } }, "c1"]);
     expect(bodies[1].methodCalls[0][1]).toEqual({
       accountId: "acc1",
-      update: { copy1: { mailboxIds: { drafts: true }, keywords: { $draft: true, $seen: true } } },
+      update: { copy1: { mailboxIds: { drafts: true }, "keywords/$draft": true, "keywords/$seen": true } },
     });
     expect(bodies[2].methodCalls[0]).toEqual(["EmailSubmission/query", { accountId: "sub-acc", filter: { undoStatus: "pending" }, limit: 100 }, "q"]);
   });
@@ -1381,7 +1381,7 @@ describe("StalwartJmapClient", () => {
       await expect(client.sendMessage(session, { sendScope: "test-compose-session", ...external })).resolves.toEqual({ emailId: "copy-1", threadId: "t-1", submissionId: "sub-1" });
       expect(fetcher).toHaveBeenCalledTimes(1);
       const [request] = requestBodies(fetcher);
-      expect(request.methodCalls.map(([method]: [string]) => method)).toEqual(["Email/set", "EmailSubmission/set"]);
+      expect(request.methodCalls.map(([method]: [string]) => method)).toEqual(["Email/set", "EmailSubmission/set", "EmailSubmission/get"]);
       const emailSet = request.methodCalls[0][1];
       expect(emailSet.create.draft1.bodyValues.text.value).toBe("Plain hello");
       expect(emailSet.create.sent1.mailboxIds).toEqual({ "sent-1": true });
@@ -1445,7 +1445,8 @@ describe("StalwartJmapClient", () => {
 
     const draft = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))
       .methodCalls[0][1];
-    expect(draft.destroy).toEqual(["draft-1"]);
+    expect(draft).not.toHaveProperty("destroy");
+    expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body)).methodCalls[0][1]).toEqual({ accountId: "account", destroy: ["draft-1"] });
     expect(draft.create.draft1).toEqual(
       expect.objectContaining({
         subject: "Plans",

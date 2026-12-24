@@ -7,7 +7,8 @@ import {
   isEarlierVersionSent,
   isMailSendScopeOpen,
   isUnconfirmedMailSend,
-  buildReplyContext,
+  MailRecipientsRefusedError,
+  refusedRecipientsNotice,
   canSendCompose,
   extractComposeInlineImages,
   getEmbeddedImagesSizeError,
@@ -44,13 +45,14 @@ import {
   noteOutgoingAccepted,
   noteOutgoingAttempt,
   noteOutgoingDraft,
+  noteOutgoingRefused,
   removeOutgoingMessage,
   saveOutgoingMessage,
 } from "@/lib/mail/outgoing-message-store";
 import { forgetOutgoingMessage, markOutgoingSent } from "@/lib/mail/outgoing-messages";
 import { runUnsavedMailWork } from "@/lib/mail/unsaved-mail-work";
 import type { JmapEmailMessage } from "@/lib/mail/types";
-import type { ComposeMode, ComposeRequest, ComposeRestore, ReplyHeaders } from "@/lib/mail/compose-request";
+import type { ComposeMode, ComposeRequest, ComposeRestore } from "@/lib/mail/compose-request";
 import {
   sendComposedMessage,
   type resolveComposeContext,
@@ -71,8 +73,7 @@ type ComposeSendInput = {
   /** The message answered or forwarded. */
   sourceMessageId: string | undefined;
   sourceMessage: JmapEmailMessage | null;
-  /** The conversation a message that was brought back belongs to. */
-  replyHeaders?: ReplyHeaders | null;
+  answersMasked: boolean;
   form: ComposeFormState;
   identityId: string | null;
   composeContext: ReturnType<typeof resolveComposeContext>;
@@ -103,7 +104,7 @@ export function useComposeSend({
   mode,
   sourceMessageId,
   sourceMessage,
-  replyHeaders,
+  answersMasked,
   form,
   identityId,
   composeContext,
@@ -122,11 +123,8 @@ export function useComposeSend({
   const holdFailedSend = useFailedSend(onRestore);
   const preparingRef = useRef(false);
   const [preparing, setPreparing] = useState(false);
-  const { to, cc, bcc, subject, body, attachments } = form;
+  const { to, cc, bcc, subject, body, attachments, replyContext } = form;
   const htmlBody = settings.plainTextMode ? "" : form.htmlBody;
-  const sourceHeaders = sourceMessage && (mode === "reply" || mode === "reply-all") ? buildReplyContext(sourceMessage) : null;
-  const inReplyTo = replyHeaders?.inReplyTo ?? sourceHeaders?.inReplyTo;
-  const references = replyHeaders?.references ?? sourceHeaders?.references;
 
   const reportSendFailure = (err: unknown) => setError(mailErrorMessage(err, "Failed to send message"));
   /** Compose is gone, so the message waits in a toast that reopens it as it was. */
@@ -137,8 +135,9 @@ export function useComposeSend({
     const error = unconfirmed ? UNKNOWN_SUBMISSION : mailErrorMessage(err, "Failed to send message");
     const maybeSent = unconfirmed ? MAY_BE_SENT : null;
     const sent = isEarlierVersionSent(err) ? EARLIER_VERSION_SENT : maybeSent;
-    noteOutgoingAttempt(sendScope).catch(() => undefined);
-    holdFailedSend(sendScope, reopen(draftId, { sendScope, error, draftSaved: saved }), { sent, saved, hasAttachments: attachments.length > 0 });
+    const refused = err instanceof MailRecipientsRefusedError ? err.message : null;
+    (refused ? noteOutgoingRefused : noteOutgoingAttempt)(sendScope).catch(() => undefined);
+    holdFailedSend(sendScope, reopen(draftId, { sendScope, error, draftSaved: saved }), { sent, refused, saved, hasAttachments: attachments.length > 0 });
   };
   const sendNow = async (sendAt?: string) => {
     if (preparingRef.current) return;
@@ -191,9 +190,10 @@ export function useComposeSend({
           fields,
           attachments,
           identityId,
-          replyHeaders: { inReplyTo, references },
           sendAt: sendAt ?? null,
+          answersMasked,
           draftId,
+          replyContext,
           ...failure,
         },
       });
@@ -208,7 +208,8 @@ export function useComposeSend({
           messageId: source?.messageId ?? null,
           fields,
           identityId,
-          replyHeaders: { inReplyTo, references },
+          replyContext,
+          answersMasked,
           sendAt: sendAt ?? null,
           draft: { draftId: form.draftId, saved: false },
           attachments,
@@ -324,15 +325,18 @@ export function useComposeSend({
         pgpMimeMessage,
         signedMimeMessage,
         sentCopyCiphertext,
-        inReplyTo,
-        references,
+        inReplyTo: replyContext?.inReplyTo,
+        references: replyContext?.references,
+        answersMasked,
         hold,
       };
       await sendComposedMessage(queryClient, runtime, submission)
         // A dropped connection leaves the answer unknown; the same scope only looks the submission up, never sends twice.
         .catch((err: unknown) => {
           if (!isUnconfirmedMailSend(err)) throw err;
-          return sendComposedMessage(queryClient, runtime, submission).catch((again: unknown) => { throw isEarlierVersionSent(again) ? again : err; });
+          return sendComposedMessage(queryClient, runtime, submission).catch((again: unknown) => {
+            throw isEarlierVersionSent(again) || again instanceof MailRecipientsRefusedError ? again : err;
+          });
         })
         .then((receipt) => {
           clearTimeout(sendingNotice);
@@ -370,6 +374,7 @@ export function useComposeSend({
           } else {
             toast(sentMessage);
           }
+          if (receipt.refusedRecipients) toast(refusedRecipientsNotice(receipt.refusedRecipients), "error", { duration: null });
         });
     };
     const sendAndReport = () =>

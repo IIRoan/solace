@@ -185,6 +185,25 @@ describe("list ideas", () => {
     ]);
     expect(keep).toHaveBeenCalledWith([OTHER_ID, ID], [wire(OTHER_ID, later, edited)]);
   });
+
+  it("downloads its own ideas again while the kept copy still needs an earlier account key", async () => {
+    const { post, serve, service } = setup();
+    const kept = (id: string, shareId: string | null, version: number) => ({
+      ...item(id, shareId, JSON.stringify({ version, algorithm: "AES-GCM", iv: "aXY", ciphertext: "Y3Q" })),
+      createdAt: at.toISOString(),
+      updatedAt: at.toISOString(),
+    });
+    serve([], null, []);
+
+    await service.listListIdeas(undefined, {
+      read: async () => [kept(ID, null, 1), kept(OTHER_ID, null, 2), kept("a".repeat(32), SHARE_ID, 1)],
+      keep: async () => undefined,
+    });
+
+    expect(post).toHaveBeenCalledWith("/api/lists/sync", {
+      known: [OTHER_ID, "a".repeat(32)].map((id) => ({ id, updatedAt: at.toISOString() })),
+    });
+  });
 });
 
 describe("shared lists", () => {

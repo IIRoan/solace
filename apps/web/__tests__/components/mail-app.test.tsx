@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { getMailSendAttemptStore, JmapHttpStatusError, MailServerError, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
+import { getMailSendAttemptStore, JmapHttpStatusError, MailServerError, refusedRecipientsNotice, UNKNOWN_SUBMISSION, UNKNOWN_SUBMISSION_WITHOUT_DRAFT, UntrustedMailDomainError } from "@workspace/calendar-core";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 import { MAIL_LIST_SETTINGS_STORAGE_KEY } from "@/lib/mail/mail-settings-storage";
 
@@ -223,6 +223,10 @@ jest.mock("@/hooks/use-mail-realtime", () => ({
   useMailRealtime: jest.fn(),
 }));
 
+jest.mock("@/lib/mail/mailbox-name-cipher", () => ({
+  getMailboxNameCipher: async () => ({ open: async () => "Receipts", seal: async () => "enc1.sealed" }),
+}));
+
 jest.mock("@/hooks/use-compose-draft-autosave", () => ({
   useComposeDraftAutosave: jest.fn(),
 }));
@@ -273,8 +277,9 @@ const mockJmapClient = {
     jest.fn<
       (
         ...args: Parameters<StalwartJmapClient["sendMessage"]>
-      ) => Promise<unknown>
-    >(),
+      ) => ReturnType<StalwartJmapClient["sendMessage"]>
+    >()
+    .mockResolvedValue({ emailId: "sent", threadId: null, submissionId: "submission" }),
   uploadPreparedAttachment:
     jest.fn<StalwartJmapClient["uploadPreparedAttachment"]>(),
   uploadTextBlob: jest
@@ -336,7 +341,7 @@ jest.mock("@/lib/mail/jmap-client", () => ({
 }));
 
 const mockReviewSigner = jest.fn<() => Promise<boolean>>();
-const mockVerificationContext = { publicKeyArmored: "public-key-armored", fingerprint: "ABCD1234EF567890", ownerUserId: "user-1", ownAddresses: ["alice@solace.onl"] };
+const mockVerificationContext = { publicKeyArmored: "public-key-armored", fingerprint: "ABCD1234EF567890", ownerUserId: "user-1", ownAddresses: ["alice@solace.onl"], hasPreviousKeys: false };
 // Key continuity is covered by __tests__/lib/mail-trust.test.ts; here every directory key is the saved one.
 jest.mock("@/lib/mail/mail-trust", () => {
   const { mailDemoApiService } = jest.requireMock<typeof import("@/lib/mail/api-service")>("@/lib/mail/api-service");
@@ -346,6 +351,8 @@ jest.mock("@/lib/mail/mail-trust", () => {
     mailTrustReviewBridge: lifecycle.mailTrustReviewBridge,
     cancelMailTrustReview: lifecycle.cancelMailTrustReview,
     configureMailTrustQueryClient: () => () => undefined,
+    resealSavedMailKeys: async () => undefined,
+    holdsOlderKeys: () => false,
     resolveTrustedMailRecipient: published,
     hasExternalMailSigner: async (email: string) => email === "known@example.test",
     inspectExternalMailSender: async () => mockReviewSigner.mock.calls.length
@@ -434,12 +441,14 @@ jest.mock("@/components/mail/message-list", () => ({
     onDelete,
     onArchive,
     hasMore,
+    senderListActionFor,
   }: {
     messages: {
       id: string;
       subject?: string;
       keywords?: Record<string, boolean>;
     }[];
+    senderListActionFor?: (message: { id: string }) => (() => void) | undefined;
     onSelect?: (id: string) => void;
     onToggleFlagged?: (id: string) => void;
     onMarkAsRead?: (id: string) => void;
@@ -487,10 +496,17 @@ jest.mock("@/components/mail/message-list", () => ({
               aria-label={`Trash ${m.id}`}
               onClick={() => onDelete?.(m.id)}
             />
+            {senderListActionFor?.(m) ? (
+              <button type="button" aria-label={`Block or allow ${m.id}`} onClick={senderListActionFor(m)} />
+            ) : null}
           </li>
         ))}
       </ul>
     ),
+}));
+
+jest.mock("@/components/mail/sender-list-dialog", () => ({
+  SenderListDialog: ({ request }: { request: unknown }) => <output data-sender-request={JSON.stringify(request)} />,
 }));
 
 jest.mock("@/components/mail/message-reader", () => ({
@@ -3199,6 +3215,22 @@ describe("MailApp", () => {
     await waitForExpectation(() => expect(shown()).toEqual(["Could not send reply.", "Could not load messages."]));
   });
 
+  it("says who will not get a sent reply until the notice is closed", async () => {
+    mockJmapClient.sendMessage.mockResolvedValueOnce({ emailId: "sent", threadId: null, submissionId: "submission", refusedRecipients: ["gone@example.com"] });
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    for (const label of ["Encrypted hello", "Send reply"]) {
+      await act(async () => {
+        Array.from(container.querySelectorAll("button")).find((button) => button.textContent === label)?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    await waitForExpectation(() =>
+      expect(mockToastError.mock.calls).toEqual([[refusedRecipientsNotice(["gone@example.com"]), expect.objectContaining({ duration: Infinity })]]),
+    );
+    expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   describe("keyword edits against server answers that were read earlier", () => {
     /** What the fake server holds; reads answer from it at the moment they are asked. */
     let serverKeywords: Record<string, Record<string, boolean>>;
@@ -3219,12 +3251,13 @@ describe("MailApp", () => {
         id === "mail-1" ? "2026-05-06T21:10:00.000Z" : "2026-05-06T20:10:00.000Z",
       preview: "Hello Alice",
       keywords,
-      mailboxIds: { "inbox-1": true },
+      mailboxIds: { "inbox-1": true } as Record<string, boolean>,
     });
 
     const snapshot = (
       records: ReturnType<typeof row>[],
       destroyed: string[] = [],
+      folders: { id: string; name: string }[] = [],
     ) => ({
       accountId: "b",
       initialized: true,
@@ -3241,22 +3274,28 @@ describe("MailApp", () => {
         destroyed,
         records,
       },
-      mailbox: { oldState: "m", newState: "m", created: [], updated: [], destroyed: [], records: [] },
+      mailbox: { oldState: "m", newState: "m", created: [], updated: [], destroyed: [], records: folders },
       thread: { oldState: "t", newState: "t", created: [], updated: [], destroyed: [], records: [] },
     });
 
     /** Delivers a snapshot the way the realtime hook does, for an API sync response and an embedded SSE payload alike. */
-    async function deliverSync(
-      records: ReturnType<typeof row>[],
-      destroyed: string[] = [],
-    ) {
+    function latestRealtimeInput() {
       const { useMailRealtime } = jest.requireMock<
         typeof import("@/hooks/use-mail-realtime")
       >("@/hooks/use-mail-realtime");
       const input = jest.mocked(useMailRealtime).mock.calls.at(-1)?.[0];
       if (!input) throw new Error("The realtime hook was not mounted");
+      return input;
+    }
+
+    async function deliverSync(
+      records: ReturnType<typeof row>[],
+      destroyed: string[] = [],
+      folders: { id: string; name: string }[] = [],
+    ) {
+      const { onSync } = latestRealtimeInput();
       await act(async () => {
-        await input.onSync(snapshot(records, destroyed));
+        await onSync(snapshot(records, destroyed, folders));
       });
     }
 
@@ -3334,6 +3373,42 @@ describe("MailApp", () => {
       expect(action.label).toBe("Undo");
       await act(async () => { Reflect.apply(action.onClick, action, []); });
     }
+
+    it("offers to block or allow others, never the owner, and says whether the mail is in Spam", async () => {
+      await openInbox([
+        row("mail-1"),
+        { ...row("mail-2"), from: [{ email: "eve@shop.test", name: "Eve" }], mailboxIds: { "junk-1": true } },
+        { ...row("mail-3"), from: [{ email: "Alice@solace.onl", name: "Alice" }] },
+      ]);
+      const request = () =>
+        JSON.parse(container.querySelector<HTMLElement>("[data-sender-request]")?.dataset.senderRequest ?? "null") as unknown;
+      await press("Block or allow mail-1");
+      await waitForExpectation(() => expect(request()).toEqual({ email: "bob@solace.onl", inSpam: false }));
+      await press("Block or allow mail-2");
+      expect(request()).toEqual({ email: "eve@shop.test", inSpam: true });
+      expect(container.querySelector('[aria-label="Block or allow mail-3"]')).toBeNull();
+    });
+
+    it("opens the sealed name of a folder that arrives with a sync", async () => {
+      await openInbox([row("mail-1")]);
+      await deliverSync([], [], [{ id: "receipts", name: "enc1.sealed" }]);
+      const folders = Array.from(container.querySelectorAll("nav button"), (button) => button.textContent);
+      expect(folders).toContain("Receipts");
+      expect(folders.join(" ")).not.toContain("enc1.");
+    });
+
+    it("applies syncs in the order they arrived while a folder's name is still being opened", async () => {
+      await openInbox([row("mail-1")]);
+      await act(async () => {
+        const { onSync } = latestRealtimeInput();
+        await Promise.all([
+          onSync(snapshot([row("mail-2")], [], [{ id: "receipts", name: "enc1.sealed" }])),
+          onSync(snapshot([], ["mail-2"])),
+        ]);
+      });
+      expect(listRow("mail-1")).not.toBeNull();
+      expect(listRow("mail-2")).toBeNull();
+    });
 
     it("writes a move at once and returns the oldest message to the end of the inbox on Undo", async () => {
       await openInbox([row("mail-1"), row("mail-2")]);

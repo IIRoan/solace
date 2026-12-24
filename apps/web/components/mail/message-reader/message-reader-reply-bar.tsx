@@ -1,7 +1,14 @@
 "use client";
 
 import { Paperclip, Reply, X } from "lucide-react";
-import { getSimpleLoginForward } from "@workspace/calendar-core";
+import {
+  findMailSender,
+  getSenderNotice,
+  getSimpleLoginForward,
+  isPlusSender,
+  replyTargetName,
+  resolveMessageReplyFrom,
+} from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import {
   DropdownPanel,
@@ -41,10 +48,16 @@ export function MessageReaderReplyBar({
     autoResizeTextarea,
     isBusy,
     canReply,
-    props: { onSendReply },
+    props: { onSendReply, accountEmail, identities = [] },
   } = controller;
-  const { senderEmail, senderName } = view;
-  const simpleLoginAlias = getSimpleLoginForward(view.message)?.alias;
+  // Reply-To can name someone other than the sender.
+  const replyTo =
+    replyTargetName(view.message, { fromEmail: accountEmail, identities }) || view.senderName || view.senderEmail;
+  const sender =
+    findMailSender(identities, resolveMessageReplyFrom(identities, view.message)?.identityId) ?? identities[0];
+  const replyingAs =
+    getSimpleLoginForward(view.message)?.alias ?? (sender && isPlusSender(sender.id) ? sender.email : null);
+  const senderNotice = getSenderNotice({ identities, fromEmail: sender?.email, message: view.message });
 
   return (
     <div className={cn(READER_COLUMN_CLASS, "shrink-0 pt-3 pb-6 max-md:pb-[max(16px,env(safe-area-inset-bottom))]")}>
@@ -81,18 +94,23 @@ export function MessageReaderReplyBar({
             <span className="min-w-0 truncate text-[13.5px] text-[var(--text-secondary)]">
               Reply to{" "}
               <span className="font-medium text-[var(--text-primary)]">
-                {senderName || senderEmail}
+                {replyTo}
               </span>
-              {simpleLoginAlias ? (
+              {replyingAs ? (
                 <>
                   {" "}as{" "}
                   <span className="font-medium text-[var(--text-primary)]">
-                    {simpleLoginAlias}
+                    {replyingAs}
                   </span>
                 </>
               ) : null}
             </span>
           </div>
+          {senderNotice ? (
+            <p id="reply-sender-notice" className="pb-1 text-[13px] leading-snug text-[var(--text-secondary)] [overflow-wrap:anywhere]">
+              {senderNotice}
+            </p>
+          ) : null}
           <textarea
             ref={textareaRef}
             value={replyText}
@@ -118,7 +136,8 @@ export function MessageReaderReplyBar({
             rows={3}
             style={{ minHeight: "4.5rem" }}
             className="w-full resize-none appearance-none border-0 bg-transparent py-1 text-[15.5px] max-md:text-base text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
-            aria-label={`Reply to ${senderName || senderEmail}`}
+            aria-label={`Reply to ${replyTo}${replyingAs ? ` as ${replyingAs}` : ""}`}
+            aria-describedby={senderNotice ? "reply-sender-notice" : undefined}
             disabled={isBusy || isSendingReply}
           />
           {attachedFiles.length > 0 && (
@@ -218,7 +237,7 @@ export function MessageReaderReplyBar({
           </div>
         </div>
       ) : (
-        <CollapsedReplyBar controller={controller} view={view} />
+        <CollapsedReplyBar controller={controller} view={view} replyTo={replyTo} />
       )}
     </div>
   );
@@ -227,13 +246,15 @@ export function MessageReaderReplyBar({
 function CollapsedReplyBar({
   controller,
   view,
+  replyTo,
 }: {
   controller: MessageReaderController;
   view: MessageReaderViewModel;
+  replyTo: string;
 }) {
   const { fileInputRef, dispatchMessageUi, isBusy, isMobile, canReply, props } = controller;
   const { onForward, onMove, onDelete } = props;
-  const { senderEmail, senderName, otherMailboxes, isInTrash } = view;
+  const { otherMailboxes, isInTrash } = view;
   const expandReply = () =>
     dispatchMessageUi({ type: "patch", patch: { isReplyExpanded: true } });
 
@@ -246,7 +267,7 @@ function CollapsedReplyBar({
           onClick={expandReply}
           className="h-full min-w-0 flex-1 cursor-text truncate rounded-[inherit] pl-5 text-left text-[15.5px] text-muted-foreground max-md:text-base"
         >
-          Reply to {senderName || senderEmail}…
+          Reply to {replyTo}…
         </button>
         <ReaderActionIcon
           disabled={!canReply}

@@ -6218,6 +6218,28 @@
           }
         }
       },
+      "HistoricalReaderCount": {
+        "type": "object",
+        "description": "Stored rows that only one historical reader can open, beside all rows of that table.",
+        "required": [
+          "reader",
+          "total",
+          "dependents"
+        ],
+        "properties": {
+          "dependents": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reader": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ImportIcsResponse": {
         "type": "object",
         "required": [
@@ -9630,6 +9652,7 @@
         "required": [
           "accountKeyVersion",
           "counts",
+          "readers",
           "batch",
           "nextCursor",
           "unmeasured"
@@ -9662,6 +9685,12 @@
               }
             ]
           },
+          "readers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoricalReaderCount"
+            }
+          },
           "unmeasured": {
             "type": "array",
             "items": {
@@ -9684,7 +9713,9 @@
           "reminderTitle",
           "reminderLead",
           "trashReminderTitle",
-          "trashReminderLead"
+          "trashReminderLead",
+          "listItem",
+          "listShareKey"
         ]
       },
       "RetainedContentReplacement": {

@@ -524,7 +524,7 @@ fn fake_blob(len: usize) -> String {
     STANDARD.encode(random_bytes(len))
 }
 
-fn fake_b64url(len: usize) -> String {
+pub fn fake_b64url(len: usize) -> String {
     URL_SAFE_NO_PAD.encode(random_bytes(len))
 }
 

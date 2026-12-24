@@ -1,9 +1,11 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  findMailSender,
   resolveOutgoingComposeBodies,
   sealMailForSelf,
   splitRecipientList,
+  type ReplyContext,
 } from "@workspace/calendar-core";
 import { sanitizeContext } from "@workspace/calendar-core/report-redaction";
 import { createLogger } from "@workspace/logger";
@@ -37,6 +39,9 @@ type ComposeDraftAutosaveInput = Omit<DraftFields, "htmlBody"> & {
   /** Empty while composing plain text. */
   htmlBody: string;
   identityId: string | null;
+  /** The mail being answered came in at a masked address, which the draft keeps so it can warn again. */
+  answersMasked: boolean;
+  replyContext: ReplyContext | null;
   draftId: string | null;
   /** What `draftId` already holds of a message that was brought back; null when that is not known. */
   storedDraft?: { fields: DraftFields; identityId: string | null } | null;
@@ -103,8 +108,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     if (!draftsMailboxId) return { status: "failed" };
 
     const identity =
-      input.runtime.identities.find((entry) => entry.id === input.identityId) ??
-      input.runtime.identities[0];
+      findMailSender(input.runtime.identities, input.identityId) ?? input.runtime.identities[0];
     const fromEmail =
       identity?.email ?? input.runtime.identities[0]?.email ?? "";
     const fromName = identity?.name ?? null;
@@ -128,7 +132,10 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
           bcc: bcc.length ? bcc : undefined,
           subject: input.subject.trim() || "(No subject)",
           ciphertext,
+          inReplyTo: input.replyContext?.inReplyTo,
+          references: input.replyContext?.references,
           previousDraftId: previousDraftId ?? undefined,
+          answersMasked: input.answersMasked,
         },
       );
 

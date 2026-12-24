@@ -42,6 +42,16 @@ export function isSpamMailboxRole(role: string | null | undefined): boolean {
   return normalized === "junk" || normalized === "spam";
 }
 
+/** Mail in Spam, or put there by the server and thrown away since; elsewhere its owner wants it, although its `$junk` keyword stays behind. */
+export function isUnwantedMail(
+  message: Pick<JmapEmailMessage, "mailboxIds" | "keywords">,
+  mailboxes: readonly Pick<JmapMailbox, "id" | "role">[],
+): boolean {
+  const roles = mailboxes.filter(({ id }) => message.mailboxIds?.[id]).map(({ role }) => role);
+  if (roles.some(isSpamMailboxRole)) return true;
+  return message.keywords?.$junk === true && (roles.length === 0 || roles.includes("trash"));
+}
+
 export function getMailboxDisplayName(
   mailbox: Pick<JmapMailbox, "name" | "role">,
 ): string {

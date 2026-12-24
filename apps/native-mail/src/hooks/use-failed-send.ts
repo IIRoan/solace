@@ -16,7 +16,7 @@ export const EARLIER_VERSION_SENT = {
   advice: "If you send this one too, recipients get both.",
 };
 
-type FailedSend = { sent: typeof MAY_BE_SENT | null; saved: boolean; hasAttachments: boolean };
+type FailedSend = { sent: typeof MAY_BE_SENT | null; /** Why the server took it for nobody. */ refused?: string | null; saved: boolean; hasAttachments: boolean };
 
 /** Asks before the last copy goes, since Drafts never holds attachments, and before a message that may be out looks unsent. */
 function confirmDismiss({ sent, saved, hasAttachments }: FailedSend, open: () => void, dismiss: () => void): void {
@@ -50,7 +50,7 @@ export function useFailedSend(onRestore: (request: ComposeRequest) => void) {
     };
     const open = ifWaiting(() => onRestore(request));
     const dismiss = ifWaiting(() => discardOutgoingMessage(sendScope));
-    toast(failure.sent?.toast ?? "Couldn't send your message.", "error", {
+    toast(failure.sent?.toast ?? failure.refused ?? "Couldn't send your message.", "error", {
       duration: null,
       action: { label: "Open", onPress: open },
       onDismiss: ifWaiting(() => confirmDismiss(failure, open, dismiss)),

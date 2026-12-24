@@ -69,10 +69,28 @@ export const MAIL_SETTINGS_SEARCH_ENTRIES: AccountSheetSearchEntry[] = [
     keywords: "sign-off sign off footer default new message reply forward",
   },
   {
+    pageId: "mail-senders",
+    label: "Blocked and allowed",
+    location: "Blocked and allowed",
+    keywords: "block allow trust safe sender domain address spam junk",
+  },
+  {
+    pageId: "mail-rules",
+    label: "Rules",
+    location: "Rules",
+    keywords: "filter sort move folder mailing list mark as read sieve",
+  },
+  {
     pageId: "auto-reply",
     label: "Auto-reply",
     location: "Auto-reply",
     keywords: "vacation away out of office",
+  },
+  {
+    pageId: "masked-addresses",
+    label: "Masked addresses",
+    location: "Masked addresses",
+    keywords: "alias hide my email disposable spam",
   },
   {
     pageId: "mail-display",

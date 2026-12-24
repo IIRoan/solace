@@ -268,7 +268,7 @@ describe("StalwartJmapClient mailbox and send implementations", () => {
     expect(cancel.methodCalls[0]).toEqual(["EmailSubmission/set", { accountId: "acc1", update: { sub1: { undoStatus: "canceled" } } }, "c1"]);
     expect(parseJmapRequest(fetcher.mock.calls[1][1]).methodCalls[0][1]).toEqual({
       accountId: "acc1",
-      update: { copy1: { mailboxIds: { drafts: true }, keywords: { $draft: true, $seen: true } } },
+      update: { copy1: { mailboxIds: { drafts: true }, "keywords/$draft": true, "keywords/$seen": true } },
     });
     expect(parseJmapRequest(fetcher.mock.calls[2][1]).methodCalls[0][1]).toEqual({ accountId: "acc1", filter: { undoStatus: "pending" }, limit: 100 });
   });
@@ -509,7 +509,7 @@ describe("StalwartJmapClient mailbox and send implementations", () => {
     });
 
     const sendRequest = parseJmapRequest(fetcher.mock.calls[1][1]);
-    expect(sendRequest.methodCalls.map((call) => call[0])).toEqual(["Email/set", "EmailSubmission/set"]);
+    expect(sendRequest.methodCalls.map((call) => call[0])).toEqual(["Email/set", "EmailSubmission/set", "EmailSubmission/get"]);
     const draft = sendRequest.methodCalls[0][1].create.draft1;
     expect(draft.htmlBody).toEqual([{ partId: "html", type: "text/html" }]);
     expect(draft.bodyValues.html.value).toBe(

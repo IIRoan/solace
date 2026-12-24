@@ -42,7 +42,7 @@ jest.mock("react-native", () => ({
   },
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
-jest.mock("./use-calendar-text-scale", () => ({ GRID_TEXT_MAX_SCALE: 1.35, useCalendarTextScale: () => 1 }));
+jest.mock("./use-calendar-text-scale", () => ({ GRID_TEXT_MAX_SCALE: 1.35, useCalendarTextScale: () => 1, useGridLineHeightScale: () => 1 }));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({
   useTheme: () => ({ theme: jest.requireActual("@workspace/design-tokens").nativeLightTheme }),
 }));

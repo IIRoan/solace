@@ -366,7 +366,7 @@ function MailboxRow({
   );
 }
 
-function IconButton({
+export function IconButton({
   name,
   onPress,
   disabled,

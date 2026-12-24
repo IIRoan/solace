@@ -1,4 +1,6 @@
 import {
+  AtSign,
+  Ban,
   Bell,
   Calendar,
   FileText,
@@ -7,6 +9,7 @@ import {
   Key,
   Layers,
   List,
+  ListFilter,
   Mail,
   Palette,
   PenLine,
@@ -20,6 +23,7 @@ import {
   Users,
 } from "lucide-react";
 import type { PaletteListItem } from "@/hooks/use-command-palette-list";
+import { MASKED_ADDRESS_KEYWORDS } from "@/components/mail/mail-settings-navigation";
 import type { SettingsListSection } from "@/components/command-palette/settings-list";
 
 export type UnifiedSettingsView =
@@ -49,7 +53,10 @@ export type UnifiedSettingsView =
   | "mail-templates"
   | "mail-reading"
   | "mail-trusted-senders"
+  | "mail-senders"
+  | "mail-rules"
   | "mail-auto-reply"
+  | "mail-masked-addresses"
   | "lists"
   | "lists-sharing";
 
@@ -211,6 +218,22 @@ export function buildUnifiedSettingsSections(input: {
           ],
         },
         {
+          id: "mail-senders",
+          targetView: "mail-senders",
+          label: "Blocked and allowed",
+          icon: Ban,
+          description: "Senders and domains for Spam or your Inbox",
+          keywords: ["block", "blocked", "allow", "allowed", "trust", "safe", "sender", "domain", "spam", "junk"],
+        },
+        {
+          id: "mail-rules",
+          targetView: "mail-rules",
+          label: "Rules",
+          icon: ListFilter,
+          description: "Sort new mail while your devices are off",
+          keywords: ["rules", "filter", "filters", "sort", "move", "folder", "mailing list", "sieve"],
+        },
+        {
           id: "mail-auto-reply",
           targetView: "mail-auto-reply",
           label: "Auto-reply",
@@ -218,6 +241,14 @@ export function buildUnifiedSettingsSections(input: {
           description: "Reply automatically while you're away",
           badge: input.autoReplyBadge ?? "Off",
           keywords: ["auto-reply", "vacation", "away", "out of office"],
+        },
+        {
+          id: "mail-masked-addresses",
+          targetView: "mail-masked-addresses",
+          label: "Masked addresses",
+          icon: AtSign,
+          description: "Receive mail without giving out your own address",
+          keywords: MASKED_ADDRESS_KEYWORDS,
         },
       ],
     },
@@ -349,9 +380,16 @@ export function resolveInitialSettingsSection(
     case "mail-display":
     case "mail-list":
       return "mail-reading";
+    case "mail-senders":
+      return "mail-senders";
+    case "mail-rules":
+      return "mail-rules";
     case "auto-reply":
     case "mail-auto-reply":
       return "mail-auto-reply";
+    case "masked-addresses":
+    case "mail-masked-addresses":
+      return "mail-masked-addresses";
     case "lists":
       return "lists";
     case "sharing":

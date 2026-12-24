@@ -92,6 +92,8 @@ export interface MessageReaderProps {
   onDownloadAttachment?: (attachment: MailAttachment) => void;
   onUntrash?: () => void;
   onReportSpam?: () => void;
+  /** Opens blocking or allowing for a message's sender; undefined for the user's own mail. */
+  senderListActionFor?: (message: JmapEmailMessage) => (() => void) | undefined;
   onNotSpam?: () => void;
   onConversationMessageDelete?: (id: string) => void;
   onConversationMessageMarkUnread?: (id: string) => void;

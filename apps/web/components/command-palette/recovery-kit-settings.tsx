@@ -408,9 +408,6 @@ export function RecoveryKitSettings() {
         <DialogTrigger asChild>
           <PaletteButton
             variant="secondary"
-            aria-label={
-              status.data?.exists ? "New recovery kit" : "Recovery kit"
-            }
           >
             {status.data?.exists ? "New kit" : "Create kit"}
           </PaletteButton>

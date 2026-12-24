@@ -115,6 +115,38 @@ describe("sendJmapMailCommand", () => {
 });
 
 describe("sealOutgoingMessageBody", () => {
+  it("uses the sender's own key for any of their plus addresses", async () => {
+    const { encrypt, sealer } = createSealer();
+    await sealOutgoingMessageBody({
+      recipients: ["alice+notes@solace.onl", "bob+team@solace.onl"],
+      senderEmail: "alice+orders@solace.onl",
+      internalDomain: "solace.onl",
+      content: { text: "Hello" },
+      sealer,
+      getRecipientPublicKey,
+      hasSavedRecipientKey,
+    });
+    expect(encrypt.mock.calls[0]?.[0].recipientPublicKeysArmored).toEqual(["self-key", "key:bob+team@solace.onl"]);
+  });
+
+  it("never looks up the account behind a masked address", async () => {
+    const { encrypt, sealer } = createSealer();
+    getRecipientPublicKey.mockClear();
+    await expect(
+      sealOutgoingMessageBody({
+        recipients: ["33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test"],
+        senderEmail: "alice@solace.test",
+        internalDomain: "solace.test",
+        content: { text: "Hello" },
+        sealer,
+        getRecipientPublicKey,
+        hasSavedRecipientKey,
+      }),
+    ).rejects.toThrow("is a masked address");
+    expect(getRecipientPublicKey).not.toHaveBeenCalled();
+    expect(encrypt).not.toHaveBeenCalled();
+  });
+
   it("submits external mail in plaintext and seals its Sent copy to the sender alone", async () => {
     const { encrypt, upload, sealer } = createSealer();
 

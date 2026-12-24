@@ -211,8 +211,8 @@ export class StalwartJmapClient extends JmapMailClient {
 
   protected readonly emailViews = {
     row: { properties: EMAIL_ROW_GET_PROPERTIES },
-    // A found message opens from this copy, so it carries what the reader's signature notice reads.
-    search: { properties: [...EMAIL_GET_PROPERTIES, ...SENDER_LOGO_JMAP_PROPERTIES, AUTO_SUBMITTED_JMAP_PROPERTY], bodies: "all" },
+    // A found message opens and is answered from this copy, so it is as complete as an opened one.
+    search: { properties: EMAIL_DETAIL_GET_PROPERTIES, bodies: "all" },
     index: { properties: EMAIL_LIST_GET_PROPERTIES },
     detail: { properties: EMAIL_DETAIL_GET_PROPERTIES, bodies: "all" },
   } as const;

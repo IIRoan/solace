@@ -12,9 +12,12 @@ use crate::auth::guard::RouteUser;
 use crate::error::AppError;
 use crate::state::AppState;
 
+mod readers;
 mod targets;
 
-const KINDS: [RetainedContentKind; 11] = [
+pub use readers::totals;
+
+const KINDS: [RetainedContentKind; 13] = [
     RetainedContentKind::CalendarName,
     RetainedContentKind::CategoryName,
     RetainedContentKind::AppSettings,
@@ -26,17 +29,54 @@ const KINDS: [RetainedContentKind; 11] = [
     RetainedContentKind::ReminderLead,
     RetainedContentKind::TrashReminderTitle,
     RetainedContentKind::TrashReminderLead,
+    RetainedContentKind::ListItem,
+    RetainedContentKind::ListShareKey,
 ];
 
-/// Invalid JSON remains unclassified instead of turning a malformed blob into an empty backlog.
-fn generation(column: &str) -> String {
-    format!("public.solace_retained_content_generation({column})")
+const MAX_PAGE_BYTES: usize = 524_288;
+
+/// The key generation an event's ciphertext names, or NULL when it is no closed envelope.
+pub(super) fn event_generation(column: &str) -> String {
+    targets::generation(RetainedContentKind::TrashEvent, column)
+}
+
+/// How many trash entries of `$1` still hold content that is not bound to its event.
+pub(super) fn unbound_trash_entries() -> String {
+    format!(
+        "SELECT count(DISTINCT t.id) AS n FROM {} AND {}",
+        readers::sealed_trash_events(),
+        readers::UNBOUND_TRASH_EVENT
+    )
+}
+
+/// Each kind's label, rows and generation; invalid JSON stays unclassified instead of emptying the backlog.
+fn sources(judge: targets::Judge) -> [(&'static str, String, String); 13] {
+    KINDS.map(|kind| {
+        let (label, source) = targets::source(kind);
+        let generation = if targets::notification(kind) {
+            "NULL::jsonb".into()
+        } else if kind == RetainedContentKind::TrashEvent {
+            format!(
+                "CASE WHEN version IN (1, 2) AND id IS NOT NULL AND event_id IS NOT NULL THEN {} ELSE NULL::jsonb END",
+                targets::generation(kind, "content")
+            )
+        } else if matches!(
+            kind,
+            RetainedContentKind::ListItem | RetainedContentKind::ListShareKey
+        ) {
+            judge("content")
+        } else {
+            targets::generation(kind, "content")
+        };
+        (label, source, generation)
+    })
 }
 
 async fn inventory_counts<C: ConnectionTrait>(
     db: &C,
-    owner: &str,
+    owner: Option<&str>,
     sources: &[(&str, String, String)],
+    judge: targets::Judge,
 ) -> Result<Vec<RetainedContentCount>, AppError> {
     let mut queries = Vec::new();
     let mut add = |kind: &str, source: &str| {
@@ -56,10 +96,15 @@ async fn inventory_counts<C: ConnectionTrait>(
         );
     }
     for (kind, source) in [
-        ("liveEvents", format!("SELECT {} AS generation FROM calendar_event WHERE user_id = $1 AND subscription_id IS NULL AND encryption_state = 'encrypted'", generation("encrypted_content"))),
+        ("liveEvents", format!("SELECT {} AS generation FROM calendar_event WHERE user_id = $1 AND subscription_id IS NULL AND encryption_state = 'encrypted'", event_generation("encrypted_content"))),
         ("pendingReminders", "SELECT NULL::jsonb AS generation FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.user_id = $1 AND NOT n.is_sent AND n.is_enabled AND n.notification_time > (now() AT TIME ZONE 'UTC')".into()),
         ("storedReminders", "SELECT NULL::jsonb AS generation FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.user_id = $1".into()),
         ("trashedReminders", format!("SELECT NULL::jsonb AS generation FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements({}) n WHERE t.user_id = $1", targets::trash_array("reminders"))),
+        // Mail reseals its own key history on the device, where the saved revision guards against a rollback.
+        ("mailTrustDirectory", format!("SELECT {} AS generation FROM (SELECT regexp_replace(encrypted_trust, '^mt1\\.', '') AS content FROM user_mail_trust WHERE user_id = $1) trust", judge("content"))),
+        ("mailTrustRecords", format!("SELECT {} AS generation FROM user_mail_trust_record WHERE user_id = $1", judge("encrypted_record"))),
+        // Clients open the secret by the version inside it, so its label alone proves nothing.
+        ("mailVaultSecret", format!("SELECT CASE WHEN wrap_algorithm = 'e2ee-account-key-v' || (named #>> '{{}}') THEN named END AS generation FROM (SELECT v.wrap_algorithm, {} AS named FROM {}) vaults", event_generation("v.wrapped_secret"), readers::VAULTS)),
     ] {
         add(kind, &source);
     }
@@ -101,21 +146,10 @@ pub async fn inventory(
         )
         .await?;
     let account_key_version = super::service::account_key_version(&db, &user.id).await?;
-    let sources = KINDS.map(|kind| {
-        let (label, source) = targets::source(kind);
-        let generation = if targets::notification(kind) {
-            "NULL::jsonb".into()
-        } else if kind == RetainedContentKind::TrashEvent {
-            format!(
-                "CASE WHEN version IN (1, 2) AND id IS NOT NULL AND event_id IS NOT NULL THEN {} ELSE NULL::jsonb END",
-                generation("content")
-            )
-        } else {
-            generation("content")
-        };
-        (label, source, generation)
-    });
-    let counts = inventory_counts(&db, &user.id, &sources).await?;
+    let sources = sources(targets::started_generation);
+    let counts =
+        inventory_counts(&db, Some(&user.id), &sources, targets::started_generation).await?;
+    let readers = readers::counts(&db, Some(&user.id)).await?;
     let mut batch: Vec<RetainedContent> = Vec::new();
     let mut bytes = 0;
     let mut more = false;
@@ -131,15 +165,21 @@ pub async fn inventory(
         let after_id = (query.after_kind == Some(kind))
             .then_some(query.after_id.as_deref())
             .flatten();
-        let candidate = if targets::notification(kind) {
-            "octet_length(content) <= 65536 AND event_id IS NOT NULL".into()
+        let named = if targets::notification(kind) {
+            "event_id IS NOT NULL".into()
         } else {
             format!("{generation} = '1'::jsonb")
         };
-        let rows = db.query_all_raw(Statement::from_sql_and_values(db.get_database_backend(), format!("SELECT id, content, version, event_id FROM ({source}) records WHERE id IS NOT NULL AND {candidate} AND ($2::text IS NULL OR id > $2) ORDER BY id LIMIT 33"), [user.id.as_str().into(), after_id.into()])).await?;
+        // A damaged value over the limit could never be replaced and would end the page before the ones after it.
+        let candidate = format!(
+            "octet_length(content) <= {} AND {named}",
+            targets::max_bytes(kind)
+        );
+        // The running size keeps ideas with pictures from loading many pages' worth of ciphertext at once.
+        let rows = db.query_all_raw(Statement::from_sql_and_values(db.get_database_backend(), format!("SELECT id, content, version, event_id FROM (SELECT *, sum(octet_length(content)) OVER (ORDER BY id) - octet_length(content) AS bytes_before FROM ({source}) records WHERE id IS NOT NULL AND {candidate} AND ($2::text IS NULL OR id > $2)) page WHERE bytes_before <= {MAX_PAGE_BYTES} ORDER BY id LIMIT 33"), [user.id.as_str().into(), after_id.into()])).await?;
         for row in rows {
             let encrypted_content: String = row.try_get("", "content")?;
-            if batch.len() == 32 || bytes + encrypted_content.len() > 524_288 {
+            if batch.len() == 32 || bytes + encrypted_content.len() > MAX_PAGE_BYTES {
                 more = true;
                 break;
             }
@@ -165,6 +205,7 @@ pub async fn inventory(
     Ok(RetainedContentInventory {
         account_key_version,
         counts,
+        readers,
         batch,
         next_cursor,
         unmeasured: [
@@ -181,8 +222,6 @@ pub async fn inventory(
         .to_vec(),
     })
 }
-
-const MAX_ENVELOPE_BYTES: usize = 65_536;
 
 fn valid_notification(wire: &str) -> bool {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -225,9 +264,8 @@ pub async fn reseal(
             ));
         }
     };
-    if encrypted_content.len() > MAX_ENVELOPE_BYTES
-        || request.expected_encrypted_content.len() > MAX_ENVELOPE_BYTES
-    {
+    let max_bytes = targets::max_bytes(request.kind);
+    if encrypted_content.len() > max_bytes || request.expected_encrypted_content.len() > max_bytes {
         return Err(AppError::validation(
             "Ciphertext envelope exceeds its byte limit.",
         ));

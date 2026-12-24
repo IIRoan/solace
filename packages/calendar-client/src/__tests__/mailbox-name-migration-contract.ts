@@ -3,7 +3,9 @@ import type {
   JmapMailbox,
   JmapSession,
   MailboxNameCipher,
+  MailboxNameInventory,
 } from "@workspace/calendar-core";
+import type { JmapMailClient } from "../jmap-mail-client";
 
 type Options = {
   baseUrl: string;
@@ -29,6 +31,8 @@ const drain = async () => {
 export function mailboxNameMigrationContract(
   create: (options: Options) => {
     getMailboxes(session: JmapSession): Promise<JmapMailbox[]>;
+    countMailboxNameKeyUse(session: JmapSession): Promise<MailboxNameInventory>;
+    countMessageKeyUse: JmapMailClient["countMessageKeyUse"];
   },
 ) {
   describe("guarded historical custom folder bootstrap", () => {
@@ -47,6 +51,7 @@ export function mailboxNameMigrationContract(
         open: async () => "Private projects",
         seal: async () => "enc1.new-ciphertext",
         inspect: async () => ({ kind: "historical", name: "Private projects" }),
+        withAad: () => cipher,
       };
       const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
         if (String(init?.body).includes("Mailbox/set")) {
@@ -161,5 +166,54 @@ export function mailboxNameMigrationContract(
       await drain();
       expect(fetcher).toHaveBeenCalledTimes(2);
     });
+
+    it("counts which key a folder name needs without writing", async () => {
+      const { client, fetcher } = setup({ state: "before" });
+      await expect(client.countMailboxNameKeyUse(session)).resolves.toEqual({
+        current: 0,
+        historical: 1,
+        plaintext: 0,
+        unreadable: 0,
+      });
+      await drain();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(String(fetcher.mock.calls[0]?.[1]?.body)).not.toContain("Mailbox/set");
+    });
+  });
+
+  it("counts messages with read-only calls, asks for the blob capability and stops when cancelled", async () => {
+    const answers: Record<string, unknown> = {
+      "Email/get": { state: "s", list: [{ id: "plain", bodyStructure: { type: "text/plain" } }] },
+      "Email/query": { ids: ["plain"], queryState: "q", total: 1 },
+      "Email/changes": { created: [], newState: "s" },
+      "Blob/get": { list: [] },
+    };
+    const requests: { using: string[]; methodCalls: [string, unknown, string][] }[] = [];
+    const client = create({
+      baseUrl: "http://localhost:4001/jmap/",
+      getMailboxNameCipher: async () => null,
+      getAccessToken: async () => "token",
+      fetcher: async (_url, init) => {
+        const request = JSON.parse(String(init?.body));
+        requests.push(request);
+        return json({
+          methodResponses: request.methodCalls.map(([name, , id]: [string, unknown, string]) => [name, answers[name], id]),
+        });
+      },
+    });
+    const readUse = async (starts: Uint8Array[]) => starts.map(() => "unknown" as const);
+    const controller = new AbortController();
+    await expect(client.countMessageKeyUse(session, { readUse, signal: controller.signal })).resolves.toEqual({
+      total: 1,
+      older: 0,
+      unknown: 0,
+      complete: true,
+    });
+    const methods = requests.flatMap(({ methodCalls }) => methodCalls.map(([name]) => name));
+    expect(methods.every((name) => /\/(get|query|changes)$/.test(name))).toBe(true);
+    expect(requests.every(({ using }) => using.includes("urn:ietf:params:jmap:blob"))).toBe(true);
+
+    controller.abort();
+    await expect(client.countMessageKeyUse(session, { readUse, signal: controller.signal })).rejects.toThrow();
   });
 }

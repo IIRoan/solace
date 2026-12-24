@@ -17,6 +17,7 @@ const ANSWERS = [
 export function CalendarInviteSection({
   invite,
   invitation,
+  senderNotice,
   timezone,
   timeFormat,
   onRespond,
@@ -25,6 +26,8 @@ export function CalendarInviteSection({
 }: {
   invite: MailCalendarInvite;
   invitation: ReturnType<typeof useMailCalendarInvitation>;
+  /** Which address the organiser will see, when it is not the one they wrote to. */
+  senderNotice: string | null;
   timezone: string;
   timeFormat: TimeFormat;
   onRespond: (status: InvitationResponseStatus) => void;
@@ -62,6 +65,8 @@ export function CalendarInviteSection({
             </MailPageLine>
           ) : inviteDeclined ? (
             <MailPageLine>You declined, so it was removed from your calendar.</MailPageLine>
+          ) : senderNotice ? (
+            <MailPageLine>{senderNotice}</MailPageLine>
           ) : null}
         </>
       }

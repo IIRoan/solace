@@ -1,10 +1,8 @@
-import type { MailtoDraft } from "@workspace/calendar-core";
+import type { MailtoDraft, ReplyContext } from "@workspace/calendar-core";
 import type { PendingComposeAttachment } from "./compose-attachments";
 import type { ComposeFields } from "./compose-form";
 
 export type ComposeMode = "reply" | "reply-all" | "forward" | "draft";
-
-export type ReplyHeaders = { inReplyTo?: string[]; references?: string[] };
 
 /** A sent form held in memory, to reopen compose after an undone or failed send. */
 export interface ComposeRestore {
@@ -14,10 +12,12 @@ export interface ComposeRestore {
   draftId: string | null;
   /** That copy holds these exact fields, so nothing is stored again until they change. */
   draftSaved?: boolean;
+  /** The conversation it answers, kept because the source may be a draft that is gone by now. */
+  replyContext: ReplyContext | null;
   identityId?: string | null;
   sendAt?: string | null;
-  /** The conversation a reply belongs to, kept with it because the original may not be there to read again. */
-  replyHeaders?: ReplyHeaders | null;
+  /** The message answers mail from a masked address, which its copy in memory can't show by itself. */
+  answersMasked?: boolean;
   /** A failed send keeps its scope, so sending again confirms a message the server may already have. */
   sendScope?: string;
   error?: string;

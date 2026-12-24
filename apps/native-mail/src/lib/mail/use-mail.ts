@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   useMutation,
   useQuery,
@@ -28,8 +29,10 @@ import {
   MAIL_UNSUBSCRIBED_KEYWORD,
   assertMailSendCurrent,
   capIdentitiesForPicker,
+  findMailSender,
   completeMailSendAttempt,
   getCurrentMailComposeDraftId,
+  receivedMaskedAddress,
   resolveMailboxMessagesPageSize,
   resolveMessageReplyFrom,
   shouldEncryptOutgoingMail,
@@ -300,6 +303,14 @@ export function useMailMessage(
       return list.find((message) => message.id === messageId) ?? null;
     },
   });
+}
+
+/** The message compose was opened on, kept when it goes: an autosave replaces the draft on the server, so the next sync reads the old copy as gone. */
+export function useComposeSourceMessage(runtime: MailRuntime | undefined, messageId: string): JmapEmailMessage | null {
+  const loaded = useMailMessage(runtime, messageId).data ?? null;
+  const [kept, setKept] = useState(loaded);
+  if (loaded && loaded !== kept) setKept(loaded);
+  return loaded ?? kept;
 }
 
 function patchManyMessagesInCache(
@@ -773,6 +784,7 @@ export interface ComposeMessageInput {
   sentCopyCiphertext: JmapPgpMimeCiphertext | null;
   inReplyTo?: string[];
   references?: string[];
+  answersMasked?: boolean;
   hold?: MailSendHold;
   onSubmitting?: () => Promise<void>;
   onFinished?: () => void;
@@ -790,9 +802,7 @@ export function resolveComposeContext(
   sentMailboxId: string | null;
 } | null {
   if (!runtime) return null;
-  const identity =
-    runtime.identities.find((entry) => entry.id === identityId) ??
-    runtime.identities[0];
+  const identity = findMailSender(runtime.identities, identityId) ?? runtime.identities[0];
   if (!identity?.email) return null;
 
   const draftsMailboxId =
@@ -943,9 +953,10 @@ export function useMailUnsubscribeAction(runtime: MailRuntime | undefined) {
         await WebBrowser.openBrowserAsync(first.url);
         return "opened";
       }
-      const actions = unsubscribe.targets.filter(
-        (target): target is UnsubscribeAction => target.type !== "https",
-      );
+      const actions = unsubscribe.targets
+        .filter((target): target is UnsubscribeAction => target.type !== "https")
+        // The confirmation named only the first way; mail as the next one would show the real address behind a masked one.
+        .slice(0, receivedMaskedAddress(runtime.identities, message) ? 1 : undefined);
       await runUnsubscribeActions(runtime, context, message, actions);
       await runtime.client
         .setMessageKeyword(runtime.session, message.id, MAIL_UNSUBSCRIBED_KEYWORD, true)
@@ -1035,6 +1046,7 @@ export async function sendComposedMessage(
     sentCopyCiphertext: input.sentCopyCiphertext,
     inReplyTo: input.inReplyTo,
     references: input.references,
+    answersMasked: input.answersMasked,
     hold: input.hold,
   });
 

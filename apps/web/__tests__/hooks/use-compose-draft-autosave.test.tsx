@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { QueryClient } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
-import { settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
+import { getMailComposeBridge, settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
 import {
   MailComposeProvider,
   useMailCompose,
@@ -244,6 +244,34 @@ describe("useComposeDraftAutosave", () => {
     expect(unsaved()).toBe(true);
   });
 
+  it.each(["reply", "draft"])("keeps the conversation on every autosave of a %s", async (kind) => {
+    let compose: ReturnType<typeof useMailCompose> | null = null;
+    await act(async () => {
+      root.render(
+        <MailComposeProvider identities={[{ id: "identity-1", email: "alice@solace.onl", name: "Alice" }]} mailServerLimits={fallbackMailServerLimits} quoteDateOptions={{ timeFormat: "24h" }}>
+          <ComposeProbe onReady={(value) => { compose = value; }} />
+          <AutosaveProbe onReady={() => {}} />
+        </MailComposeProvider>,
+      );
+    });
+    const parent = { id: "parent", subject: "Plans", from: [{ email: "bob@example.com" }], messageId: ["parent@example.com"], references: ["root@example.com"] };
+    const saved = { id: "draft-1", subject: "Re: Plans", to: [{ email: "bob@example.com" }], messageId: ["draft@example.com"], inReplyTo: ["parent@example.com"], references: ["root@example.com", "parent@example.com"], keywords: { $draft: true } };
+    await act(async () => {
+      if (kind === "reply") getMailComposeBridge()?.seedReply(parent, "Hello");
+      else getMailComposeBridge()?.seedDraft(saved, { plaintext: "Hi" });
+    });
+    for (const month of ["May", "June"]) {
+      await act(async () => compose?.setComposeSubject(`Re: Plans ${month}`));
+      await act(async () => compose?.setComposeSubject(`Re: Plans for ${month}`));
+      await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+    }
+    const lineage = { inReplyTo: ["parent@example.com"], references: ["root@example.com", "parent@example.com"] };
+    expect(saveDraft.mock.calls.map(([, input]) => input)).toEqual([
+      expect.objectContaining({ ...lineage, previousDraftId: kind === "reply" ? undefined : "draft-1" }),
+      expect.objectContaining({ ...lineage, previousDraftId: "draft-2" }),
+    ]);
+  });
+
   it("keeps a failed save visible until the next save starts", async () => {
     let compose: ReturnType<typeof useMailCompose> | null = null;
     let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
@@ -295,6 +323,90 @@ describe("useComposeDraftAutosave", () => {
     });
     expect(saveDraft).toHaveBeenCalledTimes(2);
     expect(status()).toBe("saved");
+  });
+
+  it("keeps what was typed during a save as unsaved", async () => {
+    let compose: ReturnType<typeof useMailCompose> | null = null;
+    let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    let finishSave: (draftId: string) => void = () => {};
+    saveDraft.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
+
+    await act(async () => {
+      root.render(
+        <MailComposeProvider
+          identities={[
+            { id: "identity-1", email: "alice@solace.onl", name: "Alice" },
+          ]}
+          mailServerLimits={fallbackMailServerLimits}
+          quoteDateOptions={{ timeFormat: "24h" }}
+        >
+          <ChromeProbe onReady={(value) => { chrome = value; }} />
+          <ComposeProbe onReady={(value) => { compose = value; }} />
+          <AutosaveProbe onReady={() => {}} />
+        </MailComposeProvider>,
+      );
+    });
+    await act(async () => {
+      chrome!.setIsComposeOpen(true);
+      compose!.setComposeTo("bob@example.com");
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      await flush();
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      compose!.setComposeSubject("Typed while saving");
+    });
+    await act(async () => {
+      finishSave("draft-2");
+      await flush();
+    });
+    expect(getMailComposeBridge()?.isComposeDirty()).toBe(true);
+
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      await flush();
+    });
+    expect(saveDraft).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ subject: "Typed while saving" }));
+    expect(getMailComposeBridge()?.isComposeDirty()).toBe(false);
+  });
+
+  it("saves a reopened draft when only its sender changed, still marked as answering a masked address", async () => {
+    let compose: ReturnType<typeof useMailCompose> | null = null;
+    await act(async () => {
+      root.render(
+        <MailComposeProvider
+          identities={[
+            { id: "identity-1", email: "alice@solace.onl", name: "Alice" },
+          ]}
+          mailServerLimits={fallbackMailServerLimits}
+          quoteDateOptions={{ timeFormat: "24h" }}
+        >
+          <ComposeProbe onReady={(value) => { compose = value; }} />
+          <AutosaveProbe onReady={() => {}} />
+        </MailComposeProvider>,
+      );
+    });
+    await act(async () => {
+      getMailComposeBridge()?.openDraftEditor(
+        { id: "draft-1", from: [{ email: "alice@solace.onl" }], to: [{ email: "shop@example.com" }], keywords: { $draft: true, "$solace-masked-reply": true } },
+        { plaintext: "Hold it", html: "<p>Hold it</p>" },
+      );
+    });
+    expect(compose!.composeAnswersMasked).toBe(true);
+    await act(async () => {
+      compose!.setSelectedIdentityId("identity-1+orders");
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+    expect(saveDraft).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ previousDraftId: "draft-1", fromEmail: "alice+orders@solace.onl", answersMasked: true }));
   });
 
   it("settles before a send without sealing a throwaway draft", async () => {

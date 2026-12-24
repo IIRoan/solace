@@ -582,6 +582,47 @@ async fn mailed_invitations_are_staged_in_the_hidden_invitations_calendar() {
 }
 
 #[tokio::test]
+async fn an_invitation_in_spam_is_filed_once_its_owner_moves_it_out() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let email = owner.user.email.clone();
+    let [spam_uid, trashed_uid, inbox_uid] = [(); 3].map(|()| format!("{}@example.com", hex(8)));
+    let invitation =
+        |uid: &str| invitation_email(&email, &invitation_ics("REQUEST", uid, "Suite", 0, &email));
+
+    let mut spam = Vec::new();
+    for uid in [&spam_uid, &trashed_uid] {
+        let mut blocked = invitation(uid);
+        blocked["keywords"] = json!({"$junk": true});
+        spam.push(owner.append("junk", blocked).await);
+    }
+    move_to(&mut owner, &spam[1], "trash").await;
+    owner.append("inbox", invitation(&inbox_uid)).await;
+    wait_for_event(&app, &mut owner, &inbox_uid, |_| true).await;
+    let filed: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM calendar_event WHERE external_id = ANY($1)")
+            .bind([&spam_uid, &trashed_uid].map(String::clone).to_vec())
+            .fetch_one(&app.db)
+            .await
+            .expect("event count");
+    assert_eq!(
+        filed, 0,
+        "an invitation in Spam, or deleted from it, is not filed"
+    );
+
+    move_to(&mut owner, &spam[0], "inbox").await;
+    wait_for_event(&app, &mut owner, &spam_uid, |_| true).await;
+}
+
+async fn move_to(owner: &mut Mailbox, email: &str, role: &str) {
+    let (account, target) = (owner.account_id().to_owned(), owner.mailbox_id(role).await);
+    let moved = owner
+        .jmap(json!([["Email/set", {"accountId": account, "update": {email: {"mailboxIds": {target.as_str(): true}}}}, "e"]]))
+        .await;
+    assert!(method(&moved, "e")["updated"].is_object(), "{moved}");
+}
+
+#[tokio::test]
 async fn accepted_invitation_imports_land_on_the_default_writable_calendar() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;

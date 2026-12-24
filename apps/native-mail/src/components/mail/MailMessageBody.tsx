@@ -11,6 +11,7 @@ import {
 import { Feather } from "@expo/vector-icons";
 import {
   getErrorMessage,
+  getInvitationAnswerNotice,
   mailErrorMessage,
   resolveReaderRemoteContent,
   splitTextLinks,
@@ -119,6 +120,7 @@ export function MailMessageBody({
           <CalendarInviteSection
             invite={invite}
             invitation={calendarInvitation}
+            senderNotice={getInvitationAnswerNotice(identities, message)}
             timezone={calendar.timezone}
             timeFormat={calendar.timeFormat}
             onRespond={(status) =>

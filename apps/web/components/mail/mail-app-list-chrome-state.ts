@@ -1,5 +1,6 @@
 import type { MailSearchFilters } from "@/lib/mail/mail-search-filter";
 import type { MailListViewFilter } from "@workspace/calendar-core";
+import type { SenderListRequest } from "./sender-list-dialog";
 
 export type MailAppListChromeState = {
   paletteInitialView?: string;
@@ -8,6 +9,8 @@ export type MailAppListChromeState = {
   advancedFilters: MailSearchFilters;
   filterPanelExpanded: boolean;
   emptyFolderOpen: boolean;
+  /** The sender a message menu asked to block or allow. */
+  senderListRequest: SenderListRequest | null;
   /** Searches finished this session, newest first; kept only in memory. */
   recentSearches: string[];
   listViewFilter: MailListViewFilter;
@@ -21,6 +24,7 @@ export const initialMailAppListChromeState: MailAppListChromeState = {
   advancedFilters: { text: undefined, conditions: [] },
   filterPanelExpanded: false,
   emptyFolderOpen: false,
+  senderListRequest: null,
   recentSearches: [],
   listViewFilter: "all",
   activeLabelId: null,

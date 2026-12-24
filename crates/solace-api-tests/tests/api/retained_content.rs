@@ -8,6 +8,7 @@ use solace_api_types::e2ee::{RetainedContentInventory, RetainedContentKind};
 use crate::calendars::create_calendar;
 use crate::helpers::{TestApp, TestUser, expect_unauthorized, hex, ok};
 
+mod domains;
 mod extended;
 
 const PATH: &str = "/api/e2ee/retained-content";
@@ -189,10 +190,15 @@ async fn bounded_batches_resume_and_invalid_envelopes_remain_visible() {
             "reminderLead",
             "trashReminderTitle",
             "trashReminderLead",
+            "listItems",
+            "listShareKeys",
             "liveEvents",
             "pendingReminders",
             "storedReminders",
-            "trashedReminders"
+            "trashedReminders",
+            "mailTrustDirectory",
+            "mailTrustRecords",
+            "mailVaultSecret"
         ]
     );
     let count = &first.counts[0];

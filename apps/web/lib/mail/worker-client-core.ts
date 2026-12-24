@@ -1,4 +1,8 @@
-import { MailServerError, type MailTrustInspectedKey } from "@workspace/calendar-core";
+import {
+  MailServerError,
+  type MailStartUse,
+  type MailTrustInspectedKey,
+} from "@workspace/calendar-core";
 import type { GenerateKeyPairResult, MailDecryptResult } from "./types";
 
 type WorkerMessage = {
@@ -19,6 +23,8 @@ export type MailVaultVerificationContext = {
   readonly publicKeyArmored: string;
   readonly fingerprint: string;
   readonly ownAddresses: readonly string[];
+  /** A key was replaced before, so older mail may still need it. */
+  readonly hasPreviousKeys: boolean;
 };
 
 export class MailCryptoWorkerClient {
@@ -185,6 +191,7 @@ export class MailCryptoWorkerClient {
       publicKeyArmored: input.publicKeyArmored,
       fingerprint: result.fingerprint,
       ownAddresses: Object.freeze([...(ownAddresses ?? [])]),
+      hasPreviousKeys: Boolean(input.previousPrivateKeysArmored?.length),
     });
     return result;
   }
@@ -250,6 +257,15 @@ export class MailCryptoWorkerClient {
       "SIGN_DETACHED",
       input,
     );
+  }
+
+  /** Which mail key opens each message, given its first bytes; the message itself is not decrypted. */
+  async readKeyUse(starts: Uint8Array[]): Promise<MailStartUse[]> {
+    const generation = this.vaultGeneration;
+    const result = await this.call<MailStartUse[]>("READ_KEY_USE", { starts });
+    if (generation !== this.vaultGeneration)
+      throw new Error("Mail encryption session changed.");
+    return result;
   }
 
   clear(): Promise<{ cleared: boolean }> {

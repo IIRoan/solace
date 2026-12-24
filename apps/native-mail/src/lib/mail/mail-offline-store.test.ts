@@ -45,7 +45,7 @@ jest.mock("@workspace/native-core/lib/api", () => ({ mailApiService: {} }));
 
 function snapshot(userId = "u1"): MailOfflineSnapshot {
   return {
-    version: 3,
+    version: 4,
     userId,
     savedAt: 1,
     emailState: "s1",

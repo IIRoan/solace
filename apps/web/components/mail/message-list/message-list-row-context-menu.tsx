@@ -43,6 +43,7 @@ export function MessageListRowContextMenu({
     onBulkMarkAsRead,
     onToggleFlagged,
     onReportSpam,
+    senderListActionFor,
     onNotSpam,
     onSetLabel,
     onMove,
@@ -50,6 +51,8 @@ export function MessageListRowContextMenu({
     onDelete,
     onBulkDelete,
   } = mailboxActions;
+
+  const openSenderList = isBulk ? undefined : senderListActionFor?.(message);
 
   return (
     <>
@@ -93,6 +96,9 @@ export function MessageListRowContextMenu({
           label="Not spam"
           onSelect={() => onNotSpam?.(message.id)}
         />
+      ) : null}
+      {openSenderList ? (
+        <DropdownItem icon={Icon.Ban} label="Block or allow sender…" onSelect={openSenderList} />
       ) : null}
       {onSetLabel && labels.length > 0 ? (
         <DropdownSubmenu icon={Icon.Tag} label="Labels" width={200}>

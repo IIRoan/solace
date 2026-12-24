@@ -10,6 +10,7 @@ export enum Icon {
   ArrowLeft = "arrow-left",
   ArrowRight = "arrow-right",
   ArrowUp = "arrow-up",
+  Ban = "ban",
   Bell = "bell",
   BellSlash = "bell-slash",
   Bold = "bold",

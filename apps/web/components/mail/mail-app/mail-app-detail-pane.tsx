@@ -83,6 +83,7 @@ export function MailAppDetailPane({
     handleDownloadAttachment,
     handleUntrash,
     handleReportSpam,
+    senderListActionFor,
     handleNotSpam,
     accountEmail,
     accountDisplayName,
@@ -245,6 +246,7 @@ export function MailAppDetailPane({
                     log.error("Failed to report spam", error),
                   )
                 }
+                senderListActionFor={senderListActionFor}
                 onNotSpam={() =>
                   void handleNotSpam().catch((error) =>
                     log.error("Failed to move out of spam", error),

@@ -315,6 +315,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_database_is_offered_hybrid_key_exchange() {
+        let open = |port| async move {
+            let url = format!("postgres://solace_test@127.0.0.1:{port}/solace_test");
+            connect(&Settings::from_pairs(&[("DATABASE_URL", &url)])).await
+        };
+        assert!(solace_server::integrations::client_hello::sends_hybrid_key_share(open).await);
+    }
+
+    #[tokio::test]
     async fn stopping_drains_the_tick_loop() {
         let scratch = solace_server::db::scratch::ScratchDatabase::create().await;
         let db = PgPool::connect(&scratch.url).await.unwrap();

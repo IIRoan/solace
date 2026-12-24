@@ -18,6 +18,8 @@ import {
   type JmapMethodCallLike,
   type MailServerPolicy,
 } from "./mail-server-policy";
+import { MASKED_REPLY_KEYWORD } from "./mail-reply-identity";
+import { isPlusSender } from "./mail-sender";
 import {
   assertMailSendHold,
   scheduledSendKeyword,
@@ -72,6 +74,13 @@ function buildEmailHeaders(
     ...(input.cc?.length ? { cc: toJmapAddressList(input.cc) } : {}),
     ...(input.bcc?.length ? { bcc: toJmapAddressList(input.bcc) } : {}),
     subject: input.subject,
+  };
+}
+
+function buildThreadHeaders(input: { inReplyTo?: string[]; references?: string[] }): Record<string, string[]> {
+  return {
+    ...(input.inReplyTo?.length ? { inReplyTo: input.inReplyTo } : {}),
+    ...(input.references?.length ? { references: input.references } : {}),
   };
 }
 
@@ -175,6 +184,7 @@ export type OutgoingJmapMessage = OutgoingEmailHeaders & {
   sentMailboxId?: string | null;
   textBody: string;
   htmlBody?: string;
+  /** An identity's id, or a plus sender's from `findMailSender`. */
   identityId: string;
   attachments?: JmapAttachmentInput[];
   pgpMimeCiphertext?: JmapPgpMimeCiphertext;
@@ -199,12 +209,17 @@ export type OutgoingJmapMessage = OutgoingEmailHeaders & {
   onFinished?: () => void;
   /** RFC 4865 hold: an undo window or a scheduled release. */
   hold?: MailSendHold;
+  answersMasked?: boolean;
 };
 
 export type JmapDraft = OutgoingEmailHeaders & {
   draftsMailboxId: string;
   ciphertext: JmapPgpMimeCiphertext;
+  inReplyTo?: string[];
+  references?: string[];
+  /** Copy this draft replaces; destroyed only once the new one is stored. */
   previousDraftId?: string;
+  answersMasked?: boolean;
 };
 
 /** One JMAP request through a mail client's transport. */
@@ -217,6 +232,8 @@ export type SentJmapMessage = {
   emailId: string;
   threadId: string | null;
   submissionId: string;
+  /** Who the server refused while it queued the message for everyone else; no bounce tells the sender. */
+  refusedRecipients?: string[];
 };
 
 const MAIL_CAPABILITIES = [
@@ -236,6 +253,21 @@ function holdParameters(input: OutgoingJmapMessage): Record<string, string> {
   return { HOLDUNTIL: hold.until };
 }
 
+const PLUS_IDENTITY_CREATION_ID = "from1";
+
+/** Stalwart accepts a plus address in the envelope only from an identity it verified, so one exists just for this request. */
+function plusIdentityMethodCalls(input: OutgoingJmapMessage): { create: JmapMethodCallLike[]; destroy: JmapMethodCallLike[] } {
+  if (!isPlusSender(input.identityId)) return { create: [], destroy: [] };
+  return {
+    create: [
+      ["Identity/set", { create: { [PLUS_IDENTITY_CREATION_ID]: { email: input.fromEmail.trim(), name: input.fromName?.trim() ?? "" } } }, "i1"],
+    ],
+    destroy: [
+      ["Identity/set", { "#destroy": { resultOf: "i1", name: "Identity/set", path: `/created/${PLUS_IDENTITY_CREATION_ID}/id` } }, "i2"],
+    ],
+  };
+}
+
 export function buildSendMessageMethodCalls(
   input: OutgoingJmapMessage,
   imported?: JmapPgpMimeCiphertext,
@@ -246,10 +278,12 @@ export function buildSendMessageMethodCalls(
   }
   if (input.submissionToken && !/^[a-f0-9]{32}$/.test(input.submissionToken)) throw new Error("Invalid submission reference.");
   const holdParams = holdParameters(input);
-  const scheduledKeyword =
-    input.hold && "until" in input.hold && input.submissionToken
+  const heldKeywords = {
+    ...(input.hold && "until" in input.hold && input.submissionToken
       ? { [scheduledSendKeyword(input.submissionToken)]: true }
-      : {};
+      : {}),
+    ...(input.hold && input.answersMasked ? { [MASKED_REPLY_KEYWORD]: true } : {}),
+  };
   const mailFromParams = {
     ...(input.submissionToken ? { ENVID: input.submissionToken } : {}),
     ...holdParams,
@@ -271,10 +305,9 @@ export function buildSendMessageMethodCalls(
     ...(input.messageId || input.sentCopyCiphertext
       ? { messageId: [input.messageId ?? createMailMessageId(input.fromEmail)] }
       : {}),
-    ...(input.inReplyTo?.length ? { inReplyTo: input.inReplyTo } : {}),
-    ...(input.references?.length ? { references: input.references } : {}),
+    ...buildThreadHeaders(input),
   };
-  const sealedDraftKeywords = input.sentCopyCiphertext ? {} : scheduledKeyword;
+  const sealedDraftKeywords = input.sentCopyCiphertext ? {} : heldKeywords;
   const create: Record<string, unknown> = {
     draft1: {
       mailboxIds: { [input.draftsMailboxId]: true },
@@ -289,7 +322,7 @@ export function buildSendMessageMethodCalls(
     create: {
       s1: {
         emailId: "#draft1",
-        identityId: input.identityId,
+        identityId: isPlusSender(input.identityId) ? `#${PLUS_IDENTITY_CREATION_ID}` : input.identityId,
         envelope: {
           mailFrom: { email: input.fromEmail.trim(), ...(Object.keys(mailFromParams).length ? { parameters: mailFromParams } : {}) },
           rcptTo: envelopeRecipients,
@@ -304,7 +337,7 @@ export function buildSendMessageMethodCalls(
     if (input.sentMailboxId) {
       create[SENT_COPY_CREATION_ID] = {
         mailboxIds: { [input.sentMailboxId]: true },
-        keywords: { $seen: true, ...scheduledKeyword },
+        keywords: { $seen: true, ...heldKeywords },
         ...threading,
         ...headers,
         ...buildPgpMimeContentFields(input.sentCopyCiphertext),
@@ -320,7 +353,9 @@ export function buildSendMessageMethodCalls(
     };
   }
 
+  const plusIdentity = plusIdentityMethodCalls(input);
   return [
+    ...plusIdentity.create,
     imported
       ? [
           "Email/import",
@@ -341,6 +376,7 @@ export function buildSendMessageMethodCalls(
       ? [["Email/set", { create: { [SENT_COPY_CREATION_ID]: create[SENT_COPY_CREATION_ID] } }, "c3"] satisfies JmapMethodCallLike]
       : []),
     ["EmailSubmission/set", submissionParams, "c2"],
+    ...plusIdentity.destroy,
   ];
 }
 
@@ -355,22 +391,16 @@ export function withDraftsSeen<T extends { keywords?: Record<string, boolean> | 
 
 /** Drafts are stored only as PGP/MIME encrypted to the account's own key; the headers stay readable. */
 export function buildDraftMethodCalls(input: JmapDraft): JmapMethodCallLike[] {
-  const emailSetArgs: Record<string, unknown> = {
-    create: {
-      draft1: {
-        mailboxIds: { [input.draftsMailboxId]: true },
-        keywords: { $seen: true, $draft: true },
-        ...buildEmailHeaders(input),
-        ...buildPgpMimeContentFields(input.ciphertext),
-      },
+  const create = {
+    draft1: {
+      mailboxIds: { [input.draftsMailboxId]: true },
+      keywords: { $seen: true, $draft: true, ...(input.answersMasked ? { [MASKED_REPLY_KEYWORD]: true } : {}) },
+      ...buildThreadHeaders(input),
+      ...buildEmailHeaders(input),
+      ...buildPgpMimeContentFields(input.ciphertext),
     },
   };
-
-  if (input.previousDraftId) {
-    emailSetArgs.destroy = [input.previousDraftId];
-  }
-
-  return [["Email/set", emailSetArgs, "c1"]];
+  return [["Email/set", { create }, "c1"]];
 }
 
 const createdEmailSchema = z.object({
@@ -389,16 +419,26 @@ const submissionRefusalSchema = z.object({
   notCreated: z.object({ s1: z.record(z.string(), z.unknown()) }),
 });
 
+const plusIdentityRefusalSchema = z.object({
+  notCreated: z.object({ [PLUS_IDENTITY_CREATION_ID]: z.record(z.string(), z.unknown()) }),
+});
+
 const draftUpdateSchema = z.object({ updated: z.record(z.string(), z.unknown()).nullish() });
 
 const sendSubmissionResultSchema = z.object({
-  created: z.object({ s1: z.object({ id: z.string().min(1) }) }),
+  created: z.object({ s1: z.object({ id: z.string().min(1), undoStatus: z.string().nullish() }) }),
 });
+const deliveryStatusSchema = z.record(z.string(), z.object({ delivered: z.string(), smtpReply: z.string().nullish() }));
+const deliveryStatusResultSchema = z.object({ list: z.tuple([z.object({ deliveryStatus: deliveryStatusSchema })]) });
 const importResultSchema = z.object({
   created: sendEmailSetResultSchema.shape.created,
 });
 const draftSetResultSchema = z.object({
   created: z.object({ draft1: createdEmailSchema }),
+});
+const destroyResultSchema = z.object({
+  destroyed: z.array(z.string()).nullish(),
+  notDestroyed: z.record(z.string(), z.object({ type: z.string() })).nullish(),
 });
 
 function resultOf(
@@ -489,7 +529,7 @@ export const mailSendRecordSchema = z.strictObject({
   submissionToken: z.string().regex(/^[a-f0-9]{32}$/),
   requestedAt: z.number().int().positive(),
   hasSentCopy: z.boolean(),
-  acknowledged: z.strictObject({ emailId: z.string(), threadId: z.string().nullable(), submissionId: z.string() }).nullable(),
+  acknowledged: z.strictObject({ emailId: z.string(), threadId: z.string().nullable(), submissionId: z.string(), refusedRecipients: z.array(z.string()).optional() }).nullable(),
 });
 export type MailSendRecord = z.infer<typeof mailSendRecordSchema>;
 
@@ -735,6 +775,41 @@ export function isEarlierVersionSent(error: unknown): boolean {
   return error instanceof Error && error.message === EARLIER_VERSION;
 }
 
+function joinAddresses(addresses: string[]): string {
+  return addresses.length > 1 ? `${addresses.slice(0, -1).join(", ")} and ${addresses.at(-1)}` : addresses.join("");
+}
+
+/** Nothing was queued because the server refused every recipient, so sending again reaches nobody twice. */
+export class MailRecipientsRefusedError extends Error {
+  constructor(addresses: string[], temporary: boolean) {
+    super(
+      temporary
+        ? `Not sent: the mail server can't take mail for ${joinAddresses(addresses)} right now. Try again later.`
+        : `Not sent: the mail server refused ${joinAddresses(addresses)}. Check the ${addresses.length > 1 ? "addresses" : "address"} and send again.`,
+    );
+    this.name = "MailRecipientsRefusedError";
+  }
+}
+
+/** For a message that went out to its other recipients, which sending it again would reach twice. */
+export function refusedRecipientsNotice(addresses: string[]): string {
+  const several = addresses.length > 1;
+  return `${joinAddresses(addresses)} won't get this message because the mail server refused ${several ? "them" : "it"}. To try again, send it to ${several ? "those addresses" : "that address"} separately.`;
+}
+
+type RecipientRefusals = { addresses: string[]; everyone: boolean; temporary: boolean };
+
+/** Stalwart answers a submission as created even when it refused recipients; only their delivery status says so. */
+function readRecipientRefusals(status: z.infer<typeof deliveryStatusSchema> | null | undefined): RecipientRefusals {
+  const recipients = Object.entries(status ?? {});
+  const refused = recipients.filter(([, { delivered }]) => delivered === "no");
+  return {
+    addresses: refused.map(([address]) => address),
+    everyone: refused.length > 0 && refused.length === recipients.length,
+    temporary: refused.every(([, { smtpReply }]) => smtpReply?.startsWith("4")),
+  };
+}
+
 export function assertMailSendCurrent(message: Pick<OutgoingJmapMessage, "isCurrent">): void {
   if (message.isCurrent && !message.isCurrent())
     throw new Error(
@@ -804,6 +879,7 @@ const receiptSubmissions = z.object({
   list: z.array(z.object({
     id: z.string().min(1), emailId: z.string().min(1), threadId: z.string().nullish(), undoStatus: z.string(),
     envelope: z.object({ mailFrom: z.object({ parameters: z.record(z.string(), z.unknown()).nullish() }) }).optional(),
+    deliveryStatus: deliveryStatusSchema.nullish().catch(null),
   })).max(100),
 });
 
@@ -847,6 +923,22 @@ async function findAttemptEmails(message: Pick<OutgoingJmapMessage, "isCurrent">
   return [];
 }
 
+function acceptedRefusals({ addresses, everyone }: RecipientRefusals): Pick<SentJmapMessage, "refusedRecipients"> {
+  // A message that was queued and then failed for everyone brings the sender a bounce.
+  return addresses.length && !everyone ? { refusedRecipients: addresses } : {};
+}
+
+/** Takes back what a send that reached nobody stored; the draft it would have replaced stays. */
+async function refuseSend(message: Pick<OutgoingJmapMessage, "isCurrent">, context: SendContext, storedIds: string[], refusals: RecipientRefusals): Promise<never> {
+  const { attempt } = context;
+  attempt.mayHaveSubmitted = false;
+  // The refused submission stays on the server, so the next try must not be looked up under its token.
+  attempt.submissionToken = createMailSendSessionId();
+  attempt.messageId = createMailMessageId(attempt.messageId);
+  await cleanupEmails(message, context, storedIds).catch(context.onCleanupError);
+  throw new MailRecipientsRefusedError(refusals.addresses, refusals.temporary);
+}
+
 async function reconcileSubmission(message: Pick<OutgoingJmapMessage, "isCurrent">, context: SendContext): Promise<SentJmapMessage | null> {
   const using = [...MAIL_CAPABILITIES, "urn:ietf:params:jmap:submission"];
   const pageSize = context.policy ? resolveMailboxSearchPageSize(context.policy, 100) : 100;
@@ -865,12 +957,17 @@ async function reconcileSubmission(message: Pick<OutgoingJmapMessage, "isCurrent
     const page = receiptQuery.parse(resultOf(queried, "EmailSubmission/query"));
     if (page.position !== position || page.ids.length > pageSize) return null;
     if (page.ids.length) {
-      const read = await request([["EmailSubmission/get", { accountId: context.submissionAccountId, ids: page.ids, properties: ["id", "emailId", "threadId", "undoStatus", "envelope"] }, "confirmReceipt"]]);
+      const read = await request([["EmailSubmission/get", { accountId: context.submissionAccountId, ids: page.ids, properties: ["id", "emailId", "threadId", "undoStatus", "envelope", "deliveryStatus"] }, "confirmReceipt"]]);
       const receipt = receiptSubmissions.parse(resultOf(read, "EmailSubmission/get")).list.find((item) => (item.undoStatus === "pending" || item.undoStatus === "final") && item.envelope?.mailFrom.parameters?.ENVID === context.attempt.submissionToken);
       if (receipt) {
+        const refusals = readRecipientRefusals(receipt.deliveryStatus);
+        if (receipt.undoStatus === "final" && refusals.everyone) {
+          const copies = await findAttemptEmails(message, context);
+          return refuseSend(message, context, copies.map((email) => email.id), refusals);
+        }
         const emails = await findAttemptEmails(message, context).catch(() => []);
         const stored = context.attempt.hasSentCopy ? emails.find((email) => email.id !== receipt.emailId) : emails.find((email) => email.id === receipt.emailId);
-        return { emailId: stored?.id ?? receipt.emailId, threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id };
+        return { emailId: stored?.id ?? receipt.emailId, threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id, ...acceptedRefusals(refusals) };
       }
     }
     if (!page.ids.length || position + page.ids.length >= page.total) break;
@@ -883,7 +980,7 @@ function requestCalls(
   context: SendContext,
   imported?: JmapPgpMimeCiphertext,
 ): JmapMethodCallLike[] {
-  return buildSendMessageMethodCalls(
+  const calls = buildSendMessageMethodCalls(
     { ...message, messageId: context.attempt.messageId, submissionToken: context.attempt.submissionToken },
     imported,
   ).map(([method, params, id]) => [
@@ -891,12 +988,16 @@ function requestCalls(
     {
       ...params,
       accountId:
-        method === "EmailSubmission/set"
+        method === "EmailSubmission/set" || method === "Identity/set"
           ? context.submissionAccountId
           : context.mailAccountId,
     },
     id,
-  ]);
+  ] satisfies JmapMethodCallLike);
+  return [
+    ...calls,
+    ["EmailSubmission/get", { accountId: context.submissionAccountId, ids: ["#s1"], properties: ["id", "deliveryStatus"] }, "c4"],
+  ];
 }
 
 function assertRequestBudget(
@@ -955,10 +1056,13 @@ async function finishAcceptedSend(message: AcceptedSend, context: SendContext): 
   await removeOrRetry(0);
 }
 
-/** Looks an unanswered submission up; null while nobody can say whether the server took it. */
+/** Looks an unanswered submission up; null while nobody can say whether the server took it, and refused when it reached nobody. */
 async function findSubmission(message: Pick<OutgoingJmapMessage, "isCurrent">, context: SendContext): Promise<SentJmapMessage | null> {
   const { attempt } = context;
-  const receipt = attempt.acknowledged ?? await reconcileSubmission(message, context).catch(() => null);
+  const receipt = attempt.acknowledged ?? await reconcileSubmission(message, context).catch((error: unknown) => {
+    if (error instanceof MailRecipientsRefusedError) throw error;
+    return null;
+  });
   assertMailSendCurrent(message);
   if (receipt) attempt.acknowledged = receipt;
   return receipt;
@@ -1115,17 +1219,30 @@ async function performSend(
           (id): id is string => Boolean(id),
         ),
       ).catch(context.onCleanupError);
+      if (plusIdentityRefusalSchema.safeParse(resultOf(envelope, "Identity/set")).success)
+        throw new Error(
+          `The mail server won't send from ${message.fromEmail}. Choose another From address and send again.`,
+        );
       throw (
         failure ?? new Error("Send message was not submitted for delivery.")
       );
     }
     throw new Error(UNKNOWN_SUBMISSION);
   }
+  const deliveryStatus = deliveryStatusResultSchema.safeParse(resultOf(envelope, "EmailSubmission/get"));
+  const refusals = readRecipientRefusals(deliveryStatus.data?.list[0].deliveryStatus);
+  if (submission.data.created.s1.undoStatus === "final" && refusals.everyone) {
+    // The server already ran onSuccessDestroyEmail or onSuccessUpdateEmail, as if the message had gone out.
+    const destroyed = envelope.methodResponses?.flatMap(([method, result]) => method === "Email/set" && Array.isArray(result.destroyed) ? result.destroyed : []);
+    const storedIds = [created?.draft1?.id, created?.[SENT_COPY_CREATION_ID]?.id].filter((id): id is string => Boolean(id) && !destroyed?.includes(id));
+    return refuseSend(message, context, storedIds, refusals);
+  }
   const stored = created?.[SENT_COPY_CREATION_ID] ?? created?.draft1;
   const receipt = {
     emailId: stored?.id ?? "",
     threadId: stored?.threadId ?? null,
     submissionId: submission.data.created.s1.id,
+    ...acceptedRefusals(refusals),
   };
   attempt.acknowledged = receipt;
   if (failure) context.onCleanupError(failure);
@@ -1188,7 +1305,8 @@ export async function moveCanceledJmapCopyToDrafts(input: {
   const moved = await input.request(MAIL_CAPABILITIES, [
     ["Email/set", {
       accountId: input.mailAccountId,
-      update: { [input.copyEmailId]: { mailboxIds: { [input.draftsMailboxId]: true }, keywords: { $draft: true, $seen: true } } },
+      // Its other keywords stay, because one says that the draft answers a masked address.
+      update: { [input.copyEmailId]: { mailboxIds: { [input.draftsMailboxId]: true }, "keywords/$draft": true, "keywords/$seen": true } },
     }, "c1"],
   ]);
   assertSuccessfulJmapResponses(moved, "Move to Drafts");
@@ -1279,13 +1397,29 @@ export async function listScheduledJmapSends(input: HeldSubmissionContext): Prom
   return [...sends].sort((left, right) => Date.parse(left.sendAt) - Date.parse(right.sendAt));
 }
 
+type DraftSaveContext = {
+  accountId: string;
+  policy: MailServerPolicy | null;
+  request: JmapRequest;
+  /** Older copies the server still held after a save, by the draft that replaced them; the next save tries them again. */
+  staleDrafts: Map<string, string[]>;
+  onCleanupError: (error: unknown) => void;
+};
+
+/** Destroys copies a stored draft replaced and returns those the server may still hold. */
+async function destroyReplacedDrafts(ids: string[], context: DraftSaveContext): Promise<string[]> {
+  const envelope = await context.request(MAIL_CAPABILITIES, [buildEmailDestroyMethodCall(context.accountId, ids)]);
+  const result = destroyResultSchema.safeParse(resultOf(envelope, "Email/set"));
+  const { destroyed, notDestroyed } = result.success ? result.data : {};
+  const left = ids.filter((id) => !destroyed?.includes(id) && notDestroyed?.[id]?.type !== "notFound");
+  if (left.length) context.onCleanupError(findJmapResponseError(envelope, "Remove older draft") ?? new Error("The older draft was not removed."));
+  return left;
+}
+
+/** The older copy goes in a second request, because a server that refuses the new one still runs the deletions beside it. */
 export async function saveJmapDraft(
   draft: JmapDraft,
-  context: {
-    accountId: string;
-    policy: MailServerPolicy | null;
-    request: JmapRequest;
-  },
+  context: DraftSaveContext,
 ): Promise<string> {
   const sizeError = validateOutgoingJmapMessage(
     {
@@ -1314,7 +1448,18 @@ export async function saveJmapDraft(
       new Error("Failed to save draft.")
     );
   }
-  return saved.data.created.draft1.id;
+  const savedId = saved.data.created.draft1.id;
+  const { previousDraftId } = draft;
+  if (previousDraftId) {
+    const replaced = [previousDraftId, ...(context.staleDrafts.get(previousDraftId) ?? [])];
+    const left = await destroyReplacedDrafts(replaced, context).catch((error: unknown) => {
+      context.onCleanupError(error);
+      return replaced;
+    });
+    context.staleDrafts.delete(previousDraftId);
+    if (left.length) context.staleDrafts.set(savedId, left);
+  }
+  return savedId;
 }
 
 export type MailMailboxRestore = {

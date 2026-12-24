@@ -59,7 +59,7 @@ export function ComposeSettingsContent() {
           <SheetGroup>
             <SheetSwitchItem
               label="Auto-select reply identity"
-              detail="Use the identity that matches the address you are replying from"
+              detail="Reply from the address the message was sent to, plus addresses included"
               value={settings.autoSelectReplyIdentity}
               onValueChange={(value) => updateSettings({ autoSelectReplyIdentity: value })}
             />

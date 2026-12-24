@@ -1,6 +1,6 @@
 import { WEEKDAY_OPTIONS } from "@workspace/native-core/lib/settings-options";
 import type { AccountSheetSearchEntry } from "@workspace/native-core/lib/account-sheet-model";
-import { VIEW_OPTIONS } from "./calendar-view-options";
+import { DISPLAY_OPTIONS, VIEW_OPTIONS } from "./calendar-view-options";
 
 /** Settings inside the calendar-only pages of the account drawer. */
 export const CALENDAR_SETTINGS_SEARCH_ENTRIES: AccountSheetSearchEntry[] = [
@@ -10,6 +10,12 @@ export const CALENDAR_SETTINGS_SEARCH_ENTRIES: AccountSheetSearchEntry[] = [
     label: option.label,
     location: "Appearance · Default view",
     keywords: "calendar layout",
+  })),
+  ...DISPLAY_OPTIONS.map((option) => ({
+    pageId: "appearance",
+    label: option.label,
+    location: "Appearance · Calendar",
+    keywords: option.keywords,
   })),
   {
     pageId: "calendar",

@@ -19,6 +19,7 @@ import {
   Trash2,
   Type,
   type LucideIcon,
+  Info,
 } from "lucide-react";
 import { useEffectEvent, useId, useRef, useState, useEffect } from "react";
 import type { Editor } from "@tiptap/react";
@@ -49,6 +50,8 @@ import {
   COMPOSE_SIGNED_LABEL,
   composeSignatureCandidates,
   composeSignatureKind,
+  findMailSender,
+  getSenderNotice,
   getSimpleLoginComposeNotice,
   insertMailTemplateText,
   insertPlainTextSignature,
@@ -352,6 +355,8 @@ export function ComposeForm({
     clearCompose,
     composeMode,
     composeReplySource,
+    composeDraftFrom,
+    composeAnswersMasked,
     quotedAttachments,
     requestComposeClose,
     plainTextMode,
@@ -402,10 +407,7 @@ export function ComposeForm({
   const sendShortcut = useShortcutLabel("↵");
   const hasRecipients = composeTo.trim().length > 0;
 
-  const selectedIdentity =
-    identities.find((identity) => identity.id === selectedIdentityId) ??
-    identities[0] ??
-    null;
+  const selectedIdentity = findMailSender(identities, selectedIdentityId) ?? identities[0] ?? null;
 
   const signatureKind = composeSignatureKind(composeMode);
   const signatureOptions = { separator: composeSettings.signatureSeparatorEnabled };
@@ -471,6 +473,13 @@ export function ComposeForm({
         recipients: recipientEmails,
       })
     : NO_SIMPLELOGIN_NOTICE;
+  const senderNotice = getSenderNotice({
+    identities,
+    fromEmail,
+    message: composeReplySource,
+    draftFrom: composeDraftFrom,
+    draftAnswersMasked: composeAnswersMasked,
+  });
   // Only finished addresses count, so the status does not flicker while an address is typed.
   const finishedRecipients = recipientEmails.filter(isValidEmailAddress);
   const internalDomain = scheduling?.internalDomain ?? null;
@@ -822,7 +831,7 @@ export function ComposeForm({
         )}
       >
         <label
-          htmlFor={identities.length > 1 ? `${fieldId}-from` : undefined}
+          htmlFor={identities.length > 0 ? `${fieldId}-from` : undefined}
           className={labelClass}
         >
           From
@@ -830,13 +839,28 @@ export function ComposeForm({
         <ComposeFromPicker
           id={`${fieldId}-from`}
           identities={identities}
+          message={composeReplySource}
           selected={selectedIdentity}
           fallbackEmail={fallbackFromEmail}
           disabled={isBusy}
+          describedBy={senderNotice ? `${fieldId}-from-notice` : undefined}
           signatureNameFor={signatureNameFor}
           onChange={changeIdentity}
         />
       </div>
+
+      {senderNotice && (
+        <p
+          id={`${fieldId}-from-notice`}
+          className={cn(
+            "flex shrink-0 items-center gap-3 border-b border-border/50 py-1.5 text-xs text-foreground/80 [overflow-wrap:anywhere]",
+            isMobile ? "gap-2 px-3" : "px-4",
+          )}
+        >
+          <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          {senderNotice}
+        </p>
+      )}
 
       {simpleLoginNotice.requiredFrom && (
         <ComposeSimpleLoginRequiredFromRow

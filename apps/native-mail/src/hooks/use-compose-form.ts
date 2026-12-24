@@ -13,6 +13,7 @@ import {
   type ComposeFields,
 } from "@/lib/mail/compose-form";
 import {
+  composeReplyContext,
   decryptDraftFields,
   decryptMessagePlaintext,
   planComposeSeed,
@@ -45,7 +46,7 @@ export function useComposeForm({ onClose, ...seedInput }: ComposeFormInput) {
     form.seed || form.decrypting || draftSizeError
       ? null
       : planComposeSeed({ ...seedInput, dateOptions: { timeFormat, timezone } });
-  if (seedPlan) dispatch({ type: "seed", plan: seedPlan });
+  if (seedPlan) dispatch({ type: "seed", plan: seedPlan, replyContext: composeReplyContext(seedInput.params, sourceMessage) });
 
   const finishDraftDecrypt = useEffectEvent(
     (fields: ComposeFields, decryptError: string | null) => {

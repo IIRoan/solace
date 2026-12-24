@@ -322,6 +322,7 @@ pub(crate) mod tests {
     use p256::ecdsa::VerifyingKey;
     use p256::ecdsa::signature::Verifier;
     use p256::pkcs8::{EncodePrivateKey, LineEnding};
+    use solace_server::integrations::client_hello::sends_hybrid_key_share;
     use solace_server::integrations::stalwart::fake::{FakeStalwart, Reply};
 
     use super::*;
@@ -330,6 +331,13 @@ pub(crate) mod tests {
         let key = SigningKey::from_slice(&[7; 32]).unwrap();
         let pem = key.to_pkcs8_pem(LineEnding::LF).unwrap().to_string();
         (pem, *key.verifying_key())
+    }
+
+    #[tokio::test]
+    async fn apple_is_offered_hybrid_key_exchange() {
+        let apns = Apns::new("KEY", "TEAM", &test_key().0).unwrap();
+        let request = |port| apns.http.get(format!("https://127.0.0.1:{port}/")).send();
+        assert!(sends_hybrid_key_share(request).await);
     }
 
     #[test]

@@ -25,12 +25,17 @@ import {
 import type { MailPaletteView } from "./mail-command-palette-ui-state";
 import { MailDisplaySettingsPanel } from "./mail-display-settings-panel";
 import { MailListSettingsPanel } from "./mail-list-settings-panel";
+import { MailRulesPanel } from "./mail-rules-panel";
 import { MailSettingsHub } from "./mail-settings-hub";
+import { MaskedAddressesPanel } from "./masked-addresses-panel";
+import { SenderListsPanel } from "./sender-lists-panel";
 import { MailTemplatesPanel } from "./mail-templates-panel";
 import { MailSignaturesPanel } from "./mail-signatures-panel";
 import { VacationReplySettingsPanel } from "./vacation-reply-settings-panel";
 import { ScheduledSendsPanel } from "./scheduled-sends-panel";
 import type { MailConnection } from "@/hooks/use-mail-vacation-response";
+import { holdsOlderKeys } from "@/lib/mail/mail-trust";
+import { OlderKeysRow } from "./older-keys-row";
 import { TrustedSendersPanel } from "./trusted-senders-panel";
 import { MailboxManager } from "./mailbox-manager";
 import { LabelManager } from "./label-manager";
@@ -191,6 +196,11 @@ export function MailCommandPaletteViewContent(
         deletingAccount={props.deletingAccount}
         handleDeleteAccount={props.handleDeleteAccount}
         privateSearchIndexOverride={props.privateSearchIndex}
+        olderKeys={
+          props.mailConnection && holdsOlderKeys() ? (
+            <OlderKeysRow connection={props.mailConnection} />
+          ) : null
+        }
       />
     );
   }
@@ -419,9 +429,28 @@ function MailPreferencesViewContent(props: MailPreferencesViewContentProps) {
     return <Panel goBack={goBack} identities={props.identities} />;
   }
 
+  if (currentView === "mail-senders") {
+    return <SenderListsPanel goBack={goBack} connection={props.mailConnection} userId={props.userId} />;
+  }
+
+  if (currentView === "mail-rules") {
+    return <MailRulesPanel goBack={goBack} connection={props.mailConnection} userId={props.userId} />;
+  }
+
   if (currentView === "auto-reply") {
     return (
       <VacationReplySettingsPanel
+        goBack={goBack}
+        connection={props.mailConnection}
+        userId={props.userId}
+        timezone={props.timezone}
+      />
+    );
+  }
+
+  if (currentView === "masked-addresses") {
+    return (
+      <MaskedAddressesPanel
         goBack={goBack}
         connection={props.mailConnection}
         userId={props.userId}

@@ -16,6 +16,7 @@ describe("composeFormReducer", () => {
     const state = composeFormReducer(INITIAL_COMPOSE_FORM, {
       type: "seed",
       plan: { kind: "fields", fields: replyAll },
+      replyContext: null,
     });
     expect(state).toMatchObject({ ...replyAll, showCcBcc: true, draftId: null });
     expect(state.seed).toEqual({ to: replyAll.to, cc: replyAll.cc, bcc: "", subject: replyAll.subject, body: replyAll.body });
@@ -27,18 +28,21 @@ describe("composeFormReducer", () => {
     const state = composeFormReducer(INITIAL_COMPOSE_FORM, {
       type: "seed",
       plan: { kind: "fields", fields, draftId: "copy", restoredAttachments: attachments },
+      replyContext: null,
     });
     expect(state).toMatchObject({ ...fields, draftId: "copy", attachments, seed: { to: "", cc: "", bcc: "", subject: "", body: "" } });
   });
 
-  it("holds an encrypted draft's id while it decrypts, then seeds the decrypted fields", () => {
+  it("holds an encrypted draft's id and conversation while it decrypts, then seeds the decrypted fields", () => {
+    const replyContext = { threadId: "t", inReplyTo: ["parent@example.com"], references: ["parent@example.com"] };
     const decrypting = composeFormReducer(INITIAL_COMPOSE_FORM, {
       type: "seed",
       plan: { kind: "decrypt-draft", draftId: "d1" },
+      replyContext,
     });
     expect(decrypting).toMatchObject({ decrypting: true, draftId: "d1", seed: null });
     const opened = composeFormReducer(decrypting, { type: "decrypted", fields: { ...replyAll, cc: "" } });
-    expect(opened).toMatchObject({ decrypting: false, draftId: "d1", body: "> hi", showCcBcc: false });
+    expect(opened).toMatchObject({ decrypting: false, draftId: "d1", replyContext, body: "> hi", showCcBcc: false });
   });
 
   it("leaves the form unseeded when the draft cannot be decrypted", () => {
@@ -72,6 +76,7 @@ describe("composeFormReducer", () => {
     const seeded = composeFormReducer(INITIAL_COMPOSE_FORM, {
       type: "seed",
       plan: { kind: "fields", fields: { to: "", cc: "", bcc: "", subject: "", body: "Hi", htmlBody: "<div><p>Hi</p></div>" } },
+      replyContext: null,
     });
     const loaded = composeFormReducer(seeded, { type: "editorBaseline", html: "<p>Hi</p>" });
     expect(hasComposeHtmlEdits(loaded)).toBe(false);
@@ -87,6 +92,7 @@ describe("composeFormReducer", () => {
       composeFormReducer(INITIAL_COMPOSE_FORM, {
         type: "seed",
         plan: { kind: "fields", fields: { to: "", cc: "", bcc: "", subject: "", body: "Hi", htmlBody: html } },
+        replyContext: null,
       }),
       { type: "editorBaseline", html },
     );
