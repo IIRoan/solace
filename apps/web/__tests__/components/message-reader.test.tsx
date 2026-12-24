@@ -359,6 +359,7 @@ beforeEach(() => {
 
 afterEach(() => {
   mockDetailsBeside = false;
+  localStorage.removeItem("mail:composeSettings");
   act(() => {
     root.unmount();
   });
@@ -1574,9 +1575,50 @@ describe("MessageReader — reply bar", () => {
     expect(textarea).not.toBeNull();
   });
 
+  const replyPill = () => container.querySelector<HTMLButtonElement>("button[data-test='message-reply']");
+  const bob = [{ id: "bob", email: "bob@solace.test", name: "Bob" }];
+  const toBobsShop = { ...baseMessage, to: [{ email: "bob+shop@solace.test" }] };
+
+  it("opens the composer instead of naming someone from the conversation when only the user is on the message", () => {
+    const onReply = jest.fn();
+    const onSendReply = jest.fn(async () => undefined);
+    const note = { ...baseMessage, id: "note", from: [{ email: "bob@solace.test", name: "Bob" }], to: [{ email: "bob@solace.test" }] };
+    render({ identities: bob, accountEmail: "bob@solace.test", message: note, conversationMessages: [baseMessage, note], onReply, onSendReply });
+    expect(replyPill()?.textContent).toBe("Reply…");
+    expandReplyBar();
+    expect(onReply).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("textarea")).toBeNull();
+    act(() => container.querySelector<HTMLButtonElement>("[aria-label='Attach file to reply']")?.click());
+    expect(onReply).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(onSendReply).not.toHaveBeenCalled();
+  });
+
+  it("counts everyone the reply goes to", () => {
+    render({ message: { ...baseMessage, replyTo: [{ email: "desk@example.com", name: "Desk" }, { email: "ann@example.com" }] } });
+    expect(replyPill()?.textContent).toBe("Reply to Desk and 1 other…");
+  });
+
+  it("can't answer a message that didn't load, because it doesn't say where it was delivered", () => {
+    const { bodyValues: _bodyValues, ...listCopy } = baseMessage;
+    render({ message: listCopy });
+    expandReplyBar();
+    expect(container.querySelector<HTMLButtonElement>("[aria-label='Send reply']")?.disabled).toBe(true);
+    const reply = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Reply");
+    expect(reply?.disabled).toBe(true);
+  });
+
+  it("can't answer a message that is still being decrypted", () => {
+    render({ message: baseMessage, loading: { messageBody: false, decrypting: true, conversation: false } });
+    expandReplyBar();
+    expect(container.querySelector<HTMLButtonElement>("[aria-label='Send reply']")?.disabled).toBe(true);
+    const reply = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Reply");
+    expect(reply?.disabled).toBe(true);
+  });
+
   it("says which of the user's addresses the recipient will see", () => {
-    const identities = [{ id: "bob", email: "bob@solace.test", name: "Bob" }];
-    render({ identities, message: { ...baseMessage, to: [{ email: "bob+shop@solace.test" }] } });
+    const identities = bob;
+    render({ identities, message: toBobsShop });
     expandReplyBar();
     expect(container.textContent).toContain("Reply to Alice Smith as bob+shop@solace.test");
     expect(container.querySelector("textarea[aria-label='Reply to Alice Smith as bob+shop@solace.test']")).not.toBeNull();

@@ -477,6 +477,7 @@ export function ComposeForm({
   const senderNotice = getSenderNotice({
     identities,
     fromEmail,
+    recipients: recipientEmails,
     message: composeReplySource,
     draftFrom: composeDraftFrom,
     draftAnswersMasked: composeAnswersMasked,

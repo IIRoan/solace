@@ -41,14 +41,18 @@ const HEADER_PROPERTIES: [&str; 9] = [
     "header:Authentication-Results:asText:all",
     "header:X-Solace-SimpleLogin:asText",
 ];
-// A synced body can open without another Email/get. Include the original blob reference and server checks.
-const FULL_PROPERTIES: [&str; 20] = [
+// A synced body can open without another Email/get, so it carries every header the readers use to answer, warn and verify.
+const FULL_PROPERTIES: [&str; 30] = [
     "id",
     "blobId",
     "size",
     "threadId",
+    "messageId",
+    "inReplyTo",
+    "references",
     "mailboxIds",
     "from",
+    "replyTo",
     "subject",
     "receivedAt",
     "keywords",
@@ -57,7 +61,13 @@ const FULL_PROPERTIES: [&str; 20] = [
     "bcc",
     "header:Authentication-Results:asText:all",
     "header:Auto-Submitted:asText",
+    "header:Delivered-To:asAddresses:all",
+    "header:X-Original-To:asAddresses:all",
     "header:X-Solace-SimpleLogin:asText",
+    "header:X-SimpleLogin-Envelope-To:asAddresses",
+    "header:X-SimpleLogin-Unsub-Behaviour:asText",
+    "header:List-Unsubscribe:asURLs",
+    "header:List-Unsubscribe-Post:asText",
     "bodyStructure",
     "bodyValues",
     "textBody",

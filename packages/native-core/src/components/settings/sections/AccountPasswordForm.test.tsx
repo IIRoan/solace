@@ -42,6 +42,7 @@ jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
+jest.mock("@workspace/native-core/hooks/use-sign-out-elsewhere", () => ({}));
 jest.mock("@workspace/native-core/hooks/use-linked-auth-accounts", () => ({
   useLinkedAuthAccounts: () => ({ refetch: jest.fn() }),
 }));

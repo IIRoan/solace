@@ -80,11 +80,20 @@ describe("parseMailRuleForm", () => {
     expect(errors[field]).toEqual(expect.any(String));
   });
 
-  it("needs a condition and an action, and limits how many values one rule holds", () => {
+  it("needs a condition and an action", () => {
     expect(parseMailRuleForm({ ...EMPTY_MAIL_RULE_FORM, moveTo: "h" }, MAILBOXES).errors.form).toContain("Add a sender");
     expect(parseMailRuleForm({ ...EMPTY_MAIL_RULE_FORM, from: "a@example.com" }, MAILBOXES).errors.form).toContain("Choose a folder");
-    const many = Array.from({ length: 51 }, (_, index) => `a${index}@example.com`).join(",");
-    expect(parseMailRuleForm({ ...EMPTY_MAIL_RULE_FORM, from: many, moveTo: "h" }, MAILBOXES).errors.from).toContain("at most 50");
+  });
+
+  it("accepts what the server can store in one condition, where a domain takes two values", () => {
+    const errors = (field: "from" | "to", count: number, domain: string) => {
+      const entries = Array.from({ length: count }, (_, index) => `a${index}${domain}`).join(",");
+      return parseMailRuleForm({ ...EMPTY_MAIL_RULE_FORM, [field]: entries, moveTo: "h" }, MAILBOXES).errors;
+    };
+    expect(errors("from", 32, ".example")).toEqual({});
+    expect(errors("from", 33, ".example")).toEqual({ from: "Use at most 64 addresses in one rule. A domain counts as two." });
+    expect(errors("from", 64, "@example.com")).toEqual({});
+    expect(errors("to", 65, "@example.com")).toEqual({ to: "Use at most 64 addresses in one rule." });
   });
 
   it("opens a saved rule as the form it came from", () => {

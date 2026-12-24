@@ -7,7 +7,7 @@ import {
   getMailUnsubscribe,
   MAIL_UNSUBSCRIBE_LABELS,
   MAIL_UNSUBSCRIBED_KEYWORD,
-  resolveMessageReplyFrom,
+  resolveMailCommandFrom,
   unsubscribeAddress,
 } from "@workspace/calendar-core";
 import { Button } from "@workspace/ui/components/ui/button";
@@ -28,10 +28,9 @@ export function MessageReaderUnsubscribeLine({
   if (!message) return null;
   const onUnsubscribe = props.onUnsubscribe;
   const identities = props.identities ?? [];
-  const replyFrom = resolveMessageReplyFrom(identities, message);
   const first = getMailUnsubscribe(message, {
     allowOneClick: true,
-    allowMailto: replyFrom !== null,
+    allowMailto: resolveMailCommandFrom(identities, message) !== null,
   })?.targets[0];
   if (!onUnsubscribe || !first) return null;
   const address = unsubscribeAddress(identities, message, first) ?? "your address";

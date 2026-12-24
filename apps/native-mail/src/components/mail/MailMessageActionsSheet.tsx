@@ -154,7 +154,7 @@ export function MailMessageActionsSheet({
       ) : activeSheetView === "sender" && actions.senderAddress ? (
         <MailSenderListView
           address={actions.senderAddress}
-          inSpam={isSpamMailboxRole(actions.currentMailboxRole)}
+          inSpam={actions.inSpam}
           onBack={showMenu}
           onClose={() => setActiveSheetView(null)}
         />

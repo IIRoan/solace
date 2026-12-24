@@ -28,6 +28,9 @@ export const MASKED_ADDRESS_LABELS = {
   expires: "Expires",
   expiresDetail: "Mail is refused after it expires. You can't change this later.",
   unreadable: "This label can't be opened on this device, so it can't be changed here.",
+  locked: "Unlock your encrypted data to label addresses.",
+  changedElsewhere: "This label changed on another device and can't be opened here, so it wasn't saved.",
+  deletedElsewhere: "This address was deleted on another device, so it can't be changed.",
   missing: "This address isn't in your list.",
   createdNotLoaded: "Your address was created, but it couldn't be loaded",
   copied: "Address copied",
@@ -167,6 +170,11 @@ export async function readMaskedAddresses(
   return addresses.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** The address made with exactly these sealed details, which are never the same twice. */
+export function findMaskedAddressId(result: unknown, sealedDetails: string): string | undefined {
+  return maskedAddressListSchema.parse(result).list.find(({ description }) => description === sealedDetails)?.id;
+}
+
 async function openMaskedAddress(
   record: MaskedAddressRecord,
   cipher: MailboxNameCipher | null,
@@ -220,9 +228,20 @@ export function parseCreatedMaskedAddressId(result: unknown): string {
   return createdMaskedAddressSchema.parse(result).created.new.id;
 }
 
-/** What to tell someone whose change the server refused. */
+/** A refusal by Solace itself, worded for people. */
+export class MaskedAddressError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MaskedAddressError";
+  }
+}
+
+/** What to tell someone whose change was refused. */
 export function maskedAddressErrorMessage(error: unknown, fallback: string): string {
-  return error instanceof MailServerError && error.type === "overQuota"
-    ? "You've reached the limit for masked addresses. Delete one you no longer use to make another."
-    : fallback;
+  if (error instanceof MaskedAddressError) return error.message;
+  const type = error instanceof MailServerError ? error.type : undefined;
+  if (type === "overQuota") {
+    return "You've reached the limit for masked addresses. Delete one you no longer use to make another.";
+  }
+  return type === "notFound" ? MASKED_ADDRESS_LABELS.deletedElsewhere : fallback;
 }

@@ -38,6 +38,13 @@ describe("Settings screen account actions", () => {
         destructive: true,
       },
       {
+        key: "sign-out-elsewhere",
+        icon: "smartphone",
+        label: "Sign Out Everywhere Else",
+        description: "End every other session, such as on a lost phone.",
+        destructive: true,
+      },
+      {
         key: "delete-account",
         icon: "trash-2",
         label: "Delete Account",
@@ -80,6 +87,7 @@ describe("Settings screen account actions", () => {
       "change-profile-picture",
       "reset-preferences",
       "sign-out",
+      "sign-out-elsewhere",
       "delete-account",
     ]);
   });
@@ -98,6 +106,7 @@ describe("Settings screen account actions", () => {
       { key: "change-profile-picture", destructive: false },
       { key: "reset-preferences", destructive: true },
       { key: "sign-out", destructive: true },
+      { key: "sign-out-elsewhere", destructive: true },
       { key: "delete-account", destructive: true },
     ]);
   });

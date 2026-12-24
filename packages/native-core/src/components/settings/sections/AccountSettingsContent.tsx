@@ -8,6 +8,10 @@ import {
   summarizeLinkedAuthAccounts,
 } from "@workspace/calendar-core";
 import {
+  SIGN_OUT_ELSEWHERE_LABEL,
+  SIGN_OUT_ELSEWHERE_NOTICE,
+} from "@workspace/calendar-core/product-info";
+import {
   SettingsPage,
   useInSettingsSheet,
   useSettingsNavigator,
@@ -31,6 +35,7 @@ import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useE2ee } from "@workspace/native-core/providers/E2eeProvider";
 import { useNativeUserSettings } from "@workspace/native-core/hooks/use-native-user-settings";
 import { useLinkedAuthAccounts } from "@workspace/native-core/hooks/use-linked-auth-accounts";
+import { useSignOutElsewhere } from "@workspace/native-core/hooks/use-sign-out-elsewhere";
 import { calendarApiService } from "@workspace/native-core/lib/api";
 import { pickProfilePicture } from "@workspace/native-core/lib/profile-picture";
 import { rememberDeviceEnvelopeSalt } from "@workspace/native-core/lib/native-e2ee-provider";
@@ -40,7 +45,11 @@ const PROFILE_ACTION_KEYS: SettingsAccountActionKey[] = [
   "change-password",
   "change-profile-picture",
 ];
-const SESSION_ACTION_KEYS: SettingsAccountActionKey[] = ["sign-out", "delete-account"];
+const SESSION_ACTION_KEYS: SettingsAccountActionKey[] = [
+  "sign-out",
+  "sign-out-elsewhere",
+  "delete-account",
+];
 
 interface PasswordFormState {
   currentPassword: string;
@@ -168,6 +177,7 @@ export function AccountSettingsContent() {
   const { user, signOut, refreshUser } = useAuth();
   const { toast } = useToast();
   const { resetSettingsMutation } = useNativeUserSettings();
+  const signOutElsewhere = useSignOutElsewhere();
 
   const accountsQuery = useLinkedAuthAccounts();
   const { hasPasswordAccount } = useMemo(
@@ -228,6 +238,18 @@ export function AccountSettingsContent() {
     });
   }, [queryClient, settleAction, signOut, toast]);
 
+  const { mutate: endOtherSessions } = signOutElsewhere;
+  const handleSignOutElsewhere = useCallback(() => {
+    Alert.alert(`${SIGN_OUT_ELSEWHERE_LABEL}?`, SIGN_OUT_ELSEWHERE_NOTICE, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Sign Out",
+        style: "destructive",
+        onPress: () => endOtherSessions(),
+      },
+    ]);
+  }, [endOtherSessions]);
+
   const saveProfilePicture = useCallback(
     async (mode: "upload" | "remove") => {
       try {
@@ -284,6 +306,10 @@ export function AccountSettingsContent() {
         handleResetSettings();
         return;
       }
+      if (key === "sign-out-elsewhere") {
+        handleSignOutElsewhere();
+        return;
+      }
       if (key === "delete-account") {
         // The drawer slides the page in; a standalone settings screen has no route for it.
         if (inSheet) navigate("/settings/delete-account");
@@ -296,6 +322,7 @@ export function AccountSettingsContent() {
       handleChangeProfilePicture,
       handleResetSettings,
       handleSignOut,
+      handleSignOutElsewhere,
       inSheet,
       navigate,
     ],
@@ -304,7 +331,9 @@ export function AccountSettingsContent() {
   const actionPending = (key: SettingsAccountActionKey) =>
     key === "reset-preferences"
       ? resetSettingsMutation.isPending
-      : key === pendingAction;
+      : key === "sign-out-elsewhere"
+        ? signOutElsewhere.isPending
+        : key === pendingAction;
 
   const renderActions = (keys: SettingsAccountActionKey[]) =>
     accountActions.flatMap((action) =>

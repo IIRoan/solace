@@ -44,6 +44,10 @@ export function useMaskedAddresses(connection: Connection | null, queryKey: Quer
     return connection;
   };
   const refresh = () => queryClient.invalidateQueries({ queryKey, exact: true });
+  // The server may have made the change before the answer was lost; the error doesn't wait for the list.
+  const refreshAfterFailure = () => {
+    refresh().catch(() => undefined);
+  };
   const patch = (update: (addresses: MaskedAddress[]) => MaskedAddress[]) =>
     queryClient.setQueryData<MaskedAddress[]>(queryKey, (current) => current && update(current));
   const patchEnabled = (id: string, enabled: boolean) =>
@@ -66,6 +70,7 @@ export function useMaskedAddresses(connection: Connection | null, queryKey: Quer
     },
     // Waits for the list, because only the server knows the address it made.
     onSuccess: refresh,
+    onError: refreshAfterFailure,
   });
   const setEnabled = useMutation({
     mutationFn: async ({ id, enabled }: { id: string; enabled: boolean }) => {
@@ -85,6 +90,7 @@ export function useMaskedAddresses(connection: Connection | null, queryKey: Quer
       await client.updateMaskedAddressDetails(session, address, draft);
     },
     onSuccess: refresh,
+    onError: refreshAfterFailure,
   });
   const remove = useMutation({
     mutationFn: async (id: string) => {
@@ -96,6 +102,7 @@ export function useMaskedAddresses(connection: Connection | null, queryKey: Quer
       patch((addresses) => addresses.filter((entry) => entry.id !== id));
       return refresh();
     },
+    onError: refreshAfterFailure,
   });
 
   return {

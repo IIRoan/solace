@@ -274,10 +274,14 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
 
     let (before, _, _) = stored_states(&app, &account).await;
     let validation = "mx.solace.test; dkim=pass; spf=pass; dmarc=pass";
+    let addressed = json!([{"name": null, "email": "alias@solace.test"}]);
     let email_id = owner
         .append(
             "inbox",
             json!({"from": [{"email": "sam@example.com"}], "to": [{"email": owner.user.email}], "subject": "Sync me",
+                   "messageId": ["synced@example.com"], "references": ["earlier@example.com"], "replyTo": addressed,
+                   "header:Delivered-To:asAddresses": addressed, "header:X-Original-To:asAddresses": addressed,
+                   "header:List-Unsubscribe:asURLs": ["https://example.com/leave"],
                    "header:Authentication-Results:asText": validation,
                    "header:Auto-Submitted:asText": "auto-replied",
                    "bodyValues": {"t": {"value": "Hello"}}, "textBody": [{"partId": "t", "type": "text/plain"}]}),
@@ -313,6 +317,20 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
                 .map(str::trim),
             Some("auto-replied")
         );
+        // Mail that arrives while a client is open is answered from this copy.
+        for (property, expected) in [
+            ("messageId", json!(["synced@example.com"])),
+            ("references", json!(["earlier@example.com"])),
+            ("replyTo", addressed.clone()),
+            ("header:Delivered-To:asAddresses:all", json!([addressed])),
+            ("header:X-Original-To:asAddresses:all", json!([addressed])),
+            (
+                "header:List-Unsubscribe:asURLs",
+                json!(["https://example.com/leave"]),
+            ),
+        ] {
+            assert_eq!(record[property], expected, "{property}");
+        }
         assert_eq!(record["from"][0]["email"], json!("sam@example.com"));
         assert!(
             record["bodyValues"].is_object(),
@@ -336,6 +354,52 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
     .await
     {
         assert!(changes.email.created.is_empty(), "{changes:?}");
+    }
+
+    // Clients must read null for every header a message does not carry.
+    let (before, _, _) = stored_states(&app, &account).await;
+    let bare_id = owner
+        .append(
+            "inbox",
+            json!({"from": [{"email": "sam@example.com"}], "subject": "Bare",
+                   "bodyValues": {"t": {"value": "Hello"}}, "textBody": [{"partId": "t", "type": "text/plain"}]}),
+        )
+        .await;
+    if let Some(changes) = sync_seeing(&app, &mut owner, &before, |r| {
+        r.email.created.contains(&bare_id)
+    })
+    .await
+    {
+        let record = changes
+            .email
+            .records
+            .iter()
+            .find(|r| r["id"] == json!(bare_id))
+            .and_then(Value::as_object)
+            .expect("bare email record");
+        for property in [
+            "inReplyTo",
+            "references",
+            "replyTo",
+            "to",
+            "cc",
+            "bcc",
+            "header:Auto-Submitted:asText",
+            "header:X-Solace-SimpleLogin:asText",
+            "header:X-SimpleLogin-Envelope-To:asAddresses",
+            "header:X-SimpleLogin-Unsub-Behaviour:asText",
+            "header:List-Unsubscribe:asURLs",
+            "header:List-Unsubscribe-Post:asText",
+        ] {
+            assert_eq!(record.get(property), Some(&Value::Null), "{property}");
+        }
+        for property in [
+            "header:Authentication-Results:asText:all",
+            "header:Delivered-To:asAddresses:all",
+            "header:X-Original-To:asAddresses:all",
+        ] {
+            assert_eq!(record.get(property), Some(&json!([])), "{property}");
+        }
     }
 
     let (before, _, _) = stored_states(&app, &account).await;

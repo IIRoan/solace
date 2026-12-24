@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import {
   mailErrorMessage,
+  VACATION_REPLY_DESCRIPTION,
   VACATION_REPLY_MAX_CHARS,
   VACATION_REPLY_SERVER_NOTICE,
   VACATION_REPLY_UNAVAILABLE,
@@ -112,7 +113,7 @@ function VacationReplyForm({
     <>
       <SettingToggleRow
         label="Send auto-reply"
-        description="Answer new mail automatically, once per sender"
+        description={VACATION_REPLY_DESCRIPTION}
         checked={form.enabled}
         onToggle={() => patch({ enabled: !form.enabled })}
       />

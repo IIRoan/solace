@@ -7,6 +7,7 @@ import {
   buildMaskedAddressUpdateCall,
   MASKED_ADDRESS_DETAILS_AAD,
   MASKED_ADDRESS_LIMITS,
+  MaskedAddressError,
   maskedAddressErrorMessage,
   maskedAddressStatus,
   maskedAddressStatusLabel,
@@ -128,7 +129,10 @@ it("checks lengths and words the limit for people", () => {
   expect(validateMaskedAddressDraft({ label: "Shop", note: "" })).toEqual({});
   expect(Object.keys(validateMaskedAddressDraft({ label: "x".repeat(MASKED_ADDRESS_LIMITS.label + 1), note: "x".repeat(MASKED_ADDRESS_LIMITS.note + 1) }))).toEqual(["label", "note"]);
   expect(maskedAddressErrorMessage(new MailServerError("quota", "overQuota"), "Fallback")).toContain("limit");
+  expect(maskedAddressErrorMessage(new MailServerError("gone", "notFound"), "Fallback")).toContain("deleted on another device");
+  expect(maskedAddressErrorMessage(new MailServerError("forbidden", "forbidden"), "Fallback")).toBe("Fallback");
   expect(maskedAddressErrorMessage(new Error("overQuota"), "Fallback")).toBe("Fallback");
+  expect(maskedAddressErrorMessage(new MaskedAddressError("Said by Solace itself."), "Fallback")).toBe("Said by Solace itself.");
 });
 
 it("keeps what another device changed meanwhile, field by field", () => {

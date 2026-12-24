@@ -27,7 +27,6 @@ import {
   refusedRecipientsNotice,
   type SentJmapMessage,
   completeMailSendAttempt,
-  normalizeEmailAddress,
   getConversationForMessage,
   listCalendarAttachmentCandidates,
   collectOwnMailAddresses,
@@ -39,8 +38,6 @@ import {
   capIdentitiesForPicker,
   findMailSender,
   resolveMailServerPolicy,
-  resolveMessageReplyFrom,
-  resolveMessageReplyRecipients,
   validateComposeRecipients,
   prepareOutgoingAttachments,
   uploadPlaintextMailAttachments,
@@ -152,6 +149,7 @@ import {
 } from "@/lib/mail/compose-inline-images";
 import type { InlineImageUpload } from "@/components/mail/rich-text-editor";
 import { readMailComposeSettings } from "@/lib/mail/compose-settings";
+import { resolveQuickReply } from "@/lib/mail/quick-reply";
 import { getEmbeddedImagesSizeError, selfCopyWithEmbeddedImages } from "@workspace/calendar-core";
 import { announceHeldSend } from "@/lib/mail/held-send-toast";
 import { prepareOutgoingImageFiles } from "@/lib/mail/strip-image-metadata";
@@ -189,7 +187,6 @@ import {
   mergeConversationSourceMessages,
   withMessageKeywords,
   patchMessagesKeywords,
-  resolveConversationReplyRecipients,
   messagesLikelyMatch,
   type ActiveMailboxState,
   type MailAttachmentPreviewState,
@@ -553,12 +550,14 @@ export function useMailApp() {
     anchoredConversation,
     selectedMailboxMessage,
   );
-  const selectedConversationMessage =
-    selectedConversationMessages.find(
-      (message) => message.id === selectedConversationMessageId,
-    ) ?? null;
+  const openedConversationMessage = selectedConversationMessages.find(
+    (message) => message.id === (selectedConversationMessageId ?? selectedMessageId),
+  );
+  // The conversation may hold the text a list row lacks; the row knows the current folder and flags.
   const selectedMessage =
-    selectedConversationMessage ?? selectedMailboxMessage ?? null;
+    openedConversationMessage && selectedMailboxMessage?.id === openedConversationMessage.id
+      ? mergeMailMessage(openedConversationMessage, selectedMailboxMessage)
+      : (openedConversationMessage ?? selectedMailboxMessage);
   useEffect(() => {
     const reply = quickReplyScopeRef.current;
     if (reply && reply.messageId !== selectedMessage?.id) {
@@ -570,10 +569,31 @@ export function useMailApp() {
   const selectedMessageBodyLoaded = selectedMessage
     ? messageHasLoadedBody(selectedMessage)
     : false;
-  // The decrypted parts stay those of the mail opened before until this one's are in, and must never pass for its own.
-  const isReadOfAnother = selectedMessageRead !== null && selectedMessageRead.messageId !== selectedMessage?.id;
-  const isReadPending = !isReadOfAnother && selectedMessageRead?.state === "pending";
-  const openedPlaintext = isReadOfAnother || isReadPending ? null : selectedMessagePlaintext;
+  const clearDecryptedMessage = () => {
+    setSelectedMessagePlaintext(null);
+    setSelectedMessageRead(null);
+    setSelectedMessageDecryptedHtml(null);
+    setSelectedMessageDecryptedAttachments(null);
+    setSelectedMessageSignatureVerificationState("not_signed");
+    setSelectedMessageSenderKeyTrustState(undefined);
+    setSelectedMessageDecryptError(null);
+    setSelectedMessageIsDecrypting(false);
+  };
+  // Decrypted text belongs to the message it came from, so it never outlives that message's turn in the reader.
+  const [decryptedForId, setDecryptedForId] = useState<string | null>(null);
+  if (decryptedForId !== (selectedMessage?.id ?? null)) {
+    setDecryptedForId(selectedMessage?.id ?? null);
+    clearDecryptedMessage();
+  }
+  const selectedEncryption = selectedMessage ? classifyMessageEncryption(selectedMessage) : null;
+  const selectedReadSettled =
+    selectedMessage !== null &&
+    selectedMessageRead !== null &&
+    selectedMessageRead.messageId === selectedMessage.id &&
+    selectedMessageRead.state !== "pending";
+  const selectedDecryptSettled =
+    (selectedEncryption !== "inline_pgp" && selectedEncryption !== "pgp_mime" &&
+      !(selectedMessage && mailSignatureBlobId(selectedMessage))) || selectedReadSettled;
 
   useEffect(() => {
     const mailbox = activeMailboxRef.current;
@@ -949,15 +969,7 @@ export function useMailApp() {
       const mailbox = activeMailboxRef.current;
       if (!selectedMessage || !mailbox) {
         queueMicrotask(() => {
-          if (isCancelled()) return;
-          setSelectedMessagePlaintext(null);
-          setSelectedMessageRead(null);
-          setSelectedMessageDecryptedHtml(null);
-          setSelectedMessageDecryptedAttachments(null);
-          setSelectedMessageSignatureVerificationState("not_signed");
-        setSelectedMessageSenderKeyTrustState(undefined);
-          setSelectedMessageDecryptError(null);
-          setSelectedMessageIsDecrypting(false);
+          if (!isCancelled()) clearDecryptedMessage();
         });
         return;
       }
@@ -2175,15 +2187,18 @@ export function useMailApp() {
     }, undoMs);
   };
 
-  // Seeds quote the body once, so a reply started before it loads would lose the original.
-  const selectedMessageBodyPending =
-    isReadPending || (isMessageBodyLoading && !selectedMessageBodyLoaded);
+  // Seeds quote the body once, and only a loaded message says which of the user's addresses it reached.
+  const selectedMessageBodyPending = !selectedMessageBodyLoaded || !selectedDecryptSettled;
+  const reportMissingBody = () => {
+    if (!isMessageBodyLoading && !selectedMessageBodyLoaded) toast.error("This message didn't load. Open it again first.");
+  };
 
   const seedMessageReply = (mode: "reply" | "reply-all") => {
-    if (!selectedMessage || selectedMessageBodyPending) return;
+    if (!selectedMessage) return;
+    if (selectedMessageBodyPending) return reportMissingBody();
     getMailComposeBridge()?.seedReply(
       selectedMessage,
-      openedPlaintext,
+      selectedMessagePlaintext,
       mode,
     );
   };
@@ -2192,10 +2207,11 @@ export function useMailApp() {
   const handleReplyAll = () => seedMessageReply("reply-all");
 
   const handleForward = () => {
-    if (!selectedMessage || selectedMessageBodyPending) return;
+    if (!selectedMessage) return;
+    if (selectedMessageBodyPending) return reportMissingBody();
     getMailComposeBridge()?.seedForward(
       selectedMessage,
-      openedPlaintext,
+      selectedMessagePlaintext,
     );
   };
 
@@ -2340,17 +2356,19 @@ export function useMailApp() {
     const sender = selectedMessage.from?.[0]?.email ?? "";
     const subject = selectedMessage.subject ?? "";
     const { text } = extractMessageBodies(selectedMessage);
-    const body = openedPlaintext ?? text ?? "";
+    const body = selectedMessagePlaintext ?? text ?? "";
     const date = formatQuotedMailDate(
       selectedMessage.receivedAt,
       quoteDateOptions,
     );
-    const replyFrom = resolveMessageReplyFrom(
-      activeMailbox.identities,
-      selectedMessage,
-    );
-    const identity =
-      findMailSender(activeMailbox.identities, replyFrom?.identityId) ?? activeMailbox.identities[0];
+    const { sender: identity, to: recipients } = resolveQuickReply(selectedMessage, {
+      identities: activeMailbox.pickerIdentities,
+      accountEmail: activeMailbox.email,
+    });
+    if (recipients.length === 0) {
+      seedMessageReply("reply");
+      return false;
+    }
     const draftsMailboxId = getPrimaryMailboxId(
       activeMailbox.mailboxes,
       "drafts",
@@ -2373,20 +2391,6 @@ export function useMailApp() {
         force: true,
       });
       const fromEmail = identity?.email ?? mailbox.email;
-      let recipients = resolveMessageReplyRecipients(selectedMessage, {
-        mode: "reply",
-        fromEmail,
-        identities: mailbox.identities,
-      }).to;
-      if (recipients.length === 0) {
-        recipients = resolveConversationReplyRecipients({
-          messages: selectedConversationMessages,
-          currentUserEmail: mailbox.email,
-        });
-      }
-      if (recipients.length === 0 && sender.trim()) {
-        recipients = [normalizeEmailAddress(sender)];
-      }
       const internalDomain = sendingMailDomain(config);
       const quotedBody = date
         ? `\n\n---\nOn ${date}, ${sender} wrote:\n${body}`
@@ -3611,15 +3615,6 @@ export function useMailApp() {
     return messages;
   };
 
-  const selectedEncryption = selectedMessage ? classifyMessageEncryption(selectedMessage) : null;
-  const selectedReadSettled =
-    selectedMessage !== null &&
-    selectedMessageRead !== null &&
-    selectedMessageRead.messageId === selectedMessage.id &&
-    selectedMessageRead.state !== "pending";
-  const selectedDecryptSettled =
-    (selectedEncryption !== "inline_pgp" && selectedEncryption !== "pgp_mime" &&
-      !(selectedMessage && mailSignatureBlobId(selectedMessage))) || selectedReadSettled;
   // The reader opens only once the thread's earlier messages, the body and its decryption are in, so it never shows half loaded.
   const isSelectedConversationReady =
     selectedMessage !== null &&
@@ -3678,9 +3673,9 @@ export function useMailApp() {
     retryMessageBody,
     loadConversationThread,
     setSelectedConversationMessageId: handleSelectConversationMessageId,
-    selectedMessagePlaintext: openedPlaintext,
-    selectedMessageDecryptedHtml: isReadOfAnother || isReadPending ? null : selectedMessageDecryptedHtml,
-    selectedMessageDecryptedAttachments: isReadOfAnother ? null : selectedMessageDecryptedAttachments,
+    selectedMessagePlaintext,
+    selectedMessageDecryptedHtml,
+    selectedMessageDecryptedAttachments,
     attachmentPreview,
     selectedMessageSignatureVerificationState,
     selectedMessageSenderKeyTrustState,

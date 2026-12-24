@@ -402,6 +402,18 @@ describe("ComposeForm signatures, signing and scheduling", () => {
     const masked = { id: "m", subject: "Order", from: [{ name: "Shop", email: "shop@example.com" }], to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.onl" }] };
     act(() => getMailComposeBridge()?.seedReply(masked, "Hello"));
     expect(notice()).toBe("You got this at a masked address, which can't send. The recipient will see alex@solace.onl.");
+    const forward = {
+      ...masked,
+      to: [{ email: "shop-alias@example.com" }],
+      replyTo: [{ email: "reply+abc@simplelogin.co" }],
+      cc: [{ email: "ben@example.com" }],
+      "header:X-Solace-SimpleLogin:asText": "forward",
+      "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
+    };
+    act(() => getMailComposeBridge()?.seedReply(forward, "Hello", "reply-all"));
+    expect(notice()).toBe("You got this through your alias shop-alias@example.com. ben@example.com will see alex@solace.onl.");
+    act(() => getMailComposeBridge()?.seedReply(forward, "Hello"));
+    expect(notice()).toBeUndefined();
     act(() => getMailComposeBridge()?.openNewCompose());
     expect(notice()).toBeUndefined();
     act(() => getMailComposeBridge()?.openDraftEditor({ id: "d", from: [{ email: "old@solace.onl" }] }, { plaintext: "Hi", html: "" }));

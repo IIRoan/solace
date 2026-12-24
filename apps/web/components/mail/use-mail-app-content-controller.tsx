@@ -3,7 +3,7 @@
 import { useMailboxSearch } from "@/hooks/use-mailbox-search";
 import {
   hasMailSearchConditions,
-  isSpamMailboxRole,
+  isInSpam,
   liftMailSearchOperators,
   listableSender,
   mergeMailSearchFilters,
@@ -438,9 +438,7 @@ export function useMailAppContentController(
       ...(activeMailbox?.pickerIdentities ?? []).map((identity) => identity.email),
     ]);
     if (!email) return undefined;
-    const inSpam = (activeMailbox?.mailboxes ?? []).some(
-      ({ id, role }) => isSpamMailboxRole(role) && message.mailboxIds?.[id] === true,
-    );
+    const inSpam = isInSpam(message, activeMailbox?.mailboxes ?? []);
     return () => patchListChrome({ senderListRequest: { email, inSpam } });
   };
   const handleBulkDelete = (messageIds: string[]) =>

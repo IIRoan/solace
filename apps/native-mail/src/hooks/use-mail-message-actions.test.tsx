@@ -253,6 +253,27 @@ it("offers no sender list for the owner's own mail, also when their identities d
   await act(async () => root.unmount());
 });
 
+it("knows a message is in Spam when it is also in another folder", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const mailboxes = [{ id: "inbox", name: "Inbox", role: "inbox" }, { id: "junk", name: "Junk Mail", role: "junk" }];
+  let found: boolean | undefined;
+  function Open({ mailboxIds }: { mailboxIds: Record<string, boolean> }) {
+    const { inSpam } = useMailMessageActions({
+      messageId: "a",
+      message: { id: "a", keywords: { $seen: true }, mailboxIds },
+      runtime: { mailboxes } as MailRuntime,
+    });
+    useEffect(() => { found = inSpam; });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Open mailboxIds={{ inbox: true, junk: true }} />));
+  expect(found).toBe(true);
+  await act(async () => root.render(<Open mailboxIds={{ inbox: true }} />));
+  expect(found).toBe(false);
+  await act(async () => root.unmount());
+});
+
 describe("reader busy state", () => {
   it("frees the actions for the next mail while the last one still moves", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

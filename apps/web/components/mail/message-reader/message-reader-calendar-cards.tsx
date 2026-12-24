@@ -74,7 +74,7 @@ export function InviteNote({ controller, cancelled }: { controller: MessageReade
   }
   if (!cancelled) {
     if (inviteDeclined) return <p>You declined, so it was removed from your calendar.</p>;
-    const senderNotice = getInvitationAnswerNotice(props.identities ?? [], props.message);
+    const senderNotice = getInvitationAnswerNotice(props.accountEmail, props.identities ?? [], props.message);
     return senderNotice ? <p className="[overflow-wrap:anywhere]">{senderNotice}</p> : null;
   }
   if (inviteCancelled) return <p>Removed from your calendar.</p>;
