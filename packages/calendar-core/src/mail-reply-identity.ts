@@ -134,14 +134,25 @@ export function resolveMessageForwardFrom(
   });
 }
 
-/** The masked address a message came in on; without the server's note, only when it names no address of this account that can answer. */
-export function receivedMaskedAddress(
+/** Who unsubscribe mail goes out as: the exact address the list wrote to when it can send, since a list matches on it, else the reply sender. */
+export function resolveMailCommandFrom(
+  identities: readonly ReplyIdentity[],
+  message: ReplySourceMessage,
+): ReplyFromResolution | null {
+  const listed = getSimpleLoginForward(message)
+    ? null
+    : findMailSenderByAddress(identities, getOriginalRecipient(message));
+  return listed ? { identityId: listed.id } : resolveMessageReplyFrom(identities, message);
+}
+
+/** The masked address a message was delivered to; without the server's note, only when it names no address of this account that can answer. */
+function deliveredMaskedAddress(
   identities: readonly { email: string }[],
   message: ReplySourceMessage,
 ): string | null {
   const own = new Set(identities.map((identity) => solaceMailboxAddress(identity.email)));
   const sentByUser = message.from?.some(({ email }) => own.has(solaceMailboxAddress(email ?? "")));
-  if (sentByUser || getSimpleLoginForward(message)) return null;
+  if (sentByUser) return null;
   // To and Cc can name someone else's masked address, or leave out the one a Bcc or a list used.
   const original = getOriginalRecipient(message);
   if (original !== undefined) return isMaskedMailAddress(original) ? original : null;
@@ -152,19 +163,23 @@ export function receivedMaskedAddress(
   return recipients.find(isMaskedMailAddress) ?? null;
 }
 
+/** The masked address a reply would leave behind; none for a SimpleLogin forward, whose replies go out through the alias. */
+export function receivedMaskedAddress(
+  identities: readonly { email: string }[],
+  message: ReplySourceMessage,
+): string | null {
+  return getSimpleLoginForward(message) ? null : deliveredMaskedAddress(identities, message);
+}
+
 /** The address to name before unsubscribing: mail goes out from a real one, while a one-click request is about the one that is on the list. */
 export function unsubscribeAddress(
   identities: readonly ReplyIdentity[],
   message: ReplySourceMessage,
   target: MailUnsubscribeTarget,
 ): string | null {
-  const listed =
-    target.type === "one-click"
-      ? (receivedMaskedAddress(identities, message) ?? findMailSenderByAddress(identities, getOriginalRecipient(message))?.email)
-      : null;
   return (
-    listed ??
-    findMailSender(identities, resolveMessageReplyFrom(identities, message)?.identityId)?.email ??
+    (target.type === "one-click" ? receivedMaskedAddress(identities, message) : null) ??
+    findMailSender(identities, resolveMailCommandFrom(identities, message)?.identityId)?.email ??
     null
   );
 }
@@ -207,17 +222,21 @@ export function getSenderNotice(input: {
     : null;
 }
 
-/** Said beside an invitation's answers when declining, which the API reports to the organiser, would show a real address instead of the masked one. */
+/** Said beside an invitation's answers when declining, which the API reports straight to the organiser, would show a real address instead of the masked one or the alias. */
 export function getInvitationAnswerNotice(
   identities: readonly ReplyIdentity[],
   message: ReplySourceMessage | null | undefined,
 ): string | null {
-  if (!message || !receivedMaskedAddress(identities, message)) return null;
+  if (!message) return null;
+  const alias = getSimpleLoginForward(message)?.alias;
+  const reason = deliveredMaskedAddress(identities, message)
+    ? "You got this at a masked address, which can't send."
+    : alias
+      ? `You got this through your alias ${alias}.`
+      : null;
   const receivingId = resolveMessageForwardFrom(identities, message)?.identityId;
   const email = (identities.find(({ id }) => id === receivingId) ?? identities[0])?.email;
-  return email
-    ? `You got this at a masked address, which can't send. If you answer No, the organiser will see ${email}.`
-    : null;
+  return reason && email ? `${reason} If you answer No, the organiser will see ${email}.` : null;
 }
 
 export type SimpleLoginComposeNotice = {
@@ -285,15 +304,16 @@ export function resolveMessageReplyRecipients(
     : { to: resolveReplyRecipients(recipientsInput), cc: [] };
 }
 
-/** Who a reply goes to first, by name when the message gives one; null when nobody else is on it. */
+/** Who a reply goes to, the first by name when the message gives one and the rest as a count; null when nobody else is on it. */
 export function replyTargetName(
   message: ReplySourceMessage,
   input: { fromEmail?: string | null; identities?: readonly { email: string }[] },
 ): string | null {
-  const email = resolveMessageReplyRecipients(message, { mode: "reply", ...input }).to[0];
+  const [email, ...others] = resolveMessageReplyRecipients(message, { mode: "reply", ...input }).to;
   if (!email) return null;
   const named = [message.replyTo, message.from, message.to, message.cc]
     .flatMap((list) => list ?? [])
     .find((address) => address.email?.toLowerCase() === email && address.name?.trim());
-  return named?.name?.trim() || email;
+  const name = named?.name?.trim() || email;
+  return others.length > 0 ? `${name} and ${others.length} ${others.length === 1 ? "other" : "others"}` : name;
 }

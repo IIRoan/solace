@@ -16,6 +16,7 @@ import {
   getSenderNotice,
   MASKED_REPLY_KEYWORD,
   replyTargetName,
+  resolveMailCommandFrom,
   resolveMessageForwardFrom,
   resolveMessageReplyFrom,
   resolveMessageReplyRecipients,
@@ -216,6 +217,15 @@ it("names the masked address that is on a list, but the real one an unsubscribe 
   expect(unsubscribeAddress([], message, { type: "mailto", to: "leave@shop.example", subject: "", body: "" })).toBeNull();
 });
 
+it("sends a list command from the plus address the list has, which a reply never picks by itself", () => {
+  const listed = received({ to: [{ email: "news@list.example" }], ...sentTo("alex+news@solace.test") });
+  expect(resolveMailCommandFrom(identities, listed)).toEqual({ identityId: "a+news" });
+  expect(unsubscribeAddress(identities, listed, { type: "mailto", to: "leave@example.com", subject: "", body: "" })).toBe("alex+news@solace.test");
+  expect(resolveMailCommandFrom(identities, { ...listed, ...sentTo(null) })).toEqual({ identityId: "a" });
+  expect(resolveMailCommandFrom(identities, { ...listed, ...sentTo("mira+news@solace.test") })).toEqual({ identityId: "a" });
+  expect(resolveMailCommandFrom(identities, { ...listed, "header:X-Solace-SimpleLogin:asText": "forward" })).toEqual({ identityId: "a" });
+});
+
 it("names the address an organiser sees when mail to a masked address is declined", () => {
   const invitation = (fields: Record<string, unknown>) => getInvitationAnswerNotice(identities, received(fields));
   expect(invitation({ to: [{ email: MASKED }] })).toBe(
@@ -224,6 +234,21 @@ it("names the address an organiser sees when mail to a masked address is decline
   expect(invitation({ to: [{ email: "alex@solace.test" }] })).toBeNull();
   expect(getInvitationAnswerNotice([], received({ to: [{ email: MASKED }] }))).toBeNull();
   expect(getInvitationAnswerNotice(identities, null)).toBeNull();
+});
+
+it("warns before declining an invitation SimpleLogin forwarded, because the answer doesn't go back through the alias", () => {
+  const forward = {
+    "header:X-Solace-SimpleLogin:asText": "forward",
+    "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
+  };
+  const toMasked = received({ to: [{ email: "shop-alias@example.com" }], ...forward, ...sentTo(MASKED) });
+  expect(getInvitationAnswerNotice(identities, toMasked)).toBe(
+    "You got this at a masked address, which can't send. If you answer No, the organiser will see alex@solace.test.",
+  );
+  expect(getSenderNotice({ identities, fromEmail: "alex@solace.test", message: toMasked })).toBeNull();
+  expect(getInvitationAnswerNotice(identities, received({ to: [{ email: "shop-alias@example.com" }], ...forward }))).toBe(
+    "You got this through your alias shop-alias@example.com. If you answer No, the organiser will see alex@solace.test.",
+  );
 });
 
 describe("own addresses in replies", () => {
@@ -274,7 +299,10 @@ describe("replyTargetName", () => {
     ["the address when the sender has no name", { from: [{ email: "Ann@Example.com" }], to: [alex] }, "ann@example.com"],
     ["Reply-To instead of the sender", { from: [ann], replyTo: [{ email: "desk@example.com" }], to: [alex] }, "desk@example.com"],
     ["the recipient of the user's own message", { from: [alex], to: [ann] }, "Ann Peer"],
+    ["everyone the user's own message went to", { from: [alex], to: [ann, { email: "ben@example.com" }], cc: [{ email: "cy@example.com" }] }, "Ann Peer and 2 others"],
+    ["both addresses in Reply-To", { from: [ann], replyTo: [ann, { email: "desk@example.com" }], to: [alex] }, "Ann Peer and 1 other"],
     ["nobody when the user wrote only to themselves", { from: [alex], to: [alex] }, null],
+    ["nobody when the user wrote only to their own plus address", { from: [alex], to: [{ email: "alex+notes@solace.test" }] }, null],
   ])("names %s", (_, message, name) => {
     expect(replyTargetName(message, input)).toBe(name);
   });

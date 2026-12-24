@@ -32,9 +32,9 @@ import {
   findMailSender,
   completeMailSendAttempt,
   getCurrentMailComposeDraftId,
-  receivedMaskedAddress,
+  unsubscribeAddress,
   resolveMailboxMessagesPageSize,
-  resolveMessageReplyFrom,
+  resolveMailCommandFrom,
   shouldEncryptOutgoingMail,
   SIMPLELOGIN_DONE_KEYWORD,
   type JmapAttachmentInput,
@@ -841,8 +841,8 @@ function setMessageKeywordInCaches(
 
 /** Lists and SimpleLogin honour a command only from the address the message was delivered to. */
 function resolveReceivingContext(runtime: MailRuntime, message: JmapEmailMessage) {
-  const replyFrom = resolveMessageReplyFrom(runtime.identities, message);
-  return replyFrom ? resolveComposeContext(runtime, replyFrom.identityId) : null;
+  const commandFrom = resolveMailCommandFrom(runtime.identities, message);
+  return commandFrom ? resolveComposeContext(runtime, commandFrom.identityId) : null;
 }
 
 /** Runs or undoes a SimpleLogin forward's alias action and keeps the message's done keyword in sync. */
@@ -946,10 +946,12 @@ export function useMailUnsubscribeAction(runtime: MailRuntime | undefined) {
         await WebBrowser.openBrowserAsync(first.url);
         return "opened";
       }
-      const actions = unsubscribe.targets
-        .filter((target): target is UnsubscribeAction => target.type !== "https")
-        // The confirmation named only the first way; mail as the next one would show the real address behind a masked one.
-        .slice(0, receivedMaskedAddress(runtime.identities, message) ? 1 : undefined);
+      // The confirmation named the first way's address, so a later way may only use that same one.
+      const named = first && unsubscribeAddress(runtime.identities, message, first);
+      const actions = unsubscribe.targets.filter(
+        (target): target is UnsubscribeAction =>
+          target.type !== "https" && unsubscribeAddress(runtime.identities, message, target) === named,
+      );
       await runUnsubscribeActions(runtime, context, message, actions);
       await runtime.client
         .setMessageKeyword(runtime.session, message.id, MAIL_UNSUBSCRIBED_KEYWORD, true)

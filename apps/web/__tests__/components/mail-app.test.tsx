@@ -2978,6 +2978,80 @@ describe("MailApp", () => {
     expect(mockJmapClient.uploadPreparedAttachment).not.toHaveBeenCalled();
   });
 
+  describe("who a reply reaches", () => {
+    const self = "alice@solace.onl";
+    const loaded = (fields: Record<string, unknown>) => ({
+      id: "mail-1",
+      threadId: "thread-1",
+      subject: "Encrypted hello",
+      from: [{ email: "bob@example.com", name: "Bob" }],
+      to: [{ email: self }],
+      receivedAt: "2026-05-06T21:10:00.000Z",
+      textBody: [{ partId: "text" }],
+      bodyValues: { text: { value: "Hello Alice" } },
+      ...fields,
+    });
+
+    async function openMessage(message: ReturnType<typeof loaded>, conversation = [message]) {
+      const { bodyValues: _bodyValues, textBody: _textBody, ...listCopy } = message;
+      mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [listCopy], total: 1 });
+      mockJmapClient.getThreadMessages.mockResolvedValue(conversation);
+      await renderApp();
+      await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+      await pressText("Encrypted hello");
+    }
+
+    async function pressText(label: string) {
+      await act(async () => {
+        Array.from(container.querySelectorAll("button")).find((button) => button.textContent === label)?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+
+    it("never sends a quick reply on a note to yourself to the rest of the conversation", async () => {
+      const note = loaded({ from: [{ email: self }] });
+      const earlier = loaded({ id: "mail-0", receivedAt: "2026-05-05T21:10:00.000Z", cc: [{ email: "cara@example.com" }] });
+      mockJmapClient.getMessagesByIds.mockResolvedValue([note]);
+      await openMessage(note, [earlier, note]);
+      await waitForExpectation(() => expect(container.querySelector('[data-testid="conversation-strip"]')?.textContent).toContain("bob@example.com"));
+      await pressText("Send reply");
+      await waitForExpectation(() =>
+        expect({ sentTo: mockJmapClient.sendMessage.mock.calls.map(([, input]) => input.to), draft: getMailComposeBridge()?.getDraft() }).toEqual({
+          sentTo: [],
+          draft: expect.objectContaining({ to: "", cc: "", composeMode: "reply" }),
+        }),
+      );
+    });
+
+    it.each([
+      [false, self],
+      [true, "alice+shop@solace.onl"],
+    ])("sends a quick reply from the address the reply setting asks for (auto-select %s)", async (autoSelectReplyIdentity, fromEmail) => {
+      localStorage.setItem("mail:composeSettings", JSON.stringify({ autoSelectReplyIdentity }));
+      const message = loaded({ to: [{ email: "alice+shop@solace.onl" }], replyTo: [{ email: "desk@example.com" }, { email: "ann@example.com" }] });
+      mockJmapClient.getMessagesByIds.mockResolvedValue([message]);
+      await openMessage(message);
+      await pressText("Send reply");
+      await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1));
+      expect(mockJmapClient.sendMessage.mock.calls[0]?.[1]).toMatchObject({ fromEmail, to: ["desk@example.com", "ann@example.com"] });
+    });
+
+    it("offers no reply to a message that didn't load, since only the loaded one names a masked address", async () => {
+      const { bodyValues: _bodyValues, textBody: _textBody, ...listCopy } = loaded({});
+      mockJmapClient.getMessagesByIds.mockRejectedValue(new Error("Offline"));
+      await openMessage(loaded({}), [listCopy as ReturnType<typeof loaded>]);
+      await waitForExpectation(() => expect(mockToastError).toHaveBeenCalled());
+      mockToastError.mockClear();
+      for (const key of ["r", "R", "f"]) {
+        await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+      }
+      await pressText("Send reply");
+      expect(container.querySelector('input[placeholder="Subject"]')).toBeNull();
+      expect(mockToastError.mock.calls.map(([text]) => text)).toEqual(Array(3).fill("This message didn't load. Open it again first."));
+      expect(mockJmapClient.sendMessage).not.toHaveBeenCalled();
+    });
+  });
+
   it("asks to try an unanswered quick reply again in the same scope, without a draft it never had", async () => {
     mockJmapClient.sendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION));
     await renderApp();

@@ -116,6 +116,18 @@ describe("useMailUnsubscribeAction", () => {
     expect(setMessageKeyword).toHaveBeenCalledWith(mailbox.session, "opaque-list-mail", MAIL_UNSUBSCRIBED_KEYWORD, true);
   });
 
+  it("sends the mailto command from the plus address on the list", async () => {
+    await act(async () =>
+      run({
+        ...listMessage(["mailto:leave@news.example"]),
+        to: [{ email: "news@news.example" }],
+        "header:Delivered-To:asAddresses:all": [[{ email: "owner@solace.test" }]],
+        "header:X-Original-To:asAddresses:all": [[{ email: "owner+news@solace.test" }]],
+      }),
+    );
+    expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({ to: ["leave@news.example"], fromEmail: "owner+news@solace.test" });
+  });
+
   it("shows a failed mailto send and offers the sender's page instead of opening it", async () => {
     sendMessage.mockRejectedValue(new Error("Submission refused"));
     await act(async () => run(listMessage(["mailto:leave@news.example", "https://news.example/u"])));

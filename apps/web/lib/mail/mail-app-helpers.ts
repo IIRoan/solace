@@ -5,8 +5,6 @@ import {
   mergeMailMessage,
   mergeMailMessagePreservingKeywords,
   type MailKeywordGuard,
-  normalizeEmailAddress,
-  solaceMailboxAddress,
   sealOutgoingMessageBody,
   MAIL_KEY_CONTINUITY_ENABLED,
   type JmapAttachmentInput,
@@ -428,29 +426,6 @@ export function patchMessagesKeywords(
   return messages.map((entry) =>
     entry.id === messageId ? withMessageKeywords(entry, update) : entry,
   );
-}
-
-export function resolveConversationReplyRecipients(input: {
-  messages: JmapEmailMessage[];
-  currentUserEmail: string;
-}): string[] {
-  const currentUser = solaceMailboxAddress(input.currentUserEmail);
-  const seen = new Set<string>();
-  const recipients: string[] = [];
-
-  for (const message of input.messages) {
-    const addresses = [...(message.from ?? []), ...(message.to ?? []), ...(message.cc ?? [])];
-    for (const entry of addresses) {
-      const email = entry.email?.trim();
-      if (!email) continue;
-      const normalized = normalizeEmailAddress(email);
-      if (solaceMailboxAddress(normalized) === currentUser || seen.has(normalized)) continue;
-      seen.add(normalized);
-      recipients.push(normalized);
-    }
-  }
-
-  return recipients;
 }
 
 export function messagesLikelyMatch(

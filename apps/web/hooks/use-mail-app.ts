@@ -25,7 +25,6 @@ import {
   refusedRecipientsNotice,
   type SentJmapMessage,
   completeMailSendAttempt,
-  normalizeEmailAddress,
   getConversationForMessage,
   listCalendarAttachmentCandidates,
   collectOwnMailAddresses,
@@ -37,8 +36,6 @@ import {
   capIdentitiesForPicker,
   findMailSender,
   resolveMailServerPolicy,
-  resolveMessageReplyFrom,
-  resolveMessageReplyRecipients,
   validateComposeRecipients,
   prepareOutgoingAttachments,
   uploadPlaintextMailAttachments,
@@ -148,6 +145,7 @@ import {
 } from "@/lib/mail/compose-inline-images";
 import type { InlineImageUpload } from "@/components/mail/rich-text-editor";
 import { readMailComposeSettings } from "@/lib/mail/compose-settings";
+import { resolveQuickReply } from "@/lib/mail/quick-reply";
 import { getEmbeddedImagesSizeError, selfCopyWithEmbeddedImages } from "@workspace/calendar-core";
 import { announceHeldSend } from "@/lib/mail/held-send-toast";
 import { prepareOutgoingImageFiles } from "@/lib/mail/strip-image-metadata";
@@ -184,7 +182,6 @@ import {
   mergeConversationSourceMessages,
   withMessageKeywords,
   patchMessagesKeywords,
-  resolveConversationReplyRecipients,
   messagesLikelyMatch,
   type ActiveMailboxState,
   type MailAttachmentPreviewState,
@@ -2127,12 +2124,15 @@ export function useMailApp() {
     }, undoMs);
   };
 
-  // Seeds quote the body once, so a reply started before it loads would lose the original.
-  const selectedMessageBodyPending =
-    isMessageBodyLoading && !selectedMessageBodyLoaded;
+  // Seeds quote the body once, and only a loaded message says which of the user's addresses it reached.
+  const selectedMessageBodyPending = !selectedMessageBodyLoaded;
+  const reportMissingBody = () => {
+    if (!isMessageBodyLoading) toast.error("This message didn't load. Open it again first.");
+  };
 
   const seedMessageReply = (mode: "reply" | "reply-all") => {
-    if (!selectedMessage || selectedMessageBodyPending) return;
+    if (!selectedMessage) return;
+    if (selectedMessageBodyPending) return reportMissingBody();
     getMailComposeBridge()?.seedReply(
       selectedMessage,
       selectedMessagePlaintext,
@@ -2144,7 +2144,8 @@ export function useMailApp() {
   const handleReplyAll = () => seedMessageReply("reply-all");
 
   const handleForward = () => {
-    if (!selectedMessage || selectedMessageBodyPending) return;
+    if (!selectedMessage) return;
+    if (selectedMessageBodyPending) return reportMissingBody();
     getMailComposeBridge()?.seedForward(
       selectedMessage,
       selectedMessagePlaintext,
@@ -2293,12 +2294,15 @@ export function useMailApp() {
       selectedMessage.receivedAt,
       quoteDateOptions,
     );
-    const replyFrom = resolveMessageReplyFrom(
-      activeMailbox.identities,
-      selectedMessage,
-    );
-    const identity =
-      findMailSender(activeMailbox.identities, replyFrom?.identityId) ?? activeMailbox.identities[0];
+    const { sender: identity, to: recipients } = resolveQuickReply(selectedMessage, {
+      identities: activeMailbox.pickerIdentities,
+      accountEmail: activeMailbox.email,
+      autoSelectReplyIdentity: readMailComposeSettings().autoSelectReplyIdentity,
+    });
+    if (recipients.length === 0) {
+      seedMessageReply("reply");
+      return false;
+    }
     const draftsMailboxId = getPrimaryMailboxId(
       activeMailbox.mailboxes,
       "drafts",
@@ -2321,20 +2325,6 @@ export function useMailApp() {
         force: true,
       });
       const fromEmail = identity?.email ?? mailbox.email;
-      let recipients = resolveMessageReplyRecipients(selectedMessage, {
-        mode: "reply",
-        fromEmail,
-        identities: mailbox.identities,
-      }).to;
-      if (recipients.length === 0) {
-        recipients = resolveConversationReplyRecipients({
-          messages: selectedConversationMessages,
-          currentUserEmail: mailbox.email,
-        });
-      }
-      if (recipients.length === 0 && sender.trim()) {
-        recipients = [normalizeEmailAddress(sender)];
-      }
       const internalDomain = sendingMailDomain(config);
       const quotedBody = date
         ? `\n\n---\nOn ${date}, ${sender} wrote:\n${body}`
