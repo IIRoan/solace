@@ -215,11 +215,11 @@ describe("captureMailOfflineSnapshot", () => {
     const { bodyValues: _other, ...otherRow } = message("b");
     queryClient.setQueryData(
       QUERY_KEYS.mailMessages("inbox"),
-      listData([row, otherRow]),
+      listData([{ ...row, keywords: { $seen: true } }, otherRow]),
     );
     queryClient.setQueryData(
       QUERY_KEYS.mailMessage("a"),
-      message("a", "opened"),
+      { ...message("a", "opened"), keywords: { stale: true }, "header:X-Original-To:asAddresses:all": [[{ email: "masked@solace.test" }]] },
     );
     queryClient.setQueryData(
       QUERY_KEYS.mailMessage("removed"),
@@ -234,6 +234,9 @@ describe("captureMailOfflineSnapshot", () => {
     expect(snapshot?.lists[0]?.messages[0]?.bodyValues?.["1"]?.value).toBe(
       "opened",
     );
+    // A reply from the restored copy still knows which address the mail came in at.
+    expect(snapshot?.lists[0]?.messages[0]?.["header:X-Original-To:asAddresses:all"]).toEqual([[{ email: "masked@solace.test" }]]);
+    expect(snapshot?.lists[0]?.messages[0]?.keywords).toEqual({ $seen: true });
     expect(snapshot?.lists[0]?.messages[1]?.bodyValues).toBeUndefined();
     expect(JSON.stringify(snapshot)).not.toContain("gone");
   });
@@ -400,7 +403,7 @@ describe("snapshot guards", () => {
     });
     expect(isMailOfflineSnapshot(valid)).toBe(true);
     expect(isMailOfflineSnapshot({ ...valid, version: 1 })).toBe(false);
-    expect(isMailOfflineSnapshot({ ...valid, version: 3 })).toBe(false);
+    expect(isMailOfflineSnapshot({ ...valid, version: 4 })).toBe(false);
     expect(isMailOfflineSnapshot({ ...valid, lists: [{}] })).toBe(false);
     expect(
       isMailOfflineSnapshot({ ...valid, decrypted: [{ messageId: "a" }] }),

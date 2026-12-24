@@ -4,7 +4,7 @@ import React, { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as WebBrowser from "expo-web-browser";
-import { clearMailSendAttempts, MAIL_UNSUBSCRIBED_KEYWORD } from "@workspace/calendar-core";
+import { clearMailSendAttempts, MAIL_UNSUBSCRIBED_KEYWORD, unsubscribeAddress } from "@workspace/calendar-core";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { useMailUnsubscribeAction } from "./use-mail";
 import type { MailboxMessagesPage } from "./mail-message-cache";
@@ -132,6 +132,30 @@ describe("useMailUnsubscribeAction", () => {
     );
     expect(WebBrowser.openBrowserAsync).not.toHaveBeenCalled();
     expect(cachedKeyword()).toBe(true);
+  });
+
+  it("never swaps a failed POST for mail that would show the real address behind a masked one", async () => {
+    fetchMock.mockResolvedValue({ ok: false });
+    await act(async () => {
+      await expect(run({ ...message, to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.test" }] })).rejects.toThrow();
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(cachedKeyword()).toBeUndefined();
+  });
+
+  it("sends the mailto command from the plus address on the list, which the confirmation named", async () => {
+    const listed = {
+      ...message,
+      to: [{ email: "news@news.example" }],
+      "header:Delivered-To:asAddresses:all": [[{ email: "owner@solace.test" }]],
+      "header:X-Original-To:asAddresses:all": [[{ email: "owner+news@solace.test" }]],
+    };
+    const oneClick = { type: "one-click", url: "https://news.example/u?t=1" } as const;
+    expect(unsubscribeAddress(runtime.identities, listed, oneClick)).toBe("owner+news@solace.test");
+    fetchMock.mockResolvedValue({ ok: false });
+    await act(async () => run(listed));
+
+    expect(sendMessage).toHaveBeenCalledWith(runtime.session, expect.objectContaining({ to: ["leave@news.example"], fromEmail: "owner+news@solace.test" }));
   });
 
   it("surfaces a failed mailto send instead of opening the sender's page, and marks nothing", async () => {

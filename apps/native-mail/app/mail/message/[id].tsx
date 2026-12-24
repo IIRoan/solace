@@ -14,6 +14,7 @@ import {
   getErrorMessage,
   isCurrentUserMailAddress,
   isAutomatedMailAddress,
+  replyTargetName,
 } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
@@ -23,7 +24,6 @@ import {
 } from "@workspace/native-core/providers/ToastProvider";
 import { isDraftMessage } from "@/lib/mail/mail-helpers";
 import { adjacentReaderMessageId } from "@/lib/mail/reader-order";
-import { replyTargetName } from "@/lib/mail/reader-recipients";
 import {
   openCachedAttachment,
   shareCachedAttachment,

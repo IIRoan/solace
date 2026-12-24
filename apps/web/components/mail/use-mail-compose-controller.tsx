@@ -3,6 +3,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -14,11 +15,13 @@ import {
   createMailSendSessionId,
   createMailSendScopeLifetime,
   discardMailSendAttempt,
+  findMailSender,
   hasComposeUserContent,
   parseMailtoLink,
   composeHtmlToPlainText,
   htmlToPlainText,
   plainTextToComposeHtml,
+  senderIdentityId,
   type ComposeTextFields,
   type MailQuoteSource,
   type MailServerLimits,
@@ -126,10 +129,9 @@ export function useMailComposeController({
   useEffect(() => sendLifetime.activate(() => sendSessionIdRef.current ? `compose:${sendSessionIdRef.current}` : null), [sendLifetime]);
 
   const resolvedIdentityId =
-    state.selectedIdentityId &&
-    identities.some((entry) => entry.id === state.selectedIdentityId)
-      ? state.selectedIdentityId
-      : (identities[0]?.id ?? null);
+    findMailSender(identities, state.selectedIdentityId)?.id ?? identities[0]?.id ?? null;
+  // A plus address belongs to the message it was chosen for, so the next one starts from its identity.
+  const startIdentityId = resolvedIdentityId && senderIdentityId(resolvedIdentityId);
 
   useEffect(() => {
     draftIdRef.current = state.draftId;
@@ -155,12 +157,14 @@ export function useMailComposeController({
   );
 
   const draftRef = useRef(draft);
-  useEffect(() => {
+  // Before the autosave's own effect, which compares this draft with the saved one.
+  useLayoutEffect(() => {
     draftRef.current = draft;
   }, [draft]);
 
-  const acknowledgeSavedDraft = () => {
-    baselineRef.current = buildComposeSnapshot(draftRef.current);
+  // Takes what was saved, because the text may have changed while the save was under way.
+  const acknowledgeSavedDraft = (saved: ComposeDraft) => {
+    baselineRef.current = buildComposeSnapshot(saved);
   };
 
   const isComposeDirty = () => {
@@ -294,7 +298,7 @@ export function useMailComposeController({
     resetDraftRefs();
     const seededDraft = toComposeDraft(
       { ...state, ...seed.patch },
-      seed.identityId ?? resolvedIdentityId,
+      seed.identityId ?? startIdentityId,
       null,
     );
     // Baseline is the seeded state so an untouched reply/forward closes without saving a draft.
@@ -307,9 +311,7 @@ export function useMailComposeController({
         signatureChoice: undefined,
         isComposeMinimized: false,
         ...seed.patch,
-        ...(seed.identityId !== undefined
-          ? { selectedIdentityId: seed.identityId }
-          : {}),
+        selectedIdentityId: seed.identityId ?? startIdentityId,
       },
     });
   };
@@ -342,12 +344,9 @@ export function useMailComposeController({
   };
 
   const openNewCompose = () => {
-    const seed = buildOpenNewComposeSeed(identities, resolvedIdentityId);
+    const seed = buildOpenNewComposeSeed(identities, startIdentityId);
     applySeed(seed);
-    const identity =
-      identities.find((entry) => entry.id === resolvedIdentityId) ??
-      identities[0] ??
-      null;
+    const identity = findMailSender(identities, startIdentityId);
     const seeded = buildNewComposeBodies(identity);
     baselineRef.current = buildComposeSnapshot({
       ...toComposeDraft(
@@ -364,7 +363,7 @@ export function useMailComposeController({
           quotedAttachments: [],
           composeReplyContext: null,
         },
-        resolvedIdentityId,
+        startIdentityId,
         null,
       ),
     });
@@ -380,7 +379,7 @@ export function useMailComposeController({
         message,
         decrypted,
         identities,
-        resolvedIdentityId,
+        startIdentityId,
         quoteDateOptions,
         mode,
       ),
@@ -393,7 +392,7 @@ export function useMailComposeController({
         message,
         decrypted,
         identities,
-        resolvedIdentityId,
+        startIdentityId,
         quoteDateOptions,
       ),
     );
@@ -403,11 +402,11 @@ export function useMailComposeController({
     email: string;
     name?: string | null;
   }) => {
-    applySeed(buildNewMessageSeed(recipient, identities, resolvedIdentityId));
+    applySeed(buildNewMessageSeed(recipient, identities, startIdentityId));
   };
 
   const seedMailto = (draft: MailtoDraft) => {
-    applySeed(buildMailtoSeed(draft, identities, resolvedIdentityId));
+    applySeed(buildMailtoSeed(draft, identities, startIdentityId));
   };
 
   const restoreDraft = (snapshot: ComposeDraft, draftId: string | null) => {
@@ -473,7 +472,7 @@ export function useMailComposeController({
     const seed = buildDraftSeed(
       message,
       identities,
-      resolvedIdentityId,
+      startIdentityId,
       overrides,
     );
     applySeed(seed);
@@ -621,6 +620,8 @@ export function useMailComposeController({
     clearCompose,
     composeMode: state.composeMode,
     composeReplySource: state.composeReplyContext?.sourceMessage ?? null,
+    composeDraftFrom: state.composeReplyContext?.draftFrom ?? null,
+    composeAnswersMasked: state.composeReplyContext?.answersMasked ?? false,
     quotedAttachments: state.quotedAttachments,
     openNewCompose,
     composeSessionId: state.composeSessionId,

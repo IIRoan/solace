@@ -9,6 +9,10 @@ export type MailReplyContext = {
   references?: string[];
   /** Message being replied to; drives the SimpleLogin reply hints. */
   sourceMessage?: JmapEmailMessage;
+  /** The From a reopened draft was saved with, which this account may no longer send from. */
+  draftFrom?: string | null;
+  /** The mail being answered came in at a masked address, which a saved draft keeps so it can warn again. */
+  answersMasked?: boolean;
 };
 
 export type ComposeDraft = {
@@ -62,7 +66,7 @@ export type MailComposeBridge = {
   isComposeDirty: () => boolean;
   /** True once the user typed beyond the seeded signature/quote; empty composes never become drafts. */
   hasUserContent: () => boolean;
-  acknowledgeSavedDraft: () => void;
+  acknowledgeSavedDraft: (saved: ComposeDraft) => void;
   getDraftIdRef: () => string | null;
   setDraftId: (id: string | null) => void;
   setDraftSaveStatus: (status: DraftSaveStatus) => void;

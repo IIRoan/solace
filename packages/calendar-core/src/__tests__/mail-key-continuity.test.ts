@@ -21,20 +21,20 @@ const email = "alice@solace.test";
 const pin = observeMailTrustPin(undefined, email, first, now);
 const state = { version: 1, revision: 1, pins: [pin] };
 
-it("stores distinct normalized addresses only inside the sealed-state model", () => {
+it("stores one address per mailbox only inside the sealed-state model", () => {
   const pins = [
-    " Alice+A@Solace.Test ",
+    " Alice+A@Example.Com ",
     "alice.a@solace.test",
     "alicea@solace.test",
     "ünicode@solace.test",
   ].map((address) => observeMailTrustPin(undefined, address, first, now));
   expect(parseMailTrustState({ ...state, pins }).pins.map((item) => item.email)).toEqual([
-    "alice+a@solace.test",
+    "alice+a@example.com",
     "alice.a@solace.test",
     "alicea@solace.test",
     "ünicode@solace.test",
   ]);
-  expect(normalizeMailTrustAddress("Alice <ALICE+A@SOLACE.TEST>")).toBe("alice+a@solace.test");
+  expect(normalizeMailTrustAddress("Alice <ALICE+A@SOLACE.TEST>")).toBe("alice@solace.test");
 });
 it("keeps first observation and returns the unchanged pin", () => {
   expect(pin).toMatchObject({ revision: 1, firstSeen: now });

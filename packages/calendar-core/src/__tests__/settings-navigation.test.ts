@@ -46,6 +46,7 @@ describe("settings navigation catalog", () => {
         "mail-senders",
         "mail-rules",
         "auto-reply",
+        "masked-addresses",
       ]),
     );
     expect(getSettingsMailItems("web").map((item) => item.id)).toEqual([
@@ -60,6 +61,7 @@ describe("settings navigation catalog", () => {
       "mail-senders",
       "mail-rules",
       "auto-reply",
+      "masked-addresses",
     ]);
   });
 

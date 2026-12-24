@@ -221,6 +221,7 @@ it("reports a saved key for any recipient form of a pinned address without writi
   expect(
     await s.client.hasSavedKey(["friend@example.test", "Alice <ALICE@solace.test>"]),
   ).toBe(true);
+  expect(await s.client.hasSavedKey(["alice+orders@solace.test"])).toBe(true);
   expect(await s.client.hasSavedKey(["friend@example.test"])).toBe(false);
   expect(s.writes).toHaveBeenCalledTimes(1);
 });

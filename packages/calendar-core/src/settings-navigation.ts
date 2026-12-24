@@ -22,7 +22,8 @@ export type SettingsMailId =
   | "mail-list"
   | "mail-senders"
   | "mail-rules"
-  | "auto-reply";
+  | "auto-reply"
+  | "masked-addresses";
 
 export type SettingsSectionId = SettingsHubId | SettingsMailId;
 
@@ -140,6 +141,11 @@ export const SETTINGS_MAIL_ITEMS: readonly SettingsNavItem<SettingsMailId>[] = [
     id: "auto-reply",
     label: "Auto-reply",
     description: "Reply automatically while you're away",
+  },
+  {
+    id: "masked-addresses",
+    label: "Masked addresses",
+    description: "Receive mail without giving out your own address",
   },
 ] as const;
 

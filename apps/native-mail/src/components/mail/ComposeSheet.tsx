@@ -16,6 +16,7 @@ import {
 import type { ComposeRequest } from "@/lib/mail/compose-request";
 import type { JmapIdentity } from "@/lib/mail/types";
 import {
+  answersMaskedAddress,
   continueMailSendInBackground,
   createMailSendSessionId,
   createMailSendScopeLifetime,
@@ -40,7 +41,7 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import {
   useMailAccount,
-  useMailMessage,
+  useComposeSourceMessage,
   useMailRuntime,
 } from "@/lib/mail/use-mail";
 import {
@@ -135,8 +136,7 @@ function ComposeSession({
   const provisioned = accountQuery.data?.provisioned ?? false;
   const runtimeQuery = useMailRuntime(provisioned);
   const runtime = runtimeQuery.data;
-  const sourceMessage =
-    useMailMessage(runtime, params.messageId ?? "").data ?? null;
+  const sourceMessage = useComposeSourceMessage(runtime, params.messageId ?? "");
 
   const [error, setError] = useState<string | null>(params.restore?.error ?? null);
   const [draftSaveStatus, setDraftSaveStatus] =
@@ -170,11 +170,7 @@ function ComposeSession({
     signatureOptions,
     signature: signatureChoice.signature,
     identities,
-    fromEmail:
-      (identity.autoReplyIdentityId ? selectedIdentity?.email : null) ??
-      composeContext?.fromEmail ??
-      runtime?.session.username ??
-      null,
+    fromEmail: selectedIdentity?.email ?? runtime?.session.username ?? null,
     runtime,
     plainTextMode: !richBody,
     onClose,
@@ -189,7 +185,12 @@ function ComposeSession({
     onLoaded: (images) => bodyEditorRef.current?.updateImages(images.loaded, images.failed),
   });
 
+  const answersMasked =
+    params.restore?.answersMasked ??
+    (params.mode !== "forward" && answersMaskedAddress(identities, sourceMessage));
   const hasUserContent =
+    // A saved draft moved to another address is an edit even when its text is the same.
+    (params.mode === "draft" && identity.changed) ||
     hasComposeUserContent({ to, cc, bcc, subject, body }, form.seed ?? EMPTY_COMPOSE_FIELDS) ||
     hasComposeHtmlEdits(form);
 
@@ -203,6 +204,7 @@ function ComposeSession({
     body,
     htmlBody,
     identityId: selectedIdentityId,
+    answersMasked,
     replyContext: form.replyContext,
     draftId: form.draftId,
     setDraftId: (draftId) => dispatch({ type: "draftId", draftId }),
@@ -216,6 +218,7 @@ function ComposeSession({
     runtime,
     mode: params.mode,
     sourceMessage,
+    answersMasked,
     form,
     identityId: selectedIdentityId,
     composeContext,
@@ -298,6 +301,7 @@ function ComposeSession({
               dispatch={dispatch}
               mode={params.mode}
               sourceMessage={sourceMessage}
+              answersMasked={answersMasked}
               identities={identities}
               composeContext={composeContext}
               onChooseIdentity={() => identity.setPickerOpen(true)}
@@ -371,6 +375,7 @@ function ComposeSession({
       <ComposeIdentitySheet
         visible={identity.pickerOpen}
         identities={identities}
+        message={isThreadReply(params.mode) ? sourceMessage : null}
         selectedIdentityId={selectedIdentityId}
         onSelect={signaturePicker.selectIdentity}
         onDismiss={() => identity.setPickerOpen(false)}

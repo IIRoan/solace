@@ -1,4 +1,5 @@
 import {
+  AtSign,
   Ban,
   Bell,
   Calendar,
@@ -22,6 +23,7 @@ import {
   Users,
 } from "lucide-react";
 import type { PaletteListItem } from "@/hooks/use-command-palette-list";
+import { MASKED_ADDRESS_KEYWORDS } from "@/components/mail/mail-settings-navigation";
 import type { SettingsListSection } from "@/components/command-palette/settings-list";
 
 export type UnifiedSettingsView =
@@ -54,6 +56,7 @@ export type UnifiedSettingsView =
   | "mail-senders"
   | "mail-rules"
   | "mail-auto-reply"
+  | "mail-masked-addresses"
   | "lists"
   | "lists-sharing";
 
@@ -242,6 +245,14 @@ export function buildUnifiedSettingsSections(input: {
           badge: input.autoReplyBadge ?? "Off",
           keywords: ["auto-reply", "vacation", "away", "out of office"],
         },
+        {
+          id: "mail-masked-addresses",
+          targetView: "mail-masked-addresses",
+          label: "Masked addresses",
+          icon: AtSign,
+          description: "Receive mail without giving out your own address",
+          keywords: MASKED_ADDRESS_KEYWORDS,
+        },
       ],
     },
   ];
@@ -379,6 +390,9 @@ export function resolveInitialSettingsSection(
     case "auto-reply":
     case "mail-auto-reply":
       return "mail-auto-reply";
+    case "masked-addresses":
+    case "mail-masked-addresses":
+      return "mail-masked-addresses";
     case "lists":
       return "lists";
     case "sharing":

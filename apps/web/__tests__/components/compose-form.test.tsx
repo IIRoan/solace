@@ -73,7 +73,7 @@ jest.mock("@/components/mail/rich-text-editor", () => {
 
 import { ComposeForm } from "@/components/mail/compose-dialog";
 import { getMailComposeBridge } from "@/components/mail/mail-compose-bridge";
-import { MailComposeProvider, useMailComposeChrome } from "@/components/mail/mail-compose-context";
+import { MailComposeProvider, useMailCompose, useMailComposeChrome } from "@/components/mail/mail-compose-context";
 import type { ComposeScheduling } from "@/components/mail/compose-schedule-popover";
 import type { JmapIdentity } from "@/lib/mail/types";
 
@@ -262,7 +262,9 @@ describe("ComposeForm signatures, signing and scheduling", () => {
 
   function OpenCompose() {
     const { isComposeOpen } = useMailComposeChrome();
-    return isComposeOpen ? (
+    const { composeMode } = useMailCompose();
+    // Drafts open in the list's own editor, outside the compose window.
+    return isComposeOpen || composeMode === "draft" ? (
       <ComposeForm
         identities={identities}
         fallbackFromEmail="alex@solace.onl"
@@ -353,6 +355,31 @@ describe("ComposeForm signatures, signing and scheduling", () => {
     expect(container.textContent).toContain("Mail to Solace accounts is always signed inside its encryption.");
     openNewCompose({ signOutgoingMail: false });
     expect(container.textContent).not.toContain("Signed with your key");
+  });
+
+  it("says before sending which address the recipient sees when the expected one can't send", () => {
+    openNewCompose({});
+    const from = () => container.querySelector<HTMLButtonElement>("button[id$='-from']");
+    const notice = () => document.getElementById(from()?.getAttribute("aria-describedby") ?? "")?.textContent;
+    const masked = { id: "m", subject: "Order", from: [{ name: "Shop", email: "shop@example.com" }], to: [{ email: "33mlvoaoncwjahoj.aa48g7xuzj6gnzvlsmlj1l9s@solace.onl" }] };
+    act(() => getMailComposeBridge()?.seedReply(masked, { text: "Hello", html: null }));
+    expect(notice()).toBe("You got this at a masked address, which can't send. The recipient will see alex@solace.onl.");
+    const forward = {
+      ...masked,
+      to: [{ email: "shop-alias@example.com" }],
+      replyTo: [{ email: "reply+abc@simplelogin.co" }],
+      cc: [{ email: "ben@example.com" }],
+      "header:X-Solace-SimpleLogin:asText": "forward",
+      "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
+    };
+    act(() => getMailComposeBridge()?.seedReply(forward, { text: "Hello", html: null }, "reply-all"));
+    expect(notice()).toBe("You got this through your alias shop-alias@example.com. ben@example.com will see alex@solace.onl.");
+    act(() => getMailComposeBridge()?.seedReply(forward, { text: "Hello", html: null }));
+    expect(notice()).toBeUndefined();
+    act(() => getMailComposeBridge()?.openNewCompose());
+    expect(notice()).toBeUndefined();
+    act(() => getMailComposeBridge()?.openDraftEditor({ id: "d", from: [{ email: "old@solace.onl" }] }, { plaintext: "Hi", html: "" }));
+    expect(notice()).toBe("You can't send from old@solace.onl. This goes out from alex@solace.onl.");
   });
 
   it("only arms Schedule when a time is picked, and schedules when Schedule is pressed", async () => {

@@ -7,7 +7,8 @@ import {
   getMailUnsubscribe,
   MAIL_UNSUBSCRIBE_LABELS,
   MAIL_UNSUBSCRIBED_KEYWORD,
-  resolveMessageReplyFrom,
+  resolveMailCommandFrom,
+  unsubscribeAddress,
 } from "@workspace/calendar-core";
 import { Button } from "@workspace/ui/components/ui/button";
 import {
@@ -27,14 +28,12 @@ export function MessageReaderUnsubscribeLine({
   if (!message) return null;
   const onUnsubscribe = props.onUnsubscribe;
   const identities = props.identities ?? [];
-  const replyFrom = resolveMessageReplyFrom(identities, message);
   const first = getMailUnsubscribe(message, {
     allowOneClick: true,
-    allowMailto: replyFrom !== null,
+    allowMailto: resolveMailCommandFrom(identities, message) !== null,
   })?.targets[0];
   if (!onUnsubscribe || !first) return null;
-  const address =
-    identities.find((identity) => identity.id === replyFrom?.identityId)?.email ?? "your address";
+  const address = unsubscribeAddress(identities, message, first) ?? "your address";
   const lineClass = cn(
     "-my-0.5 flex min-w-0 max-w-full items-center gap-1 self-start py-0.5 text-muted-foreground",
     isMobile ? "text-[11px]" : "text-xs",

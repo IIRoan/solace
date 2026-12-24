@@ -1,5 +1,6 @@
 import {
   AlignLeft,
+  AtSign,
   Eye,
   FileText,
   Inbox,
@@ -20,7 +21,8 @@ export type MailSettingsView =
   | "signatures"
   | "mail-display"
   | "mail-list"
-  | "auto-reply";
+  | "auto-reply"
+  | "masked-addresses";
 
 export interface MailSettingsNavItem {
   id: MailSettingsView;
@@ -29,6 +31,8 @@ export interface MailSettingsNavItem {
   description: string;
   keywords: string[];
 }
+
+export const MASKED_ADDRESS_KEYWORDS = ["masked", "alias", "hide my email", "disposable", "spam", "address"];
 
 export const MAIL_SETTINGS_NAV_ITEMS: MailSettingsNavItem[] = [
   {
@@ -114,5 +118,12 @@ export const MAIL_SETTINGS_NAV_ITEMS: MailSettingsNavItem[] = [
     icon: Reply,
     description: "Reply automatically while you're away",
     keywords: ["vacation", "away", "out of office", "auto reply", "autoresponder"],
+  },
+  {
+    id: "masked-addresses",
+    label: "Masked addresses",
+    icon: AtSign,
+    description: "Receive mail without giving out your own address",
+    keywords: MASKED_ADDRESS_KEYWORDS,
   },
 ];

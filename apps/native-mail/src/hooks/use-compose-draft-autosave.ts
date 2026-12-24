@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  findMailSender,
   resolveOutgoingComposeBodies,
   sealMailForSelf,
   splitRecipientList,
@@ -39,6 +40,8 @@ type ComposeDraftAutosaveInput = {
   /** The rich body; empty while composing plain text. */
   htmlBody: string;
   identityId: string | null;
+  /** The mail being answered came in at a masked address, which the draft keeps so it can warn again. */
+  answersMasked: boolean;
   replyContext: ReplyContext | null;
   draftId: string | null;
   setDraftId: (id: string | null) => void;
@@ -104,8 +107,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     if (!draftsMailboxId) return { status: "failed" };
 
     const identity =
-      input.runtime.identities.find((entry) => entry.id === input.identityId) ??
-      input.runtime.identities[0];
+      findMailSender(input.runtime.identities, input.identityId) ?? input.runtime.identities[0];
     const fromEmail =
       identity?.email ?? input.runtime.identities[0]?.email ?? "";
     const fromName = identity?.name ?? null;
@@ -132,6 +134,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
           inReplyTo: input.replyContext?.inReplyTo,
           references: input.replyContext?.references,
           previousDraftId: previousDraftId ?? undefined,
+          answersMasked: input.answersMasked,
         },
       );
 

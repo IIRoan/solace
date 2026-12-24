@@ -25,6 +25,7 @@ const DRAWER_ONLY_MAIL_PAGES: ReadonlySet<SettingsMailId> = new Set([
   "mail-senders",
   "mail-rules",
   "auto-reply",
+  "masked-addresses",
 ]);
 
 export function MailSettingsContent() {

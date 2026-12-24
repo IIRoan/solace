@@ -80,6 +80,17 @@ describe("getMailThreadParticipants", () => {
       { email: "me@solace.onl", name: "Me", isSelf: true },
     ]);
   });
+
+  it("counts the user once, whichever of their plus addresses a message used", () => {
+    const messages = [
+      { id: "1", from: [{ email: "ali@example.com" }], to: [{ email: "me+shop@solace.onl" }] },
+      { id: "2", from: [{ email: "me@solace.onl", name: "Me" }], to: [{ email: "ali@example.com" }] },
+    ];
+    expect(getMailThreadParticipants(messages, "me@solace.onl")).toEqual([
+      { email: "ali@example.com", name: null, isSelf: false },
+      { email: "me+shop@solace.onl", name: "Me", isSelf: true },
+    ]);
+  });
 });
 
 describe("formatMailThreadDateRange", () => {

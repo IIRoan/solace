@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from "@jest/globals";
-import { MAIL_FILTERS_OTHER_SCRIPT, type JmapSession, type MailFilterChange, type MailFilters, type MailRule } from "@workspace/calendar-core";
+import { MAIL_FILTERS_OTHER_SCRIPT, type JmapSession, type MailboxNameCipher, type MailFilterChange, type MailFilters, type MailRule } from "@workspace/calendar-core";
 import { StalwartJmapClient } from "@/lib/mail/jmap-client";
 
 type Call = [method: string, args: Record<string, unknown>, id: string];
@@ -11,6 +11,14 @@ const session: JmapSession = {
 };
 const BLOCK: MailFilterChange = { type: "sender", entry: "eve@shop.test", list: "blocked" };
 const RULE: MailRule = { from: [], to: ["alex+receipts@example.org"], mailingList: null, moveTo: "h", markRead: false };
+
+const cipher: MailboxNameCipher = {
+  seal: async () => "enc1.sealed",
+  open: async () => "Receipts",
+  inspect: async () => ({ kind: "current", name: "Receipts" }),
+  isCurrent: () => true,
+  withAad: () => cipher,
+};
 
 const isSave = ([method]: Call) => method.startsWith("x:") && method.endsWith("/set");
 
@@ -31,9 +39,7 @@ function setup(answerSet: (call: Call) => object, scripts: object[] = [], blocke
   });
   const client = new StalwartJmapClient({
     baseUrl: "http://localhost:4001/api/mail/jmap", accessToken: "synthetic", fetcher,
-    getMailboxNameCipher: async () => ({
-      seal: async () => "enc1.sealed", open: async () => "Receipts", inspect: async () => ({ kind: "current" as const, name: "Receipts" }),
-    }),
+    getMailboxNameCipher: async () => cipher,
   });
   const sets = () => requests.flatMap(({ methodCalls }) => methodCalls.filter(isSave));
   return { client, held, sets, requests };

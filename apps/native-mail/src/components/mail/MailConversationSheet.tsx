@@ -1,5 +1,5 @@
 import { StyleSheet } from "react-native";
-import { senderLogoDomainFor } from "@workspace/calendar-core";
+import { isCurrentUserMailAddress, senderLogoDomainFor } from "@workspace/calendar-core";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import {
@@ -46,7 +46,6 @@ export function MailConversationSheet({
   const styles = createStyles(theme);
   const timezone = useUserTimezone();
   const timeFormat = useUserTimeFormat();
-  const account = accountEmail?.toLowerCase();
 
   return (
     <BottomSheet visible={visible} onDismiss={onDismiss} snapPoints={SNAP_POINTS}>
@@ -57,7 +56,7 @@ export function MailConversationSheet({
         <SheetGroup plain>
           {messages.map((message, index) => {
             const sender = message.from?.[0];
-            const isSelf = Boolean(account && sender?.email?.toLowerCase() === account);
+            const isSelf = isCurrentUserMailAddress(sender?.email ?? "", accountEmail);
             const name = isSelf ? "You" : formatAddress(message.from);
             const isUnread = message.keywords?.["$seen"] !== true && !isSelf;
             const isOpen = message.id === activeMessageId;

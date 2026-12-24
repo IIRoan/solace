@@ -122,6 +122,7 @@ export function MailReaderPage({
         calendar={calendar}
         body={body}
         onOpenEvent={openEvent}
+        accountEmail={accountEmail}
         identities={runtime?.identities ?? []}
         simpleLoginPending={actions.isSimpleLoginPending}
         onSimpleLoginAction={actions.handleSimpleLoginAction}

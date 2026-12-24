@@ -3,10 +3,11 @@ import { parseMailtoLink } from "./mail-mailto";
 
 type HeaderAddress = { email?: string | null; name?: string | null };
 
-/** Optional JMAP Email properties for Reply-To, Delivered-To and the SimpleLogin forward markers. */
+/** Optional JMAP Email properties for Reply-To, the delivery headers and the SimpleLogin forward markers. */
 export type MailSimpleLoginFields = {
   replyTo?: HeaderAddress[] | null;
   "header:Delivered-To:asAddresses:all"?: (HeaderAddress[] | null)[] | null;
+  "header:X-Original-To:asAddresses:all"?: (HeaderAddress[] | null)[] | null;
   "header:X-Solace-SimpleLogin:asText"?: string | null;
   "header:X-SimpleLogin-Envelope-To:asAddresses"?: HeaderAddress[] | null;
   "header:X-SimpleLogin-Unsub-Behaviour:asText"?: string | null;
@@ -16,6 +17,7 @@ export type MailSimpleLoginFields = {
 export const SIMPLELOGIN_JMAP_PROPERTIES = [
   "replyTo",
   "header:Delivered-To:asAddresses:all",
+  "header:X-Original-To:asAddresses:all",
   "header:X-Solace-SimpleLogin:asText",
   "header:X-SimpleLogin-Envelope-To:asAddresses",
   "header:X-SimpleLogin-Unsub-Behaviour:asText",
@@ -255,6 +257,13 @@ export function getDeliveredToAddresses(message: MailSimpleLoginFields): HeaderA
   return (message["header:Delivered-To:asAddresses:all"] ?? []).flatMap(
     (instance) => instance ?? [],
   );
+}
+
+/** The plus or masked address the envelope named, which Stalwart notes on top when it maps one to this mailbox; null when it named the mailbox itself, undefined when this copy can't tell. */
+export function getOriginalRecipient(message: MailSimpleLoginFields): string | null | undefined {
+  const noted = message["header:X-Original-To:asAddresses:all"];
+  if (!noted || getDeliveredToAddresses(message).length === 0) return undefined;
+  return normalizeEmailAddress(noted[0]?.[0]?.email ?? "") || null;
 }
 
 export type SimpleLoginReplyNotice = {

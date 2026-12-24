@@ -33,6 +33,10 @@ Run `bun apps/stalwart/tests/probe-local-dmarc.mts` against the built test image
 
 Run `bun apps/stalwart/tests/probe-mail-filters.mts` the same way before changing the Stalwart version. It delivers mail with no client connected and checks where blocked and allowed senders, Solace's mail rules, the auto-reply, SimpleLogin forwards and encryption at rest put it. It also checks that the server refuses a change to these lists and rules made from an outdated state, which both clients rely on.
 
+## Masked addresses
+
+Every account makes and manages its own masked addresses (`x:MaskedEmail`), without administrator or provisioner rights. Stalwart allows five per account unless `maxMaskedAddresses` on the `Email` settings object says otherwise. It refuses mail to an address that is off, expired or deleted, and deleting the account deletes its addresses. An auto-reply to mail at a masked address comes from that address. Do not give a mail domain a catch-all address: mail to an expired masked address would reach it. `bun apps/stalwart/tests/probe-mail-addresses.mts --assert` checks this, and sending from plus addresses, against the built test image.
+
 ## Configuration and rollout
 
 The production [Dockerfile](Dockerfile) uses the pinned official image to verify the patched release. Only the server, its runtime directories, jemalloc configuration and a small Rust [readiness probe](scripts/healthcheck.rs) go into the Chainguard glibc runtime. The test image keeps the tools it needs for bootstrapping. To build locally with the Docker health check, run `podman build --format docker -t localhost/solace-stalwart-production -f apps/stalwart/Dockerfile apps/stalwart`.

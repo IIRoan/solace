@@ -1,9 +1,12 @@
 import {
+  answersMaskedAddress,
   buildEmbeddedSignatureHtml,
   buildForwardQuoteHtml,
   buildReplyContext,
   buildReplyQuoteHtml,
   escapeComposeHtml,
+  findMailSender,
+  findMailSenderByAddress,
   FORWARDED_MESSAGE_HEADER,
   formatQuotedMailDate,
   formatReplyQuoteHeader,
@@ -14,6 +17,7 @@ import {
   quotableText,
   quotedMailBodies,
   readDraftReplyContext,
+  resolveMessageForwardFrom,
   resolveMessageReplyFrom,
   resolveComposeSignature,
   resolveMessageReplyRecipients,
@@ -54,19 +58,11 @@ function signQuote(
 }
 
 function resolveSeedIdentity(
-  identities: JmapIdentity[],
   resolvedIdentityId: string | null,
-  message: JmapEmailMessage,
+  resolveFrom: () => { identityId: string } | null,
 ): string | null {
-  const settings = readMailComposeSettings();
-  let identityId = resolvedIdentityId;
-  if (settings.autoSelectReplyIdentity) {
-    const resolved = resolveMessageReplyFrom(identities, message);
-    if (resolved) {
-      identityId = resolved.identityId;
-    }
-  }
-  return identityId;
+  const received = readMailComposeSettings().autoSelectReplyIdentity ? resolveFrom() : null;
+  return received?.identityId ?? resolvedIdentityId;
 }
 
 export function buildReplySeed(
@@ -78,15 +74,10 @@ export function buildReplySeed(
   mode: "reply" | "reply-all" = "reply",
 ): SeedResult {
   const settings = readMailComposeSettings();
-  const replyIdentityId = resolveSeedIdentity(
-    identities,
-    resolvedIdentityId,
-    message,
+  const replyIdentityId = resolveSeedIdentity(resolvedIdentityId, () =>
+    resolveMessageReplyFrom(identities, message),
   );
-  const currentIdentity =
-    identities.find((entry) => entry.id === replyIdentityId) ??
-    identities[0] ??
-    null;
+  const currentIdentity = findMailSender(identities, replyIdentityId) ?? identities[0] ?? null;
   const signatureIdentity = resolveComposeSignature(
     settings,
     identities,
@@ -129,7 +120,7 @@ export function buildReplySeed(
       composeHtmlBody: settings.plainTextMode ? "" : signed.html,
       plainTextMode: settings.plainTextMode,
       composeAttachments: [],
-      composeReplyContext: { ...buildReplyContext(message), sourceMessage: message },
+      composeReplyContext: { ...buildReplyContext(message), sourceMessage: message, answersMasked: answersMaskedAddress(identities, message) },
       composeMode: "reply",
       quotedAttachments: mapQuotedAttachments(message),
       draftId: null,
@@ -146,19 +137,14 @@ export function buildForwardSeed(
   dateOptions: QuotedDateOptions,
 ): SeedResult {
   const settings = readMailComposeSettings();
-  const forwardIdentityId = resolveSeedIdentity(
-    identities,
-    resolvedIdentityId,
-    message,
+  const forwardIdentityId = resolveSeedIdentity(resolvedIdentityId, () =>
+    resolveMessageForwardFrom(identities, message),
   );
   const subject = message.subject ?? "";
   const { text, html } = limitMailQuoteContent(quotedMailBodies(message, decrypted));
   const body = quotableText({ text, html });
   const sender = message.from?.[0]?.email ?? "";
-  const currentIdentity =
-    identities.find((entry) => entry.id === forwardIdentityId) ??
-    identities[0] ??
-    null;
+  const currentIdentity = findMailSender(identities, forwardIdentityId) ?? identities[0] ?? null;
   const signatureIdentity = resolveComposeSignature(
     settings,
     identities,
@@ -212,10 +198,7 @@ export function buildNewMessageSeed(
     name && name.toLowerCase() !== email.toLowerCase()
       ? `${name} <${email}>`
       : email;
-  const identity =
-    identities.find((entry) => entry.id === resolvedIdentityId) ??
-    identities[0] ??
-    null;
+  const identity = findMailSender(identities, resolvedIdentityId) ?? identities[0] ?? null;
   const seeded = buildNewComposeBodies(identity);
 
   return {
@@ -245,10 +228,7 @@ export function buildMailtoSeed(
   identities: JmapIdentity[],
   resolvedIdentityId: string | null,
 ): SeedResult {
-  const identity =
-    identities.find((entry) => entry.id === resolvedIdentityId) ??
-    identities[0] ??
-    null;
+  const identity = findMailSender(identities, resolvedIdentityId) ?? identities[0] ?? null;
   const seeded = buildNewComposeBodies(identity);
   const { plainTextMode } = seeded;
 
@@ -293,11 +273,11 @@ export function buildDraftSeed(
       ? overrides.html
       : (html ?? plainTextToComposeHtml(bodyText));
   const draftFromEmail = message.from?.[0]?.email;
-  const matchedIdentity = draftFromEmail
-    ? identities.find((identity) => identity.email === draftFromEmail)
-    : null;
   const draftIdentityId =
-    matchedIdentity?.id ?? resolvedIdentityId ?? identities[0]?.id ?? null;
+    findMailSenderByAddress(identities, draftFromEmail)?.id ??
+    resolvedIdentityId ??
+    identities[0]?.id ??
+    null;
 
   return {
     identityId: draftIdentityId,
@@ -310,7 +290,7 @@ export function buildDraftSeed(
       composeBody: bodyText,
       plainTextMode: readMailComposeSettings().plainTextMode,
       composeAttachments: [],
-      composeReplyContext: readDraftReplyContext(message),
+      composeReplyContext: { ...readDraftReplyContext(message), draftFrom: draftFromEmail, answersMasked: answersMaskedAddress(identities, message) },
       composeMode: "draft",
       quotedAttachments: mapQuotedAttachments(message),
       draftId: message.id,
@@ -325,10 +305,7 @@ export function buildOpenNewComposeSeed(
   identities: JmapIdentity[],
   resolvedIdentityId: string | null,
 ): SeedResult {
-  const identity =
-    identities.find((entry) => entry.id === resolvedIdentityId) ??
-    identities[0] ??
-    null;
+  const identity = findMailSender(identities, resolvedIdentityId) ?? identities[0] ?? null;
   const seeded = buildNewComposeBodies(identity);
 
   return {

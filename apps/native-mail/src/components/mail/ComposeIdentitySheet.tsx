@@ -1,117 +1,105 @@
+import { useState } from "react";
 import {
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  type TextStyle,
-  type ViewStyle,
-} from "react-native";
-import { Feather } from "@expo/vector-icons";
-import type { ThemeTokens } from "@workspace/design-tokens";
-import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import type { JmapIdentity } from "@/lib/mail/types";
+  listMailSenders,
+  parsePlusSenderInput,
+  plusSenderBase,
+  PLUS_SENDER_LABELS,
+} from "@workspace/calendar-core";
+import type { JmapEmailMessage, JmapIdentity } from "@/lib/mail/types";
 import {
   BottomSheet,
   BottomSheetHeader,
   BottomSheetTitle,
 } from "@workspace/native-core/components/BottomSheet";
-import { useMailSkin, type MailSkin } from "@workspace/native-core/components/mail/mail-ui";
+import {
+  SheetButton,
+  SheetGroup,
+  SheetItem,
+  SheetMessage,
+  SheetScroll,
+  SheetSection,
+  SheetTextField,
+} from "@workspace/native-core/components/sheet/SheetSections";
 
 type ComposeIdentitySheetProps = {
   visible: boolean;
   identities: JmapIdentity[];
+  /** The message being answered, whose plus addresses are offered too. */
+  message: JmapEmailMessage | null;
   selectedIdentityId: string | null;
   onSelect: (identityId: string) => void;
   onDismiss: () => void;
 };
 
+/** The addresses this account can send from, and a field for a plus address. */
 export function ComposeIdentitySheet({
   visible,
   identities,
+  message,
   selectedIdentityId,
   onSelect,
   onDismiss,
 }: ComposeIdentitySheetProps) {
-  const { theme } = useTheme();
-  const skin = useMailSkin();
-  const styles = createStyles(theme, skin);
-
+  const plusBase = plusSenderBase(identities, selectedIdentityId);
   return (
-    <BottomSheet visible={visible} onDismiss={onDismiss} snapPoints={[0.45]}>
+    <BottomSheet visible={visible} onDismiss={onDismiss} snapPoints={[0.6]}>
       <BottomSheetHeader>
         <BottomSheetTitle>Send from</BottomSheetTitle>
       </BottomSheetHeader>
-      {identities.map((identity) => {
-        const selected = identity.id === selectedIdentityId;
-        return (
-          <Pressable
-            key={identity.id}
-            onPress={() => onSelect(identity.id)}
-            style={({ pressed }) => [
-              styles.row,
-              selected && styles.rowSelected,
-              pressed && styles.rowPressed,
-            ]}
-            accessibilityRole="button"
-            accessibilityState={{ selected }}
-          >
-            <View style={styles.text}>
-              {identity.name?.trim() ? (
-                <Text style={styles.name} numberOfLines={1}>
-                  {identity.name}
-                </Text>
-              ) : null}
-              <Text style={styles.email} numberOfLines={1}>
-                {identity.email}
-              </Text>
-            </View>
-            {selected ? (
-              <Feather name="check" size={16} color={theme.colors.foreground} />
-            ) : null}
-          </Pressable>
-        );
-      })}
+      <SheetScroll>
+        <SheetGroup>
+          {listMailSenders(identities, selectedIdentityId, message).map((sender) => {
+            const selected = sender.id === selectedIdentityId;
+            return (
+              <SheetItem
+                key={sender.id}
+                label={sender.email}
+                detail={sender.name?.trim() || undefined}
+                checked={selected}
+                onPress={() => onSelect(sender.id)}
+                accessibilityState={{ selected }}
+              />
+            );
+          })}
+        </SheetGroup>
+        {visible && plusBase ? <PlusSenderForm key={plusBase.id} base={plusBase} onSelect={onSelect} /> : null}
+      </SheetScroll>
     </BottomSheet>
   );
 }
 
-function createStyles(theme: ThemeTokens, skin: MailSkin) {
-  const view = {
-    row: {
-      flexDirection: "row" as const,
-      alignItems: "center" as const,
-      justifyContent: "space-between" as const,
-      gap: theme.spacing["3"],
-      minHeight: 52,
-      paddingVertical: theme.spacing["2"],
-      paddingHorizontal: theme.spacing["4"],
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: skin.borderTertiary,
-    },
-    rowSelected: {
-      backgroundColor: skin.selected,
-    },
-    rowPressed: {
-      backgroundColor: skin.pressed,
-    },
-    text: {
-      flex: 1,
-      minWidth: 0,
-    },
-  } satisfies Record<string, ViewStyle>;
-
-  const text = {
-    name: {
-      fontSize: skin.body.fontSize,
-      lineHeight: skin.body.lineHeight,
-      fontWeight: "500" as TextStyle["fontWeight"],
-      color: theme.colors.foreground,
-    },
-    email: {
-      ...skin.meta,
-      color: skin.textSecondary,
-    },
-  } satisfies Record<string, TextStyle>;
-
-  return { ...StyleSheet.create(view), ...StyleSheet.create(text) };
+function PlusSenderForm({ base, onSelect }: { base: JmapIdentity; onSelect: (senderId: string) => void }) {
+  const [tag, setTag] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [localPart, domain] = base.email.split("@");
+  const use = () => {
+    const parsed = parsePlusSenderInput(base, tag);
+    if (parsed.error === undefined) onSelect(parsed.senderId);
+    else setError(parsed.error);
+  };
+  return (
+    <SheetSection
+      title={PLUS_SENDER_LABELS.title}
+      footer={`${localPart}+${tag.trim().toLowerCase() || PLUS_SENDER_LABELS.placeholder}@${domain}. ${PLUS_SENDER_LABELS.help}`}
+    >
+      <SheetGroup>
+        <SheetTextField
+          value={tag}
+          onChangeText={(value) => {
+            setTag(value);
+            setError(null);
+          }}
+          placeholder={PLUS_SENDER_LABELS.placeholder}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="done"
+          onSubmitEditing={use}
+          accessibilityLabel={PLUS_SENDER_LABELS.title}
+          testID="compose-plus-tag"
+        />
+      </SheetGroup>
+      {error ? <SheetMessage tone="destructive" text={error} /> : null}
+      <SheetButton label={PLUS_SENDER_LABELS.use} variant="secondary" onPress={use} />
+    </SheetSection>
+  );
 }

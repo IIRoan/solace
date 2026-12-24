@@ -21,8 +21,8 @@ import { listPreviewSnippet } from "./mail-preview";
 import { classifyMessageEncryption } from "./message-security";
 import type { JmapEmailMessage, LabelDef, MailAccountStatus } from "./types";
 
-// Version 4: older snapshots hold decrypted copies without their photos, or with the MIME source as text.
-export const MAIL_OFFLINE_SNAPSHOT_VERSION = 4;
+// Version 5: older snapshots lack the headers that show a masked address, or hold decrypted copies without their photos.
+export const MAIL_OFFLINE_SNAPSHOT_VERSION = 5;
 const MAX_LISTS = 6;
 const MAX_MESSAGES_PER_LIST = MAILBOX_MESSAGES_PAGE_SIZE;
 const MAX_THREADS = 20;
@@ -209,7 +209,8 @@ function withLoadedBody(
     QUERY_KEYS.mailMessage(message.id),
   );
   if (!detail?.bodyValues) return message;
-  return compactOfflineMessage({ ...message, bodyValues: detail.bodyValues });
+  // The loaded copy also holds the headers a reply's sender is chosen from, which rows leave out.
+  return compactOfflineMessage({ ...detail, ...message, bodyValues: detail.bodyValues });
 }
 
 function isReconciledQuery(query: Query): boolean {

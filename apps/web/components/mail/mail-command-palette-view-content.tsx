@@ -27,6 +27,7 @@ import { MailDisplaySettingsPanel } from "./mail-display-settings-panel";
 import { MailListSettingsPanel } from "./mail-list-settings-panel";
 import { MailRulesPanel } from "./mail-rules-panel";
 import { MailSettingsHub } from "./mail-settings-hub";
+import { MaskedAddressesPanel } from "./masked-addresses-panel";
 import { SenderListsPanel } from "./sender-lists-panel";
 import { MailTemplatesPanel } from "./mail-templates-panel";
 import { MailSignaturesPanel } from "./mail-signatures-panel";
@@ -439,6 +440,17 @@ function MailPreferencesViewContent(props: MailPreferencesViewContentProps) {
   if (currentView === "auto-reply") {
     return (
       <VacationReplySettingsPanel
+        goBack={goBack}
+        connection={props.mailConnection}
+        userId={props.userId}
+        timezone={props.timezone}
+      />
+    );
+  }
+
+  if (currentView === "masked-addresses") {
+    return (
+      <MaskedAddressesPanel
         goBack={goBack}
         connection={props.mailConnection}
         userId={props.userId}
