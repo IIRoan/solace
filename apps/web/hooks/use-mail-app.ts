@@ -1349,6 +1349,8 @@ export function useMailApp() {
   }, [queryClient, selectedMessageId]);
 
   const requestedMailboxRef = useRef<string | null>(null);
+  /** Counts the refreshes that replaced the list, because an older page may still hold mail they no longer found. */
+  const listRefreshesRef = useRef(0);
 
   const refreshMailboxMessages = async (mailboxId: string) => {
     if (!activeMailbox) return;
@@ -1361,6 +1363,7 @@ export function useMailApp() {
     const show = (list: MailMailboxMessagesCache) => {
       if (requestedMailboxRef.current !== mailboxId) return;
       seedMailMessageCache(queryClient, mailboxId, list);
+      listRefreshesRef.current += 1;
       setLoadMoreFailed(false);
       setActiveMailbox((cur) =>
         cur ? { ...cur, selectedMailboxId: mailboxId, ...list } : cur,
@@ -1408,21 +1411,20 @@ export function useMailApp() {
     const fetchNextPage = async () => {
       const page = await mailMoves.readSettled(async () => {
         const list = isOpen(activeMailboxRef.current) ? activeMailboxRef.current : activeMailbox;
+        const refreshes = listRefreshesRef.current;
         const next = await client.getMailboxMessagesAfter(session, mailboxId, loadedRows(list), pageSize);
-        return { ...next, readBehind: list.loadedTo?.id };
+        return { ...next, refreshes };
       });
-      // A refresh may have ended the list earlier meanwhile; mail between that end and this page would be missing.
-      const continues = (list: ActiveMailboxState | null): list is ActiveMailboxState =>
-        isOpen(list) && list.loadedTo?.id === page?.readBehind;
       const current = activeMailboxRef.current;
-      if (!page || !continues(current)) return;
+      // Behind a list that a refresh replaced meanwhile, this page could leave a gap or bring back mail that has left.
+      if (!page || !isOpen(current) || page.refreshes !== listRefreshesRef.current) return;
       const append = ({ messages, loadedTo }: MailMailboxMessagesCache): MailMailboxMessagesCache => ({
         messages: sortMessagesByReceivedAt([...messages, ...appendMailboxMessages(messages, page.messages)]),
         hasMore: page.hasMore,
         loadedTo: page.messages.at(-1) ?? loadedTo,
       });
       seedMailMessageCache(queryClient, mailboxId, append(current));
-      setActiveMailbox((cur) => (continues(cur) ? { ...cur, ...append(cur) } : cur));
+      setActiveMailbox((cur) => (isOpen(cur) ? { ...cur, ...append(cur) } : cur));
     };
     await fetchNextPage().catch((error: unknown) => {
       log.error("Failed to load more messages", error);
@@ -2323,10 +2325,17 @@ export function useMailApp() {
   };
 
   const handleDiscardDraft = async (draftId: string) => {
-    const draftsMailboxId = getPrimaryMailboxId(activeMailbox?.mailboxes ?? [], "drafts");
-    if (!activeMailbox || !draftsMailboxId) return;
+    if (!activeMailbox) return;
+    const trashMailboxId = getPrimaryMailboxId(activeMailbox.mailboxes, "trash");
+    const isInTrash = trashMailboxId !== null && mailMoves.foldersOf(draftId)?.[trashMailboxId] === true;
+    const folderId = isInTrash ? trashMailboxId : getPrimaryMailboxId(activeMailbox.mailboxes, "drafts");
+    if (!folderId) return;
     try {
-      await activeMailbox.client.destroyMessagesIn(activeMailbox.session, [draftId], draftsMailboxId);
+      const left = await activeMailbox.client.destroyMessagesIn(activeMailbox.session, [draftId], folderId);
+      if (left.some(({ mailboxIds }) => Object.keys(mailboxIds).length > 0)) {
+        toast(describeMailDelete(0));
+        return;
+      }
       setActiveMailbox((current) => {
         if (!current) return current;
         return {
@@ -3250,6 +3259,7 @@ export function useMailApp() {
       const latest = activeMailboxRef.current;
       if (isStillOpen(latest)) {
         seedMailMessageCache(queryClient, mailboxId, mergeInto(latest.messages));
+        listRefreshesRef.current += 1;
         setLoadMoreFailed(false);
         setActiveMailbox((current) =>
           isStillOpen(current) ? { ...current, ...mergeInto(current.messages) } : current,
@@ -3328,6 +3338,15 @@ export function useMailApp() {
   useUnsavedWorkCheck(
     () => composeSendInFlightRef.current || quickReplySendInFlightRef.current || mailMoves.isMoving(),
   );
+  const isMovingMail = useEffectEvent(() => mailMoves.isMoving());
+  useEffect(() => {
+    // Moved mail is off the screen at once, so nothing shows that the server has not heard of it yet.
+    const askBeforeLeaving = (event: BeforeUnloadEvent) => {
+      if (isMovingMail()) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", askBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", askBeforeLeaving);
+  }, []);
 
   const handleSignOut = async () => {
     const finishNavigation = beginAuthNavigation("/");

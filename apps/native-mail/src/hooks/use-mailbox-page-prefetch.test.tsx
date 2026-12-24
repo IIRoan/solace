@@ -15,7 +15,7 @@ jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: (
 const QUERY_KEY = ["mail", "messages", "inbox"];
 const readPage = jest.fn<Promise<MailboxMessagesPage>, [number]>();
 let folder: string[];
-let list: ReturnType<typeof useMailboxPagePrefetch> & { rows: string[] };
+let list: ReturnType<typeof useMailboxPagePrefetch> & { rows: string[]; pull: () => void };
 let client: QueryClient;
 let root: Root;
 
@@ -27,18 +27,19 @@ function answer(position: number): MailboxMessagesPage {
   };
 }
 
-function Inbox() {
+function Inbox({ folderId = "inbox" }: { folderId?: string }) {
   const query = useInfiniteQuery({
-    queryKey: QUERY_KEY,
+    queryKey: ["mail", "messages", folderId],
     initialPageParam: 0,
     retry: false,
     queryFn: ({ pageParam }) => readPage(pageParam),
     getNextPageParam: nextMailboxPosition,
   });
   const rows = query.data?.pages.flatMap((page) => page.messages.map(({ id }) => id)) ?? [];
-  const prefetch = useMailboxPagePrefetch(query, rows.length);
+  const prefetch = useMailboxPagePrefetch(query, rows.length, folderId);
+  const pull = () => { query.refetch().catch(() => undefined); };
   useLayoutEffect(() => {
-    list = { ...prefetch, rows };
+    list = { ...prefetch, rows, pull };
   });
   return null;
 }
@@ -54,19 +55,34 @@ const scrollTo = (index: number) => {
   return step(() => list.onViewableItemsChanged({ viewableItems: [row] }));
 };
 
+const show = (folderId?: string) =>
+  step(() => root.render(<QueryClientProvider client={client}><Inbox folderId={folderId} /></QueryClientProvider>));
+/** Pulls the list down; the answer comes once the list has shown that it refreshes, as over a network. */
+const pullDown = async () => {
+  let arrive = () => {};
+  const answerNow = readPage.getMockImplementation() ?? (async (position: number) => answer(position));
+  readPage.mockImplementationOnce((position) => new Promise((resolve) => {
+    arrive = () => resolve(answerNow(position));
+  }));
+  await step(() => list.pull());
+  await step(() => arrive());
+};
+const mailAnswers = (isReachable: boolean) => step(() => reportReachability("mail", isReachable));
+
 beforeEach(async () => {
   folder = ["m1", "m2", "m3", "m4", "m5", "m6"];
   mockToast.mockClear();
   readPage.mockReset().mockImplementation(async (position) => answer(position));
   client = new QueryClient();
   root = createRoot(document.createElement("div"));
-  await step(() => root.render(<QueryClientProvider client={client}><Inbox /></QueryClientProvider>));
+  await show();
   expect(list.rows).toEqual(["m1", "m2"]);
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
+  reportReachability("mail", true);
 });
 
 it("lets a refresh finish before it reads on, so mail that moved up is not skipped", async () => {
@@ -98,14 +114,68 @@ it("asks for a page that failed again when the user scrolls or mail answers agai
   expect(readPage).toHaveBeenCalledTimes(3);
 
   readPage.mockImplementation(async (position) => answer(position));
-  const answerAgain = () => step(() => {
-    reportReachability("mail", false);
-    reportReachability("mail", true);
-  });
+  const answerAgain = async () => {
+    await mailAnswers(false);
+    await mailAnswers(true);
+  };
   await answerAgain();
   expect(list.rows).toEqual(["m1", "m2", "m3", "m4"]);
   await answerAgain();
   expect(readPage).toHaveBeenCalledTimes(4);
   await contentChanged();
   expect(list.rows).toEqual(folder);
+});
+
+it("loads the page that failed once the list was pulled down, though a short list keeps its height", async () => {
+  readPage.mockRejectedValueOnce(new MailServerError("serverFail"));
+  await contentChanged();
+  await contentChanged();
+  expect(list.rows).toEqual(["m1", "m2"]);
+  await pullDown();
+  expect(list.rows).toEqual(["m1", "m2", "m3", "m4"]);
+  expect(readPage.mock.calls).toEqual([[0], [2], [0], [2]]);
+});
+
+it("still loads the page that failed when mail answers again after a pull that failed too", async () => {
+  await mailAnswers(false);
+  readPage.mockRejectedValue(new TypeError("Network request failed"));
+  await contentChanged();
+  await pullDown();
+  readPage.mockImplementation(async (position) => answer(position));
+  await mailAnswers(true);
+  expect(list.rows).toEqual(["m1", "m2", "m3", "m4"]);
+});
+
+it("does not read on behind rows that could not be refreshed", async () => {
+  let fail = () => {};
+  readPage.mockImplementationOnce(() => new Promise((_, reject) => {
+    fail = () => reject(new MailServerError("serverFail"));
+  }));
+  folder = ["m2", "m3", "m4", "m5", "m6"];
+  await step(() => list.pull());
+  await contentChanged();
+  await step(() => fail());
+  expect(list.rows).toEqual(["m1", "m2"]);
+  expect(readPage.mock.calls).toEqual([[0], [0]]);
+  await scrollTo(1);
+  expect(list.rows).toEqual(["m2", "m3", "m4", "m5"]);
+});
+
+it("says once per folder that a page failed, and nothing while the connection card says it", async () => {
+  readPage.mockImplementation(async (position) => {
+    if (position > 0) throw new MailServerError("serverFail");
+    return answer(position);
+  });
+  await mailAnswers(false);
+  await scrollTo(1);
+  expect(mockToast).not.toHaveBeenCalled();
+  await mailAnswers(true);
+  await scrollTo(1);
+  expect(mockToast).toHaveBeenCalledTimes(1);
+  await pullDown();
+  expect(readPage.mock.calls.slice(-2)).toEqual([[0], [2]]);
+  expect(mockToast).toHaveBeenCalledTimes(1);
+  await show("archive");
+  await scrollTo(1);
+  expect(mockToast).toHaveBeenCalledTimes(2);
 });

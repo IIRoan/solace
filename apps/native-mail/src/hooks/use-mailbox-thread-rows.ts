@@ -125,6 +125,7 @@ export function useMailboxThreadRows({
   const pagePrefetch = useMailboxPagePrefetch(
     activeMessagesQuery,
     threadRows.length,
+    searchActive ? "search" : mailboxId,
   );
   const readerPrefetch = useMailReaderPrefetch(runtime);
   const pageViewableChanged = pagePrefetch.onViewableItemsChanged;

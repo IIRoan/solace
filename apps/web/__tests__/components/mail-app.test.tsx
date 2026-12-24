@@ -3577,6 +3577,20 @@ describe("MailApp", () => {
         expect(listedIds()).toEqual(["mail-0", "mail-1", "mail-2"]);
       });
 
+      it.each(["reopening the folder", "a manual refresh"])("does not bring back mail that %s no longer found, though the list ends where it did", async (way) => {
+        await openFirstPage([row("mail-1"), row("mail-2")]);
+        const late = deferred<Awaited<ReturnType<StalwartJmapClient["getMailboxMessagesAfter"]>>>();
+        mockJmapClient.getMailboxMessagesAfter.mockReturnValueOnce(late.promise);
+        await press("Load more");
+        mockJmapClient.getMailboxMessageFlags.mockResolvedValue({
+          flags: ["mail-1", "mail-2"].map((id) => ({ id, keywords: {} })), hasMore: false,
+        });
+        mockJmapClient.getMailboxMessages.mockResolvedValue({ messages: [row("mail-1"), row("mail-2")], total: 2, hasMore: false });
+        await (way === "a manual refresh" ? refresh() : reopenInbox());
+        await act(async () => late.resolve({ messages: [{ ...row("mail-5"), receivedAt: "2026-01-05T10:00:00.000Z" }], total: 3, hasMore: false }));
+        expect(listedIds()).toEqual(["mail-1", "mail-2"]);
+      });
+
       it("reads behind the last mail that was loaded, not behind other mail of the same second", async () => {
         await openFirstPage([row("mail-1"), row("mail-2")]);
         await deliverSync([row("mail-9")]);
@@ -3619,11 +3633,31 @@ describe("MailApp", () => {
       });
     });
 
-    it("discards a draft only while it is still in Drafts", async () => {
-      await openInbox([row("mail-1")]);
-      mockJmapClient.destroyMessagesIn.mockResolvedValueOnce([]);
-      await act(async () => getComposeCloseActionsRef().current?.discardDraft?.("draft-1"));
-      expect(mockJmapClient.destroyMessagesIn.mock.calls).toEqual([[expect.anything(), ["draft-1"], "drafts-1"]]);
+    it.each([
+      ["from Drafts", "drafts-1", [], []],
+      ["from Trash when it was opened there", "trash-1", [], []],
+      ["without a word when it is gone already", "drafts-1", [{ id: "mail-2", mailboxIds: {} }], []],
+      ["not when it was moved elsewhere, and says so", "drafts-1", [{ id: "mail-2", mailboxIds: { "trash-1": true } }],
+        ["Nothing was deleted, because this mail was moved or deleted elsewhere."]],
+    ])("discards a draft %s", async (_, folder, left, said) => {
+      await openInbox([row("mail-1"), { ...row("mail-2"), mailboxIds: { [folder]: true } }]);
+      mockJmapClient.destroyMessagesIn.mockResolvedValueOnce(left);
+      await act(async () => getComposeCloseActionsRef().current?.discardDraft?.("mail-2"));
+      expect(mockJmapClient.destroyMessagesIn.mock.calls).toEqual([[expect.anything(), ["mail-2"], folder]]);
+      expect(mockToast.mock.calls.map(([title]) => title)).toEqual(said);
+      expect(listedIds()).toEqual(said.length > 0 ? ["mail-1", "mail-2"] : ["mail-1"]);
+    });
+
+    it("asks before the tab closes while a move is still being written", async () => {
+      const write = deferred<Awaited<ReturnType<StalwartJmapClient["moveMessages"]>>>();
+      mockJmapClient.moveMessages.mockReturnValueOnce(write.promise);
+      const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+      await openInbox([row("mail-1"), row("mail-2")]);
+      expect(asks()).toBe(false);
+      await press("Trash mail-1");
+      expect(asks()).toBe(true);
+      await act(async () => write.resolve({ origins: [], moved: ["mail-1"], refused: [], error: null }));
+      expect(asks()).toBe(false);
     });
 
     it("leaves mail read that is moved before the server took the read mark", async () => {
