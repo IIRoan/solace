@@ -116,6 +116,47 @@ it("gives a new message editable recipients and a subject row", () => {
   expect(container.textContent).toContain("Bcc");
 });
 
+it("shows From, and who sees it, when a reply to a SimpleLogin forward also reaches someone directly", () => {
+  const show = (cc: string) =>
+    act(() =>
+      root.render(
+        <ComposeFields
+          to="reply+abc@simplelogin.co"
+          cc={cc}
+          bcc=""
+          showCcBcc={false}
+          dispatch={dispatch}
+          mode="reply-all"
+          sourceMessage={{
+            id: "m",
+            from: [{ name: "Shop", email: "shop@example.com" }],
+            replyTo: [{ email: "reply+abc@simplelogin.co" }],
+            to: [{ email: "shop-alias@example.com" }],
+            "header:X-Solace-SimpleLogin:asText": "forward",
+            "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
+          }}
+          answersMasked={false}
+          identities={[{ id: "i", email: "sam@solace.test", name: "Sam" }]}
+          composeContext={{ identityId: "i", fromEmail: "sam@solace.test", fromName: "Sam", draftsMailboxId: "d", sentMailboxId: null }}
+          onChooseIdentity={jest.fn()}
+          onSelectIdentity={jest.fn()}
+          subject="Re: Order"
+          threadReply={false}
+          mailboxLoading={false}
+          attachments={[]}
+          error={null}
+        />,
+      ),
+    );
+
+  show("");
+  expect(container.textContent).toContain("sees this alias, not your address.");
+  expect(container.textContent).not.toContain("will see");
+  show("ben@example.com");
+  expect(container.textContent).toContain("You got this through your alias shop-alias@example.com. ben@example.com will see sam@solace.test.");
+  expect(container.querySelector('button[aria-label^="From "]')?.textContent).toContain("sam@solace.test");
+});
+
 it("shows From, and why, when the address a message came to can't answer", () => {
   const onChooseIdentity = jest.fn();
   const show = (sourceTo: string, identityId = "i", fromEmail = "sam@solace.test", mode: "reply" | "draft" = "reply", answersMasked = false) =>

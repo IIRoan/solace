@@ -68,9 +68,12 @@ export function ComposeRecipientFields({
   const styles = createStyles(theme, skin);
   const canChooseIdentity = Boolean(composeContext) && identities.length > 0;
   const answered = mode === "reply" || mode === "reply-all" ? sourceMessage : null;
+  const parsedRecipients = validateComposeRecipients({ to, cc, bcc });
+  const recipientEmails = [...parsedRecipients.to, ...parsedRecipients.cc, ...parsedRecipients.bcc].map(({ email }) => email);
   const senderNotice = getSenderNotice({
     identities,
     fromEmail: composeContext?.fromEmail,
+    recipients: recipientEmails,
     message: answered,
     draftFrom: mode === "draft" ? sourceMessage?.from?.[0]?.email : null,
     draftAnswersMasked: answersMasked,
@@ -81,18 +84,13 @@ export function ComposeRecipientFields({
     mode === "draft" ||
     senderNotice !== null ||
     listMailSenders(identities, composeContext?.identityId, answered).length > identities.length;
-  const parsedRecipients = validateComposeRecipients({ to, cc, bcc });
   const simpleLoginNotice =
     answered
       ? getSimpleLoginComposeNotice({
           message: answered,
           identities,
           fromEmail: composeContext?.fromEmail,
-          recipients: [
-            ...parsedRecipients.to,
-            ...parsedRecipients.cc,
-            ...parsedRecipients.bcc,
-          ].map((address) => address.email),
+          recipients: recipientEmails,
         })
       : NO_SIMPLELOGIN_NOTICE;
 

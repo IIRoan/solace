@@ -1,4 +1,5 @@
 import {
+  isValidEmailAddress,
   resolveReplyAllRecipients,
   resolveReplyRecipients,
   solaceMailboxAddress,
@@ -16,6 +17,7 @@ import {
   getOriginalRecipient,
   getSimpleLoginForward,
   getSimpleLoginReplyNotice,
+  isSimpleLoginReverseAlias,
   type MailSimpleLoginFields,
 } from "./mail-simplelogin";
 import type { MailUnsubscribeTarget } from "./mail-unsubscribe";
@@ -197,10 +199,16 @@ export function answersMaskedAddress(
   return !message.keywords?.$draft && receivedMaskedAddress(identities, message) !== null;
 }
 
-/** Said before sending whenever the address the user expects to write from can't send; null when it can. */
+function withOthers(first: string, others: number): string {
+  return others > 0 ? `${first} and ${others} ${others === 1 ? "other" : "others"}` : first;
+}
+
+/** Said before sending whenever people will see another address than the one the user expects to write from; null when they won't. */
 export function getSenderNotice(input: {
   identities: readonly ReplyIdentity[];
   fromEmail: string | null | undefined;
+  /** Everyone this goes to, as To, Cc and Bcc hold them now. */
+  recipients: readonly string[];
   /** The message being answered. */
   message?: ReplySourceMessage | null;
   /** The From of a reopened draft. */
@@ -208,7 +216,7 @@ export function getSenderNotice(input: {
   /** The reopened draft answers mail from a masked address. */
   draftAnswersMasked?: boolean;
 }): string | null {
-  const { identities, fromEmail, message, draftFrom, draftAnswersMasked } = input;
+  const { identities, fromEmail, recipients, message, draftFrom, draftAnswersMasked } = input;
   if (!fromEmail || identities.length === 0) return null;
   // Reply-To or an edited To can send the answer to someone other than the sender, so no name is given here.
   if (message && receivedMaskedAddress(identities, message)) {
@@ -217,26 +225,38 @@ export function getSenderNotice(input: {
   if (draftAnswersMasked) {
     return `This answers mail you got at a masked address, which can't send. The recipient will see ${fromEmail}.`;
   }
+  const forward = message ? getSimpleLoginForward(message) : null;
+  // SimpleLogin hides the user's address only from the people it relays to.
+  if (forward || recipients.some(isSimpleLoginReverseAlias)) {
+    const own = new Set(identities.map(({ email }) => solaceMailboxAddress(email)));
+    const [first, ...others] = recipients.filter(
+      (email) => isValidEmailAddress(email) && !isSimpleLoginReverseAlias(email) && !own.has(solaceMailboxAddress(email)),
+    );
+    const reason = forward
+      ? `You got this through ${forward.alias ? `your alias ${forward.alias}` : "a SimpleLogin alias"}.`
+      : "This goes only partly through SimpleLogin.";
+    if (first) return `${reason} ${withOthers(first, others.length)} will see ${fromEmail}.`;
+  }
   return draftFrom?.trim() && !findMailSenderByAddress(identities, draftFrom)
     ? `You can't send from ${draftFrom.trim()}. This goes out from ${fromEmail}.`
     : null;
 }
 
-/** Said beside an invitation's answers when declining, which the API reports straight to the organiser, would show a real address instead of the masked one or the alias. */
+/** Said beside an invitation's answers when declining, which the API sends to the organiser as the signed-in account, would show that address instead of the masked one or the alias. */
 export function getInvitationAnswerNotice(
-  identities: readonly ReplyIdentity[],
+  accountEmail: string | null | undefined,
+  identities: readonly { email: string }[],
   message: ReplySourceMessage | null | undefined,
 ): string | null {
-  if (!message) return null;
+  const email = accountEmail?.trim().toLowerCase();
+  if (!message || !email) return null;
   const alias = getSimpleLoginForward(message)?.alias;
-  const reason = deliveredMaskedAddress(identities, message)
+  const reason = deliveredMaskedAddress([...identities, { email }], message)
     ? "You got this at a masked address, which can't send."
     : alias
       ? `You got this through your alias ${alias}.`
       : null;
-  const receivingId = resolveMessageForwardFrom(identities, message)?.identityId;
-  const email = (identities.find(({ id }) => id === receivingId) ?? identities[0])?.email;
-  return reason && email ? `${reason} If you answer No, the organiser will see ${email}.` : null;
+  return reason && `${reason} If you answer No, the organiser will see ${email}.`;
 }
 
 export type SimpleLoginComposeNotice = {
@@ -315,5 +335,5 @@ export function replyTargetName(
     .flatMap((list) => list ?? [])
     .find((address) => address.email?.toLowerCase() === email && address.name?.trim());
   const name = named?.name?.trim() || email;
-  return others.length > 0 ? `${name} and ${others.length} ${others.length === 1 ? "other" : "others"}` : name;
+  return withOthers(name, others.length);
 }

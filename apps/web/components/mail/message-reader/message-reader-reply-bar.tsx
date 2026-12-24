@@ -48,10 +48,11 @@ export function MessageReaderReplyBar({
   const { autoSelectReplyIdentity } = useMailComposeSettings().settings;
   const {
     sender,
+    to: recipients,
     toName: replyTo,
     seenAs: replyingAs,
   } = resolveQuickReply(view.message, { identities, accountEmail, autoSelectReplyIdentity });
-  const senderNotice = getSenderNotice({ identities, fromEmail: sender?.email, message: view.message });
+  const senderNotice = getSenderNotice({ identities, fromEmail: sender?.email, recipients, message: view.message });
 
   return (
     <div className={cn(READER_COLUMN_CLASS, "shrink-0 pt-3 pb-6 max-md:pb-[max(16px,env(safe-area-inset-bottom))]")}>
