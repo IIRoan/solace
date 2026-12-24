@@ -10,6 +10,7 @@ import {
   type RecurrenceEditScope,
   type UpdateEventRequest,
 } from "@workspace/calendar-core";
+import type { EditRecurringEventInput } from "@workspace/calendar-client";
 import type { MoveCalendarEvent } from "@workspace/ui/components/calendar";
 import { toast } from "@workspace/ui/lib/toast";
 
@@ -94,9 +95,13 @@ export function useMoveCalendarEvent({
     }
 
     // A series repeats in its own time zone, so a drag seen from another one must not replace it.
-    const save = (moving: CalendarEvent, { timezone, ...times }: UpdateEventRequest) =>
+    const save = (
+      moving: CalendarEvent,
+      { timezone, ...times }: UpdateEventRequest,
+      undoes?: EditRecurringEventInput["undoes"],
+    ) =>
       scope
-        ? editRecurringEvent({ event: moving, scope, updates: times })
+        ? editRecurringEvent({ event: moving, scope, updates: times, undoes })
         : updateEvent(moving.id, { ...times, timezone });
     const changed = scope === "all" && target ? target.parentEventId : event.id;
     const latestMoves = latestMovesRef.current;
@@ -124,7 +129,7 @@ export function useMoveCalendarEvent({
               allDay: update.allDay ?? event.allDay,
             }
           : saved;
-      for (const message of getOperationWarningMessages(await save(moved, before))) {
+      for (const message of getOperationWarningMessages(await save(moved, before, { event, saved }))) {
         toast.warning(message);
       }
     };

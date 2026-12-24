@@ -2,10 +2,11 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
+use serde_json::Value;
 use solace_api_types::events::Event;
 use solace_api_types::recurring::{
-    DeleteRecurringQuery, EditRecurringRequest, RecurrencePatterns, RecurrenceValidation,
-    RecurringDeleted, ValidateRecurrenceRequest,
+    DeleteRecurringQuery, EditRecurringRequest, RecurrencePatterns, RecurrenceScope,
+    RecurrenceValidation, RecurringDeleted, ValidateRecurrenceRequest,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -19,11 +20,40 @@ use crate::http::schemas::{
     event_invitation_content_schema, event_participants_schema, recurrence_rule_schema,
     recurrence_scope_schema, refine_invitation_content_body, timezone_schema,
 };
-use crate::http::zod;
+use crate::http::zod::{self, RefineCtx};
 use crate::request_schema;
 use crate::state::AppState;
 
 request_schema!(ValidateRecurrenceRequest => zod::object([("rule", recurrence_rule_schema())]).strict());
+
+/// Only an edit of the whole series can take one of its occurrences along or be an Undo of such an edit.
+fn refine_edit_scope(body: &Value, ctx: &mut RefineCtx<'_>) {
+    if body["editScope"] == RecurrenceScope::All.as_str() {
+        return;
+    }
+    for field in ["movedOccurrence", "expectedUpdatedAt"] {
+        if body.get(field).is_some() {
+            ctx.add_issue("Only an edit of all occurrences takes this.", &[field]);
+        }
+    }
+}
+
+/// The row an Undo removes is named together with its version, for one occurrence.
+fn refine_detached_event(query: &Value, ctx: &mut RefineCtx<'_>) {
+    let has = |field: &str| query.get(field).is_some();
+    if has("detachedEventId") && query["deleteScope"] != RecurrenceScope::ThisOnly.as_str() {
+        ctx.add_issue(
+            "Only a delete of one occurrence takes this.",
+            &["detachedEventId"],
+        );
+    }
+    if has("detachedEventId") != has("expectedUpdatedAt") {
+        ctx.add_issue(
+            "The detached event and its version belong together.",
+            &["expectedUpdatedAt"],
+        );
+    }
+}
 
 request_schema!(EditRecurringRequest => zod::object([
     ("editScope", recurrence_scope_schema()),
@@ -31,9 +61,10 @@ request_schema!(EditRecurringRequest => zod::object([
     ("newEventId", client_entity_id_schema().optional()),
     ("movedOccurrence", zod::object([
         ("eventId", zod::string()),
-        ("start", zod::string()),
-        ("end", zod::string()),
+        ("start", zod::string().datetime()),
+        ("end", zod::string().datetime()),
     ]).strict().optional()),
+    ("expectedUpdatedAt", zod::string().datetime().optional()),
     ("updates", zod::object([
         ("start", zod::string().optional()),
         ("end", zod::string().optional()),
@@ -51,13 +82,17 @@ request_schema!(EditRecurringRequest => zod::object([
     .strict()
     .super_refine(refine_invitation_content_body)),
 ])
-.strict());
+.strict()
+.super_refine(refine_edit_scope));
 
 request_schema!(DeleteRecurringQuery => zod::object([
     ("deleteScope", recurrence_scope_schema()),
     ("occurrenceDate", zod::string().optional()),
+    ("detachedEventId", zod::string().optional()),
+    ("expectedUpdatedAt", zod::string().datetime().optional()),
 ])
-.strict());
+.strict()
+.super_refine(refine_detached_event));
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -88,7 +123,7 @@ pub async fn edit(
     Ok(Json(service::edit(&state, &user, &id, &body).await?))
 }
 
-/// Deletes one occurrence (an exception), this and future occurrences (ends the rule), or the series with its children.
+/// Deletes one occurrence (an exception, or the row an edit gave it, which returns it to the series), this and future occurrences (ends the rule), or the series with its children.
 #[utoipa::path(delete, path = "/api/recurring/event/{id}", operation_id = "deleteRecurringEvent", tag = "Recurring", params(("id" = String, Path), DeleteRecurringQuery), responses((status = 200, body = RecurringDeleted)))]
 #[tracing::instrument(skip_all)]
 pub async fn delete(

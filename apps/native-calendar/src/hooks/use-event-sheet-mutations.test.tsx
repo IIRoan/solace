@@ -24,6 +24,7 @@ const mockApi = {
   updateEvent: jest.fn<Promise<CalendarEvent>, [string, object]>(),
   getEvent: jest.fn<Promise<CalendarEvent>, [string]>(),
   editRecurringEvent: jest.fn<Promise<CalendarEvent>, [string, object]>(),
+  deleteRecurringEvent: jest.fn<Promise<{ success: boolean }>, [string, string, string?, object?]>(),
   updateCalendar: jest.fn(),
   updateEventNotifications: jest.fn(),
   respondToInvitation: jest.fn<Promise<CalendarEvent>, [string, string]>(),
@@ -621,11 +622,12 @@ describe("useMoveCalendarEvent", () => {
     expect(shown(occurrence.id)?.start).toEqual(at(8));
   });
 
-  it("moves only the chosen occurrence, then puts its own row back on Undo", async () => {
-    const detached = { ...occurrence, id: "detached-1", isRecurringInstance: false, start: at(10), end: at(11) };
+  it("moves only the chosen occurrence, then gives it back to its series on Undo", async () => {
+    const updatedAt = at(7);
+    const detached = { ...occurrence, id: "detached-1", isRecurringInstance: false, start: at(10), end: at(11), updatedAt };
     show(occurrence);
     mockApi.editRecurringEvent.mockResolvedValue(detached);
-    mockApi.updateEvent.mockResolvedValue(event);
+    mockApi.deleteRecurringEvent.mockResolvedValue({ success: true });
     void probe.drag.moveEvent({ eventId: occurrence.id, ...target, resized: false });
     await settle();
     await act(async () => probe.drag.answerScope("this_only"));
@@ -639,11 +641,13 @@ describe("useMoveCalendarEvent", () => {
     expect(shown("detached-1")?.start).toEqual(at(10));
 
     await act(async () => mockToast.mock.calls.at(-1)?.[2]?.action?.onPress());
-    expect(mockApi.updateEvent).toHaveBeenLastCalledWith("detached-1", {
-      start: at(8).toISOString(),
-      end: at(9).toISOString(),
-      timezone: "UTC",
+    expect(mockApi.deleteRecurringEvent).toHaveBeenLastCalledWith("series-1", "this_only", occurrenceDate, {
+      detachedEventId: "detached-1",
+      expectedUpdatedAt: updatedAt.toISOString(),
     });
+    expect(mockApi.updateEvent).not.toHaveBeenCalled();
+    expect(shown("detached-1")).toBeUndefined();
+    expect(shown(occurrence.id)?.start).toEqual(at(8));
   });
 
   it("offers no Undo for a series split in two, and never rejects when the save fails", async () => {

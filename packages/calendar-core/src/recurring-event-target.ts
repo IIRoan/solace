@@ -207,7 +207,7 @@ export function shiftRecurrenceRule(
   const [before, after] = [wallClockStamp(from, zone), wallClockStamp(to, zone)];
   const named = shiftNamedDays(rule, before, after);
   if (!named) return null;
-  const until = rule.until && shiftRuleEnd(rule.until, before, after, zone);
+  const until = rule.until && shiftRuleEnd(rule.until, [rule, before], [{ ...rule, ...named }, after], zone);
   const sameEnd = until?.getTime() === rule.until?.getTime();
   if (sameEnd && Object.keys(named).length === 0) return recurrence;
   return JSON.stringify({ ...rule, ...named, ...(sameEnd ? {} : { until }) });
@@ -251,16 +251,39 @@ function shiftNamedDays(
   return byMonthDay.length > 0 ? { byMonthDay: moved } : {};
 }
 
+/** A rule and the first occurrence it counts from, in its own wall clock. */
+type AnchoredRule = readonly [rule: RecurrenceRule, start: number];
+
 /** Whole days keep the end on the day people picked; the exact distance is taken only when the last occurrence would else fall outside it, or one more inside. */
-function shiftRuleEnd(until: Date, before: number, after: number, zone: string): Date {
+function shiftRuleEnd(until: Date, before: AnchoredRule, after: AnchoredRule, zone: string): Date {
   if (Number.isNaN(until.getTime())) return until;
+  const [[rule, from], [, to]] = [before, after];
   const end = wallClockStamp(until, zone);
-  const countsLastDay = (start: number) => timeOfDay(start) <= timeOfDay(end);
-  const distance =
-    countsLastDay(before) === countsLastDay(after)
-      ? (dayOf(after) - dayOf(before)) * DAY_MS
-      : after - before;
+  const countsLastDay = (start: number, stamp = end) => timeOfDay(start) <= timeOfDay(stamp);
+  const days = dayOf(to) - dayOf(from);
+  let distance = countsLastDay(from) === countsLastDay(to) ? days * DAY_MS : to - from;
+  if (days !== 0 && (rule.frequency === "monthly" || rule.frequency === "yearly")) {
+    const lastDay = (start: number, stamp: number) => dayOf(stamp) - (countsLastDay(start, stamp) ? 0 : 1);
+    const lastMovedDay = lastDay(to, end + distance);
+    distance += (sameLastOccurrence(before, after, lastDay(from, end), lastMovedDay) - lastMovedDay) * DAY_MS;
+  }
   return distance === 0 ? until : fromWallClock(end + distance, zone);
+}
+
+/** The day nearest to `lastMovedDay` that ends the moved rule on the same occurrence: a date past the end of a month falls on its last day, so the last one can move less far than the first. */
+function sameLastOccurrence(
+  before: AnchoredRule,
+  after: AnchoredRule,
+  lastDay: number,
+  lastMovedDay: number,
+): number {
+  const movedDays = RecurrenceEngine.occurrenceDays(...after);
+  let [last, next] = [-Infinity, movedDays.next().value];
+  for (const day of RecurrenceEngine.occurrenceDays(...before)) {
+    if (day > lastDay) break;
+    [last, next] = [next, movedDays.next().value];
+  }
+  return Math.max(last, Math.min(lastMovedDay, next - 1));
 }
 
 function fromWallClock(stamp: number, timezone: string): Date {

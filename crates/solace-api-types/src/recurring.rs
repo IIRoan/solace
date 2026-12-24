@@ -11,7 +11,7 @@ use crate::events::{InvitationContent, ParticipantInput, TrashedEventId};
 crate::text_enums!(
     RecurrenceFrequency { Daily = "daily", Weekly = "weekly", Monthly = "monthly", Yearly = "yearly" }
     RecurrenceScope { ThisOnly = "this_only", ThisAndFuture = "this_and_future", All = "all" }
-    RecurringDeleteAction { DeleteOccurrence = "delete_occurrence", DeleteFuture = "delete_future", DeleteAll = "delete_all" }
+    RecurringDeleteAction { DeleteOccurrence = "delete_occurrence", DeleteFuture = "delete_future", DeleteAll = "delete_all", RestoreOccurrence = "restore_occurrence" }
 );
 
 /// The JSON object stored (as text) in `calendar_event.recurrence`.
@@ -97,6 +97,10 @@ pub struct EditRecurringRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub moved_occurrence: Option<MovedOccurrence>,
+    /// With `all`: the series' `updatedAt` as the edit this one takes back left it; a series changed since is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub expected_updated_at: Option<String>,
     pub updates: RecurringUpdates,
 }
 
@@ -171,6 +175,12 @@ pub struct DeleteRecurringQuery {
     /// The occurrence instant; required for `this_only` and `this_and_future`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurrence_date: Option<String>,
+    /// With `this_only`: the row an edit gave the occurrence, deleted with its exception so that the series shows the occurrence again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached_event_id: Option<String>,
+    /// That row's `updatedAt` as the edit left it; one changed since is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

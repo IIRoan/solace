@@ -52,6 +52,17 @@ pub async fn trash_events<C: ConnectionTrait>(
     user_id: &str,
     root_ids: &[String],
 ) -> Result<Vec<String>, DbErr> {
+    let series: Vec<String> = calendar_event::Entity::find()
+        .select_only()
+        .column(calendar_event::Column::ParentEventId)
+        .filter(calendar_event::Column::UserId.eq(user_id))
+        .filter(calendar_event::Column::Id.is_in(root_ids.to_vec()))
+        .filter(calendar_event::Column::ParentEventId.is_not_null())
+        .into_tuple()
+        .all(db)
+        .await?;
+    // Deleting an occurrence of its own also changes the exception that names it.
+    queries::lock_series(db, user_id, series).await?;
     // A racing delete or update waits here, so a second delete finds the rows gone and trashes nothing.
     let selected: Vec<(String, Option<String>)> = calendar_event::Entity::find()
         .select_only()
@@ -264,6 +275,36 @@ async fn reinsert<E: EntityTrait, C: ConnectionTrait>(
         .rows_affected())
 }
 
+/// Locks the series the saved exceptions belong to and gives each exception that is still stored the series and day it has now: a series can have moved or been split since.
+async fn relocate_exceptions<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    exceptions: &mut [Value],
+) -> Result<(), DbErr> {
+    let all = |key: &str| -> Vec<String> {
+        let values = exceptions.iter().filter_map(|row| text(row, key));
+        values.map(str::to_owned).collect()
+    };
+    let (ids, mut series) = (all("id"), all("parent_event_id"));
+    let stored = queries::exceptions_by_id(db, ids.clone()).await?;
+    series.extend(stored.into_iter().map(|row| row.parent_event_id));
+    queries::lock_series(db, user_id, series).await?;
+    for current in queries::exceptions_by_id(db, ids).await? {
+        let saved = exceptions
+            .iter_mut()
+            .find(|row| text(row, "id") == Some(&current.id));
+        if let Some(row) = saved.and_then(Value::as_object_mut) {
+            let date = instant::iso(current.exception_date).0;
+            row.insert("exception_date".into(), Value::String(date));
+            row.insert(
+                "parent_event_id".into(),
+                Value::String(current.parent_event_id),
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Restores an entry under its original ids and ciphertext, into its calendar or the default one; future unsent reminders and participants come back, no mail is sent.
 pub async fn restore(state: &AppState, user: &RouteUser, id: &str) -> Result<Event, AppError> {
     let transaction = state.db.begin().await?;
@@ -309,10 +350,12 @@ pub async fn restore(state: &AppState, user: &RouteUser, id: &str) -> Result<Eve
     let owner: SqlValue = user.id.as_str().into();
     // A row that came back another way meanwhile is a unique violation, which answers 409.
     reinsert::<calendar_event::Entity, _>(&transaction, events, "", Vec::new()).await?;
+    let mut exceptions = array(&entry.rows, "exceptions").to_vec();
+    relocate_exceptions(&transaction, &user.id, &mut exceptions).await?;
     // An exception relinks a restored occurrence over the series' current one; one whose series or occurrence is gone stays out.
     reinsert::<recurrence_exception::Entity, _>(
         &transaction,
-        array(&entry.rows, "exceptions").to_vec(),
+        exceptions,
         "WHERE parent_event_id IN (SELECT id FROM calendar_event WHERE user_id = $2) \
          AND (modified_event_id IS NULL OR modified_event_id IN (SELECT id FROM calendar_event WHERE user_id = $2)) \
          ON CONFLICT (parent_event_id, exception_date) DO UPDATE SET type = EXCLUDED.type, \

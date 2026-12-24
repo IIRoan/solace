@@ -1,3 +1,4 @@
+import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import {
   isRecurringSeriesMember,
   isSeriesEditReversible,
@@ -293,6 +294,38 @@ describe("shiftRecurrenceRule", () => {
     ["several dates to another month", { frequency: "monthly", byMonthDay: [1, 15] }, "2026-05-31T09:00:00.000Z"],
   ])("says so when the move would take %s", (_name, fields, to) => {
     expect(shiftRecurrenceRule(rule(fields), monday, to)).toBeNull();
+  });
+
+  it.each([
+    ["the 31st to the 30th", { frequency: "monthly", until: "2027-02-28T23:59:59.000Z" }, "2027-01-31", "2027-01-30", "2027-02-28T23:59:59.000Z"],
+    ["the 28th to the 29th", { frequency: "monthly", until: "2027-02-27T23:59:59.000Z" }, "2027-01-28", "2027-01-29", "2027-02-27T23:59:59.000Z"],
+    ["the named 31st to the 30th", { frequency: "monthly", byMonthDay: [31], until: "2027-02-28T23:59:59.000Z" }, "2027-01-31", "2027-01-30", "2027-02-28T23:59:59.000Z"],
+    ["the 31st to the 30th, ending at a start", { frequency: "monthly", until: "2027-02-28T09:00:00.000Z" }, "2027-01-31", "2027-01-30", "2027-02-28T09:00:00.000Z"],
+    ["a leap day to the day before", { frequency: "yearly", until: "2029-02-28T23:59:59.000Z" }, "2028-02-29", "2028-02-28", "2029-02-28T23:59:59.000Z"],
+  ])("keeps the last occurrence of a series moved from %s", (_name, fields, from, to, until) => {
+    const at = (day: string) => `${day}T09:00:00.000Z`;
+    expect(shifted(rule(fields), at(to), at(from)).until).toBe(until);
+  });
+
+  it("never adds or drops an occurrence of a series that ends on a date", () => {
+    const starts = (recurrence: string, start: Date) =>
+      RecurrenceEngine.generateInstances({ id: "s", start, end: start, recurrence }, start, new Date("2040-01-01T00:00:00.000Z")).length;
+    const day = 86_400_000;
+    for (const fields of [{ frequency: "monthly" }, { frequency: "monthly", interval: 2 }, { frequency: "yearly", byMonth: [1, 2] }]) {
+      for (const first of ["2027-01-28", "2027-01-31", "2028-02-29"]) {
+        for (let last = 0; last < 40; last += 1) {
+          for (const days of [-3, -1, 1, 2]) {
+            const from = new Date(`${first}T09:00:00.000Z`);
+            const to = new Date(from.getTime() + days * day);
+            const until = new Date(from.getTime() + (last * 19 + 0.3) * day).toISOString();
+            const before = rule({ ...fields, timezone: "America/New_York", until });
+            const after = shiftRecurrenceRule(before, from, to);
+            if (after === null) continue;
+            expect([before, days, starts(after, to)]).toEqual([before, days, starts(before, from)]);
+          }
+        }
+      }
+    }
   });
 
   it("leaves a rule it cannot read alone", () => {

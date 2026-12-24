@@ -2120,11 +2120,13 @@ export class CalendarApiService {
     id: string,
     deleteScope: RecurrenceDeleteScope,
     occurrenceDate?: string,
+    /** The row an edit gave this one occurrence; deleting that puts the occurrence back in the series. */
+    detached?: { detachedEventId: string; expectedUpdatedAt: string },
   ): Promise<Schema<"RecurringDeleted">> {
     try {
       return await this.client.delete("/api/recurring/event/{id}", {
         path: { id },
-        query: { deleteScope, occurrenceDate },
+        query: { deleteScope, occurrenceDate, ...detached },
       });
     } catch (error) {
       throw this.transformError(error, "Failed to delete recurring event");

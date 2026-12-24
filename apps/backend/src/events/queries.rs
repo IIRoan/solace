@@ -196,6 +196,35 @@ pub async fn exceptions<C: ConnectionTrait>(
         .await
 }
 
+pub async fn exceptions_by_id<C: ConnectionTrait>(
+    db: &C,
+    ids: Vec<String>,
+) -> Result<Vec<recurrence_exception::Model>, sea_orm::DbErr> {
+    recurrence_exception::Entity::find()
+        .filter(recurrence_exception::Column::Id.is_in(ids))
+        .all(db)
+        .await
+}
+
+/// Locks the owner's series for the transaction: whatever changes their exceptions holds these rows, so no change is lost in another.
+pub async fn lock_series<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    ids: Vec<String>,
+) -> Result<(), sea_orm::DbErr> {
+    calendar_event::Entity::find()
+        .select_only()
+        .column(calendar_event::Column::Id)
+        .filter(calendar_event::Column::UserId.eq(user_id))
+        .filter(calendar_event::Column::Id.is_in(ids))
+        .order_by_asc(calendar_event::Column::Id)
+        .lock_exclusive()
+        .into_tuple::<String>()
+        .all(db)
+        .await
+        .map(|_| ())
+}
+
 pub async fn active_category<C: ConnectionTrait>(
     db: &C,
     user_id: &str,

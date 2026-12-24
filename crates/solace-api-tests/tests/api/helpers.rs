@@ -504,6 +504,24 @@ pub async fn count(db: &PgPool, sql: &str, bind: &str) -> i64 {
         .expect("count query")
 }
 
+/// Waits until `request` is held up by the transaction of backend `pid`, or answered without it.
+pub async fn until_blocked<T>(db: &PgPool, pid: i32, request: &tokio::task::JoinHandle<T>) {
+    for attempt in 0.. {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+        )
+        .bind(pid)
+        .fetch_one(db)
+        .await
+        .expect("blocked queries");
+        if waiting > 0 || request.is_finished() {
+            return;
+        }
+        assert!(attempt < 1200, "the request never reached the series");
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
 /// Turns a request failure into a test failure with the server's answer.
 pub fn ok<T>(result: Result<T>) -> T {
     result.unwrap_or_else(|error| panic!("{error}"))

@@ -17,7 +17,7 @@ use crate::event_fixtures::{
     stored_content, to_json, unfold,
 };
 use crate::helpers::{
-    TestApp, TestUser, count, expect_unauthorized, expect_unknown_field, hex, ok,
+    TestApp, TestUser, count, expect_unauthorized, expect_unknown_field, hex, ok, until_blocked,
 };
 use crate::notifications::{lead_ciphertext, title_ciphertext};
 
@@ -82,6 +82,7 @@ fn edit_request(
         occurrence_date: occurrence.map(str::to_owned),
         new_event_id: child.then(|| hex(16).into()),
         moved_occurrence: None,
+        expected_updated_at: None,
         updates,
     }
 }
@@ -1162,6 +1163,16 @@ async fn edit_requests_are_validated() {
             "Cannot invite system or administrative email addresses",
             "updates.participants.0.email",
         ),
+        (
+            json!({"editScope": "all", "movedOccurrence": {"eventId": "x", "start": "nonsense", "end": SERIES_END}, "updates": {}}),
+            "Invalid datetime",
+            "movedOccurrence.start",
+        ),
+        (
+            json!({"editScope": "all", "expectedUpdatedAt": "yesterday", "updates": {}}),
+            "Invalid datetime",
+            "expectedUpdatedAt",
+        ),
     ];
     for (body, message, path_name) in cases {
         let error =
@@ -1174,6 +1185,27 @@ async fn edit_requests_are_validated() {
             json!(path_name),
             "{body}"
         );
+    }
+    let moved = json!({"eventId": "x", "start": SERIES_START, "end": SERIES_END});
+    for (field, value) in [
+        ("movedOccurrence", moved),
+        ("expectedUpdatedAt", json!(SERIES_START)),
+    ] {
+        for scope in ["this_only", "this_and_future"] {
+            let mut body = json!({
+                "editScope": scope,
+                "occurrenceDate": SERIES_START,
+                "newEventId": hex(16),
+                "updates": {"encryptedContent": fake_envelope(), "encryptionKeyVersion": 2},
+            });
+            body[field] = value.clone();
+            let error = ok(owner.put(&path, body).await.expect_error(
+                400,
+                "Validation Error",
+                "Only an edit of all occurrences takes this.",
+            ));
+            assert_eq!(error["details"]["issues"][0]["path"], json!(field));
+        }
     }
     expect_unknown_field(
         &owner
@@ -1975,6 +2007,34 @@ async fn delete_requests_are_validated() {
             "Internal Server Error",
             "An unexpected error occurred. If this keeps happening, contact support and include the request id.",
         ));
+    for (query, field) in [
+        (
+            "all&detachedEventId=x&expectedUpdatedAt=2099-03-09T09:00:00.000Z",
+            "detachedEventId",
+        ),
+        ("this_only&detachedEventId=x", "expectedUpdatedAt"),
+        (
+            "this_only&expectedUpdatedAt=2099-03-09T09:00:00.000Z",
+            "expectedUpdatedAt",
+        ),
+        (
+            "this_only&detachedEventId=x&expectedUpdatedAt=yesterday",
+            "expectedUpdatedAt",
+        ),
+    ] {
+        let refused = ok(owner
+            .delete(&format!(
+                "{base}?occurrenceDate=2099-03-09T09:00:00.000Z&deleteScope={query}"
+            ))
+            .await
+            .expect_status(400));
+        let error: Value = ok(refused.dto());
+        assert_eq!(
+            error["details"]["issues"][0]["path"],
+            json!(field),
+            "{query}"
+        );
+    }
     for scope in ["all", "this_only&occurrenceDate=2099-03-09T09:00:00.000Z"] {
         ok(owner
             .delete(&format!(
@@ -2562,20 +2622,7 @@ async fn a_child_is_never_made_from_a_series_that_moved_while_it_was_saved() {
             RecurringUpdates::default(),
         ));
         let edit = tokio::spawn(async move { twin.put(&path, body).await });
-        for attempt in 0.. {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
-            )
-            .bind(pid)
-            .fetch_one(&app.db)
-            .await
-            .expect("blocked queries");
-            if waiting > 0 || edit.is_finished() {
-                break;
-            }
-            assert!(attempt < 1200, "the edit never reached the series");
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+        until_blocked(&app.db, pid, &edit).await;
         moving.commit().await.expect("commit");
 
         let refused = ok(edit.await.expect("edit task"));
@@ -2600,4 +2647,272 @@ async fn a_child_is_never_made_from_a_series_that_moved_while_it_was_saved() {
             "{scope}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_delete_waits_for_a_move_of_its_series_instead_of_being_lost_in_it() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    for scope in ["this_only", "this_and_future"] {
+        for moves in [false, true] {
+            let series = weekly_series(&mut owner, &calendar).await.id.0;
+            // This transaction stands in for an edit of the series that has read its exceptions.
+            let mut editing = app.db.begin().await.expect("transaction");
+            let pid: i32 = sqlx::query_scalar(
+                "SELECT pg_backend_pid() FROM calendar_event WHERE id = $1 FOR UPDATE",
+            )
+            .bind(&series)
+            .fetch_one(&mut *editing)
+            .await
+            .expect("series lock");
+            let mut twin = owner.agent.clone();
+            let path = format!(
+                "/api/recurring/event/{series}?deleteScope={scope}&occurrenceDate=2099-03-16T09:00:00.000Z"
+            );
+            let delete = tokio::spawn(async move { twin.delete(&path).await });
+            until_blocked(&app.db, pid, &delete).await;
+            assert!(!delete.is_finished(), "{scope} went past the series lock");
+            if moves {
+                sqlx::query(
+                    "UPDATE calendar_event SET start = start + interval '1 day', \"end\" = \"end\" + interval '1 day' \
+                     WHERE id = $1",
+                )
+                .bind(&series)
+                .execute(&mut *editing)
+                .await
+                .expect("move the series");
+            }
+            editing.commit().await.expect("commit");
+            let answer = ok(delete.await.expect("delete task"));
+
+            let left: Vec<String> = exceptions(&app, &series)
+                .await
+                .into_iter()
+                .map(|e| e.0)
+                .collect();
+            let rule = stored_rule(&app, &series).await;
+            if moves {
+                ok(answer.expect_error(
+                    409,
+                    "Conflict",
+                    "This event was just changed. Open it again and retry.",
+                ));
+                assert_eq!(
+                    (left.len(), rule.as_deref()),
+                    (0, Some(WEEKLY_FIVE)),
+                    "{scope}"
+                );
+            } else {
+                ok(answer.expect_status(200));
+                if scope == "this_only" {
+                    assert_eq!(left, ["2099-03-16T09:00:00.000Z"]);
+                } else {
+                    assert_ne!(rule.as_deref(), Some(WEEKLY_FIVE));
+                }
+            }
+        }
+    }
+}
+
+const CHANGED_AGAIN: &str = "This event was changed again, so this can't be undone.";
+
+#[tokio::test]
+async fn an_undone_occurrence_belongs_to_its_series_again() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let mut stranger = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await;
+    let date = "2099-03-09T09:00:00.000Z";
+    let later = times("2099-03-09T10:00:00.000Z", "2099-03-09T11:30:00.000Z");
+    let made = edit(
+        &mut owner,
+        &series.id.0,
+        &edit_request("this_only", Some(date), later),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    ok(owner
+        .put(
+            &format!("/api/notifications/event/{}", made.id),
+            json!({"notifications": [{"notificationType": "email", "minutesBefore": 10, "isEnabled": true}]}),
+        )
+        .await
+        .expect_status(200));
+    let undo = |date: &str, id: &str, version: &str| {
+        format!(
+            "/api/recurring/event/{}?deleteScope=this_only&occurrenceDate={date}&detachedEventId={id}&expectedUpdatedAt={version}",
+            series.id
+        )
+    };
+    let current: Event = ok(owner
+        .get(&format!("/api/events/{}", made.id))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    let version = current.updated_at.0.as_str();
+    let stored = exceptions(&app, &series.id.0).await;
+    for (path, why) in [
+        (
+            undo(date, &made.id.0, &made.updated_at.0),
+            "a reminder set since",
+        ),
+        (undo(date, &series.id.0, version), "another event"),
+        (
+            undo("2099-03-16T09:00:00.000Z", &made.id.0, version),
+            "an exception that moved",
+        ),
+    ] {
+        let refused = owner.delete(&path).await;
+        ok(refused.expect_error(409, "Conflict", CHANGED_AGAIN));
+        assert_eq!(exceptions(&app, &series.id.0).await, stored, "{why}");
+    }
+    ok(stranger
+        .delete(&undo(date, &made.id.0, version))
+        .await
+        .expect_event_not_found());
+
+    let undone: RecurringDeleted = ok(owner
+        .delete(&undo(date, &made.id.0, version))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    assert_eq!(undone.action, RecurringDeleteAction::RestoreOccurrence);
+    assert_eq!(undone.trash_id, None);
+    assert_eq!(
+        row_snapshot(&app.db, "calendar_event", &made.id.0).await,
+        None
+    );
+    assert_eq!(reminders(&app, &made.id.0).await, []);
+    assert_eq!(exceptions(&app, &series.id.0).await, []);
+
+    let moved = times("2099-03-02T11:00:00.000Z", "2099-03-02T12:30:00.000Z");
+    edit(&mut owner, &series.id.0, &edit_request("all", None, moved)).await;
+    let starts: Vec<String> = listed(&mut owner).await.into_iter().map(|e| e.0).collect();
+    assert_eq!(
+        starts,
+        ["02", "09", "16", "23", "30"].map(|day| format!("2099-03-{day}T11:00:00.000Z")),
+        "the undone occurrence moves with the others"
+    );
+}
+
+#[tokio::test]
+async fn an_undo_leaves_a_series_changed_since_alone() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await;
+    let path = format!("/api/recurring/event/{}", series.id);
+    let at = |hour: &str| {
+        times(
+            &format!("2099-03-02T{hour}:00:00.000Z"),
+            &format!("2099-03-02T{hour}:30:00.000Z"),
+        )
+    };
+    let undo = |version: &str| {
+        let mut body = to_json(&edit_request("all", None, at("09")));
+        body["expectedUpdatedAt"] = json!(version);
+        body
+    };
+    let first = edit(
+        &mut owner,
+        &series.id.0,
+        &edit_request("all", None, at("10")),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let second = edit(
+        &mut owner,
+        &series.id.0,
+        &edit_request("all", None, at("12")),
+    )
+    .await;
+    let stored = row_snapshot(&app.db, "calendar_event", &series.id.0).await;
+
+    let stale = owner.put(&path, undo(&first.updated_at.0)).await;
+    ok(stale.expect_error(409, "Conflict", CHANGED_AGAIN));
+    assert_eq!(
+        row_snapshot(&app.db, "calendar_event", &series.id.0).await,
+        stored
+    );
+
+    let undone: Event = ok(owner
+        .put(&path, undo(&second.updated_at.0))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    assert_eq!(undone.start.0, SERIES_START);
+}
+
+#[tokio::test]
+async fn the_half_a_split_makes_keeps_the_exceptions_of_its_occurrences() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await;
+    let day = |day: &str, hour: &str| format!("2099-03-{day}T{hour}:00:00.000Z");
+    let mut detached = Vec::new();
+    for date in [day("09", "09"), day("30", "09")] {
+        let own = times(&date.replace("T09", "T15"), &date.replace("T09", "T16"));
+        let request = edit_request("this_only", Some(&date), own);
+        detached.push(edit(&mut owner, &series.id.0, &request).await.id.0);
+    }
+    ok(owner
+        .delete(&format!(
+            "/api/recurring/event/{}?deleteScope=this_only&occurrenceDate={}",
+            series.id,
+            day("23", "09")
+        ))
+        .await
+        .expect_status(200));
+
+    let next_day = times(&day("17", "13"), &day("17", "14"));
+    let split = edit_request("this_and_future", Some(&day("16", "09")), next_day);
+    let half = edit(&mut owner, &series.id.0, &split).await;
+
+    let modified = |date: String, id: &String| (date, "modified".to_owned(), Some(id.clone()));
+    assert_eq!(
+        exceptions(&app, &series.id.0).await,
+        [modified(day("09", "09"), &detached[0])]
+    );
+    assert_eq!(
+        exceptions(&app, &half.id.0).await,
+        [
+            (day("24", "13"), "deleted".to_owned(), None),
+            modified(day("31", "13"), &detached[1]),
+        ],
+        "each one follows its occurrence to the half's days"
+    );
+    let starts: Vec<String> = listed(&mut owner).await.into_iter().map(|e| e.0).collect();
+    assert_eq!(
+        starts,
+        [
+            day("02", "09"),
+            day("09", "15"),
+            day("17", "13"),
+            day("30", "15"),
+            "2099-04-07T13:00:00.000Z".to_owned(),
+            "2099-04-14T13:00:00.000Z".to_owned(),
+        ],
+        "the deleted one stays away and the changed one shows once"
+    );
+    let rule = r#"{"frequency":"daily","interval":7,"count":2}"#;
+    let on_deleted_day = RecurringUpdates {
+        recurrence: Some(rule.into()),
+        ..times(&day("24", "13"), &day("24", "14"))
+    };
+    let split = edit_request("this_and_future", Some(&day("17", "13")), on_deleted_day);
+    edit(&mut owner, &half.id.0, &split).await;
+    let starts: Vec<String> = listed(&mut owner).await.into_iter().map(|e| e.0).collect();
+    assert_eq!(
+        starts,
+        [
+            day("02", "09"),
+            day("09", "15"),
+            day("24", "13"),
+            day("30", "15")
+        ],
+        "an occurrence put on a deleted day shows, and the changed one still shows once"
+    );
 }

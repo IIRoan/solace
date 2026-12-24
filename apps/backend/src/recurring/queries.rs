@@ -1,7 +1,8 @@
 //! Series rows and their recurrence exceptions, scoped to the owner.
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, ModelTrait, QueryFilter,
+    QuerySelect, Set,
 };
 
 use crate::db::entities::{calendar_event, recurrence_exception};
@@ -49,6 +50,13 @@ pub async fn detached_occurrence<C: ConnectionTrait>(
         .lock_exclusive()
         .one(db)
         .await
+}
+
+pub async fn delete_exception<C: ConnectionTrait>(
+    db: &C,
+    row: recurrence_exception::Model,
+) -> Result<(), sea_orm::DbErr> {
+    row.delete(db).await.map(|_| ())
 }
 
 /// Replaces a series' exceptions in one go, because their dates are unique and can trade places.

@@ -289,6 +289,62 @@ describe("persistRecurringEventEdit", () => {
   });
 });
 
+describe("undoing a move of a repeating event", () => {
+  const updatedAt = new Date("2026-06-01T08:01:00.000Z");
+  const expectedUpdatedAt = updatedAt.toISOString();
+  const back = { start: "2026-06-08T09:00:00.000Z", end: "2026-06-08T09:30:00.000Z" };
+  const row = { ...occurrence, id: "exception-1", isRecurringInstance: false, start: new Date(moveUpdates.start), end: new Date(moveUpdates.end), updatedAt };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    api.editRecurringEvent.mockResolvedValue({ id: "result" } as never);
+    api.updateEvent.mockResolvedValue({ id: "result" } as never);
+  });
+
+  it("gives an occurrence the move made a row for back to its series", async () => {
+    await expect(
+      persistRecurringEventEdit({ event: row, scope: "this_only", updates: back, undoes: { event: occurrence, saved: row } }),
+    ).resolves.toBe(occurrence);
+    expect(api.deleteRecurringEvent).toHaveBeenCalledWith("series-1", "this_only", "2026-06-08T09:00:00.000Z", {
+      detachedEventId: "exception-1",
+      expectedUpdatedAt,
+    });
+    expect(api.updateEvent).not.toHaveBeenCalled();
+  });
+
+  it("keeps the row of an occurrence that had one before the move", async () => {
+    const event = { ...row, start: occurrence.start, end: occurrence.end };
+    await persistRecurringEventEdit({ event: row, scope: "this_only", updates: back, undoes: { event, saved: row } });
+    expect(api.updateEvent).toHaveBeenCalledWith("exception-1", back);
+    expect(api.deleteRecurringEvent).not.toHaveBeenCalled();
+  });
+
+  const monthly = (fields: object) => JSON.stringify({ frequency: "monthly", interval: 1, ...fields });
+  /** Moves the 31 January of a monthly series to 1 February, then back. */
+  const undoMonthly = async (stored: string, before: string) => {
+    const january = { ...occurrence, id: "series-1", parentEventId: null, isRecurringInstance: false, recurrence: before, start: new Date("2027-01-31T09:00:00.000Z"), end: new Date("2027-01-31T10:00:00.000Z") };
+    const saved = { ...january, recurrence: stored, start: new Date("2027-02-01T09:00:00.000Z"), end: new Date("2027-02-01T10:00:00.000Z"), updatedAt };
+    const updates = { start: january.start.toISOString(), end: january.end.toISOString() };
+    await persistRecurringEventEdit({ event: saved, scope: "all", updates, undoes: { event: january, saved } });
+    return api.editRecurringEvent.mock.calls[0]![1];
+  };
+
+  it("names the version it was made for and puts the exact rule back", async () => {
+    const before = monthly({ byMonthDay: [31], until: "2027-02-28T23:59:59.000Z" });
+    const stored = monthly({ byMonthDay: [1], until: "2027-03-01T23:59:59.000Z" });
+    await expect(undoMonthly(stored, before)).resolves.toEqual({
+      editScope: "all",
+      expectedUpdatedAt,
+      updates: { start: "2027-01-31T09:00:00.000Z", end: "2027-01-31T10:00:00.000Z", recurrence: before },
+    });
+  });
+
+  it("never puts a rule back that the move did not start from", async () => {
+    const { updates } = await undoMonthly(monthly({ interval: 2 }), monthly({}));
+    expect(updates.recurrence).toBeUndefined();
+  });
+});
+
 describe("persistRecurringEventDelete", () => {
   beforeEach(() => {
     jest.clearAllMocks();

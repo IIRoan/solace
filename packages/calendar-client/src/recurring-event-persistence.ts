@@ -23,6 +23,8 @@ export interface EditRecurringEventInput {
   scope: RecurrenceEditScope;
   updates: UpdateEventRequest;
   newEventId?: string;
+  /** Set when this edit takes an earlier one back: the event as it was before that edit, and what the edit stored. */
+  undoes?: { event: CalendarEvent; saved: CalendarEvent };
 }
 
 export interface DeleteRecurringEventInput {
@@ -32,8 +34,21 @@ export interface DeleteRecurringEventInput {
 
 export async function persistRecurringEventEdit(
   api: RecurringEventApi,
-  { event, scope, updates, newEventId }: EditRecurringEventInput,
+  { event, scope, updates, newEventId, undoes }: EditRecurringEventInput,
 ): Promise<CalendarEvent> {
+  const undone = undoes && {
+    ...undoes,
+    target: resolveRecurringEventTarget(undoes.event),
+    expectedUpdatedAt: new Date(undoes.saved.updatedAt).toISOString(),
+  };
+  if (scope === "this_only" && undone?.target && !undone.target.detachedEventId) {
+    // Moving its own row back would leave it out of every later change to the series.
+    await api.deleteRecurringEvent(undone.target.parentEventId, scope, undone.target.occurrenceDate, {
+      detachedEventId: undone.saved.id,
+      expectedUpdatedAt: undone.expectedUpdatedAt,
+    });
+    return undone.event;
+  }
   const target = resolveRecurringEventTarget(event);
   if (!target) return api.updateEvent(event.id, updates);
   if (scope === "this_only" && target.detachedEventId) {
@@ -76,15 +91,18 @@ export async function persistRecurringEventEdit(
     timezone: updates.timezone ?? series.timezone,
     retimed,
   });
-  const rule = movedRule(series, rest.recurrence, {
-    from: series.start,
-    to: times.start,
-    // An occurrence with a row of its own gets its new times by itself.
-    dropped: start && !target.detachedEventId ? { from: event.start, to: start } : undefined,
-  });
+  const rule =
+    ruleBefore(series, times.start, undone?.event.recurrence) ??
+    movedRule(series, rest.recurrence, {
+      from: series.start,
+      to: times.start,
+      // An occurrence with a row of its own gets its new times by itself.
+      dropped: start && !target.detachedEventId ? { from: event.start, to: start } : undefined,
+    });
   return api.editRecurringEvent(target.parentEventId, {
     editScope: scope,
     updates: { ...rest, ...times, ...rule },
+    ...(undone ? { expectedUpdatedAt: undone.expectedUpdatedAt } : {}),
     ...(target.detachedEventId
       ? { movedOccurrence: movedOccurrence(event, { start, end }) }
       : {}),
@@ -93,6 +111,16 @@ export async function persistRecurringEventEdit(
 
 const DAYS_CANNOT_FOLLOW =
   "The days this event repeats on can't all move that way. Open the event and choose its new days instead.";
+
+/** The rule an Undo puts back, when it is the one the move started from: moving the days again can end on others in a shorter month. */
+function ruleBefore(
+  series: Pick<CalendarEvent, "start" | "recurrence">,
+  start: string | undefined,
+  recurrence: string | null | undefined,
+): { recurrence: string } | null {
+  if (!start || !recurrence) return null;
+  return shiftRecurrenceRule(recurrence, start, series.start) === series.recurrence ? { recurrence } : null;
+}
 
 /** A rule that names its weekday or date would leave the series behind on the old one; a rule chosen in this edit stays as chosen. */
 function movedRule(

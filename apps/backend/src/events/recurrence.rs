@@ -517,10 +517,17 @@ pub fn generate_instances(
 /// Occurrences one move follows, about 137 years of a daily event.
 const MAX_FOLLOWED: usize = 50_000;
 
-/// The instant each excepted occurrence of `old` has in `new`, counted from the first; `None` in the list for a day that names none, and no list when the rule itself became another one.
+/// The day an instant falls on in the rule's wall clock, counted from 1970.
+pub fn day_of(rule: &Rule, instant: i64) -> Result<i64, RecurrenceError> {
+    let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
+    Ok((to_rule_context(instant as f64, zone.as_ref())? / MS_PER_DAY).floor() as i64)
+}
+
+/// The instant each excepted occurrence of `old` has in `new`, which starts at the old occurrence `from`; `None` in the list for a day that names none, and no list when `from` is no occurrence or the rule itself became another one.
 pub fn follow_occurrences(
     (old, old_start): (&Rule, i64),
     (new, new_start): (&Rule, i64),
+    from: i64,
     exceptions: &[i64],
 ) -> Result<Option<Vec<Option<i64>>>, RecurrenceError> {
     let shape = |rule: &Rule| {
@@ -539,18 +546,20 @@ pub fn follow_occurrences(
     let (old_zone, new_zone) = (zone(old)?, zone(new)?);
     let days = exceptions
         .iter()
-        .map(|exception| {
-            Ok(
-                (to_rule_context(*exception as f64, old_zone.as_ref())? / MS_PER_DAY).floor()
-                    as i64,
-            )
-        })
+        .map(|exception| day_of(old, *exception))
         .collect::<Result<Vec<i64>, RecurrenceError>>()?;
     let last = days.iter().copied().max().unwrap_or(i64::MIN);
     let before = Periods::new(old, to_rule_context(old_start as f64, old_zone.as_ref())?);
     let after = Periods::new(new, to_rule_context(new_start as f64, new_zone.as_ref())?);
-    let followed: HashMap<i64, i64> = before
+    let first = day_of(old, from)?;
+    let mut later = before
         .occurrences()
+        .skip_while(|day| *day < first)
+        .peekable();
+    if later.peek() != Some(&first) {
+        return Ok(None);
+    }
+    let followed: HashMap<i64, i64> = later
         .zip(after.occurrences())
         .take(MAX_FOLLOWED)
         .take_while(|(day, _)| *day <= last)
@@ -736,6 +745,7 @@ mod tests {
             follow_occurrences(
                 (&old_rule, ms(old.1)),
                 (&new_rule, ms(new.1)),
+                ms(old.1),
                 &dates.iter().map(|date| ms(date)).collect::<Vec<_>>(),
             )
             .unwrap()
@@ -812,9 +822,29 @@ mod tests {
         let start = ms("2099-03-02T09:00:00Z");
         let far = ms("2999-03-02T09:00:00Z");
         assert_eq!(
-            follow_occurrences((&never, start), (&never, start + DAY_MS), &[far]).unwrap(),
+            follow_occurrences((&never, start), (&never, start + DAY_MS), start, &[far]).unwrap(),
             Some(vec![None])
         );
+    }
+
+    #[test]
+    fn exceptions_follow_a_series_split_at_a_later_occurrence() {
+        // The 31st of a shorter month is its last day, which the new half counts from.
+        let monthly = parse_rule(r#"{"frequency":"monthly","interval":1}"#).unwrap();
+        let follow = |from: &str| {
+            follow_occurrences(
+                (&monthly, ms("2099-01-31T09:00:00Z")),
+                (&monthly, ms("2099-02-27T10:00:00Z")),
+                ms(from),
+                &[ms("2099-03-31T09:00:00Z")],
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            follow("2099-02-28T09:00:00Z"),
+            Some(vec![Some(ms("2099-03-27T10:00:00Z"))])
+        );
+        assert_eq!(follow("2099-02-20T09:00:00Z"), None, "no occurrence");
     }
 
     #[test]
