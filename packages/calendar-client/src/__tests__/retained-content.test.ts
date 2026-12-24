@@ -4,6 +4,7 @@ import { webcrypto } from "node:crypto";
 import type { Schema } from "@workspace/api-contracts";
 import {
   createE2eeModule,
+  getLegacyAccountKeys,
   NoopE2eeProvider,
   parseEncryptedJsonPayload,
   resealNotificationValue,
@@ -63,6 +64,9 @@ async function setup() {
     async captureSessionGuard() {
       const captured = unlock;
       return () => active && captured === unlock;
+    }
+    async holdsRetiredKey() {
+      return getLegacyAccountKeys(currentKey).length > 0;
     }
     async readRetainedContentProgress(isCurrent: () => boolean) {
       if (!isCurrent()) throw new Error("cancelled");
@@ -228,6 +232,16 @@ describe("retained content resealing", () => {
         crypto.decryptJsonPayload(oldKey, payload, context),
       ).rejects.toThrow();
     }
+    await service.resealRetainedContent();
+    expect(put).toHaveBeenCalledTimes(7);
+  });
+
+  it("asks for nothing when the account never replaced its key", async () => {
+    const { service, provider, get, put } = await setup();
+    const retired = jest.spyOn(provider, "holdsRetiredKey").mockResolvedValue(false);
+    await service.resealRetainedContent();
+    expect(get).not.toHaveBeenCalled();
+    retired.mockRestore();
     await service.resealRetainedContent();
     expect(put).toHaveBeenCalledTimes(7);
   });
