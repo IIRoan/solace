@@ -42,11 +42,12 @@ export type MailComposeFieldsContextValue = {
   composeAnswersMasked: boolean;
   quotedAttachments: QuotedInlineAttachment[];
   openNewCompose: () => void;
-  composeSessionId: number;
-  requestComposeClose: (afterClose?: () => void) => boolean;
 };
 
+/** What the rest of Mail reads: nothing here may change while the user types, or the list and open mail render on every key. */
 export type MailComposeChromeContextValue = {
+  composeSessionId: number;
+  requestComposeClose: (afterClose?: () => void) => boolean;
   isComposeOpen: boolean;
   setIsComposeOpen: (open: boolean) => void;
   isFullCompose: boolean;

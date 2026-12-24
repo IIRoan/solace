@@ -378,6 +378,7 @@ jest.mock("@/lib/mail/worker-client", () => ({
     encryptForRecipients: jest.fn(),
     decryptMessage: jest.fn(),
     clear: jest.fn(),
+    warm: jest.fn(),
   },
 }));
 
@@ -437,6 +438,8 @@ jest.mock("@/components/mail/mailbox-menu", () => ({
   ),
 }));
 
+const mockPaneRenders = { list: 0, reader: 0 };
+
 jest.mock("@/components/mail/message-list", () => ({
   MessageList: ({
     messages,
@@ -468,8 +471,9 @@ jest.mock("@/components/mail/message-list", () => ({
     hasMore?: boolean;
     loadMoreFailed?: boolean;
     onLoadMore?: () => void;
-  }) =>
-    messages.length === 0 && !hasMore ? (
+  }) => {
+    mockPaneRenders.list += 1;
+    return messages.length === 0 && !hasMore ? (
       <p>No messages</p>
     ) : (
       <ul>
@@ -516,7 +520,8 @@ jest.mock("@/components/mail/message-list", () => ({
           </li>
         ))}
       </ul>
-    ),
+    );
+  },
 }));
 
 jest.mock("@/components/mail/sender-list-dialog", () => ({
@@ -544,8 +549,9 @@ jest.mock("@/components/mail/message-reader", () => ({
     onClose,
     onPreviewAttachment,
     loading,
-  }: any) =>
-    message ? (
+  }: any) => {
+    mockPaneRenders.reader += 1;
+    return message ? (
       <div data-mail-read-state={readState} data-conversation-loading={loading?.conversation ? "" : undefined}>
         <output data-html={decryptedHtml ?? undefined} data-files={(attachments ?? message.attachments)?.map((file: any) => `${file.name}:${file.blobId}:${file.shownInline ? "shown" : file.unlisted ? "part" : file.content ? "read" : "file"}`).join()} data-signature={signatureVerificationState} data-trust={senderKeyTrustState?.kind}>{plaintext}</output>
         {onRetryBody ? <button type="button" onClick={onRetryBody}>Load body again</button> : null}
@@ -579,7 +585,8 @@ jest.mock("@/components/mail/message-reader", () => ({
           Send reply
         </button>
       </div>
-    ) : null,
+    ) : null;
+  },
 }));
 
 jest.mock("@/components/mail/attachment-preview-dialog", () => ({
@@ -2667,6 +2674,20 @@ describe("MailApp", () => {
         },
       }),
     );
+  });
+
+  it("leaves the list and the open mail alone while a message is typed", async () => {
+    await renderApp();
+    await waitForExpectation(() => expect(container.querySelector("[data-message-row]")).not.toBeNull());
+    await act(async () => container.querySelector<HTMLButtonElement>("[data-message-row] button")?.click());
+    await waitForExpectation(() => expect(container.querySelector("[data-mail-read-state]")).not.toBeNull());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Compose"]')?.click());
+    const subject = container.querySelector<HTMLInputElement>('input[placeholder="Subject"]');
+    if (!subject) throw new Error("Compose did not open");
+    const before = { ...mockPaneRenders };
+    for (const value of ["H", "He", "Hey"]) setInputValue(subject, value);
+    expect(subject.value).toBe("Hey");
+    expect(mockPaneRenders).toEqual(before);
   });
 
   it("offers the app switch, the mailbox menu and compose on a phone", async () => {

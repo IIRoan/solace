@@ -36,11 +36,8 @@ import {
   hasActiveFilters,
   mergeInlineSearchResults,
 } from "@/lib/mail/mail-search-filter";
-import { registerComposeCloseActions } from "./mail-compose-bridge";
-import {
-  useMailComposeChrome,
-  useMailCompose,
-} from "./mail-compose-context";
+import { getMailComposeBridge, registerComposeCloseActions } from "./mail-compose-bridge";
+import { useMailComposeChrome } from "./mail-compose-context";
 import type { JmapEmailMessage, JmapMailbox } from "@/lib/mail/types";
 import { useRefreshGesture } from "@/hooks/use-refresh-gesture";
 import { getDraftsMailboxId, isDraftMessage } from "@/lib/mail/draft-utils";
@@ -77,9 +74,15 @@ export type MailAppContentController = ReturnType<
 export function useMailAppContentController(
   mail: ReturnType<typeof useMailApp>,
 ) {
-  const { isComposeOpen, setIsComposeOpen, isFullCompose, setIsFullCompose, dismissCompose } =
-    useMailComposeChrome();
-  const { openNewCompose, composeSessionId, requestComposeClose } = useMailCompose();
+  const {
+    isComposeOpen,
+    setIsComposeOpen,
+    isFullCompose,
+    setIsFullCompose,
+    dismissCompose,
+    composeSessionId,
+    requestComposeClose,
+  } = useMailComposeChrome();
   const composeActive = isComposeOpen || isFullCompose;
   const {
     session,
@@ -400,7 +403,7 @@ export function useMailAppContentController(
   };
 
   const handleOpenCompose = () => {
-    closeComposeThen(() => openNewCompose());
+    closeComposeThen(() => getMailComposeBridge()?.openNewCompose());
   };
 
   const selectedIndex = filteredListMessages.findIndex(
