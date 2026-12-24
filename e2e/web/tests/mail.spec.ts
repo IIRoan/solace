@@ -132,7 +132,8 @@ test("ask before opening a link in a mail, in the mail and in a tab of its own",
     await page.getByRole("menuitem", { name: "Refresh" }).click();
     await expect(row).toBeVisible({ timeout: 5_000 });
   }).toPass({ timeout: 60_000 });
-  await row.click();
+  // By keyboard, because a conversation's message count can take the middle of its row.
+  await row.press("Enter");
 
   const link = page.frameLocator('iframe[title="Email body"]').getByRole("link", { name: destination });
   const dialog = page.getByRole("dialog", { name: "Open this link?" });
