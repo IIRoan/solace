@@ -507,11 +507,7 @@ pub async fn move_to_calendar<C: ConnectionTrait>(
 }
 
 /// The corpus filter: the owner's events, minus invitations the owner declined as an attendee, or only the invitation copies still readable.
-fn corpus_condition(
-    user_id: &str,
-    updated_after: Option<time::PrimitiveDateTime>,
-    readable_invitations: bool,
-) -> Condition {
+fn corpus_condition(user_id: &str, readable_invitations: bool) -> Condition {
     use calendar_event::Column;
     if readable_invitations {
         return Condition::all()
@@ -540,34 +536,70 @@ fn corpus_condition(
         .filter(event_participant::Column::Role.ne("organizer"))
         .filter(event_participant::Column::Status.eq("declined"))
         .into_query();
-    let mut condition = Condition::all()
+    Condition::all()
         .add(Column::UserId.eq(user_id))
-        .add(Column::Id.not_in_subquery(declined));
-    if let Some(after) = updated_after {
-        condition = condition.add(Column::UpdatedAt.gt(after));
-    }
-    condition
+        .add(Column::Id.not_in_subquery(declined))
 }
 
+/// How many invitation copies `corpus_page` would list as still readable.
+pub async fn count_readable_invitations<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+) -> Result<u64, sea_orm::DbErr> {
+    calendar_event::Entity::find()
+        .filter(corpus_condition(user_id, true))
+        .count(db)
+        .await
+}
+
+const CORPUS_PAGE_BYTES: i64 = 4 * 1024 * 1024;
+const CORPUS_ROW_BYTES: &str = "(COALESCE(octet_length(encrypted_content), 0) + COALESCE(octet_length(description), 0) \
+    + (SELECT count(*) * 800 FROM event_participant p WHERE p.event_id = calendar_event.id))::bigint";
+
+/// A page of the corpus and the id the next one starts behind; it holds `limit` events, or fewer once their content passes `CORPUS_PAGE_BYTES`.
 pub async fn corpus_page<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
-    updated_after: Option<time::PrimitiveDateTime>,
+    after_id: Option<&str>,
     readable_invitations: bool,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<calendar_event::Model>, u64), sea_orm::DbErr> {
-    let condition = corpus_condition(user_id, updated_after, readable_invitations);
-    tokio::try_join!(
-        calendar_event::Entity::find()
-            .filter(condition.clone())
-            .order_by_asc(calendar_event::Column::UpdatedAt)
-            .order_by_asc(calendar_event::Column::Id)
-            .limit(limit)
-            .offset(offset)
-            .all(db),
-        calendar_event::Entity::find().filter(condition).count(db),
-    )
+    limit: usize,
+) -> Result<(Vec<calendar_event::Model>, Option<String>), sea_orm::DbErr> {
+    use calendar_event::Column;
+    let mut condition = corpus_condition(user_id, readable_invitations);
+    if let Some(after_id) = after_id {
+        condition = condition.add(Column::Id.gt(after_id));
+    }
+    let listed: Vec<(String, i64)> = calendar_event::Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .expr(Expr::cust(CORPUS_ROW_BYTES))
+        .filter(condition)
+        .order_by_asc(Column::Id)
+        .limit(limit as u64 + 1)
+        .into_tuple()
+        .all(db)
+        .await?;
+    let mut room = CORPUS_PAGE_BYTES;
+    let page: Vec<&str> = listed
+        .iter()
+        .take(limit)
+        .take_while(|(_, bytes)| {
+            let fits = room > 0;
+            room -= bytes;
+            fits
+        })
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let next = (page.len() < listed.len())
+        .then(|| page.last().map(ToString::to_string))
+        .flatten();
+    let rows = calendar_event::Entity::find()
+        .filter(Column::UserId.eq(user_id))
+        .filter(Column::Id.is_in(page))
+        .order_by_asc(Column::Id)
+        .all(db)
+        .await?;
+    Ok((rows, next))
 }
 
 /// A search hit with its calendar's and category's labels.

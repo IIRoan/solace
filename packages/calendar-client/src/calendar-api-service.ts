@@ -1,5 +1,6 @@
 import type { Schema } from "@workspace/api-contracts";
 import * as z from "@workspace/calendar-core/zod";
+import { loadEventSearchCorpus, readCorpusPages } from "./event-search-corpus";
 import { countAccountKeyUse, resealRetainedContent } from "./retained-content";
 import type { KeyUseCount } from "./mail-key-use";
 import {
@@ -912,17 +913,9 @@ export class CalendarApiService {
     signal?: AbortSignal,
   ): Promise<Record<string, number>> {
     const counts: Record<string, number> = {};
-    let offset = 0;
-    do {
-      const page = await this.getEventSearchCorpus(
-        { limit: 200, offset },
-        signal,
-      );
-      for (const { categoryId } of page.events) {
-        if (categoryId) counts[categoryId] = (counts[categoryId] ?? 0) + 1;
-      }
-      offset = page.nextOffset ?? -1;
-    } while (offset >= 0 && !signal?.aborted);
+    for (const { categoryId } of await loadEventSearchCorpus(this, {}, signal)) {
+      if (categoryId) counts[categoryId] = (counts[categoryId] ?? 0) + 1;
+    }
     return counts;
   }
 
@@ -1162,10 +1155,8 @@ export class CalendarApiService {
 
   /** The server clears only its own column, so the events that seal this category are re-sealed without it before it goes. */
   private async removeSealedCategory(id: string): Promise<void> {
-    const assigned: CalendarEvent[] = [];
-    let offset = 0;
-    do {
-      const page = await this.fetchEventSearchCorpus({ limit: 200, offset });
+    const assigned = await readCorpusPages(async (params) => {
+      const page = await this.fetchEventSearchCorpus(params);
       // Without the column the category read back is the sealed one, and an event that does not open is left as it is.
       const opened = await Promise.all(
         page.events.map((event) =>
@@ -1174,11 +1165,11 @@ export class CalendarApiService {
             : null,
         ),
       );
-      for (const event of opened) {
-        if (event?.categoryId === id) assigned.push(event);
-      }
-      offset = page.nextOffset ?? -1;
-    } while (offset >= 0);
+      return {
+        events: opened.flatMap((event) => (event?.categoryId === id ? [event] : [])),
+        nextAfterId: page.nextAfterId,
+      };
+    });
     // Stop at the first failed write so later events stay untouched on a partial failure.
     for (const event of assigned) {
       await this.updateEvent(event.id, {

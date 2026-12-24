@@ -2253,22 +2253,19 @@ export interface components {
         EventParticipantId: string;
         EventSearchCorpus: {
             events: components["schemas"]["Event"][];
-            /** Format: int64 */
-            nextOffset: number | null;
-            /** Format: int64 */
-            total: number;
+            /** @description The next page's `afterId`; null on the last page. */
+            nextAfterId: string | null;
         };
         /** @description `GET /api/events/search-corpus`: pages of the owner's events for on-device indexing. */
         EventSearchCorpusQuery: {
+            /** @description The last page's `nextAfterId`; events come by id, so an edit between pages never hides one. */
+            afterId?: string | null;
             /** @description Series rows carry `recurrenceExceptions`, for an export built on the device. */
             includeExceptions?: boolean | null;
             /** Format: int64 */
             limit?: number | null;
-            /** Format: int64 */
-            offset?: number | null;
             /** @description Only invitation copies still stored readable, declined ones included, for the device to seal. */
             readableInvitations?: boolean | null;
-            updatedAfter?: string | null;
         };
         /** @description `GET /api/events/search`: plaintext `q`, or comma-separated blind-index tokens for encrypted events. */
         EventSearchQuery: {
@@ -4532,8 +4529,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
-                offset?: number;
-                updatedAfter?: string;
+                /** @description The last page's `nextAfterId`; events come by id, so an edit between pages never hides one. */
+                afterId?: string;
                 /** @description Only invitation copies still stored readable, declined ones included, for the device to seal. */
                 readableInvitations?: boolean;
                 /** @description Series rows carry `recurrenceExceptions`, for an export built on the device. */

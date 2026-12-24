@@ -1141,17 +1141,9 @@
             }
           },
           {
-            "name": "offset",
+            "name": "afterId",
             "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          },
-          {
-            "name": "updatedAfter",
-            "in": "query",
+            "description": "The last page's `nextAfterId`; events come by id, so an edit between pages never hides one.",
             "required": false,
             "schema": {
               "type": "string"
@@ -6099,8 +6091,7 @@
         "type": "object",
         "required": [
           "events",
-          "total",
-          "nextOffset"
+          "nextAfterId"
         ],
         "properties": {
           "events": {
@@ -6109,16 +6100,12 @@
               "$ref": "#/components/schemas/Event"
             }
           },
-          "nextOffset": {
+          "nextAfterId": {
             "type": [
-              "integer",
+              "string",
               "null"
             ],
-            "format": "int64"
-          },
-          "total": {
-            "type": "integer",
-            "format": "int64"
+            "description": "The next page's `afterId`; null on the last page."
           }
         }
       },
@@ -6126,6 +6113,13 @@
         "type": "object",
         "description": "`GET /api/events/search-corpus`: pages of the owner's events for on-device indexing.",
         "properties": {
+          "afterId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last page's `nextAfterId`; events come by id, so an edit between pages never hides one."
+          },
           "includeExceptions": {
             "type": [
               "boolean",
@@ -6140,25 +6134,12 @@
             ],
             "format": "int64"
           },
-          "offset": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
           "readableInvitations": {
             "type": [
               "boolean",
               "null"
             ],
             "description": "Only invitation copies still stored readable, declined ones included, for the device to seal."
-          },
-          "updatedAfter": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "additionalProperties": false

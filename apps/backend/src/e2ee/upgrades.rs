@@ -13,7 +13,7 @@ use crate::db::entities::{
 };
 use crate::error::AppError;
 use crate::events::encryption::BOUND_EVENT_CONTENT_VERSION;
-use crate::events::queries::corpus_page;
+use crate::events::queries::count_readable_invitations;
 use crate::instant;
 use crate::state::AppState;
 
@@ -42,7 +42,7 @@ pub async fn report(state: &AppState, user: &RouteUser) -> Result<EncryptionUpgr
     };
     let trashed = trash_with_unbound_content(db, &user.id).await?;
     let reminders = events_with_unsealed_reminders(db, &user.id).await?;
-    let invitations = corpus_page(db, &user.id, None, true, 1, 0).await?;
+    let invitations = count_readable_invitations(db, &user.id).await?;
     let unsealed_settings = user_settings::Entity::find()
         .select_only()
         .column(user_settings::Column::Id)
@@ -60,7 +60,7 @@ pub async fn report(state: &AppState, user: &RouteUser) -> Result<EncryptionUpgr
         events_with_unbound_content: unbound.into_iter().map(Into::into).collect(),
         events_with_retired_account_key: retired.into_iter().map(Into::into).collect(),
         trash_with_unbound_content: trashed,
-        readable_invitations: i64::try_from(invitations.1).unwrap_or(i64::MAX),
+        readable_invitations: i64::try_from(invitations).unwrap_or(i64::MAX),
         unsealed_settings: unsealed_settings.is_some(),
         subscriptions_with_readable_names: feeds.into_iter().map(Into::into).collect(),
         subscriptions_with_readable_urls: urls.into_iter().map(Into::into).collect(),

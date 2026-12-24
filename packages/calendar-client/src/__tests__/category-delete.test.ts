@@ -37,12 +37,11 @@ function setup(pages: ReturnType<typeof row>[][]) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
   const calls: string[] = [];
   spyOnRequests(client, "get").mockImplementation(async (path: string) => {
-    const offset = Number(new URL(path, "https://api.test").searchParams.get("offset"));
-    const index = offset / 200;
+    const afterId = new URL(path, "https://api.test").searchParams.get("afterId");
+    const index = pages.findIndex((page) => page.at(-1)?.id === afterId) + 1;
     return {
       events: pages[index] ?? [],
-      total: pages.flat().length,
-      nextOffset: index + 1 < pages.length ? (index + 1) * 200 : null,
+      nextAfterId: index + 1 < pages.length ? pages[index]?.at(-1)?.id : null,
     } as never;
   });
   const put = spyOnRequests(client, "put").mockImplementation(async (path: string, body: unknown) => {

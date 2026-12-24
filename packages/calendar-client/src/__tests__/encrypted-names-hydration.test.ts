@@ -224,8 +224,8 @@ describe("CalendarApiService encrypted names", () => {
       end: "2026-06-01T09:30:00.000Z",
     });
     const pages = [
-      { events: [event("e1", "k1"), event("e2", null)], total: 3, nextOffset: 2 },
-      { events: [event("e3", "k1")], total: 3, nextOffset: null },
+      { events: [event("e1", "k1"), event("e2", null)], nextAfterId: "e2" },
+      { events: [event("e3", "k1")], nextAfterId: null },
     ];
     globalThis.fetch = jest.fn(async () => jsonOk(pages.shift())) as typeof fetch;
 

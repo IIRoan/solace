@@ -790,8 +790,12 @@ async fn declined_invitation_copies_are_hidden_everywhere() {
     expected.sort();
     assert_eq!(found_ids, expected);
     let indexed = corpus(&mut user, "limit=200").await;
-    assert_eq!(indexed.total, 2, "the corpus filters before counting");
-    assert!(!indexed.events.iter().any(|e| e.id == declined.id));
+    let mut indexed_ids: Vec<String> = indexed.events.into_iter().map(|e| e.id.0).collect();
+    indexed_ids.sort();
+    assert_eq!(
+        indexed_ids, expected,
+        "the corpus leaves out a declined copy"
+    );
 }
 
 #[tokio::test]
@@ -1092,78 +1096,41 @@ async fn search_paging_coerces_query_strings_like_zod() {
 }
 
 #[tokio::test]
-async fn the_search_corpus_pages_by_update_time() {
+async fn an_event_edited_between_corpus_pages_is_neither_missed_nor_repeated() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     let calendar = calendar_id(&mut user, "Work").await;
-    let mut created = Vec::new();
-    for _ in 0..3 {
-        created.push(
-            create_event(
-                &mut user,
-                &encrypted_event(&calendar, FUTURE_START, FUTURE_END),
-            )
-            .await,
-        );
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        let request = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
+        ids.push(create_event(&mut user, &request).await.id.0);
     }
-    ok(user
-        .put(
-            &format!("/api/events/{}", created[0].id),
-            json!({"color": "red"}),
-        )
-        .await
-        .expect_status(200));
-    let order = [
-        created[1].id.clone(),
-        created[2].id.clone(),
-        created[0].id.clone(),
-    ];
+    ids.sort();
 
     let first = corpus(&mut user, "limit=2").await;
-    assert_eq!((first.total, first.next_offset), (3, Some(2)));
-    assert_eq!(
-        first
-            .events
-            .iter()
-            .map(|e| e.id.clone())
-            .collect::<Vec<_>>(),
-        order[..2]
-    );
+    assert_eq!(first.next_after_id.as_ref(), Some(&ids[1]));
     assert_eq!(first.events[0].participants.as_ref().map(Vec::len), Some(1));
-    let rest = corpus(&mut user, "limit=2&offset=2").await;
-    assert_eq!((rest.total, rest.next_offset), (3, None));
-    assert_eq!(
-        rest.events.iter().map(|e| e.id.clone()).collect::<Vec<_>>(),
-        order[2..]
-    );
-    let all = corpus(&mut user, "").await;
-    assert_eq!((all.events.len(), all.next_offset), (3, None));
-
-    let after = &first.events[1].updated_at.0;
-    let changed = corpus(&mut user, &format!("updatedAfter={after}")).await;
-    assert_eq!(
-        changed
-            .events
-            .iter()
-            .map(|e| e.id.clone())
-            .collect::<Vec<_>>(),
-        [created[0].id.clone()]
-    );
-    assert_eq!(changed.total, 1);
-
-    let error = ok(user
-        .get("/api/events/search-corpus?updatedAfter=yesterday")
+    ok(user
+        .put(&format!("/api/events/{}", ids[0]), json!({"color": "red"}))
         .await
-        .expect_error(
-            400,
-            "Validation Error",
-            "Invalid updatedAfter date format. Use ISO 8601 format (YYYY-MM-DDTHH:mm:ss.sssZ)",
-        ));
-    assert!(error.get("details").is_none());
+        .expect_status(200));
+    let second = corpus(&mut user, &format!("limit=2&afterId={}", ids[1])).await;
+    assert_eq!(second.next_after_id.as_ref(), Some(&ids[3]));
+    let third = corpus(&mut user, &format!("limit=2&afterId={}", ids[3])).await;
+    assert_eq!(third.next_after_id, None);
+    let read: Vec<String> = [first, second, third]
+        .into_iter()
+        .flat_map(|page| page.events)
+        .map(|event| event.id.0)
+        .collect();
+    assert_eq!(read, ids);
+    let all = corpus(&mut user, "").await;
+    assert_eq!((all.events.len(), all.next_after_id), (5, None));
+
     for (query, message, path) in [
         (
-            "limit=201",
-            "Number must be less than or equal to 200",
+            "limit=1001",
+            "Number must be less than or equal to 1000",
             "limit",
         ),
         (
@@ -1171,7 +1138,11 @@ async fn the_search_corpus_pages_by_update_time() {
             "Number must be greater than or equal to 1",
             "limit",
         ),
-        ("offset=x", "Expected number, received nan", "offset"),
+        (
+            "afterId=",
+            "String must contain at least 1 character(s)",
+            "afterId",
+        ),
     ] {
         let error = ok(user
             .get(&format!("/api/events/search-corpus?{query}"))
@@ -1183,6 +1154,32 @@ async fn the_search_corpus_pages_by_update_time() {
             "{query}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_corpus_page_ends_early_once_its_content_is_large() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let calendar = calendar_id(&mut user, "Work").await;
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let request = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
+        ids.push(create_event(&mut user, &request).await.id.0);
+    }
+    ids.sort();
+    sqlx::query(
+        "UPDATE calendar_event SET encrypted_content = repeat('x', 5 * 1024 * 1024) WHERE id = $1",
+    )
+    .bind(&ids[0])
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    let large = corpus(&mut user, "").await;
+    assert_eq!(large.events.len(), 1);
+    assert_eq!(large.next_after_id.as_ref(), Some(&ids[0]));
+    let rest = corpus(&mut user, &format!("afterId={}", ids[0])).await;
+    assert_eq!((rest.events.len(), rest.next_after_id), (2, None));
 }
 
 #[tokio::test]
@@ -1212,11 +1209,11 @@ async fn other_users_never_see_each_others_events() {
     let found = search(&mut other, "q=meeting&blindIndexTokens=private-token").await;
     assert_eq!((found.total, found.events.len()), (0, 0));
     let indexed = corpus(&mut other, "").await;
-    assert_eq!((indexed.total, indexed.events.len()), (0, 0));
+    assert!(indexed.events.is_empty());
     let raw: Value = ok(other
         .get("/api/events/search-corpus")
         .await
         .expect_status(200)
         .and_then(|r| r.value()));
-    assert_eq!(raw, json!({"events": [], "total": 0, "nextOffset": null}));
+    assert_eq!(raw, json!({"events": [], "nextAfterId": null}));
 }
