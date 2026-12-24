@@ -34,7 +34,7 @@ function Reader({
     { html, appIsDark, emailAppearance: "auto", flipped: false, blockRemoteImages, blockTrackingPixels: true },
     confirmExternalLinks,
   );
-  return <HtmlEmailRenderer prepared={prepared} quotesShown={quotesShown} />;
+  return <HtmlEmailRenderer prepared={prepared} quotesShown={quotesShown} onClick={jest.fn()} />;
 }
 
 function renderFrame(html: string, blockRemoteImages: boolean, confirmExternalLinks = false) {

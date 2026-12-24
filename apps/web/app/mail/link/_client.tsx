@@ -16,13 +16,13 @@ import {
   openMailDocument,
   openMailLinkTarget,
   resolveMailLink,
+  shownMailLinkUrl,
   takeMailLinkFragment,
   type MailLink,
 } from "@/lib/mail/mail-link-handoff";
 
 const EXPIRED_MESSAGE = "This link has expired. Open it again from the message.";
 const INVALID_MAILTO_MESSAGE = "This email link can't be opened.";
-const SHOWN_URL_MAX_LENGTH = 300;
 
 type MailLinkPageState =
   | { status: "resolving" }
@@ -106,9 +106,7 @@ export function MailLinkPageContent() {
                 ))}
               </div>
               <p className="mt-4 text-xs break-all text-muted-foreground">
-                {state.url.length > SHOWN_URL_MAX_LENGTH
-                  ? `${state.url.slice(0, SHOWN_URL_MAX_LENGTH)}…`
-                  : state.url}
+                {shownMailLinkUrl(state.url)}
               </p>
               {state.status === "unsubscribe" ? (
                 // RFC 8058's request is exactly this form post; it replaces the page so the sender's answer shows here.

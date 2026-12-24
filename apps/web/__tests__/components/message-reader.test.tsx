@@ -472,6 +472,31 @@ describe("MessageReader — email header", () => {
   });
 });
 
+describe("MessageReader — links", () => {
+  it("asks before a clicked link opens, and opens it in a tab without an opener", () => {
+    const open = jest.spyOn(window, "open").mockReturnValue(null);
+    render({ plaintext: "Read https://example.com/news?utm_source=mail&id=1 today" });
+    const click = (element: Element | null | undefined) =>
+      act(() => {
+        element?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+    const link = () => container.querySelector('a[href*="/mail/link#"]');
+    const button = (name: string) => [...document.querySelectorAll('[role="dialog"] button')].find(({ textContent }) => textContent === name);
+
+    click(link());
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Opens example.com.");
+    click(button("Cancel"));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+
+    click(link());
+    click(button("Open link"));
+    expect(open).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/example\.com\/news/), "_blank", "noopener,noreferrer");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    open.mockRestore();
+  });
+});
+
 describe("MessageReader — linked calendar event", () => {
   it("replaces Solace reminder mail with decrypted event details", async () => {
     await act(async () => {

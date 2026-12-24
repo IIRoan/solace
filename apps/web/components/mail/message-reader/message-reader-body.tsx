@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { usePrefersReducedMotion } from "@workspace/ui/hooks";
 import {
   Ellipsis,
@@ -12,6 +12,7 @@ import { limitTextLinks, splitTextLinks } from "@workspace/calendar-core";
 import {
   addTrustedSender,
 } from "@/lib/mail/mail-display-settings";
+import { takeMailLinkClick } from "@/lib/mail/mail-link-handoff";
 import { EventReminderSection } from "./event-reminder-section";
 import {
   EventReminderMessageBody,
@@ -21,6 +22,7 @@ import { fadeInMailReaderContent } from "@/components/mail/mail-app/mail-reader-
 import { LoadError } from "@/components/load-error";
 import { MessageBodyPending } from "@/components/mail/message-body-pending";
 import { HtmlEmailRenderer } from "./html-email-renderer";
+import { MailLinkDialog, type MailLinkDialogState } from "./mail-link-dialog";
 import { MailPage } from "./mail-page";
 import { MessageReaderCalendarCards } from "./message-reader-calendar-cards";
 import { MessageReaderSimpleLoginSection } from "./message-reader-simplelogin";
@@ -106,10 +108,12 @@ function LinkedPlainText({
   text,
   limit,
   confirmExternalLinks,
+  onLinkClick,
 }: {
   text: string;
   limit: number | null;
   confirmExternalLinks: boolean;
+  onLinkClick: (event: MouseEvent) => void;
 }) {
   const rewriteLink = useMailLinkRewriter(limit === null ? text : text.slice(0, limit), confirmExternalLinks);
   const parts = splitTextLinks(text);
@@ -120,6 +124,7 @@ function LinkedPlainText({
         href={rewriteLink({ href, text: part }) ?? href}
         target="_blank"
         rel="noopener noreferrer"
+        onClick={(event) => onLinkClick(event.nativeEvent)}
         className="cursor-pointer text-accent underline underline-offset-2 hover:decoration-2"
       >
         {part}
@@ -134,11 +139,13 @@ function PlainTextBody({
   text,
   expanded,
   confirmExternalLinks,
+  onLinkClick,
   onToggle,
 }: {
   text: string | null;
   expanded: boolean;
   confirmExternalLinks: boolean;
+  onLinkClick: (event: MouseEvent) => void;
   onToggle: () => void;
 }) {
   if (text === null) {
@@ -156,6 +163,7 @@ function PlainTextBody({
           text={text}
           limit={long && !expanded ? PLAINTEXT_COLLAPSE_THRESHOLD : null}
           confirmExternalLinks={confirmExternalLinks}
+          onLinkClick={onLinkClick}
         />
         {long && !expanded ? "…" : null}
       </div>
@@ -188,7 +196,12 @@ function resolveBodyKind(controller: MessageReaderController, view: MessageReade
   return view.renderAsHtml ? "html" : "text";
 }
 
-function MailBody({ controller, view, kind }: BodyProps & { kind: BodyKind }) {
+function MailBody({
+  controller,
+  view,
+  kind,
+  onLinkClick,
+}: BodyProps & { kind: BodyKind; onLinkClick: (event: MouseEvent) => void }) {
   const { isDark, showQuote, isBodyExpanded, dispatchChrome } = controller;
   if (kind === "pending") {
     return (
@@ -204,6 +217,7 @@ function MailBody({ controller, view, kind }: BodyProps & { kind: BodyKind }) {
         text={view.displayText ? (showQuote ? view.displayText : view.plaintextBody) : null}
         expanded={isBodyExpanded}
         confirmExternalLinks={controller.displaySettings.confirmExternalLinks}
+        onLinkClick={onLinkClick}
         onToggle={() => dispatchChrome({ type: "toggle", field: "isBodyExpanded" })}
       />
     );
@@ -215,6 +229,7 @@ function MailBody({ controller, view, kind }: BodyProps & { kind: BodyKind }) {
           key={view.message.id}
           prepared={view.prepared}
           quotesShown={showQuote}
+          onClick={onLinkClick}
         />
       ) : kind === "reminder" && view.eventReminderView ? (
         <EventReminderMessageBody reminder={view.eventReminderView} isDark={isDark} />
@@ -263,6 +278,11 @@ export function MessageReaderBody({ controller, view }: BodyProps) {
   const kind = resolveBodyKind(controller, view);
   const bodyPending = kind === "pending";
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [linkDialog, setLinkDialog] = useState<MailLinkDialogState | null>(null);
+  const onLinkClick = (event: MouseEvent) => {
+    const link = takeMailLinkClick(event);
+    if (link) setLinkDialog({ open: true, link });
+  };
   const prefersReducedMotion = usePrefersReducedMotion();
   const wasPendingRef = useRef(bodyPending);
 
@@ -296,10 +316,13 @@ export function MessageReaderBody({ controller, view }: BodyProps) {
           </>
         )}
         <div ref={bodyRef}>
-          <MailBody controller={controller} view={view} kind={kind} />
+          <MailBody controller={controller} view={view} kind={kind} onLinkClick={onLinkClick} />
           <MailQuoteToggle controller={controller} view={view} kind={kind} />
         </div>
       </MailPage>
+      {linkDialog ? (
+        <MailLinkDialog state={linkDialog} onClose={() => setLinkDialog({ ...linkDialog, open: false })} />
+      ) : null}
     </>
   );
 }

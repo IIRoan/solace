@@ -110,6 +110,60 @@ test("send encrypted mail to self, then receive and decrypt it", async ({
   await expect(row).toHaveAccessibleName(/Playwright message.*Unread/);
 });
 
+test("ask before opening a link in a mail, in the mail and in a tab of its own", async ({ page }) => {
+  const { email, password } = readFixture();
+  const destination = "https://www.example.com/playwright-link";
+  await independentClient(page.context(), "192.0.2.214");
+  await page.context().route("https://www.example.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Playwright destination</title>" }),
+  );
+  await signIn(page, email, password, "/mail");
+  await page.getByRole("button", { name: "Compose" }).click();
+  const compose = page.getByRole("dialog", { name: "New mail" });
+  await compose.getByRole("combobox", { name: "To" }).fill(email);
+  await compose.getByRole("combobox", { name: "To" }).press("Enter");
+  await compose.getByRole("textbox", { name: "Subject" }).fill("Playwright link");
+  await compose.getByRole("textbox", { name: "Message body" }).fill(`Read ${destination} today`);
+  await compose.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(compose).toBeHidden();
+  const row = page.getByRole("main").getByRole("button", { name: /Playwright link/ }).first();
+  await expect(async () => {
+    await page.getByRole("button", { name: "Filter and actions" }).click();
+    await page.getByRole("menuitem", { name: "Refresh" }).click();
+    await expect(row).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
+  await row.click();
+
+  const link = page.frameLocator('iframe[title="Email body"]').getByRole("link", { name: destination });
+  const dialog = page.getByRole("dialog", { name: "Open this link?" });
+  await link.click();
+  await expect(dialog).toContainText("Opens www.example.com.");
+  await expect(dialog).toContainText(destination);
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expectNoSeriousViolations(page, `mail-link-dialog-${colorScheme}`);
+  }
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(page.context().pages()).toHaveLength(1);
+
+  await link.click();
+  const opened = page.waitForEvent("popup");
+  await dialog.getByRole("button", { name: "Open link" }).click();
+  await expect(await opened).toHaveURL(destination);
+  await expect(dialog).toBeHidden();
+
+  // Signed in, the page's session check used to mount it twice, and the second time had no link left to ask about.
+  const checked = page.context().waitForEvent("page");
+  await link.click({ modifiers: ["ControlOrMeta"] });
+  const tab = await checked;
+  await expect(tab.getByRole("heading", { name: "Open this link?" })).toBeVisible();
+  await expect(tab).toHaveURL(/\/mail\/link$/);
+  await expectNoSeriousViolations(tab, "mail-link-page");
+  await tab.getByRole("button", { name: "Open link" }).click();
+  await expect(tab).toHaveURL(destination);
+});
+
 test("say who the mail server refused, and keep a message nobody would get", async ({ page }) => {
   const { email, password } = readFixture();
   const refused = "robin@refused.example.com";

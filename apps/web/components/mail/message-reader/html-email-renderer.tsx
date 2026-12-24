@@ -15,9 +15,12 @@ const FRAME_STYLE = { canvas: "transparent", padding: READER_PAGE_PADDING, fontS
 export function HtmlEmailRenderer({
   prepared,
   quotesShown,
+  onClick,
 }: {
   prepared: PreparedMailReader;
   quotesShown: boolean;
+  /** Hears clicks in the frame; a browser that keeps them from the page follows the link instead. */
+  onClick: (event: MouseEvent) => void;
 }) {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [height, setHeight] = useState<number | null>(null);
@@ -51,6 +54,7 @@ export function HtmlEmailRenderer({
         controlsRef.current?.dispose();
         controlsRef.current = connectMailReaderFrame(frame, { onHeight: setHeight });
         controlsRef.current?.setQuotesShown(quotesShown);
+        frame.contentDocument?.addEventListener("click", onClick);
         if (hasLoaded) return;
         setHasLoaded(true);
         fadeInMailReaderContent(frame, prefersReducedMotion);

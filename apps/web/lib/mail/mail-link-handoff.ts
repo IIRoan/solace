@@ -5,6 +5,7 @@ export const MAIL_LINK_CHANNEL = "solace:mail-link";
 export const MAIL_LINK_PATH = "/mail/link";
 export const MAIL_LINK_REGISTRY_LIMIT = 2_000;
 const MAIL_LINK_TEXT_MAX_LENGTH = 512;
+const SHOWN_URL_MAX_LENGTH = 300;
 
 /** An `unsubscribe` link is an RFC 8058 one-click target, and its `text` is the receiving address. */
 export type MailLink = { href: string; text: string; kind?: "unsubscribe" };
@@ -111,6 +112,26 @@ export function canonicalMailLinkUrl(href: string): URL | null {
   } catch {
     return null;
   }
+}
+
+/** A web link the reader asks about in a dialog, by its canonical address. */
+export type OpenedMailLink = { url: string; text: string };
+
+/** Takes over a plain click on a handed-off web link; every other click still follows the link to `/mail/link`. */
+export function takeMailLinkClick(event: MouseEvent): OpenedMailLink | null {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
+  // The mail's frame is another realm, so an instanceof check would refuse its elements.
+  const href = (event.target as Element | null)?.closest("a[href]")?.getAttribute("href");
+  const prefix = mailLinkHandoffUrl("");
+  const link = href?.startsWith(prefix) ? registry.get(href.slice(prefix.length)) : undefined;
+  const url = link && canonicalMailLinkUrl(link.href);
+  if (!url) return null;
+  event.preventDefault();
+  return { url: url.href, text: link.text };
+}
+
+export function shownMailLinkUrl(url: string): string {
+  return url.length > SHOWN_URL_MAX_LENGTH ? `${url.slice(0, SHOWN_URL_MAX_LENGTH)}…` : url;
 }
 
 /** Replaces the link page, so the destination gets no opener and, with the page's no-referrer policy, no referrer. */
