@@ -781,9 +781,8 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  labels:
-    recurring-job-group.longhorn.io/solace-backup: enabled
-    recurring-job.longhorn.io/source: enabled
+  annotations:
+    k8up.io/backup: 'true'
   name: mail-objects
   namespace: solace-mail
 spec:
@@ -792,7 +791,7 @@ spec:
   resources:
     requests:
       storage: 4Gi
-  storageClassName: solace-s3-encrypted
+  storageClassName: local-path
   volumeMode: Filesystem
 ---
 apiVersion: v1
@@ -971,5 +970,5 @@ spec:
   storage:
     resizeInUseVolumes: true
     size: 4Gi
-    storageClass: solace-pg-encrypted
+    storageClass: local-path
   switchoverDelay: 45
