@@ -1,9 +1,11 @@
 //! An attendee's answer to an invitation copy: the reply to the organizer, and the hidden tombstone a decline leaves.
 
+use sea_orm::TransactionTrait;
 use solace_api_types::events::{RsvpDeleted, RsvpRequest, RsvpResult, RsvpStatus};
 
 use super::{queries, view};
 use crate::auth::guard::RouteUser;
+use crate::calendars::queries as calendars;
 use crate::error::AppError;
 use crate::http::zod::js_trim;
 use crate::instant;
@@ -24,23 +26,28 @@ pub async fn answer(
     event_id: &str,
     request: &RsvpRequest,
 ) -> Result<RsvpResult, AppError> {
-    respond(state, user, event_id, request.status).await
+    respond(state, user, event_id, request.status, true).await
 }
 
-/// `respondToInvitation`: sets the caller's attendee status, replies to the organizer, and moves the copy.
+/// `respondToInvitation`: sets the caller's attendee status, moves the copy, and replies to the organizer; a declined copy goes unless `keeps_declined`.
 pub async fn respond(
     state: &AppState,
     user: &RouteUser,
     event_id: &str,
     status: RsvpStatus,
+    keeps_declined: bool,
 ) -> Result<RsvpResult, AppError> {
     let user_email = js_trim(&user.email).to_lowercase();
-    let event = queries::find(&state.db, &user.id, event_id)
+    // One transaction that holds the account, so an answer from another device is never mixed into this one.
+    let transaction = state.db.begin().await?;
+    calendars::lock_owner(&transaction, &user.id).await?;
+    queries::lock(&transaction, &user.id, event_id).await?;
+    let event = queries::find(&transaction, &user.id, event_id)
         .await?
         .filter(|event| event.subscription_id.is_none())
         .ok_or(AppError::EventNotFound)?;
     let participants =
-        queries::participants_with_users(&state.db, std::slice::from_ref(&event.id)).await?;
+        queries::participants_with_users(&transaction, std::slice::from_ref(&event.id)).await?;
     let attendee = participants
         .iter()
         .map(|(row, _)| row)
@@ -58,9 +65,9 @@ pub async fn respond(
         })?;
     if status != RsvpStatus::Declined {
         // Clients seed their own calendars now, so an account can have none to accept into.
-        let settings = crate::settings::queries::find(&state.db, &user.id).await?;
+        let settings = crate::settings::queries::find(&transaction, &user.id).await?;
         let target = resolve_accepted_invitation_target_calendar(
-            &state.db,
+            &transaction,
             &user.id,
             None,
             settings.as_ref(),
@@ -73,7 +80,7 @@ pub async fn respond(
             })?;
         if event.calendar_id != target.id {
             queries::move_to_calendar(
-                &state.db,
+                &transaction,
                 &user.id,
                 vec![event.id.clone()],
                 &target.id,
@@ -82,8 +89,26 @@ pub async fn respond(
             .await?;
         }
     }
+    queries::set_participant_status(&transaction, attendee.clone(), status.as_str()).await?;
+    let kept = if status == RsvpStatus::Declined {
+        queries::delete_reminders(&transaction, vec![event.id.clone()]).await?;
+        queries::delete_notification_logs(&transaction, None, vec![event.id.clone()]).await?;
+        if keeps_declined {
+            let staging = resolve_invitation_staging_calendar(&transaction, &user.id).await?;
+            queries::stage_declined(&transaction, &event.id, &staging.id, instant::now()).await?;
+        } else {
+            queries::delete(&transaction, &user.id, vec![event.id.clone()]).await?;
+        }
+        None
+    } else {
+        let kept = queries::find(&transaction, &user.id, event_id).await?;
+        let kept = kept.ok_or(AppError::EventNotFound)?;
+        // Read here, because its calendar can be gone by the time the mail is out.
+        Some(view::one(&transaction, &kept).await?)
+    };
+    transaction.commit().await?;
+    // The organizer hears of an answer only once it is stored.
     let uid = export::uid(&event.id, event.external_id.as_deref());
-    queries::set_participant_status(&state.db, attendee.clone(), status.as_str()).await?;
     let organizer = participants
         .iter()
         .map(|(row, _)| row)
@@ -110,25 +135,8 @@ pub async fn respond(
         )
         .await;
     }
-    if status == RsvpStatus::Declined {
-        queries::delete_reminders(&state.db, vec![event.id.clone()]).await?;
-        queries::delete_notification_logs(&state.db, None, vec![event.id.clone()]).await?;
-        let staging = resolve_invitation_staging_calendar(&state.db, &user.id).await?;
-        queries::stage_declined(&state.db, &event.id, &staging.id, instant::now()).await?;
-        return Ok(RsvpResult::Deleted(RsvpDeleted { deleted: true }));
-    }
-    let updated = queries::find(&state.db, &user.id, event_id)
-        .await?
-        .ok_or(AppError::EventNotFound)?;
-    Ok(RsvpResult::Event(Box::new(
-        view::one(&state.db, &updated).await?,
-    )))
-}
-
-/// `purgeInvitationEventRecord`: a declined copy the attendee deleted leaves no row behind.
-pub async fn purge(state: &AppState, user: &RouteUser, event_id: &str) -> Result<(), AppError> {
-    queries::delete_reminders(&state.db, vec![event_id.to_owned()]).await?;
-    queries::delete_notification_logs(&state.db, Some(&user.id), vec![event_id.to_owned()]).await?;
-    queries::delete(&state.db, &user.id, vec![event_id.to_owned()]).await?;
-    Ok(())
+    Ok(match kept {
+        Some(event) => RsvpResult::Event(Box::new(event)),
+        None => RsvpResult::Deleted(RsvpDeleted { deleted: true }),
+    })
 }

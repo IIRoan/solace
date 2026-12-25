@@ -30,6 +30,10 @@ export function describeEventSaveError(error: unknown): string {
   if (isNetworkError(error))
     return "Network error - please check your connection and try again";
 
+  // A refusal that names no field is about something else, such as a calendar deleted meanwhile, and says so itself.
+  if (isApiError(error) && error.code === "VALIDATION" && !error.details)
+    return error.message;
+
   switch (isApiError(error) ? error.code : undefined) {
     case "DUPLICATE_REMINDERS":
       return "Cannot have multiple notifications for the same time. Please remove duplicate notification times.";

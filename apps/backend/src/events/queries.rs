@@ -274,6 +274,16 @@ pub async fn lock_series<C: ConnectionTrait>(
     }
 }
 
+/// Locks one of the owner's events for the transaction, so what is read of it next stays true until the commit.
+pub async fn lock<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    id: &str,
+) -> Result<(), sea_orm::DbErr> {
+    let own = Condition::all().add(calendar_event::Column::Id.eq(id));
+    lock_series(db, user_id, ids_where(own)).await
+}
+
 pub async fn active_category<C: ConnectionTrait>(
     db: &C,
     user_id: &str,

@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use reqwest::Method;
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::events::{Event, InvitationContent, ParticipantInput, ParticipantStatus};
@@ -10,6 +11,7 @@ use solace_api_types::recurring::{
     RecurrenceRuleInput, RecurrenceScope, RecurrenceValidation, RecurringDeleteAction,
     RecurringDeleted, RecurringUpdates, ValidateRecurrenceRequest,
 };
+use sqlx::Connection;
 
 use crate::event_fixtures::{
     StoredContent, assert_no_mail, calendar_id, create_event, encrypted_event, insert_calendar,
@@ -17,7 +19,8 @@ use crate::event_fixtures::{
     stored_content, to_json, unfold,
 };
 use crate::helpers::{
-    TestApp, TestUser, count, expect_unauthorized, expect_unknown_field, hex, ok, until_blocked,
+    TestApp, TestUser, at_once, count, expect_unauthorized, expect_unknown_field, hex, hold, ok,
+    until_blocked, until_waiting,
 };
 use crate::notifications::{lead_ciphertext, title_ciphertext};
 
@@ -3586,4 +3589,59 @@ async fn the_half_a_split_makes_keeps_the_exceptions_of_its_occurrences() {
         ],
         "an occurrence put on a deleted day shows, and the changed one still shows once"
     );
+}
+
+#[tokio::test]
+async fn a_series_split_on_many_devices_at_once_is_split_once() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await.id.0;
+    let day = "2099-03-16T09:00:00.000Z";
+    let mut statuses = at_once(
+        &owner,
+        (0..8).map(|_| {
+            let edit = edit_request("this_and_future", Some(day), RecurringUpdates::default());
+            let path = format!("/api/recurring/event/{series}");
+            (Method::PUT, path, Some(to_json(&edit)))
+        }),
+    )
+    .await;
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409, 409, 409, 409, 409, 409, 409]);
+    let list = list_events(&mut owner, day, "2099-03-17T00:00:00.000Z").await;
+    assert_eq!(list.events.len(), 1);
+}
+
+#[tokio::test]
+async fn a_series_edited_while_its_calendar_is_emptied_keeps_the_edit() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let kept = calendar_id(&mut owner, "Work").await;
+    let emptied = calendar_id(&mut owner, "Family").await;
+    // Another event being added holds the calendar's key, so the delete waits before it has the calendar.
+    let key = "SELECT id FROM calendar WHERE id = $1 FOR KEY SHARE";
+    let adding = hold(&app, key, &emptied).await;
+    let mut laptop = owner.agent.clone();
+    let path = format!("/api/calendars/{emptied}?action=move_events&targetCalendarId={kept}");
+    let emptying = tokio::spawn(async move { laptop.delete(&path).await });
+    until_waiting(&app.db, 1).await;
+    let series = weekly_series(&mut owner, &emptied).await.id.0;
+    let row = "SELECT id FROM calendar_event WHERE id = $1 FOR UPDATE";
+    let holding = hold(&app, row, &series).await;
+    let mut phone = owner.agent.clone();
+    let day = Some("2099-03-16T09:00:00.000Z");
+    let body = to_json(&edit_request("this_only", day, RecurringUpdates::default()));
+    let path = format!("/api/recurring/event/{series}");
+    let editing = tokio::spawn(async move { phone.put(&path, body).await });
+    until_waiting(&app.db, 2).await;
+    adding.close().await.expect("let go");
+    // Both now wait for the series, the delete with the calendar the edit needs next.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    holding.close().await.expect("let go");
+    for request in [emptying, editing] {
+        ok(ok(request.await.expect("request")).expect_status(200));
+    }
+    let events = "SELECT count(*) FROM calendar_event WHERE calendar_id = $1";
+    assert_eq!(count(&app.db, events, &kept).await, 2);
 }

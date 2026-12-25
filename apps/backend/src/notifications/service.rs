@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use sea_orm::{Set, TransactionTrait};
+use sea_orm::{ConnectionTrait, Set, TransactionTrait};
 use solace_api_types::notifications::{
     CreatedNotification, EventNotification, EventNotificationList, EventNotifications,
     NotificationDeleteData, NotificationDeleteResult, NotificationSetting, NotificationType,
@@ -20,18 +20,28 @@ use crate::instant;
 use crate::state::AppState;
 
 /// `validateEventOwnership`: recurring instances and synced events have no reminders of their own.
-async fn owned_event(
-    state: &AppState,
+async fn owned_event<C: ConnectionTrait>(
+    db: &C,
     user: &RouteUser,
     event_id: &str,
 ) -> Result<Option<calendar_event::Model>, AppError> {
     if series_id(event_id) != event_id {
         return Ok(None);
     }
-    let event = events::find(&state.db, &user.id, event_id)
+    let event = events::find(db, &user.id, event_id)
         .await?
         .ok_or(AppError::EventNotFound)?;
     Ok((!event.is_synced).then_some(event))
+}
+
+/// The same event, locked so it cannot move away from the reminders written for it.
+async fn locked_event<C: ConnectionTrait>(
+    db: &C,
+    user: &RouteUser,
+    event_id: &str,
+) -> Result<Option<calendar_event::Model>, AppError> {
+    events::lock(db, &user.id, event_id).await?;
+    owned_event(db, user, event_id).await
 }
 
 fn dto(row: event_notification::Model) -> EventNotification {
@@ -56,7 +66,7 @@ pub async fn get(
     user: &RouteUser,
     event_id: &str,
 ) -> Result<EventNotifications, AppError> {
-    let notifications = match owned_event(state, user, event_id).await? {
+    let notifications = match owned_event(&state.db, user, event_id).await? {
         Some(_) => queries::for_event(&state.db, &user.id, event_id).await?,
         None => Vec::new(),
     };
@@ -77,7 +87,8 @@ pub async fn seal(
     event_id: &str,
     request: SealEventRemindersRequest,
 ) -> Result<SealedReminders, AppError> {
-    if owned_event(state, user, event_id).await?.is_none() {
+    let transaction = state.db.begin().await?;
+    if locked_event(&transaction, user, event_id).await?.is_none() {
         return Ok(SealedReminders { updated: 0 });
     }
     let leads: HashMap<i32, String> = request
@@ -85,7 +96,6 @@ pub async fn seal(
         .into_iter()
         .map(|lead| (lead.minutes_before, lead.encrypted_lead))
         .collect();
-    let transaction = state.db.begin().await?;
     let updated = queries::seal_pending(
         &transaction,
         event_id,
@@ -107,7 +117,8 @@ pub async fn set(
     settings: Vec<NotificationSetting>,
     encrypted_display_title: Option<Option<String>>,
 ) -> Result<NotificationUpdateResult, AppError> {
-    let Some(event) = owned_event(state, user, event_id).await? else {
+    let transaction = state.db.begin().await?;
+    let Some(event) = locked_event(&transaction, user, event_id).await? else {
         return Ok(NotificationUpdateResult {
             success: true,
             message: "No notifications to update for this event type".into(),
@@ -126,7 +137,7 @@ pub async fn set(
         .filter(|s| s.is_enabled && s.notification_type == NotificationType::Email)
         .map(|s| s.minutes_before)
         .min();
-    let stored = events::reminders(&state.db, event_id).await?;
+    let stored = events::reminders(&transaction, event_id).await?;
     // A save without a title keeps the newest stored one.
     let display_title = match encrypted_display_title {
         Some(title) => title,
@@ -202,7 +213,6 @@ pub async fn set(
             is_enabled: true,
         });
     }
-    let transaction = state.db.begin().await?;
     queries::set_event_reminder(&transaction, &user.id, &event.id, reminder_minutes).await?;
     queries::delete_for_event(&transaction, event_id).await?;
     queries::insert(&transaction, rows).await?;
@@ -232,7 +242,8 @@ pub async fn delete(
     user: &RouteUser,
     event_id: &str,
 ) -> Result<NotificationDeleteResult, AppError> {
-    let Some(event) = owned_event(state, user, event_id).await? else {
+    let transaction = state.db.begin().await?;
+    let Some(event) = locked_event(&transaction, user, event_id).await? else {
         return Ok(NotificationDeleteResult {
             success: true,
             message: "No notifications to delete for this event type".into(),
@@ -240,7 +251,6 @@ pub async fn delete(
             deleted_count: Some(0),
         });
     };
-    let transaction = state.db.begin().await?;
     let deleted = queries::delete_for_event(&transaction, event_id).await?;
     queries::set_event_reminder(&transaction, &user.id, &event.id, None).await?;
     transaction.commit().await?;

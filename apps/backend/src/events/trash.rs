@@ -58,6 +58,8 @@ pub async fn trash_events<C: ConnectionTrait>(
     let chosen_rows = Condition::all()
         .add(calendar_event::Column::UserId.eq(user_id))
         .add(calendar_event::Column::Id.is_in(root_ids.to_vec()));
+    // The account first, because other requests hold several of its events in another order.
+    calendars::lock_owner(db, user_id).await?;
     // Deleting an occurrence of its own also changes the exception that names it.
     queries::lock_series(db, user_id, queries::series_of(chosen_rows)).await?;
     // A racing delete or update waits here, so a second delete finds the rows gone and trashes nothing.

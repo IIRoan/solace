@@ -4,7 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use solace_api_tests::Result;
-use solace_api_tests::client::{Agent, ApiResponse, ClientKind};
+use solace_api_tests::client::{Agent, ApiResponse, CURRENT_ENCRYPTION_HEADERS, ClientKind};
 use solace_api_tests::env::{
     BackendTarget, DEVELOPMENT_FRONTEND_URL, PRODUCTION_BACKEND_URL, PRODUCTION_FRONTEND_URL,
     TestEnv,
@@ -16,8 +16,8 @@ use solace_api_tests::stalwart::{REGISTRY, admin_jmap};
 use solace_api_types::auth::AuthError;
 use solace_server::config::Config;
 use solace_server::db::scratch::ScratchDatabase;
-use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{Connection, PgPool};
 
 /// `NODE_ENV` of the backend under test (`TEST_BACKEND_MODE`); production changes cookie names and attributes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,6 +511,24 @@ pub async fn count(db: &PgPool, sql: &str, bind: &str) -> i64 {
         .expect("count query")
 }
 
+/// Sends every request at the same moment, each from a device of its own, and returns the statuses.
+pub async fn at_once(
+    user: &TestUser,
+    requests: impl IntoIterator<Item = (reqwest::Method, String, Option<Value>)>,
+) -> Vec<u16> {
+    let mut sending = tokio::task::JoinSet::new();
+    for (method, path, body) in requests {
+        let mut device = user.agent.clone();
+        sending.spawn(async move {
+            let answer = device
+                .send(method, &path, body, &CURRENT_ENCRYPTION_HEADERS)
+                .await;
+            ok(answer).status.as_u16()
+        });
+    }
+    sending.join_all().await
+}
+
 /// Waits until `request` is held up by the transaction of backend `pid`, or answered without it.
 pub async fn until_blocked<T>(db: &PgPool, pid: i32, request: &tokio::task::JoinHandle<T>) {
     for attempt in 0.. {
@@ -527,6 +545,37 @@ pub async fn until_blocked<T>(db: &PgPool, pid: i32, request: &tokio::task::Join
         assert!(attempt < 1200, "the request never reached the series");
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
+}
+
+/// Locks the row `sql` selects as another device's change of it does, until the returned connection closes.
+pub async fn hold(app: &TestApp, sql: &str, id: &str) -> sqlx::PgConnection {
+    let mut device = sqlx::PgConnection::connect(&app.database_url)
+        .await
+        .expect("connection");
+    sqlx::query("BEGIN")
+        .execute(&mut device)
+        .await
+        .expect("begin");
+    let held = sqlx::query(sql).bind(id).fetch_all(&mut device).await;
+    assert_eq!(held.expect("hold a row").len(), 1);
+    device
+}
+
+/// Waits until `waiting` queries on this database are held up by another transaction.
+pub async fn until_waiting(db: &PgPool, waiting: i64) {
+    let blocked =
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'";
+    let database: String = sqlx::query_scalar("SELECT current_database()::text")
+        .fetch_one(db)
+        .await
+        .expect("database name");
+    for _ in 0..1200 {
+        if count(db, blocked, &database).await >= waiting {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("never {waiting} blocked queries");
 }
 
 /// Turns a request failure into a test failure with the server's answer.

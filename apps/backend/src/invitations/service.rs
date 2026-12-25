@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use sea_orm::{ConnectionTrait, Set};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Set, TransactionSession, TransactionTrait};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use solace_api_types::events::{
@@ -58,8 +58,8 @@ pub async fn resolve_accepted_invitation_target_calendar<C: ConnectionTrait>(
     queries::first_writable_calendar(db, user_id).await
 }
 
-/// `resolveInvitationStagingCalendar`: the hidden Invitations calendar, created on first use.
-pub async fn resolve_invitation_staging_calendar<C: ConnectionTrait>(
+/// `resolveInvitationStagingCalendar`: the hidden Invitations calendar, created on first use and only once.
+pub async fn resolve_invitation_staging_calendar<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     user_id: &str,
 ) -> Result<calendar::Model, sea_orm::DbErr> {
@@ -76,7 +76,15 @@ pub async fn resolve_invitation_staging_calendar<C: ConnectionTrait>(
         user_id: Set(user_id.to_owned()),
         ..Default::default()
     };
-    calendars::insert(db, staging).await
+    let transaction = db.begin().await?;
+    calendars::lock_owner(&transaction, user_id).await?;
+    // Another device can have made it while this one waited.
+    let staging = match queries::staging_calendar(&transaction, user_id).await? {
+        Some(existing) => existing,
+        None => calendars::insert(&transaction, staging).await?,
+    };
+    transaction.commit().await?;
+    Ok(staging)
 }
 
 /// A JMAP `Email` as mail sync fetches it: the body structure and the decoded text parts.
@@ -398,8 +406,12 @@ fn import_error_message(error: &AppError) -> String {
 }
 
 async fn cancel(state: &AppState, user_id: &str, parsed: &[ParsedEvent]) -> Result<u64, AppError> {
-    let uids = parsed.iter().map(|event| event.uid.clone()).collect();
-    Ok(queries::cancel(&state.db, user_id, uids, instant::now()).await?)
+    let uids: Vec<String> = parsed.iter().map(|event| event.uid.clone()).collect();
+    let transaction = state.db.begin().await?;
+    queries::lock_copies(&transaction, user_id, uids.clone()).await?;
+    let cancelled = queries::cancel(&transaction, user_id, uids, instant::now()).await?;
+    transaction.commit().await?;
+    Ok(cancelled)
 }
 
 struct Target<'a> {
@@ -519,19 +531,29 @@ fn user_declined(user_id: &str, rows: &[event_participant::Model]) -> bool {
         .is_some_and(|row| row.status == "declined")
 }
 
+/// Whether the organizer changed or revived the event the copy holds, whose sealed text cannot be compared.
+fn changed_since(existing: &calendar_event::Model, parsed: &ParsedEvent) -> bool {
+    let mut stored = subscriptions::stored(existing);
+    if existing.encryption_state == "encrypted" {
+        stored.title = &parsed.title;
+        stored.description = parsed.description.as_deref().filter(|d| !d.is_empty());
+        stored.location = parsed.location.as_deref().filter(|l| !l.is_empty());
+    }
+    existing.is_cancelled || parse::is_modified(&stored, parsed)
+}
+
 async fn apply_attendee_status(
-    state: &AppState,
+    db: &DatabaseTransaction,
     options: &Ingest,
     event_id: &str,
 ) -> Result<(), AppError> {
     if let (Some(status), Some(email)) = (options.status, options.attendee_email.as_deref()) {
-        queries::set_status_by_email(&state.db, event_id, email, status.as_str(), instant::now())
-            .await?;
+        queries::set_status_by_email(db, event_id, email, status.as_str(), instant::now()).await?;
     }
     Ok(())
 }
 
-/// `upsertEvents`: new UIDs become copies, changed ones are rewritten and moved to the target, and declined copies stay put unless answered again.
+/// `upsertEvents`: stores every event of a file and counts the new and the changed copies.
 async fn upsert(
     state: &AppState,
     user_id: &str,
@@ -539,88 +561,138 @@ async fn upsert(
     parsed_events: &[ParsedEvent],
     options: &Ingest,
 ) -> Result<(u64, u64), AppError> {
-    let uids = parsed_events
+    let uids: Vec<String> = parsed_events
         .iter()
         .map(|event| event.uid.clone())
         .collect();
-    let existing = queries::copies(&state.db, user_id, uids).await?;
-    let rows =
-        events::participants_by_event(&state.db, existing.iter().map(|e| e.id.clone()).collect())
-            .await?;
+    let transaction = state.db.begin().await?;
+    queries::lock_copies(&transaction, user_id, uids.clone()).await?;
+    let existing = queries::copies(&transaction, user_id, uids).await?;
+    let rows = events::participants_by_event(
+        &transaction,
+        existing.iter().map(|e| e.id.clone()).collect(),
+    )
+    .await?;
     let by_uid: HashMap<&str, &calendar_event::Model> = existing
         .iter()
         .filter_map(|event| event.external_id.as_deref().map(|uid| (uid, event)))
         .collect();
     let (mut created, mut updated) = (0, 0);
     for parsed in parsed_events {
-        let encryption = options.encryption.get(&parsed.uid);
-        let inputs = participant_inputs(parsed.participants.as_deref());
-        let Some(existing) = by_uid.get(parsed.uid.as_str()).copied() else {
-            // A new copy takes the id its content is bound to; content bound to any other id stays out.
-            let encryption = encryption.filter(|entry| is_client_entity_id(&entry.event_id.0));
-            let data = local_data(parsed, encryption, None);
-            let mut new_row = data.new_row(parsed, user_id, &target.calendar.id);
-            if let Some(entry) = encryption {
-                new_row.id = Set(entry.event_id.0.clone());
-            }
-            let row = events::insert(&state.db, new_row).await?;
-            if !inputs.is_empty() {
-                participants::sync(&state.db, &row.id, &inputs, None).await?;
-            }
-            apply_attendee_status(state, options, &row.id).await?;
-            created += 1;
-            continue;
+        let known = by_uid.get(parsed.uid.as_str()).map(|event| {
+            let people = rows.get(&event.id).map_or(&[][..], Vec::as_slice);
+            (*event, people)
+        });
+        // A savepoint, so an event the database refuses leaves the ones before it stored.
+        let savepoint = transaction.begin().await?;
+        let stored = match known {
+            Some(known) => change_copy(&savepoint, user_id, target, parsed, known, options)
+                .await
+                .map(|changed| (0, u64::from(changed))),
+            None => add_copy(&savepoint, user_id, target, parsed, options)
+                .await
+                .map(|()| (1, 0)),
         };
-        // Content bound to another row id would not open on this copy, so the copy stays readable for the sweep.
-        let encryption = encryption.filter(|entry| entry.event_id.0 == existing.id);
-        let stored = rows.get(&existing.id).map_or(&[][..], Vec::as_slice);
-        if user_declined(user_id, stored) && options.status.is_none() {
-            continue;
-        }
-        let participants_changed = parse::participants_differ(
-            &stored_participants(stored),
-            parsed.participants.as_deref(),
-        );
-        let data = local_data(parsed, encryption, Some(&existing.encryption_state));
-        let apply_encryption = encryption.is_some() && existing.encryption_state != "encrypted";
-        let event_changed = parse::is_modified(&subscriptions::stored(existing), parsed);
-        let should_update = event_changed
-            || existing.calendar_id != target.calendar.id
-            || options.status.is_some()
-            || apply_encryption;
-        if should_update {
-            let remote_id = existing.stalwart_event_id.clone();
-            let mut row: calendar_event::ActiveModel = existing.clone().into();
-            if event_changed {
-                data.apply_schedule(&mut row);
-                data.apply_content(&mut row);
-            } else if apply_encryption {
-                data.apply_content(&mut row);
+        match stored {
+            Ok((added, changed)) => {
+                savepoint.commit().await?;
+                created += added;
+                updated += changed;
             }
-            row.calendar_id = Set(target.calendar.id.clone());
-            row.stalwart_account_id = Set(target.account_id.map(str::to_owned));
-            row.stalwart_calendar_id = Set(target.calendar.stalwart_calendar_id.clone());
-            row.stalwart_synced_at = Set(remote_id.as_ref().map(|_| instant::now()));
-            row.stalwart_event_id = Set(remote_id);
-            row.stalwart_uid = Set(Some(parsed.uid.clone()));
-            events::update(&state.db, row).await?;
-            updated += 1;
-        }
-        if participants_changed {
-            participants::sync(&state.db, &existing.id, &inputs, None).await?;
-            if !should_update {
-                updated += 1;
+            Err(error) => {
+                savepoint.rollback().await?;
+                transaction.commit().await?;
+                return Err(error);
             }
         }
-        apply_attendee_status(state, options, &existing.id).await?;
     }
     let uids = parsed_events
         .iter()
         .flat_map(|event| [event.uid.clone(), event.source_uid.clone()])
         .collect();
-    let copies = queries::copies(&state.db, user_id, uids).await?;
-    link_series(&state.db, &rows_by_uid(copies), parsed_events).await?;
+    let copies = queries::copies(&transaction, user_id, uids).await?;
+    link_series(&transaction, &rows_by_uid(copies), parsed_events).await?;
+    transaction.commit().await?;
     Ok((created, updated))
+}
+
+/// A copy of an invitation the account does not have yet.
+async fn add_copy(
+    db: &DatabaseTransaction,
+    user_id: &str,
+    target: &Target<'_>,
+    parsed: &ParsedEvent,
+    options: &Ingest,
+) -> Result<(), AppError> {
+    // A new copy takes the id its content is bound to; content bound to any other id stays out.
+    let encryption = options
+        .encryption
+        .get(&parsed.uid)
+        .filter(|entry| is_client_entity_id(&entry.event_id.0));
+    let mut new_row =
+        local_data(parsed, encryption, None).new_row(parsed, user_id, &target.calendar.id);
+    if let Some(entry) = encryption {
+        new_row.id = Set(entry.event_id.0.clone());
+    }
+    let row = events::insert(db, new_row).await?;
+    let inputs = participant_inputs(parsed.participants.as_deref());
+    if !inputs.is_empty() {
+        participants::sync(db, &row.id, &inputs, None).await?;
+    }
+    apply_attendee_status(db, options, &row.id).await
+}
+
+/// Rewrites a changed copy and moves it to the target; a declined one stays put unless answered again. Returns whether anything changed.
+async fn change_copy(
+    db: &DatabaseTransaction,
+    user_id: &str,
+    target: &Target<'_>,
+    parsed: &ParsedEvent,
+    (existing, people): (&calendar_event::Model, &[event_participant::Model]),
+    options: &Ingest,
+) -> Result<bool, AppError> {
+    // Opening the mail again never undoes an answer; only a change by the organizer asks for a new one.
+    let answered = existing.calendar_id != target.calendar.id && !changed_since(existing, parsed);
+    if options.status.is_none() && (answered || user_declined(user_id, people)) {
+        return Ok(false);
+    }
+    // Content bound to another row id would not open on this copy, so the copy stays readable for the sweep.
+    let encryption = options
+        .encryption
+        .get(&parsed.uid)
+        .filter(|entry| entry.event_id.0 == existing.id);
+    let participants_changed =
+        parse::participants_differ(&stored_participants(people), parsed.participants.as_deref());
+    let data = local_data(parsed, encryption, Some(&existing.encryption_state));
+    let apply_encryption = encryption.is_some() && existing.encryption_state != "encrypted";
+    let event_changed = parse::is_modified(&subscriptions::stored(existing), parsed);
+    let should_update = event_changed
+        || existing.calendar_id != target.calendar.id
+        || options.status.is_some()
+        || apply_encryption;
+    if should_update {
+        let remote_id = existing.stalwart_event_id.clone();
+        let mut row: calendar_event::ActiveModel = existing.clone().into();
+        if event_changed {
+            data.apply_schedule(&mut row);
+            data.apply_content(&mut row);
+        } else if apply_encryption {
+            data.apply_content(&mut row);
+        }
+        row.calendar_id = Set(target.calendar.id.clone());
+        row.stalwart_account_id = Set(target.account_id.map(str::to_owned));
+        row.stalwart_calendar_id = Set(target.calendar.stalwart_calendar_id.clone());
+        row.stalwart_synced_at = Set(remote_id.as_ref().map(|_| instant::now()));
+        row.stalwart_event_id = Set(remote_id);
+        row.stalwart_uid = Set(Some(parsed.uid.clone()));
+        events::update(db, row).await?;
+    }
+    if participants_changed {
+        let inputs = participant_inputs(parsed.participants.as_deref());
+        participants::sync(db, &existing.id, &inputs, None).await?;
+    }
+    apply_attendee_status(db, options, &existing.id).await?;
+    Ok(should_update || participants_changed)
 }
 
 /// `declineIcsInvitation`: replies to the organizer and keeps a hidden declined copy, so mail never stages it again.
@@ -641,6 +713,9 @@ pub async fn decline_ics(
         return Ok(declined);
     };
     let email = own_email(user);
+    let transaction = state.db.begin().await?;
+    record_declined_tombstone(&transaction, &user.id, event, email.as_deref()).await?;
+    transaction.commit().await?;
     if let Some(email) = email.as_deref() {
         let organizer = event
             .participants
@@ -668,18 +743,18 @@ pub async fn decline_ics(
             .await;
         }
     }
-    record_declined_tombstone(state, &user.id, event, email.as_deref()).await?;
     Ok(declined)
 }
 
 /// `recordDeclinedInvitationTombstone`: the copy moves to (or is created in) the staging calendar with the user declined.
 async fn record_declined_tombstone(
-    state: &AppState,
+    db: &DatabaseTransaction,
     user_id: &str,
     parsed: &ParsedEvent,
     email: Option<&str>,
 ) -> Result<(), AppError> {
-    let staging = resolve_invitation_staging_calendar(&state.db, user_id).await?;
+    queries::lock_copies(db, user_id, vec![parsed.uid.clone()]).await?;
+    let staging = resolve_invitation_staging_calendar(db, user_id).await?;
     let mut inputs = participant_inputs(parsed.participants.as_deref());
     for input in &mut inputs {
         if email == Some(js_trim(&input.email).to_lowercase().as_str()) {
@@ -687,7 +762,7 @@ async fn record_declined_tombstone(
         }
     }
     // A tombstone only blocks re-importing the invitation, so the declined event's text is not kept.
-    let event_id = match events::by_external_id(&state.db, user_id, &parsed.uid).await? {
+    let event_id = match events::by_external_id(db, user_id, &parsed.uid).await? {
         Some(existing) => {
             let id = existing.id.clone();
             let mut row: calendar_event::ActiveModel = existing.into();
@@ -697,18 +772,18 @@ async fn record_declined_tombstone(
             row.title = Set(String::new());
             row.description = Set(None);
             row.location = Set(None);
-            events::update(&state.db, row).await?;
+            events::update(db, row).await?;
             id
         }
         None => {
             let mut data = local_data(parsed, None, None);
             data.content = Some((String::new(), None, None));
-            events::insert(&state.db, data.new_row(parsed, user_id, &staging.id))
+            events::insert(db, data.new_row(parsed, user_id, &staging.id))
                 .await?
                 .id
         }
     };
-    participants::sync(&state.db, &event_id, &inputs, None).await?;
+    participants::sync(db, &event_id, &inputs, None).await?;
     Ok(())
 }
 

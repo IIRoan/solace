@@ -8,7 +8,7 @@ use solace_api_types::ErrorResponse;
 
 use crate::{Error, Result};
 
-const CURRENT_ENCRYPTION_HEADERS: [(&str, &str); 2] = [
+pub const CURRENT_ENCRYPTION_HEADERS: [(&str, &str); 2] = [
     ("x-solace-encryption-version", "2"),
     ("x-solace-account-key-version", "2"),
 ];

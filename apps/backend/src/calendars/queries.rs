@@ -1,12 +1,12 @@
 //! Calendar rows, scoped to their owner, and the event writes calendar changes cause.
 
-use sea_orm::sea_query::{Condition, Expr};
+use sea_orm::sea_query::{Condition, Expr, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, ModelTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, Set,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 
-use crate::db::entities::{calendar, calendar_event};
+use crate::db::entities::{calendar, calendar_event, user};
 use crate::entity_metadata::MAIL_INVITATION_STAGING_CALENDAR_NAME;
 use crate::events::queries as events;
 use crate::instant;
@@ -42,6 +42,32 @@ pub async fn find<C: ConnectionTrait>(
     calendar::Entity::find()
         .filter(calendar::Column::Id.eq(id))
         .filter(calendar::Column::UserId.eq(user_id))
+        .one(db)
+        .await
+}
+
+/// Locks the account for the transaction, so its devices change its set of calendars and invitations one after another. Not `FOR UPDATE`: an event being added holds the key of its calendar and then needs the account's, and each would wait for the other.
+pub async fn lock_owner<C: ConnectionTrait>(db: &C, user_id: &str) -> Result<(), sea_orm::DbErr> {
+    user::Entity::find_by_id(user_id)
+        .lock(LockType::NoKeyUpdate)
+        .one(db)
+        .await
+        .map(|_| ())
+}
+
+/// The calendar, locked with its series so nothing is added to it until the transaction ends.
+pub async fn lock<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    id: &str,
+) -> Result<Option<calendar::Model>, sea_orm::DbErr> {
+    let within = Condition::all().add(calendar_event::Column::CalendarId.eq(id));
+    // Series first, because an edit of one locks it before it needs the calendar.
+    events::lock_series(db, user_id, events::series_of(within)).await?;
+    calendar::Entity::find()
+        .filter(calendar::Column::Id.eq(id))
+        .filter(calendar::Column::UserId.eq(user_id))
+        .lock_exclusive()
         .one(db)
         .await
 }
