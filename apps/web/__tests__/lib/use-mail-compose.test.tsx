@@ -530,6 +530,31 @@ describe("useMailCompose", () => {
     expect(mockToast).not.toHaveBeenCalled();
   });
 
+  it("Clear discards the copy autosaved while writing, but not a draft that was reopened", async () => {
+    let latest: ComposeProbeValue | null = null;
+    const closeActions = registerCloseHarness("draft-9");
+    await act(async () => {
+      root.render(
+        <MailComposeProvider mailServerLimits={fallbackMailServerLimits} quoteDateOptions={{ timeFormat: "24h" }}>
+          <ComposeProbe onReady={(value) => { latest = value; }} />
+        </MailComposeProvider>,
+      );
+    });
+    await act(async () => { latest!.openNewCompose(); });
+    await act(async () => {
+      latest!.setComposeSubject("Temp");
+      getMailComposeBridge()?.setDraftId("draft-5");
+    });
+    await act(async () => { latest!.clearCompose(); });
+    expect(closeActions.discardDraft.mock.calls).toEqual([["draft-5"]]);
+    expect(getMailComposeBridge()?.getDraftIdRef()).toBeNull();
+
+    await act(async () => { getMailComposeBridge()?.openDraftEditor({ id: "draft-6", subject: "Kept" }, { plaintext: "Hi", html: "" }); });
+    expect(latest!.composeSubject).toBe("Kept");
+    await act(async () => { latest!.clearCompose(); });
+    expect(closeActions.discardDraft).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps compose open when the draft save fails", async () => {
     let latest: ComposeProbeValue | null = null;
     const closeActions = registerCloseHarness(null);
