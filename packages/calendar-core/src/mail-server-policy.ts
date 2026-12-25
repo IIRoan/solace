@@ -515,61 +515,6 @@ export type OutgoingMessageSizeInput = {
 
 export type JmapMethodCallLike = [string, Record<string, unknown>, string];
 
-export type BlobUploadSource =
-  | {
-      kind: "bytes";
-      content: Uint8Array;
-      contentType: string;
-      filename?: string;
-    }
-  | {
-      kind: "text";
-      text: string;
-      contentType?: string;
-    };
-
-export type RegisteredBlobUpload = {
-  blobId: string;
-  size: number;
-  type: string;
-  name?: string;
-  uploadedAt: number;
-  source: BlobUploadSource;
-};
-
-export class MailBlobUploadRegistry {
-  private readonly byBlobId = new Map<string, RegisteredBlobUpload>();
-
-  register(upload: RegisteredBlobUpload): void {
-    this.byBlobId.set(upload.blobId, upload);
-  }
-
-  get(blobId: string): RegisteredBlobUpload | undefined {
-    return this.byBlobId.get(blobId);
-  }
-
-  replaceBlobId(
-    oldBlobId: string,
-    next: Pick<RegisteredBlobUpload, "blobId" | "size" | "uploadedAt">,
-  ): void {
-    const existing = this.byBlobId.get(oldBlobId);
-    if (!existing) {
-      return;
-    }
-    // Drafts still reference earlier ids, so every alias must resolve to the latest upload.
-    Object.assign(existing, next);
-    this.byBlobId.set(next.blobId, existing);
-  }
-}
-
-export function isBlobUploadExpired(
-  uploadedAt: number,
-  uploadTtlMs: number,
-  now: number = Date.now(),
-): boolean {
-  return uploadTtlMs > 0 && now - uploadedAt >= uploadTtlMs;
-}
-
 export function estimateOutgoingJmapMessageBytes(
   input: OutgoingMessageSizeInput,
 ): number {
