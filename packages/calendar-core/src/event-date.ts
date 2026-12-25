@@ -10,6 +10,7 @@ import {
   pickerDateToAllDayUtcRange,
   resolveTimezone,
   spansMultipleCalendarDays,
+  timedEventOverlapsBounds,
   utcToPickerDate,
 } from "./timezone";
 
@@ -144,17 +145,14 @@ export function getTimedTimelineEventsForDay<T extends EventDateInput>(
   options?: TimedTimelineEventsOptions,
 ): T[] {
   const resolvedTimezone = resolveTimezone(timezone);
-  const { start: dayStart, end: dayEnd } = getZonedDayUtcBounds(
-    day,
-    resolvedTimezone,
-  );
+  const bounds = getZonedDayUtcBounds(day, resolvedTimezone);
 
   return events.filter((event) => {
     if (event.allDay) return false;
 
     const start = new Date(event.start);
     const end = new Date(event.end);
-    if (!(start < dayEnd && end > dayStart)) return false;
+    if (!timedEventOverlapsBounds(start, end, bounds)) return false;
 
     return !(
       options?.excludeMultiDay &&

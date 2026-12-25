@@ -229,6 +229,16 @@ describe("getTimedTimelineEventsForDay", () => {
     ).toEqual(["timed"]);
   });
 
+  it.each(["2026-06-16T22:00:00.000Z", "2026-06-17T07:00:00.000Z"])(
+    "shows an event without length at %s on its own day only",
+    (at) => {
+      const deadline = { id: "deadline", start: at, end: at, allDay: false };
+      const days = [16, 17, 18].map((day) => new Date(2026, 5, day));
+      expect(days.map((day) => getTimedTimelineEventsForDay([deadline], day, timezone).length)).toEqual([0, 1, 0]);
+      expect(days.map((day) => eventOverlapsCalendarDay(deadline, day, timezone))).toEqual([false, true, false]);
+    },
+  );
+
   it("optionally excludes multi-day timed events", () => {
     expect(
       getTimedTimelineEventsForDay([overnight], new Date(2026, 5, 17), timezone, {
