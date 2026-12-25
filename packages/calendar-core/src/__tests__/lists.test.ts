@@ -277,7 +277,7 @@ describe("finding a saved idea", () => {
     idea("curry", at, content({ kind: "cook", title: "Weeknight curry", ingredients: [{ name: "Coconut milk", have: false }], steps: ["Simmer for ten minutes."] })),
     idea("sealed", at, null),
   ];
-  const found = (text: string) => findListIdeas(saved, text).map(({ id }) => id);
+  const found = (text: string) => findListIdeas(saved, null, DEFAULT_LIST_SECTIONS, text).map(({ id }) => id);
 
   it("looks through titles and everything else an idea says", () => {
     expect(found("harbour")).toEqual(["dinner"]);
@@ -302,7 +302,7 @@ describe("finding a saved idea", () => {
 
   it("puts ideas named so first and keeps a short word from matching half a description", () => {
     expect(found("star")).toEqual(["game"]);
-    expect(findListIdeas([idea("note", at, content({ title: "Other", note: "One star" })), ...saved], "star").map(({ id }) => id)).toEqual(["game", "note"]);
+    expect(findListIdeas([idea("note", at, content({ title: "Other", note: "One star" })), ...saved], null, DEFAULT_LIST_SECTIONS, "star").map(({ id }) => id)).toEqual(["game", "note"]);
   });
 
   it("says where an idea not named so holds the words, starting just before them", () => {
@@ -314,12 +314,13 @@ describe("finding a saved idea", () => {
     expect(mention("dinner", "zilver")).toEqual({ label: "Place", text: "Café Zilver, Example City" });
     expect(mention("dinner", "dinner table")).toEqual({ label: "To do", text: "Book a table" });
     expect(mention("game", "board game")).toEqual({ label: "Details", text: "BoardGameGeek · 2019 · 2–4 players" });
-    expect(mention("film", "zombies")).toEqual({ label: "Description", text: "…case hunts zombies." });
+    expect(mention("film", "zombies")).toEqual({ label: "Description", text: "…own case hunts zombies." });
+    expect(listIdeaMention(content({ title: "Walk", note: "Map: https://example.com/one-long-unbroken-address/harbour for tonight" }), "harbour")?.text).toBe("…https://example.com/one-long-unbroken-address/harbour for tonight");
     expect(mention("film", "nothing")).toBeNull();
   });
 
   it("marks what was typed in a title or text, accents and joined names included", () => {
-    const marked = (text: string, query: string) => markListMatches(text, query).map((part) => (part.hit ? `[${part.text}]` : part.text)).join("");
+    const marked = (text: string, query: string) => markListMatches(text, query).map((piece, index) => (index % 2 ? `[${piece}]` : piece)).join("");
     expect(marked("Café Zilver", "cafe zil")).toBe("[Café] [Zil]ver");
     expect(marked("Star Harvest", "rvest")).toBe("Star Ha[rvest]");
     expect(marked("Star Harvest", "s")).toBe("[S]tar Harvest");
@@ -327,8 +328,8 @@ describe("finding a saved idea", () => {
     expect(marked("Night Train", "")).toBe("Night Train");
   });
 
-  it("leaves the board as it is until something is typed, and never finds an idea that does not open", () => {
-    expect(found("  ")).toEqual(saved.map(({ id }) => id));
+  it("finds nothing until a word is typed, and never an idea that does not open", () => {
+    expect(found(" ! ")).toEqual([]);
     expect(found("sealed")).toEqual([]);
   });
 });

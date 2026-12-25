@@ -59,13 +59,13 @@ function TileMeta({ children }: { children: React.ReactNode }) {
 
 /** Text with the letters searched for underlined. */
 function Marked({ text, query }: { text: string; query: string }) {
-  return markListMatches(text, query).map((part, index) =>
-    part.hit ? (
-      <mark key={index} className="bg-transparent text-inherit underline decoration-2 underline-offset-[3px]">
-        {part.text}
+  return markListMatches(text, query).map((piece, index) =>
+    index % 2 ? (
+      <mark key={`${index} ${piece}`} className="bg-transparent text-inherit underline decoration-2 underline-offset-[3px]">
+        {piece}
       </mark>
     ) : (
-      part.text
+      piece
     ),
   );
 }
@@ -107,7 +107,7 @@ function TileHead({ content, query }: { content: ListItemContent; query: string 
 /** The part of a found idea that holds the words when nothing on its tile does. */
 function TileMention({ content, facts, query }: { content: ListItemContent; facts: string[]; query: string }) {
   const mention = listIdeaMention(content, query);
-  if (!mention || facts.some((fact) => markListMatches(fact, query).some((part) => part.hit))) return null;
+  if (!mention || facts.some((fact) => markListMatches(fact, query).length > 1)) return null;
   return (
     <span className="mt-1 line-clamp-3 text-[12.5px] leading-[18px]">
       {mention.label}: <Marked text={mention.text} query={query} />

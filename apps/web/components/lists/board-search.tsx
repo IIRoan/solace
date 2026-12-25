@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Search, X } from "lucide-react";
-import { LIST_STAGES, findListIdeas, groupListIdeas, type ListIdea, type ListSection } from "@workspace/calendar-core";
+import { findListIdeas, type ListIdea, type ListSection } from "@workspace/calendar-core";
 import { isShortcutBlocked } from "@workspace/ui/components/calendar/use-calendar-view-shortcuts";
 import { Button } from "@workspace/ui/components/ui/button";
 
@@ -13,12 +13,6 @@ import { ListTileMenu, type TileActions } from "./list-tile-menu";
 import { useTileGlide } from "./use-board-drag";
 
 export type BoardSearch = ReturnType<typeof useBoardSearch>;
-
-function find(ideas: readonly ListIdea[], kind: string | null, sections: readonly ListSection[], query: string) {
-  if (!query) return [];
-  const groups = groupListIdeas(ideas, kind, sections);
-  return findListIdeas(LIST_STAGES.flatMap((stage) => groups[stage]), query);
-}
 
 /** The board searching its own ideas on this device, hidden stages included; tiles glide to where each search puts them. */
 export function useBoardSearch(ideas: readonly ListIdea[], kind: string | null, sections: readonly ListSection[], areaRef: RefObject<HTMLElement | null>) {
@@ -48,12 +42,12 @@ export function useBoardSearch(ideas: readonly ListIdea[], kind: string | null, 
     document.addEventListener("keydown", listener);
     return () => document.removeEventListener("keydown", listener);
   }, [shortcuts]);
-  const found = find(ideas, kind, sections, query);
+  const found = findListIdeas(ideas, kind, sections, query);
   return {
     text,
     query,
     found,
-    elsewhere: kind && found.length === 0 ? find(ideas, null, sections, query).length : 0,
+    elsewhere: kind && found.length === 0 ? findListIdeas(ideas, null, sections, query).length : 0,
     change,
     close: () => {
       change(null);
@@ -125,7 +119,7 @@ export function BoardSearchButton({ search, label }: { search: BoardSearch; labe
       // The field keeps its focus until the click, or its blur would close the search and the click open it again.
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => (open ? search.close() : search.change(""))}
-      className="size-[38px] shrink-0 self-center rounded-[10px] text-foreground/85 max-md:size-11"
+      className="size-[38px] shrink-0 self-center rounded-[10px] text-foreground/85 max-md:ml-auto max-md:size-11"
     >
       {open ? <X aria-hidden className="size-[19px]" /> : <Search aria-hidden className="size-[19px]" />}
     </Button>

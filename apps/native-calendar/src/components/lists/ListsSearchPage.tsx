@@ -2,10 +2,8 @@ import React, { useEffect, useMemo, useRef } from "react";
 import { Image, Keyboard, StyleSheet, View, type TextInputInstance } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import {
-  LIST_STAGES,
   LIST_STAGE_LABELS,
   findListIdeas,
-  groupListIdeas,
   listSectionIcon,
   listSectionOf,
   type ListItemContent,
@@ -47,8 +45,7 @@ export function ListsSearchPage({ text, onChangeText }: { text: string; onChange
   const { ideas } = useNativeListIdeas();
   const { sections } = useNativeListSections();
   const { push } = useSheetPageNavigator();
-  const groups = groupListIdeas(ideas.data ?? [], null, sections);
-  const found = text.trim() ? findListIdeas(LIST_STAGES.flatMap((stage) => groups[stage]), text) : [];
+  const found = findListIdeas(ideas.data ?? [], null, sections, text);
 
   // Focused once the drawer has risen; coming back to results leaves the keyboard down.
   const starting = useRef(!text);

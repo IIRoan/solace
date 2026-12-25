@@ -188,18 +188,15 @@ function BoardHeader({
   return (
     <header className="flex shrink-0 flex-wrap items-baseline gap-x-2.5 px-6 pt-5 pb-3">
       <h1 className={searching ? "sr-only" : "text-[26px] leading-8 font-[650] text-foreground"}>{sectionLabel ?? "Lists"}</h1>
-      {ready && searching ? <BoardSearchField search={search} label={searchLabel} /> : null}
-      {ready && !searching ? (
+      {!ready ? null : searching ? (
+        <BoardSearchField search={search} label={searchLabel} />
+      ) : (
         <>
           <span className="text-[14px] text-muted-foreground tabular-nums">{count === 1 ? "1 idea" : `${count} ideas`}</span>
           <div className="ml-auto flex items-center gap-1 self-center max-md:order-last max-md:-ml-3 max-md:w-full">{children}</div>
         </>
-      ) : null}
-      {ready ? (
-        <div className="self-center max-md:ml-auto">
-          <BoardSearchButton search={search} label={searchLabel} />
-        </div>
-      ) : null}
+      )}
+      {ready ? <BoardSearchButton search={search} label={searchLabel} /> : null}
     </header>
   );
 }
