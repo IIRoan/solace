@@ -97,18 +97,6 @@ pub async fn owned_for_update<C: ConnectionTrait>(
     Ok(feed.map(|feed| (feed, calendar)))
 }
 
-pub async fn by_url<C: ConnectionTrait>(
-    db: &C,
-    user_id: &str,
-    url: &str,
-) -> Result<Option<calendar_subscription::Model>, sea_orm::DbErr> {
-    calendar_subscription::Entity::find()
-        .filter(calendar_subscription::Column::UserId.eq(user_id))
-        .filter(calendar_subscription::Column::Url.eq(url))
-        .one(db)
-        .await
-}
-
 /// The read-only calendar a new feed mirrors into; a sealed name replaces the readable one.
 pub async fn insert_feed_calendar<C: ConnectionTrait>(
     db: &C,
@@ -142,18 +130,17 @@ pub fn sealed_url_placeholder(id: &str) -> String {
     format!("sealed:{id}")
 }
 
-/// The feed of `calendar`, under its owner and name; a sealed URL is stored instead of the readable one, which then never reaches the row.
+/// The feed of `calendar`, under its owner and name; its readable URL never reaches the row.
 pub async fn insert_feed<C: ConnectionTrait>(
     db: &C,
     id: &str,
     calendar: &calendar::Model,
-    url: &str,
-    encrypted_url: Option<&str>,
+    encrypted_url: &str,
     sync_interval_minutes: i32,
 ) -> Result<calendar_subscription::Model, sea_orm::DbErr> {
     calendar_subscription::ActiveModel {
-        url: Set(encrypted_url.map_or_else(|| url.to_owned(), |_| sealed_url_placeholder(id))),
-        encrypted_url: Set(encrypted_url.map(str::to_owned)),
+        url: Set(sealed_url_placeholder(id)),
+        encrypted_url: Set(Some(encrypted_url.to_owned())),
         id: Set(id.to_owned()),
         name: Set(calendar.name.clone()),
         user_id: Set(calendar.user_id.clone()),
@@ -607,67 +594,12 @@ pub async fn upsert_modified_exception<C: ConnectionTrait>(
     .map(|_| ())
 }
 
-/// Active readable feeds never synced or last synced before `synced_before`, oldest first (never-synced ones last, as Postgres sorts nulls); sealed feeds sync only when a client sends their URL.
-pub async fn due<C: ConnectionTrait>(
-    db: &C,
-    synced_before: TimeDateTime,
-) -> Result<Vec<calendar_subscription::Model>, sea_orm::DbErr> {
-    calendar_subscription::Entity::find()
-        .filter(calendar_subscription::Column::IsActive.eq(true))
-        .filter(calendar_subscription::Column::EncryptedUrl.is_null())
-        .filter(
-            Condition::any()
-                .add(calendar_subscription::Column::LastSyncAt.is_null())
-                .add(calendar_subscription::Column::LastSyncAt.lt(synced_before)),
-        )
-        .order_by_asc(calendar_subscription::Column::LastSyncAt)
-        .all(db)
-        .await
-}
-
-/// Stamps a feed that is still due and that no other process synced since `seen`, returning its current row; each scheduled sync runs in one process.
-pub async fn claim_due<C: ConnectionTrait>(
-    db: &C,
-    id: &str,
-    seen: Option<TimeDateTime>,
-) -> Result<Option<calendar_subscription::Model>, sea_orm::DbErr> {
-    let unchanged = match seen {
-        Some(at) => calendar_subscription::Column::LastSyncAt.eq(at),
-        None => calendar_subscription::Column::LastSyncAt.is_null(),
-    };
-    let mut claimed = calendar_subscription::Entity::update_many()
-        .col_expr(
-            calendar_subscription::Column::LastSyncAt,
-            Expr::value(instant::now()),
-        )
-        .filter(calendar_subscription::Column::Id.eq(id))
-        .filter(calendar_subscription::Column::IsActive.eq(true))
-        .filter(calendar_subscription::Column::EncryptedUrl.is_null())
-        .filter(unchanged)
-        .exec_with_returning(db)
-        .await?;
-    Ok(claimed.pop())
-}
-
 /// Serializes mirror writes per feed until the transaction ends, so concurrent syncs never insert one UID twice.
 pub async fn lock_feed_mirror<C: ConnectionTrait>(db: &C, id: &str) -> Result<(), sea_orm::DbErr> {
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "SELECT pg_advisory_xact_lock(hashtextextended($1, 110014))",
         [id.into()],
-    ))
-    .await
-    .map(|_| ())
-}
-
-/// Deletes every feed's sync logs beyond its `keep` most recent.
-pub async fn trim_sync_logs<C: ConnectionTrait>(db: &C, keep: u32) -> Result<(), sea_orm::DbErr> {
-    db.execute_raw(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        "DELETE FROM calendar_sync_log WHERE id IN (SELECT id FROM (SELECT id, row_number() OVER \
-         (PARTITION BY subscription_id ORDER BY started_at DESC) AS position FROM calendar_sync_log) AS ranked \
-         WHERE position > $1)",
-        [i64::from(keep).into()],
     ))
     .await
     .map(|_| ())

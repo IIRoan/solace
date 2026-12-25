@@ -1619,7 +1619,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Syncs a feed now, paused or not; a sealed feed's URL comes in the body. A failed fetch is recorded and answered as an error. */
+        /** Syncs a feed now, paused or not, from the URL in the body. A failed fetch is recorded and answered as an error. */
         post: operations["syncSubscription"];
         delete?: never;
         options?: never;
@@ -1900,7 +1900,7 @@ export interface components {
             encryptionKeyVersion: number;
             /** @description A client-proposed id (32 lowercase hex) that the sealed URL is bound to. */
             id: components["schemas"]["SubscriptionId"];
-            /** @description Probed and synced once, then stored only as `encryptedUrl` when that is sent. */
+            /** @description Probed and synced once, then stored only as `encryptedUrl`. */
             url: string;
         };
         CreatedNotification: {
@@ -3543,9 +3543,9 @@ export interface components {
         };
         /** @enum {string} */
         SyncStatus: "pending" | "success" | "error";
-        /** @description Body of `POST /api/subscriptions/:id/sync`; a sealed feed needs its URL, which is used once and never stored. */
+        /** @description Body of `POST /api/subscriptions/:id/sync`; the URL the client opened, used once and never stored. */
         SyncSubscriptionRequest: {
-            url?: string;
+            url: string;
         };
         /** @enum {string} */
         Theme: "light" | "dark" | "system";
@@ -6670,9 +6670,9 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "application/json": components["schemas"]["SyncSubscriptionRequest"] | null;
+                "application/json": components["schemas"]["SyncSubscriptionRequest"];
             };
         };
         responses: {

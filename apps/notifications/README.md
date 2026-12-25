@@ -44,8 +44,9 @@ Hourly (`:17`), the worker deletes ephemeral rows in batches of 500 (`DELETE ...
 | `list_share_invite`                          | past `expires_at` (shared-list invite links last 7 days)         |
 | `push_device`                                | `last_seen_at` older than 180 days (app re-registers on launch)  |
 | `event_trash`                                | `trashed_at` older than 30 days (deleted events' restore window) |
+| `calendar_sync_log`                          | `started_at` older than 7 days                                   |
 
-`calendar_sync_log` is pruned by the backend (latest 50 per subscription). Account deletion is handled by the API (`apps/backend/src/account/`).
+Account deletion is handled by the API (`apps/backend/src/account/`).
 
 Reminder payloads use the API's shared typed parser, include the schedule id and due instant, and are rechecked before delivery or fallback. Replacing reminders cancels their pending jobs. Per-device acceptance receipts prevent retrying accepted pushes and suppress fallback after any success; receipts cascade with jobs (7 days after success, 30 days after skip). Delivery logs cascade with their account and are written only for surviving jobs.
 

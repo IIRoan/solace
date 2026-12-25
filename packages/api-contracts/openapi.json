@@ -3736,7 +3736,7 @@
         "tags": [
           "Calendar Subscriptions"
         ],
-        "summary": "Syncs a feed now, paused or not; a sealed feed's URL comes in the body. A failed fetch is recorded and answered as an error.",
+        "summary": "Syncs a feed now, paused or not, from the URL in the body. A failed fetch is recorded and answered as an error.",
         "operationId": "syncSubscription",
         "parameters": [
           {
@@ -3752,17 +3752,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/SyncSubscriptionRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/components/schemas/SyncSubscriptionRequest"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -4689,7 +4683,7 @@
           },
           "url": {
             "type": "string",
-            "description": "Probed and synced once, then stored only as `encryptedUrl` when that is sent."
+            "description": "Probed and synced once, then stored only as `encryptedUrl`."
           }
         },
         "additionalProperties": false
@@ -10686,7 +10680,10 @@
       },
       "SyncSubscriptionRequest": {
         "type": "object",
-        "description": "Body of `POST /api/subscriptions/:id/sync`; a sealed feed needs its URL, which is used once and never stored.",
+        "description": "Body of `POST /api/subscriptions/:id/sync`; the URL the client opened, used once and never stored.",
+        "required": [
+          "url"
+        ],
         "properties": {
           "url": {
             "type": "string"

@@ -2607,12 +2607,13 @@ export class CalendarApiService {
     }
   }
 
-  /** A sealed feed syncs only from `url`, its URL opened on this device (`feedSyncUrl`); the server never stores it. */
+  /** A feed syncs only from `url`, its URL opened on this device (`feedSyncUrl`); the server never stores it. */
   async syncSubscription(
     id: string,
-    url?: string,
+    url: string | undefined,
   ): Promise<SyncSubscriptionResponse> {
     try {
+      if (!url) throw new Error("This calendar's address could not be opened on this device.");
       return await this.client.post("/api/subscriptions/{id}/sync", {
         path: { id },
         body: { url },
