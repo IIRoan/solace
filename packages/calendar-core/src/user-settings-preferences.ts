@@ -9,6 +9,7 @@ import {
   riftboundPreferencesSchema,
 } from "./riftbound-settings";
 import { themeSchema } from "./route-schemas";
+import { STARTING_TIMEZONE } from "./timezone";
 import type { UpdateSettingsRequest, UserSettings } from "./types";
 
 /** Preferences only the apps read, sealed with the account key; the server keeps the time zone, time format, notification switches and default calendar. */
@@ -35,6 +36,7 @@ export const SEALED_USER_SETTINGS_FIELDS = [
   "listInvite",
   "listPicturesVersion",
   "listDateEvents",
+  "utcChosen",
 ] as const satisfies ReadonlyArray<keyof UserSettings>;
 
 export type UserSettingsPreferences = Pick<
@@ -83,6 +85,7 @@ const preferenceSchemas = {
   listInvite: listInviteLinkSchema,
   listPicturesVersion: z.number().int().min(1),
   listDateEvents: listDateEventsSchema,
+  utcChosen: z.boolean(),
 } satisfies Record<keyof UserSettingsPreferences, z.ZodTypeAny>;
 
 function isSealedField(key: string): key is keyof UserSettingsPreferences {
@@ -136,6 +139,7 @@ export function splitUserSettingsUpdate(update: UpdateSettingsRequest): {
     }
     preferences[key] = parsed.data;
   }
+  if (readable.timezone === STARTING_TIMEZONE) preferences.utcChosen = true;
   if (
     typeof preferences.workingHoursStart === "number" &&
     typeof preferences.workingHoursEnd === "number" &&

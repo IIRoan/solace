@@ -21,6 +21,7 @@ import type { AuthenticatedSessionInput } from "@workspace/native-core/lib/start
 const mockQueryClient = { invalidateQueries: jest.fn(async () => undefined) };
 const mockSignOut = jest.fn(async (_notice?: string) => undefined);
 const mockUpgradeStoredEncryption = jest.fn(async () => true);
+const mockAdoptDeviceTimezone = jest.fn(async () => true);
 const mockPrepareSession = jest.fn(
   async (_input: AuthenticatedSessionInput) => undefined,
 );
@@ -134,6 +135,7 @@ jest.mock("@workspace/native-core/lib/api", () => ({
   calendarApiService: {
     setE2eeProvider: () => undefined,
     ensureDefaultCalendars: () => Promise.resolve(false),
+    adoptDeviceTimezone: () => mockAdoptDeviceTimezone(),
   },
 }));
 jest.mock("@workspace/native-core/lib/session-query-reset", () => ({
@@ -150,9 +152,6 @@ jest.mock("@workspace/native-core/lib/launch-splash", () => ({
 }));
 jest.mock("@workspace/native-core/hooks/use-notification-extension-sync", () => ({
   useNotificationExtensionSync: () => undefined,
-}));
-jest.mock("@workspace/native-core/hooks/use-account-timezone-seed", () => ({
-  useAccountTimezoneSeed: () => undefined,
 }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -200,6 +199,7 @@ const renderGuard = async (prepareSession = mockPrepareSession) => {
 beforeEach(() => {
   mockSignOut.mockClear();
   mockUpgradeStoredEncryption.mockClear();
+  mockAdoptDeviceTimezone.mockClear();
   mockPrepareSession.mockReset().mockResolvedValue(undefined);
   mockRestoreSession.mockClear();
   jest.mocked(AppState.addEventListener).mockClear();
@@ -325,6 +325,21 @@ it("refetches settings once the upgrade sealed them", async () => {
   });
 
   expect(mockUpgradeStoredEncryption).toHaveBeenCalled();
+  expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
+    queryKey: QUERY_KEYS.settings(),
+  });
+});
+
+it("shows this device's zone once the account took it over from the starting UTC", async () => {
+  mockBootstrap = jest.fn(() => Promise.resolve(null));
+  mockUpgradeStoredEncryption.mockResolvedValueOnce(false);
+  signIn("starting-zone");
+  await renderGuard();
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  expect(mockAdoptDeviceTimezone).toHaveBeenCalledTimes(1);
   expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
     queryKey: QUERY_KEYS.settings(),
   });

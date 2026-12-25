@@ -41,12 +41,21 @@ async function upgradeEncryption(
   }
 }
 
+async function adoptDeviceTimezone(
+  queryClient: ReturnType<typeof useQueryClient>,
+): Promise<void> {
+  if (await calendarApiService.adoptDeviceTimezone()) {
+    await queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
+  }
+}
+
 async function refreshEncryptedQueries(
   queryClient: ReturnType<typeof useQueryClient>,
 ): Promise<void> {
   // Failures are swallowed on purpose: seeding and re-sealing retry on the next bootstrap.
   void ensureDefaultCalendars(queryClient).catch(() => undefined);
   void upgradeEncryption(queryClient).catch(() => undefined);
+  void adoptDeviceTimezone(queryClient).catch(() => undefined);
 
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY }),

@@ -8,6 +8,7 @@ import {
   resolveMailSendHold,
   scheduledSendKeyword,
   scheduledSendLatest,
+  scheduledSendZoneNotice,
 } from "../mail-scheduled-send";
 
 const HOUR = 3_600_000;
@@ -36,6 +37,11 @@ describe("scheduled send presets", () => {
     expect(parseScheduledSendInput("2026-07-01", "09:30", zone)).toBe("2026-07-01T07:30:00Z");
     expect(parseScheduledSendInput("2026-07-01", "25:00", zone)).toBeNull();
     expect(parseScheduledSendInput("01-07-2026", "09:30", zone)).toBeNull();
+  });
+
+  it("names the zone its times are in", () => {
+    expect(scheduledSendZoneNotice("UTC")).toBe("Times are in UTC.");
+    expect(scheduledSendZoneNotice("America/New_York")).toBe("Times are in America/New York.");
   });
 });
 

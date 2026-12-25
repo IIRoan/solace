@@ -439,6 +439,8 @@ export interface UserSettings {
   listPicturesVersion?: number;
   /** The planned dates this account's calendar holds its own event for, the other member's of a shared list included. */
   listDateEvents?: import("./lists-plan").ListDateEvents;
+  /** Set when the user picks UTC, so it is not taken for the zone every account starts with. */
+  utcChosen?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }

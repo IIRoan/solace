@@ -1,4 +1,4 @@
-import { describe, expect, it, jest } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { NoopE2eeProvider } from "@workspace/e2ee";
 
 import { CalendarApiService } from "../calendar-api-service";
@@ -282,12 +282,77 @@ describe("sealed user settings", () => {
   });
 });
 
+describe("the UTC every account starts with", () => {
+  const deviceZone = (timeZone: string) =>
+    jest
+      .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+      .mockReturnValue({ timeZone } as Intl.ResolvedDateTimeFormatOptions);
+  beforeEach(() => void deviceZone("America/New_York"));
+  afterEach(() => void jest.restoreAllMocks());
+
+  it("becomes this device's zone, also long after other settings were saved", async () => {
+    const server = statefulServer({
+      timezone: "UTC",
+      encryptedPreferences: sealed({ theme: "dark" }),
+      updatedAt: "2026-11-30T21:11:42.000Z",
+    });
+
+    await expect(server.service.adoptDeviceTimezone()).resolves.toBe(true);
+
+    expect(server.row.timezone).toBe("America/New_York");
+    expect(server.preferences()).toEqual({ theme: "dark" });
+    await expect(server.service.adoptDeviceTimezone()).resolves.toBe(false);
+  });
+
+  it("stays when the user picked it", async () => {
+    const server = statefulServer({ timezone: "America/New_York" });
+    await server.service.updateUserSettings({ timezone: "UTC" });
+
+    await expect(server.service.adoptDeviceTimezone()).resolves.toBe(false);
+
+    expect(server.row.timezone).toBe("UTC");
+  });
+
+  it("stays while the preferences that may say it was picked do not open", async () => {
+    const { put, service } = setup(
+      { timezone: "UTC", encryptedPreferences: sealed({ utcChosen: true }) },
+      new SealingProvider(false),
+    );
+
+    await expect(service.adoptDeviceTimezone()).resolves.toBe(false);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("leaves any other zone alone, and asks nothing on a device that runs on UTC itself", async () => {
+    const settled = setup({ timezone: "Asia/Tokyo" });
+    await expect(settled.service.adoptDeviceTimezone()).resolves.toBe(false);
+    expect(settled.put).not.toHaveBeenCalled();
+
+    deviceZone("UTC");
+    const utcDevice = setup({ timezone: "UTC" });
+    await expect(utcDevice.service.adoptDeviceTimezone()).resolves.toBe(false);
+    expect(utcDevice.get).not.toHaveBeenCalled();
+  });
+
+  it("is replaced again after a settings reset", async () => {
+    const server = statefulServer({ encryptedPreferences: sealed({ utcChosen: true }) });
+
+    await server.service.resetUserSettings();
+
+    expect(server.row.timezone).toBe("America/New_York");
+  });
+});
+
 /** A fake /api/settings that refuses a sealed write merged onto preferences it no longer holds, as the API does. */
 function statefulServer(stored: Partial<typeof serverDefaults>) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
   const row = { ...serverDefaults, ...stored };
   let interleave: (() => void) | null = null;
   spyOnRequests(client, "get").mockImplementation(async () => ({ ...row }) as never);
+  spyOnRequests(client, "delete").mockImplementation(async () => {
+    Object.assign(row, serverDefaults, { timezone: "UTC" });
+    return { success: true } as never;
+  });
   spyOnRequests(client, "put").mockImplementation(async (_path: string, body: unknown) => {
     const { expectedEncryptedPreferences, ...changes } = body as Record<string, unknown>;
     interleave?.();

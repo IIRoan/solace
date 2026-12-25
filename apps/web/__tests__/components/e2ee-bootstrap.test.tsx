@@ -29,9 +29,11 @@ jest.mock("@workspace/calendar-client", () => ({
   upgradeStoredEncryption: () => mockUpgradeStoredEncryption(),
 }));
 
+const mockAdoptDeviceTimezone = jest.fn(async () => false);
 jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
     ensureDefaultCalendars: jest.fn(async () => false),
+    adoptDeviceTimezone: () => mockAdoptDeviceTimezone(),
   },
 }));
 
@@ -62,6 +64,7 @@ jest.mock("next/navigation", () => ({
 import { E2eeBootstrap } from "@/components/e2ee-bootstrap";
 import { authSessionDataFixture } from "@/__tests__/mocks/auth-session";
 import type { E2eeBootstrapResponse } from "@workspace/calendar-client";
+import { SETTINGS_QUERY_KEY } from "@workspace/calendar-core";
 import { useSession } from "@/lib/auth-client";
 import { ensureE2eeBootstrap } from "@/lib/e2ee-bootstrap";
 import {
@@ -301,6 +304,22 @@ describe("E2eeBootstrap component", () => {
     await renderComponent();
 
     expect(mockUpgradeStoredEncryption).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the settings again once the account took this browser's zone over from the starting UTC", async () => {
+    mockEnsureE2eeBootstrap.mockResolvedValue({
+      activated: true,
+      bootstrap: createBootstrap(),
+    });
+    mockAdoptDeviceTimezone.mockResolvedValueOnce(true);
+    const invalidate = jest.spyOn(queryClient, "invalidateQueries");
+
+    await renderComponent();
+
+    const settingsReads = invalidate.mock.calls.filter(
+      ([filters]) => filters?.queryKey === SETTINGS_QUERY_KEY,
+    );
+    expect(settingsReads).toHaveLength(2);
   });
 
   it("removes the password copy earlier builds kept before running the bootstrap", async () => {

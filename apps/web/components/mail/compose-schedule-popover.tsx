@@ -11,6 +11,7 @@ import {
   getScheduledSendPresets,
   parseScheduledSendInput,
   resolveMailSendHold,
+  scheduledSendZoneNotice,
   scheduledSendLatest,
   shouldEncryptOutgoingMail,
   SCHEDULED_SEND_EXTERNAL_NOTICE,
@@ -257,6 +258,9 @@ export function ComposeSchedulePopover({
             />
           </div>
         </div>
+        <p className="px-2 pt-1 text-xs leading-snug text-muted-foreground">
+          {scheduledSendZoneNotice(scheduling.timezone)}
+        </p>
         {hasExternalRecipients ? (
           <p className="px-2 pt-1 text-xs leading-snug text-muted-foreground">{SCHEDULED_SEND_EXTERNAL_NOTICE}</p>
         ) : null}

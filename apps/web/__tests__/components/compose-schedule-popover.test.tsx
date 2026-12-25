@@ -77,6 +77,7 @@ describe("ComposeSchedulePopover", () => {
       (item) => item.textContent,
     );
     expect(presetTimes[0]).toBe("Nov 27, 08:00");
+    expect(document.body.textContent).toContain("Times are in Europe/Amsterdam.");
     expect(presetTimes.join(" ")).not.toContain("2026");
     expect(byLabel("Time")?.getAttribute("aria-label")).toBe("Time, 09:00");
 
