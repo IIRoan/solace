@@ -880,7 +880,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Titles matching a typed search from one site (films, series and anime from IMDb or MyAnimeList, games from Steam or IGDB); nothing is stored or logged. */
+        /** Titles matching a typed search from one site (films, series and anime from IMDb or MyAnimeList, games from Steam or IGDB, board games from BoardGameGeek); nothing is stored or logged. */
         post: operations["searchListTitles"];
         delete?: never;
         options?: never;
@@ -2527,7 +2527,7 @@ export interface components {
             url: string;
         };
         /** @enum {string} */
-        ListLinkSource: "myanimelist" | "imdb" | "igdb" | "web";
+        ListLinkSource: "myanimelist" | "imdb" | "igdb" | "bgg" | "web";
         /**
          * @description The map style matching the app's appearance.
          * @enum {string}
@@ -2590,7 +2590,7 @@ export interface components {
             mediaType: string | null;
             /** Format: double */
             score: number | null;
-            /** @description Where it was found: IMDb, MyAnimeList, Steam or IGDB. */
+            /** @description Where it was found: IMDb, MyAnimeList, Steam, IGDB or BoardGameGeek. */
             site: string;
             title: string;
             url: string;
@@ -2605,7 +2605,7 @@ export interface components {
          * @description The site one search asks, so each site's titles show as soon as it answers.
          * @enum {string}
          */
-        ListSearchSource: "imdb" | "myanimelist" | "steam" | "igdb";
+        ListSearchSource: "imdb" | "myanimelist" | "steam" | "igdb" | "bgg";
         /** @description A list two accounts share: one key, sealed separately with each member's own account key. */
         ListShare: {
             /** @description The list key sealed with the caller's account key and bound to the list's id. */

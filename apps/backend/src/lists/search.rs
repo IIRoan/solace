@@ -1,4 +1,4 @@
-//! Title search for adding ideas, one site per request: IMDb and MyAnimeList for watch ideas, Steam and IGDB for games; the query is neither stored nor logged.
+//! Title search for adding ideas, one site per request: IMDb and MyAnimeList for watch ideas, Steam and IGDB for games, BoardGameGeek for board games; the query is neither stored nor logged.
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::header::HeaderMap;
@@ -6,6 +6,7 @@ use serde_json::Value;
 use solace_api_types::lists::{ListKind, ListSearchResult, ListSearchSource};
 use tokio::task::JoinSet;
 
+use super::bgg::{self, Bgg};
 use super::igdb::{self, Igdb};
 use super::preview::{TITLE_MAX, clean, non_empty, thumbnail};
 use super::watch::{IMDB_ID, IMDB_SEARCH, MAL_SEARCH, json, mal_url};
@@ -29,6 +30,7 @@ type Found = (ListSearchResult, Option<String>);
 pub async fn search(
     fetch: &SafeFetch,
     igdb: Option<&Igdb>,
+    bgg: Option<&Bgg>,
     query: &str,
     source: ListSearchSource,
 ) -> Vec<ListSearchResult> {
@@ -50,6 +52,13 @@ pub async fn search(
             .map(|body| steam_found(&body)),
         ListSearchSource::Igdb => match igdb {
             Some(igdb) => Some(igdb_found(&igdb.search(fetch, &keyword).await, &keyword)),
+            None => None,
+        },
+        ListSearchSource::Bgg => match bgg {
+            Some(bgg) => {
+                let games = bgg.search(fetch, &keyword).await;
+                Some(games.into_iter().map(bgg::search_result).collect())
+            }
             None => None,
         },
     };
@@ -101,7 +110,7 @@ fn igdb_found(games: &[Value], keyword: &str) -> Vec<Found> {
 }
 
 /// A title without case or punctuation.
-fn plain(title: &str) -> String {
+pub(super) fn plain(title: &str) -> String {
     title
         .chars()
         .filter(|c| c.is_alphanumeric())

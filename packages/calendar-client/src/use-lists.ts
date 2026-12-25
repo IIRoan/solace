@@ -166,6 +166,7 @@ export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: str
     useSiteSearch(api, query, LIST_SEARCH_SITES[1]),
     useSiteSearch(api, query, LIST_SEARCH_SITES[2]),
     useSiteSearch(api, query, LIST_SEARCH_SITES[3]),
+    useSiteSearch(api, query, LIST_SEARCH_SITES[4]),
   ];
   const answered = typed !== null && typed === query;
   const sites = answers.map(({ site, search }) => ({

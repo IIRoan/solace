@@ -19,6 +19,7 @@ import {
   addListStep,
   addListTodo,
   getErrorMessage,
+  isBoardGameGeekLink,
   isListLink,
   LIST_BLOCK_LABELS,
   LIST_DATE_PLAN_FIELDS,
@@ -35,6 +36,7 @@ import {
   listIdeaActions,
   listIngredientsToBuy,
   listLinkHost,
+  listNoteWording,
   listOfferedBlocks,
   listOwnSite,
   listOwnSiteUrl,
@@ -98,6 +100,7 @@ import {
 import { mixWithSheet, resolveEventBlockColor, type ResolvedEventColor } from "@/lib/calendar-color-utils";
 import { LIST_SECTION_FEATHER, LIST_STAGE_FEATHER } from "@/lib/list-section-icons";
 import { LISTS_SETTINGS_PAGE, listMorePage, listStagePage } from "@/lib/lists-sheet";
+import { BoardGameGeekCredit } from "./BoardGameGeekCredit";
 import { ListDetailTabs } from "./ListControls";
 import { ListEpisodeButtons, type EpisodeStep } from "./ListEpisodeButtons";
 import { LIST_UNAVAILABLE_MESSAGE } from "./ListIdeaTile";
@@ -672,6 +675,7 @@ function NotesTab({
 }) {
   const shown = listShownBlocks(content, added);
   const offered = listOfferedBlocks(content, shown);
+  const wording = listNoteWording(content.kind);
 
   return (
     <>
@@ -682,15 +686,15 @@ function NotesTab({
       ))}
 
       <Anchor name="note" onMeasure={measure}>
-        <SheetSection title="Note">
+        <SheetSection title={wording.label}>
           <SheetGroup>
             <SheetTextField
               defaultValue={content.note ?? ""}
-              placeholder="Anything to remember"
+              placeholder={wording.placeholder}
               multiline
               maxLength={4000}
               onEndEditing={(event) => saveText("note", event.nativeEvent.text)}
-              accessibilityLabel="Note"
+              accessibilityLabel={wording.label}
               style={styles.note}
             />
           </SheetGroup>
@@ -1007,7 +1011,7 @@ function actionLook(action: SingleAction, content: ListItemContent, watch: { lab
     case "todos":
       return { icon: "check-square", label: `${action.summary} done`, accessibilityLabel: `To do, ${action.summary} done` };
     case "note":
-      return { icon: "edit-3", label: "Note" };
+      return { icon: "edit-3", label: listNoteWording(content.kind).label };
     case "add":
       return { icon: "plus", label: "Add", accessibilityLabel: "Add places, a to-do list or links" };
   }
@@ -1164,7 +1168,7 @@ function IdeaSpotlight({
         <Anchor name="body" onMeasure={measure} style={styles.body}>
           {tabs.length > 1 ? (
             <Anchor name="tabs" onMeasure={measure}>
-              <ListDetailTabs tabs={tabs} value={tab} onChange={setTab} />
+              <ListDetailTabs kind={content.kind} tabs={tabs} value={tab} onChange={setTab} />
             </Anchor>
           ) : null}
           {tab === "watch" ? <WhereToWatchTab id={id} content={content} save={save} /> : null}
@@ -1191,6 +1195,7 @@ function IdeaSpotlight({
               styles={styles}
             />
           ) : null}
+          {content.source && isBoardGameGeekLink(content.source.url) ? <BoardGameGeekCredit href={content.source.url} /> : null}
         </Anchor>
       </BottomSheetScrollView>
 
@@ -1569,7 +1574,7 @@ function createStyles(theme: ThemeTokens) {
       gap: theme.spacing["4"],
     },
     roundButton: {
-      width: 88,
+      width: 96,
       alignItems: "center",
       gap: 6,
     },

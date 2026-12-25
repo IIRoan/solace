@@ -38,11 +38,11 @@ it("keeps drafts local, searches only the submitted text, and keeps private inpu
     await render("");
     expect(searchListTitles).not.toHaveBeenCalled();
     await render("Synthetic catalog title", true, true);
-    expect(searchListTitles).toHaveBeenCalledTimes(4);
+    expect(searchListTitles).toHaveBeenCalledTimes(5);
     expect(searchListPlaces).toHaveBeenCalledTimes(1);
     expect(getListPlaceMap).toHaveBeenCalledTimes(1);
     await render("Another private draft");
-    expect(searchListTitles).toHaveBeenCalledTimes(4);
+    expect(searchListTitles).toHaveBeenCalledTimes(5);
     const keys = JSON.stringify(client.getQueryCache().getAll().map((query) => query.queryKey));
     for (const privateInput of [address, "Synthetic catalog title", "52.0601", "4.4943", "Another private draft"]) {
       expect(keys.toLowerCase()).not.toContain(privateInput.toLowerCase());

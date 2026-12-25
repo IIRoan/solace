@@ -290,7 +290,13 @@ pub async fn preview(
 ) -> Result<ListLinkPreview, AppError> {
     require_access(state, user).await?;
     rate_limit::enforce(state, "list-link-preview", &user.id, Limit::per_minute(30)).await?;
-    preview::preview(&state.safe_fetch, state.igdb.as_deref(), url).await
+    preview::preview(
+        &state.safe_fetch,
+        state.igdb.as_deref(),
+        state.bgg.as_deref(),
+        url,
+    )
+    .await
 }
 
 pub async fn search(
@@ -300,10 +306,16 @@ pub async fn search(
     source: ListSearchSource,
 ) -> Result<ListSearchResults, AppError> {
     require_access(state, user).await?;
-    // Four sites per search, so the same 90 searches a minute as when one request asked them all.
-    rate_limit::enforce(state, "list-search", &user.id, Limit::per_minute(360)).await?;
-    let results =
-        title_search::search(&state.safe_fetch, state.igdb.as_deref(), query, source).await;
+    // Five sites per search, so the same 90 searches a minute as when one request asked them all.
+    rate_limit::enforce(state, "list-search", &user.id, Limit::per_minute(450)).await?;
+    let results = title_search::search(
+        &state.safe_fetch,
+        state.igdb.as_deref(),
+        state.bgg.as_deref(),
+        query,
+        source,
+    )
+    .await;
     Ok(ListSearchResults { results })
 }
 

@@ -3,8 +3,8 @@ import { FlatList, Pressable, StyleSheet, Text, View, type TextStyle, type ViewS
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 import { Feather } from "@expo/vector-icons";
 import {
-  LIST_DETAIL_TAB_LABELS,
   LIST_STAGE_LABELS,
+  listDetailTabLabel,
   listSectionIcon,
   type ListDetailTab,
   type ListSection,
@@ -26,10 +26,12 @@ function useScrollIntoView<T>(index: number) {
 
 /** An open idea's tabs: text that sits on a muted pill when chosen. */
 export function ListDetailTabs({
+  kind,
   tabs,
   value,
   onChange,
 }: {
+  kind: string;
   tabs: readonly ListDetailTab[];
   value: ListDetailTab;
   onChange: (tab: ListDetailTab) => void;
@@ -40,6 +42,7 @@ export function ListDetailTabs({
     <View style={styles.tabs} accessibilityRole="tablist">
       {tabs.map((tab) => {
         const selected = tab === value;
+        const label = listDetailTabLabel(kind, tab);
         return (
           <Pressable
             key={tab}
@@ -47,10 +50,10 @@ export function ListDetailTabs({
             style={({ pressed }) => [styles.tab, selected && styles.tabSelected, pressed && !selected && styles.pressed]}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
-            accessibilityLabel={LIST_DETAIL_TAB_LABELS[tab]}
+            accessibilityLabel={label}
           >
             <Text style={[styles.label, selected && styles.labelSelected]} numberOfLines={1}>
-              {LIST_DETAIL_TAB_LABELS[tab]}
+              {label}
             </Text>
           </Pressable>
         );

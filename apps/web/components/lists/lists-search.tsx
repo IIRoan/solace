@@ -3,6 +3,9 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Check, ChevronDown, Link2, LoaderCircle, Plus, Search } from "lucide-react";
 import {
+  BOARD_GAME_GEEK_URL,
+  LIST_SEARCH_LABEL,
+  isBoardGameGeekLink,
   isListLink,
   listLinkHost,
   listSearchQuery,
@@ -21,6 +24,7 @@ import { cn } from "@workspace/ui/lib/utils";
 
 import { useAddListIdea, useListSearch, type useListIdeas } from "@/hooks/use-lists";
 
+import { BoardGameGeekCredit } from "./board-game-geek-credit";
 import { ListPicture } from "./list-tile";
 import { SectionGlyph } from "./section-glyph";
 
@@ -56,7 +60,7 @@ function ResultRow({
       aria-selected={active}
       tabIndex={-1}
       onClick={onPick}
-      className={cn(ROW_CLASS, rowState(active))}
+      className={cn(ROW_CLASS, "shrink-0", rowState(active))}
     >
       {result.image ? (
         <ListPicture src={result.image} className="h-[50px] w-9 shrink-0 rounded-md" />
@@ -438,7 +442,7 @@ export function ListsSearch({
         >
           {!view.link && listSearchQuery(value) && text !== submitted ? (
             <Button type="button" variant="ghost" className="h-auto min-h-11 w-full justify-start whitespace-normal rounded-lg px-3 text-left text-sm" onClick={() => setSubmitted(text)}>
-              Search IMDb, MyAnimeList, Steam and IGDB
+              {LIST_SEARCH_LABEL}
             </Button>
           ) : null}
           {view.searched ? <SiteChips sites={view.sites} /> : null}
@@ -454,6 +458,7 @@ export function ListsSearch({
           >
             <SearchOptions view={view} active={active} optionId={optionId} onPick={pick} />
           </div>
+          <SearchCredit results={view.ordered} />
           {view.link ? null : (
             <OwnIdeaBar
               value={value}
@@ -478,6 +483,11 @@ export function ListsSearch({
       </p>
     </div>
   );
+}
+
+function SearchCredit({ results }: { results: readonly { url: string }[] }) {
+  if (!results.some((result) => isBoardGameGeekLink(result.url))) return null;
+  return <BoardGameGeekCredit href={BOARD_GAME_GEEK_URL} tabIndex={-1} className="ml-2" />;
 }
 
 function addingStatus(adding: string | null): string {

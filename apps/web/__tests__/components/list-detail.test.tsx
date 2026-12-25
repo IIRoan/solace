@@ -244,6 +244,14 @@ describe("ListDetail", () => {
     }
   });
 
+  it("calls the text of a game a description, and a trip's a note", () => {
+    render(idea({ kind: "play", note: "Lay tiles." }));
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Description"]')?.value).toBe("Lay tiles.");
+    expect(byLabel("Note")).toBeNull();
+    render(idea({ kind: "date" }));
+    expect(byLabel("Note")).not.toBeNull();
+  });
+
   it("names the stage beside the section and leaves moving it to the board", () => {
     render(idea({ kind: "cook", stage: "doing" }));
     const label = container.querySelector("p");

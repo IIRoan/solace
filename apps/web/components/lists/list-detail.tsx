@@ -16,7 +16,6 @@ import {
 import {
   LIST_BLOCK_LABELS,
   LIST_DATE_PLAN_FIELDS,
-  LIST_DETAIL_TAB_LABELS,
   LIST_LINKS_MAX,
   LIST_PLACES_MAX,
   LIST_TODOS_MAX,
@@ -28,11 +27,14 @@ import {
   addListStep,
   addListTodo,
   getErrorMessage,
+  isBoardGameGeekLink,
   isListLink,
   listCountryName,
   listIngredientsToBuy,
+  listDetailTabLabel,
   listDetailTabs,
   listLinkHost,
+  listNoteWording,
   listOfferedBlocks,
   listOwnSite,
   listOwnSiteUrl,
@@ -81,6 +83,7 @@ import { deleteListIdea, useListPlan, useListWhereToWatch, useListsPreferences, 
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { pickerTimeToWallClock, wallClockToPickerTime } from "@/lib/picker-time";
 
+import { BoardGameGeekCredit } from "./board-game-geek-credit";
 import { EpisodeButtons } from "./episode-buttons";
 import { ListPicture, UnavailableIdea } from "./list-tile";
 import { PlaceField } from "./place-field";
@@ -597,17 +600,18 @@ function NotesTab({
   const shown = listShownBlocks(content, added);
   const offered = listOfferedBlocks(content, shown);
   const inputId = (block: ListBlock) => `${baseId}-${block}`;
+  const wording = listNoteWording(content.kind);
   return (
     <div className="flex flex-col">
       {shown.map((block) => (
         <NoteBlock key={block} block={block} content={content} save={save} saveText={saveText} inputId={inputId(block)} />
       ))}
-      <Section title="Note">
+      <Section title={wording.label}>
         <Textarea
           defaultValue={content.note ?? ""}
-          aria-label="Note"
+          aria-label={wording.label}
           maxLength={4000}
-          placeholder="Anything to remember"
+          placeholder={wording.placeholder}
           onBlur={(event) => saveText("note", event.target.value)}
           className="text-[14px]"
         />
@@ -957,7 +961,7 @@ export function ListDetail({
           <TabsList aria-label="Idea details">
             {tabs.map((tab) => (
               <TabsTrigger key={tab} value={tab}>
-                {LIST_DETAIL_TAB_LABELS[tab]}
+                {listDetailTabLabel(content.kind, tab)}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -974,6 +978,10 @@ export function ListDetail({
           </div>
         ))
       )}
+
+      {content.source && isBoardGameGeekLink(content.source.url) ? (
+        <BoardGameGeekCredit href={content.source.url} className="mt-6" />
+      ) : null}
 
       <Button variant="ghost" className="mt-6 self-start text-destructive hover:text-destructive" onClick={remove}>
         Delete idea

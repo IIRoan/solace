@@ -19,6 +19,7 @@ import {
   replaceListPlace,
   toggleListTodo,
   listCountsEpisodes,
+  listDetailTabLabel,
   listDetailTabs,
   listDoingSummary,
   listEpisodeProgress,
@@ -28,6 +29,7 @@ import {
   addListIngredient,
   addListStep,
   groupListIdeas,
+  isBoardGameGeekLink,
   isListLink,
   listContentFromPreview,
   listContentFromSearchResult,
@@ -46,6 +48,7 @@ import {
   withListLink,
   withListProgressTotal,
   withListWhere,
+  listNoteWording,
   listOrderAt,
   withListMove,
   withListStage,
@@ -229,6 +232,22 @@ describe("searching titles", () => {
     expect(late).toEqual([igdbSteamGame]);
   });
 
+  it("keeps a board game beside the video game of the same name and year", () => {
+    const video = { ...game, title: "Example Quest", year: 2020, url: "https://www.igdb.com/games/example-quest", site: "IGDB" };
+    const board = { ...video, mediaType: "Board game", url: "https://boardgamegeek.com/boardgame/7", site: "BoardGameGeek" };
+    const answers = [
+      { source: "bgg" as const, results: [board] },
+      { source: "igdb" as const, results: [video] },
+    ];
+    expect(mergeListSearchAnswers("example quest", answers)).toEqual([board, video]);
+    expect(mergeListSearchAnswers("example quest", [...answers].reverse())).toEqual([video, board]);
+  });
+
+  it("knows BoardGameGeek's own links from look-alikes", () => {
+    expect(isBoardGameGeekLink("https://www.boardgamegeek.com/boardgame/7")).toBe(true);
+    expect(isBoardGameGeekLink("https://boardgamegeek.com.example.com/boardgame/7")).toBe(false);
+  });
+
   it("adds a result as it was found when its page cannot be read", () => {
     expect(listContentFromSearchResult(frieren)).toMatchObject({
       kind: "watch",
@@ -395,6 +414,18 @@ describe("tabs", () => {
     expect(listDetailTabs(show)).toEqual(["watch", "progress", "notes"]);
     expect(listDetailTabs(film)).toEqual(["watch", "notes"]);
     expect(listDetailTabs(game)).toEqual(["notes"]);
+  });
+
+  it("calls the text of anything watched or played a description, and the rest a note", () => {
+    for (const kind of ["watch", "play"]) {
+      expect(listNoteWording(kind).label).toBe("Description");
+      expect(listDetailTabLabel(kind, "notes")).toBe("Description");
+    }
+    for (const kind of ["date", "cook", "c".repeat(32)]) {
+      expect(listNoteWording(kind).label).toBe("Note");
+      expect(listDetailTabLabel(kind, "notes")).toBe("Notes");
+    }
+    expect(listDetailTabLabel("watch", "progress")).toBe("Progress");
   });
 });
 
