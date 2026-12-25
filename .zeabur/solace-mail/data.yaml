@@ -107,6 +107,12 @@ spec:
           key: roan.dev/mail-only
           operator: Equal
           value: 'true'
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
       volumes:
         - name: redis-runtime
           emptyDir: {}
@@ -224,6 +230,12 @@ spec:
           key: roan.dev/mail-only
           operator: Equal
           value: 'true'
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
       volumes:
         - name: redis-runtime
           emptyDir: {}
@@ -350,6 +362,12 @@ spec:
           key: roan.dev/mail-only
           operator: Equal
           value: 'true'
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
   updateStrategy:
     rollingUpdate:
       partition: 0
@@ -488,6 +506,12 @@ spec:
           key: roan.dev/mail-only
           operator: Equal
           value: 'true'
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
   updateStrategy:
     rollingUpdate:
       partition: 0
@@ -605,18 +629,16 @@ spec:
             - mountPath: /data
               name: state
       dnsPolicy: ClusterFirst
-      # Beside sentinel-a, so losing webdock-1, where the Redis master runs, still leaves two votes to promote the replica.
+      # Away from both VPSs, so neither can elect its own Redis master while it is cut off from the other.
       nodeSelector:
-        kubernetes.io/hostname: webdock-mail
+        kubernetes.io/hostname: roan-server
       tolerations:
-        - effect: NoSchedule
-          key: roan.dev/apps-only
-          operator: Equal
-          value: 'true'
-        - effect: NoSchedule
-          key: roan.dev/mail-only
-          operator: Equal
-          value: 'true'
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext:
@@ -760,6 +782,12 @@ spec:
           key: roan.dev/mail-only
           operator: Equal
           value: 'true'
+        - effect: NoExecute
+          key: node.kubernetes.io/not-ready
+          operator: Exists
+        - effect: NoExecute
+          key: node.kubernetes.io/unreachable
+          operator: Exists
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -862,6 +890,12 @@ spec:
         key: roan.dev/mail-only
         operator: Equal
         value: 'true'
+      - effect: NoExecute
+        key: node.kubernetes.io/not-ready
+        operator: Exists
+      - effect: NoExecute
+        key: node.kubernetes.io/unreachable
+        operator: Exists
     topologyKey: kubernetes.io/hostname
   bootstrap:
     initdb:
