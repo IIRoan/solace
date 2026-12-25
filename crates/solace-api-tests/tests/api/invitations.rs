@@ -2237,3 +2237,60 @@ async fn an_invitation_deleted_on_one_device_is_not_accepted_on_another() {
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0].subject, "Declined: Planning");
 }
+
+#[tokio::test]
+async fn a_cancellation_opened_while_another_device_opens_the_invitation_is_stored() {
+    let app = TestApp::spawn().await;
+    let mut attendee = app.user().await;
+    let run = hex(6);
+    let guest = attendee.email.clone();
+    let uids = ["c", "b", "a"].map(|name| format!("{name}-{run}"));
+    let file = |method: &str, uids: &[&String]| {
+        let one = |uid: &str| request_ics(uid, method, "boss@example.com", &guest);
+        let whole = one("");
+        let (header, _) = whole.split_once("BEGIN:VEVENT").expect("header");
+        let events = uids.iter().map(|uid| {
+            let ics = one(uid);
+            let start = ics.find("BEGIN:VEVENT").expect("event");
+            ics[start..ics.find("END:VCALENDAR").expect("end")].to_owned()
+        });
+        format!("{header}{}END:VCALENDAR\r\n", events.collect::<String>())
+    };
+    let [c, b, a] = &uids;
+    let cancelled = to_json(&import_request(file("CANCEL", &[a, b, c]), None));
+    let opened = to_json(&import_request(file("REQUEST", &[c, a]), None));
+    for uid in &uids {
+        import(
+            &mut attendee,
+            &import_request(file("REQUEST", &[uid]), None),
+        )
+        .await;
+    }
+    // The organizer moved two of them since, so they are found in another order than they were made in.
+    for (uid, hours) in [(b, 1), (c, 2)] {
+        let moved = "UPDATE calendar_event SET start = start + make_interval(hours => $2), \
+             \"end\" = \"end\" + make_interval(hours => $2) WHERE external_id = $1";
+        sqlx::query(moved)
+            .bind(uid)
+            .bind(hours)
+            .execute(&app.db)
+            .await
+            .expect("change");
+    }
+    let between = lookup(&mut attendee, b).await.expect("copy").id.0;
+    let holding = hold(&app, HOLD_COPY, &between).await;
+    let mut requests = Vec::new();
+    for (waiting, body) in [(1, cancelled), (2, opened)] {
+        let mut device = attendee.agent.clone();
+        requests.push(tokio::spawn(async move { device.post(IMPORT, body).await }));
+        until_waiting(&app.db, waiting).await;
+    }
+    holding.close().await.expect("let go");
+    // The older file takes back the one move it knows nothing of.
+    for (request, updated) in requests.into_iter().zip([3, 1]) {
+        let imported: InvitationImportSummary = ok(ok(request.await.expect("request"))
+            .expect_status(200)
+            .and_then(|r| r.dto()));
+        assert_eq!(imported, summary(0, updated, &[]));
+    }
+}

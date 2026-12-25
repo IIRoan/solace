@@ -406,8 +406,12 @@ fn import_error_message(error: &AppError) -> String {
 }
 
 async fn cancel(state: &AppState, user_id: &str, parsed: &[ParsedEvent]) -> Result<u64, AppError> {
-    let uids = parsed.iter().map(|event| event.uid.clone()).collect();
-    Ok(queries::cancel(&state.db, user_id, uids, instant::now()).await?)
+    let uids: Vec<String> = parsed.iter().map(|event| event.uid.clone()).collect();
+    let transaction = state.db.begin().await?;
+    queries::lock_copies(&transaction, user_id, uids.clone()).await?;
+    let cancelled = queries::cancel(&transaction, user_id, uids, instant::now()).await?;
+    transaction.commit().await?;
+    Ok(cancelled)
 }
 
 struct Target<'a> {
