@@ -23,6 +23,7 @@ import {
   clearVaultCache,
   isVaultLoaded,
   isMailVaultCurrent,
+  getVaultLabels,
   saveVaultLabels,
   type MailDecryptResult,
 } from "./mail-crypto";
@@ -611,6 +612,25 @@ describe("mail-crypto", () => {
       expect(isMailVaultCurrent(sending)).toBe(true);
       await closeSessionData();
       expect(isMailVaultCurrent(sending)).toBe(false);
+    });
+
+    it("keeps every one of several quick label changes", async () => {
+      mockSuccessfulVaultLoad(3);
+      await ensureVaultLoaded();
+      mockUpsertAccountVaultBackup.mockResolvedValue({});
+      const add = (id: string) => saveVaultLabels((labels) => [...labels, { id, name: id, color: "blue" }]);
+
+      await Promise.all([add("work"), add("travel")]);
+      expect(getVaultLabels().map(({ id }) => id)).toEqual(["work", "travel"]);
+    });
+
+    it("never saves a waiting label change to the vault opened after it", async () => {
+      mockSuccessfulVaultLoad(3);
+      await ensureVaultLoaded();
+      const waiting = saveVaultLabels(() => []);
+      clearVaultCache();
+      await expect(waiting).rejects.toThrow("Mail encryption session changed.");
+      expect(mockUpsertAccountVaultBackup).not.toHaveBeenCalled();
     });
 
     it("invalidates the opened vault when the cache is cleared", async () => {
