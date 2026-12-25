@@ -49,6 +49,8 @@ spec:
       tolerations:
         - {key: roan.dev/apps-only, operator: Equal, value: "true", effect: NoSchedule}
         - {key: roan.dev/mail-only, operator: Equal, value: "true", effect: NoSchedule}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute}
       containers:
         - name: frontend
           image: zot.zot.svc:5000/solace-mail/frontend@sha256:22e25160a90d46c9fc73cfc2f057cd7e00df732863f1e71883e9cddf5ee136eb

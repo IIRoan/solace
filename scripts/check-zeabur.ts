@@ -394,6 +394,9 @@ function checkPodSecurity(workload: Manifest, volumeOwner?: 999 | 1000): void {
   }
 }
 
+// Pods that can start on the other VPS move there when theirs is lost.
+const MOVABLE = ["solace-api-jobs", "solace-release-controller", "stalwart-config"];
+
 /** Solace runs only on the two Webdock VPSs; roan-server is a home machine whose outage must never stop mail. */
 function checkPlacement(docs: Manifest[]): void {
   const nodes = new Set(["webdock-1", "webdock-mail"]);
@@ -409,6 +412,18 @@ function checkPlacement(docs: Manifest[]): void {
       : ["Deployment", "StatefulSet", "DaemonSet", "Job"].includes(doc.kind) ? doc.spec.template.spec
       : undefined;
     if (!pod) continue;
+    const { name } = doc.metadata;
+    if (["Cluster", "Deployment", "StatefulSet"].includes(doc.kind) && !MOVABLE.includes(name)) {
+      for (const key of ["node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"]) {
+        const toleration = pod.tolerations.find((entry: Manifest) => entry.key === key);
+        assert.deepEqual(toleration, { key, operator: "Exists", effect: "NoExecute" }, `${identity(doc)} must stay on a node that loses contact`);
+      }
+    }
+    // The witness only votes, and needs a third server so that a VPS that is cut off cannot elect its own Redis master.
+    if (name === "mail-redis-sentinel-witness") {
+      assert.deepEqual(pod.nodeSelector, { "kubernetes.io/hostname": "roan-server" }, name);
+      continue;
+    }
     const selected = Object.entries(pod.nodeSelector ?? {}).some(([key, value]) => onVps(key, [String(value)]));
     const nodeAffinity = doc.kind === "Cluster" ? pod.nodeAffinity : pod.affinity?.nodeAffinity;
     const terms = nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms ?? [];

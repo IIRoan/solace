@@ -9,9 +9,11 @@ This directory contains Solace's Kubernetes configuration for Zeabur OSS. It inc
 
 ## Placement
 
-Solace runs only on the two Webdock VPSs, `webdock-1` and `webdock-mail`, with no exceptions: never on `roan-server` (a home machine) or `oracle-monitor`. Every workload selects `roan.dev/provider: webdock` or one of the two hostnames and tolerates `roan.dev/apps-only` and `roan.dev/mail-only`. This covers the release controller, the Stalwart settings applier, the production status reporter, the Flux controllers in `solace-gitops`, the CloudNativePG operator and the Solace database backup gateway. `scripts/check-zeabur.ts` refuses any pod spec placed elsewhere.
+Solace runs only on the two Webdock VPSs, `webdock-1` and `webdock-mail`: never on `roan-server` (a home machine) or `oracle-monitor`. The Redis Sentinel witness is the only exception. Every other workload selects `roan.dev/provider: webdock` or one of the two hostnames and tolerates `roan.dev/apps-only` and `roan.dev/mail-only`. This covers the release controller, the Stalwart settings applier, the production status reporter, the Flux controllers in `solace-gitops`, the CloudNativePG operator and the Solace database backup gateway. `scripts/check-zeabur.ts` refuses any pod spec placed elsewhere.
 
-The Redis Sentinel witness runs on `webdock-mail` beside `sentinel-a`. With the master on `webdock-1`, losing that node still leaves two of three votes to promote the replica; after such a failover, fail the master back to `webdock-1`.
+The witness runs on `roan-server`. It votes on which Redis is the master and stores no Solace data. With one Sentinel on each of three servers, losing any one of them leaves two of three votes, and a VPS that is cut off from the others cannot elect its own master. While `roan-server` is down, mail keeps running, but Redis fails over only if both VPSs are up.
+
+Kubernetes normally deletes pods five minutes after it loses contact with their node. Most Solace pods have nowhere else to run, so deleting them only makes an outage longer. They tolerate `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` without a time limit and carry on when contact returns. `solace-api-jobs`, the release controller and the Stalwart settings applier can run on either VPS, so they keep the default and move.
 
 Only deployment tooling stays on `roan-server`: the K3s control plane, the zot registry and the Builder with its 8 GiB builds. While it is down, nothing new deploys; running Solace pods keep serving mail, but scheduling changes, database failover decisions and new image pulls wait for it.
 
