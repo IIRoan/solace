@@ -259,6 +259,11 @@ function ComposeSession({
 
   const templatePicker = useComposeTemplatePicker(dispatch, subject, bodyEditorRef);
 
+  const openSchedule = () => {
+    bodyEditorRef.current?.hideKeyboard();
+    schedule.open();
+  };
+
   // The bar is for writing: it shows while the body is being edited or a keyboard is up, and stays out of the way otherwise.
   const toolbarVisible = bodyFocused || keyboard.open;
 
@@ -354,7 +359,7 @@ function ComposeSession({
           <ComposeFormatDock visible={toolbarVisible} keyboard={keyboard} bottomInset={insets.bottom}>
             <ComposeFormatBar
               active={toolbarVisible}
-              onSchedule={runtime?.mailServerPolicy.maxDelayedSendSeconds ? schedule.open : undefined}
+              onSchedule={runtime?.mailServerPolicy.maxDelayedSendSeconds ? openSchedule : undefined}
               plainTextMode={!richBody}
               sending={sending}
               formatState={bodyTools.formatState}

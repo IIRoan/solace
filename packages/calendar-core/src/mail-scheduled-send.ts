@@ -72,12 +72,19 @@ export function getScheduledSendPresets(now: Date, timezone: string, latest: num
   });
 }
 
-/** Where the picker starts: the first whole hour that can still be scheduled, as wall-clock dates in the user's zone. */
+/** Where the picker starts: the first full UTC hour that can still be scheduled, as wall-clock dates in the user's zone. */
 export function firstScheduledSendTime(now: number, timezone: string): { day: Date; time: Date } {
   const hour = 3_600_000;
   const first = new Date(Math.ceil((now + MIN_SCHEDULE_LEAD_MS) / hour) * hour);
   const { hours, minutes } = getZonedDateParts(first, timezone);
   return { day: utcToPickerDate(first, timezone), time: new Date(2000, 0, 1, hours, minutes) };
+}
+
+/** The time offered for a day: the first one that can be scheduled, or the last full hour on a day where that is too late. */
+export function suggestScheduledSendTime(day: Date, first: Date, latest: number, timezone: string): Date {
+  const offered = wallClockToUtc(day, first.getHours(), first.getMinutes(), timezone);
+  if (offered.getTime() <= latest) return first;
+  return new Date(2000, 0, 1, getZonedDateParts(new Date(latest), timezone).hours);
 }
 
 /** Day `YYYY-MM-DD` and time `HH:MM` as wall-clock time in the user's zone. */

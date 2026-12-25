@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   FlatList,
   Pressable,
@@ -63,15 +63,19 @@ export function TimeWheelPicker({
     timeFormat,
   );
 
+  // Two wheels can report before the next render, so each builds on what the other just picked.
+  const latestIndexes = useRef<TimeWheelIndexes>({ hourIndex, minuteIndex, meridiemIndex });
+  useEffect(() => {
+    latestIndexes.current = { hourIndex, minuteIndex, meridiemIndex };
+  }, [hourIndex, minuteIndex, meridiemIndex]);
+
   const commit = useCallback(
     (patch: Partial<TimeWheelIndexes>) => {
-      const { hours, minutes } = wheelIndexesToTime(
-        { hourIndex, minuteIndex, meridiemIndex, ...patch },
-        timeFormat,
-      );
+      latestIndexes.current = { ...latestIndexes.current, ...patch };
+      const { hours, minutes } = wheelIndexesToTime(latestIndexes.current, timeFormat);
       onChange(new Date(2000, 0, 1, hours, minutes));
     },
-    [hourIndex, minuteIndex, meridiemIndex, onChange, timeFormat],
+    [onChange, timeFormat],
   );
   const selectHour = useCallback(
     (index: number) => commit({ hourIndex: index }),
@@ -157,11 +161,14 @@ function WheelColumn({
     initialRaw >= HALF_ROWS ? initialRaw - HALF_ROWS : undefined;
   const rawIndexRef = useRef(initialRaw);
   const committedValue = useRef(selectedIndex);
+  const shownValue = useRef(selectedIndex);
+  const turning = useRef(false);
   const scrollY = useSharedValue(initialRaw * ITEM_HEIGHT);
   const tickValue = useSharedValue(selectedIndex);
 
   const scrollToRaw = useCallback((rawIndex: number, animated: boolean) => {
     rawIndexRef.current = rawIndex;
+    turning.current = false;
     listRef.current?.scrollToOffset({
       offset: rawIndex * ITEM_HEIGHT,
       animated,
@@ -180,6 +187,7 @@ function WheelColumn({
   const settle = useCallback(
     (rawIndex: number) => {
       const value = wheelValueAt(rawIndex, count);
+      turning.current = false;
       // Jump back to the identical middle row so the loop never runs out; invisible because every cycle renders the same.
       if (loop && !isInMiddleCycle(rawIndex, count, cycles)) {
         scrollToRaw(middleRawIndex(value, count, cycles), false);
@@ -191,7 +199,18 @@ function WheelColumn({
     [commitValue, count, cycles, loop, scrollToRaw],
   );
 
-  const tick = useCallback(() => {
+  const startTurning = useCallback(() => {
+    turning.current = true;
+  }, []);
+
+  const commitWhileTurning = useEffectEvent(() => {
+    if (turning.current) commitValue(shownValue.current);
+  });
+  // A picker closed while its wheel still turns keeps the row the wheel shows.
+  useEffect(() => () => commitWhileTurning(), []);
+
+  const tick = useCallback((value: number) => {
+    shownValue.current = value;
     // A missed haptic tick is imperceptible, so the failure needs no recovery.
     void Haptics.selectionAsync().catch(() => undefined);
   }, []);
@@ -217,8 +236,11 @@ function WheelColumn({
         );
         if (value !== tickValue.value) {
           tickValue.value = value;
-          scheduleOnRN(tick);
+          scheduleOnRN(tick, value);
         }
+      },
+      onBeginDrag: () => {
+        scheduleOnRN(startTurning);
       },
       onEndDrag: (event) => {
         // A release without velocity snaps in place and may not emit a momentum end.

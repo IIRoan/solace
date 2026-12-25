@@ -18,6 +18,7 @@ export type MailEditorFormat =
 export type MailEditorCommand =
   | { type: "setContent"; html: string }
   | { type: "focus"; position: "start" | "end" }
+  | { type: "blur" }
   | { type: "format"; format: MailEditorFormat }
   | { type: "setLink"; href: string | null }
   | { type: "insertHtml"; html: string; afterSelection: boolean }

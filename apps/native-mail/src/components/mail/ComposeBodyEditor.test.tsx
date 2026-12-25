@@ -15,9 +15,11 @@ type WebViewProps = {
 const mockPages: string[] = [];
 let mockWebView: WebViewProps | null = null;
 const mockInject = jest.fn();
+const mockDismissKeyboard = jest.fn();
 let mockTextInput: { value: string; onChangeText: (text: string) => void; onSelectionChange: (event: { nativeEvent: { selection: { start: number; end: number } } }) => void } | null = null;
 
 jest.mock("react-native", () => ({
+  Keyboard: { dismiss: () => mockDismissKeyboard() },
   StyleSheet: { create: (styles: object) => styles },
   TextInput: (props: NonNullable<typeof mockTextInput> & { accessibilityLabel?: string }) => {
     mockTextInput = props;
@@ -307,6 +309,15 @@ it("edits plain text in a native field and inserts a template at the caret", asy
   expect(onChangeText).toHaveBeenLastCalledWith("Hello there world");
 });
 
+it("closes the keyboard of the native fields and of the editor page", () => {
+  const editorRef = React.createRef<ComposeBodyEditorHandle>();
+  render({ editorRef, html: "<p>Hi</p>" });
+  post({ type: "ready" });
+  act(() => editorRef.current?.hideKeyboard());
+  expect(mockDismissKeyboard).toHaveBeenCalledTimes(1);
+  expect(mockInject).toHaveBeenLastCalledWith(injected({ type: "blur" }));
+});
+
 describe("the editor page", () => {
   type PageWindow = Window & {
     ReactNativeWebView: { postMessage: (data: string) => void };
@@ -351,6 +362,17 @@ describe("the editor page", () => {
     run({ type: "format", format: "bulletList" });
     expect(flush()).toContain("<p>Hello</p><ul><li><p>Hi &lt;team&gt;</p></li></ul>");
     expect(posted.some((message) => message.type === "state" && (message.state as { bulletList: boolean }).bulletList)).toBe(true);
+  });
+
+  it("gives up focus on request and keeps its text", async () => {
+    const { page, run, flush } = openPage("<p>Hello</p>");
+    const textbox = page.window.document.querySelector<HTMLElement>('[role="textbox"]');
+    textbox?.focus();
+    expect(page.window.document.activeElement).toBe(textbox);
+    run({ type: "blur" });
+    await new Promise((resolve) => page.window.requestAnimationFrame(resolve));
+    expect(page.window.document.activeElement).toBe(page.window.document.body);
+    expect(flush()).toBe("<p>Hello</p>");
   });
 
   it("keeps typing in order across draft flushes and delayed React acknowledgements", () => {

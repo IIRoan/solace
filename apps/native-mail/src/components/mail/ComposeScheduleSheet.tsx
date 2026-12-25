@@ -1,9 +1,8 @@
 import { useState } from "react";
-// repo-rules-allow timezone-safe-calendar-code: format() renders the picker's local wall-clock carrier, never an instant.
-import { format } from "date-fns";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   firstScheduledSendTime,
+  formatPickerDate,
   formatScheduledSendShortTime,
   getScheduledSendPresets,
   resolveMailSendHold,
@@ -12,6 +11,7 @@ import {
   parsedAddressesToEmails,
   validateComposeRecipients,
   shouldEncryptOutgoingMail,
+  suggestScheduledSendTime,
   toHoldUntil,
   utcToPickerDate,
   wallClockToUtc,
@@ -63,11 +63,13 @@ export function ComposeScheduleSheet({
   const timezone = useUserTimezone();
   const timeFormat = useUserTimeFormat();
   const [openedAt] = useState(() => Date.now());
-  const [day, setDay] = useState(() => firstScheduledSendTime(openedAt, timezone).day);
-  const [time, setTime] = useState(() => firstScheduledSendTime(openedAt, timezone).time);
+  const [first] = useState(() => firstScheduledSendTime(openedAt, timezone));
+  const [day, setDay] = useState(first.day);
+  const [pickedTime, setPickedTime] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
   const policy = { maxDelayedSendSeconds };
   const latest = scheduledSendLatest(openedAt, policy, hasExternalRecipients);
+  const time = pickedTime ?? suggestScheduledSendTime(day, first.time, latest, timezone);
   const presets = getScheduledSendPresets(new Date(openedAt), timezone, latest);
 
   const schedule = (sendAt: string, now: number) => {
@@ -117,7 +119,7 @@ export function ComposeScheduleSheet({
               setError(null);
             }}
             onTimeChange={(picked) => {
-              setTime(picked);
+              setPickedTime(picked);
               setError(null);
             }}
           />
@@ -159,7 +161,7 @@ function ScheduleTimeRows({
   return (
     <>
       <SheetGroup>
-        <SheetItem icon="calendar" label="Day" value={format(day, "EEE, MMM d")} chevron onPress={() => openPicker("day")} />
+        <SheetItem icon="calendar" label="Day" value={formatPickerDate(day, "EEE, MMM d")} chevron onPress={() => openPicker("day")} />
         <SheetItem icon="clock" label="Time" value={formatPickerTime(time, timeFormat)} chevron onPress={() => openPicker("time")} />
       </SheetGroup>
       <DateTimePickerSheet

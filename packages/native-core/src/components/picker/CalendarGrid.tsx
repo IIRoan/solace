@@ -6,8 +6,9 @@ import { scheduleOnRN } from "react-native-worklets";
 import { Feather } from "@expo/vector-icons";
 // repo-rules-allow timezone-safe-calendar-code: format() renders the picker's local month-grid navigation state, never event instants.
 import { format } from "date-fns";
-import { afterPaint, comparePickerDays, getWeekdayLabels } from "@workspace/calendar-core";
+import { afterPaint, comparePickerDays, getWeekdayLabels, utcToPickerDate } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
+import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import { buildCalendarGridWeeks } from "./calendar-grid-utils";
 
 const MONTH_SLIDE = { duration: 220, easing: Easing.out(Easing.cubic) };
@@ -30,6 +31,7 @@ export function CalendarGrid({
   weekStartDay: number;
   theme: ThemeTokens;
 }) {
+  const timezone = useUserTimezone();
   const [viewMonth, setViewMonth] = useState(
     new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1),
   );
@@ -100,7 +102,7 @@ export function CalendarGrid({
     );
   };
 
-  const today = new Date();
+  const today = utcToPickerDate(new Date(), timezone);
   const isToday = (day: number) =>
     day === today.getDate() &&
     month === today.getMonth() &&

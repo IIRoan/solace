@@ -94,6 +94,19 @@ it("offers only days the message may wait, one day ahead for people outside Sola
   expect(mockPicker?.maxDate).toEqual(new Date(2026, 11, 26));
 });
 
+it("offers a time that can be scheduled on the last day, until the user picks one", () => {
+  render("sam@example.com");
+  act(() => mockPicker?.onPickDay(new Date(2026, 11, 26)));
+  expect(row("Time")?.textContent).toBe("11:00");
+  act(() => row("Set time")?.click());
+  expect(onSchedule).toHaveBeenCalledWith("2026-12-26T10:00:00Z");
+
+  act(() => mockPicker?.onPickTime(new Date(2000, 0, 1, 15, 0)));
+  expect(row("Time")?.textContent).toBe("15:00");
+  act(() => mockPicker?.onPickDay(new Date(2026, 11, 25)));
+  expect(row("Time")?.textContent).toBe("15:00");
+});
+
 it("refuses a time that has passed and drops the message once another is picked", () => {
   render("tessa@solace.test");
   act(() => mockPicker?.onPickTime(new Date(2000, 0, 1, 9, 0)));

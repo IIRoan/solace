@@ -9,6 +9,7 @@ import {
   resolveMailSendHold,
   scheduledSendKeyword,
   scheduledSendLatest,
+  suggestScheduledSendTime,
   scheduledSendZoneNotice,
 } from "../mail-scheduled-send";
 
@@ -30,6 +31,19 @@ describe("the picker's starting time", () => {
 
   it("skips an hour that starts too soon to be scheduled", () => {
     expect(start("2026-12-25T10:59:00Z")).toEqual([25, 13, 0]);
+  });
+
+  const offered = (now: string, day: Date, external: boolean, timezone = zone) => {
+    const at = Date.parse(now);
+    const time = suggestScheduledSendTime(day, firstScheduledSendTime(at, timezone).time, scheduledSendLatest(at, policy, external), timezone);
+    return [time.getHours(), time.getMinutes()];
+  };
+
+  it("stays within the limit on the last day that can be picked", () => {
+    expect(offered("2026-12-25T10:45:00Z", new Date(2026, 11, 26), false)).toEqual([12, 0]);
+    expect(offered("2026-12-25T10:45:00Z", new Date(2026, 11, 26), true)).toEqual([11, 0]);
+    expect(offered("2026-12-25T10:45:00Z", new Date(2027, 0, 1), false)).toEqual([11, 0]);
+    expect(offered("2026-12-25T18:40:00Z", new Date(2026, 11, 27), true, "Asia/Kolkata")).toEqual([0, 0]);
   });
 });
 
