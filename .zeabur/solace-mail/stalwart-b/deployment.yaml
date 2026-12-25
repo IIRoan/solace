@@ -21,7 +21,7 @@ spec:
   template:
     metadata:
       annotations:
-        cni.projectcalico.org/ipAddrs: '["10.42.133.121"]'
+        cni.projectcalico.org/ipAddrs: '["10.42.116.249"]'
       labels:
         app: stalwart-production
         app.kubernetes.io/name: stalwart-b
@@ -190,7 +190,7 @@ spec:
               name: gateway-tmp
       dnsPolicy: ClusterFirst
       nodeSelector:
-        kubernetes.io/hostname: webdock-1
+        kubernetes.io/hostname: servury-1
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext:
@@ -221,7 +221,7 @@ spec:
       volumes:
         - name: logs
           persistentVolumeClaim:
-            claimName: stalwart-b-logs
+            claimName: stalwart-b-servury-logs
         - name: mail-database-ca
           secret:
             defaultMode: 420

@@ -198,7 +198,7 @@ function check(flux: string, gatewayDir?: string): void {
       const gateway = findContainer(deployment, "gateway");
       const stalwart = findContainer(deployment, "stalwart");
       const primary = replica === "stalwart-a";
-      assert.equal(deployment.spec.template.spec.nodeSelector["kubernetes.io/hostname"], primary ? "webdock-mail" : "webdock-1");
+      assert.equal(deployment.spec.template.spec.nodeSelector["kubernetes.io/hostname"], primary ? "webdock-mail" : "servury-1");
       const hostname = stalwart.env.find((entry: Manifest) => entry.name === "STALWART_HOSTNAME")?.value;
       assert.equal(hostname, primary ? "mail-a.solace.internal" : "mail-b.solace.internal");
       const probe = gateway.readinessProbe;
@@ -399,7 +399,7 @@ const MOVABLE = ["solace-api-jobs", "solace-release-controller", "stalwart-confi
 
 /** Solace runs only on the VPSs labelled for it; roan-server is a home machine whose outage must never stop mail. */
 function checkPlacement(docs: Manifest[]): void {
-  const nodes = new Set(["webdock-mail", "webdock-1", "servury-1"]);
+  const nodes = new Set(["webdock-mail", "servury-1"]);
   const onVps = (key: string, values: string[]): boolean =>
     values.length > 0 &&
     ((key === "kubernetes.io/hostname" && values.every((value) => nodes.has(value))) ||

@@ -212,7 +212,7 @@ spec:
               name: redis-runtime
       dnsPolicy: ClusterFirst
       nodeSelector:
-        kubernetes.io/hostname: webdock-1
+        kubernetes.io/hostname: servury-1
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext:
@@ -486,7 +486,7 @@ spec:
               name: state
       dnsPolicy: ClusterFirst
       nodeSelector:
-        kubernetes.io/hostname: webdock-1
+        kubernetes.io/hostname: servury-1
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext:
@@ -690,24 +690,8 @@ spec:
       labels:
         app: mail-s3
     spec:
-      affinity:
-        nodeAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - preference:
-                matchExpressions:
-                  - key: kubernetes.io/hostname
-                    operator: In
-                    values:
-                      - webdock-mail
-              weight: 60
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: kubernetes.io/hostname
-                    operator: In
-                    values:
-                      - webdock-mail
-                      - webdock-1
+      nodeSelector:
+        kubernetes.io/hostname: webdock-mail
       automountServiceAccountToken: false
       containers:
         - args:
@@ -843,7 +827,7 @@ kind: PersistentVolumeClaim
 metadata:
   labels:
     app.kubernetes.io/part-of: solace-mail
-  name: stalwart-b-logs
+  name: stalwart-b-servury-logs
   namespace: solace-mail
 spec:
   accessModes:

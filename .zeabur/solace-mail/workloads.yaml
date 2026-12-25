@@ -620,7 +620,7 @@ spec:
                   name: logs
           dnsPolicy: ClusterFirst
           nodeSelector:
-            kubernetes.io/hostname: webdock-1
+            kubernetes.io/hostname: servury-1
           restartPolicy: Never
           schedulerName: default-scheduler
           securityContext:
@@ -643,7 +643,7 @@ spec:
           volumes:
             - name: logs
               persistentVolumeClaim:
-                claimName: stalwart-b-logs
+                claimName: stalwart-b-servury-logs
   schedule: 37 2 * * *
   startingDeadlineSeconds: 1800
   successfulJobsHistoryLimit: 0

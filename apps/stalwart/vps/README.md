@@ -3,7 +3,7 @@
 | Kubernetes worker | Public MX and outbound EHLO | Priority | Stalwart node |
 | --- | --- | --- | --- |
 | `webdock-mail` | `mx.solace.onl` | 10 | `mail-a.solace.internal` |
-| `webdock-1` | `mx2.solace.onl` | 20 | `mail-b.solace.internal` |
+| `servury-1` | `mx2.solace.onl` | 20 | `mail-b.solace.internal` |
 
 After DNS or certificate changes, run `bun scripts/probe-solace-edge.ts` from the repository root to verify public HTTPS and both MX hosts’ SMTP STARTTLS.
 

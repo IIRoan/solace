@@ -6,7 +6,7 @@ Solace runs the web app, API, notifications worker and two Stalwart replicas on 
 
 | Namespace | Resource | Role |
 | --- | --- | --- |
-| `solace-mail` | `stalwart-a`, `stalwart-b` | Stalwart and a HAProxy gateway per pod. A runs on `webdock-mail`; B runs on `webdock-1`. The `mail-live` Service selects the ready replicas. |
+| `solace-mail` | `stalwart-a`, `stalwart-b` | Stalwart and a HAProxy gateway per pod. A runs on `webdock-mail`; B runs on `servury-1`. The `mail-live` Service selects the ready replicas. |
 | `solace-mail` | `solace-api`, `notifications` | One replica of each on both Webdock workers. Each has a local HAProxy route to the private mail gate. |
 | `solace-mail` | `mail-database` | Two-instance CloudNativePG cluster for Stalwart metadata, queues, message bodies and attachments (`Default` blob store). The write Service is `mail-database-rw`; `mail-pg` is a compatibility alias to its primary. |
 | `solace-mail` | `mail-redis`, `mail-redis-replica`, Sentinel | Shared ephemeral state and coordination. A Sentinel runs on each Webdock worker, with a third as witness on `roan-server`. Stalwart's Redis store reads both passwords from its `REDIS_PASSWORD` and `REDIS_SENTINEL_PASSWORD` environment (`mail-object-auth`, `mail-redis-sentinel-auth`), so a rotation changes only the Secret and restarts Redis, the Sentinels and both Stalwart pods. |
