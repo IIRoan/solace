@@ -6,7 +6,6 @@ import {
   getPgpMimeEnvelopeContentType,
   MAX_PGP_ENVELOPE_BYTES,
   MAX_PGP_DECRYPT_BYTES,
-  containsArmoredPgpMessage,
   isCompleteArmoredPgpMessage,
   mergeSignatureVerificationState,
   PGP_MESSAGE_BEGIN,
@@ -45,14 +44,6 @@ describe("mail pgp layer helpers", () => {
     expect(getPgpMimeEnvelopeContentType(headers + "\n--x--")).toBeNull();
     expect(getPgpMimeEnvelopeContentType("plain paragraph ".repeat(100_000) + "\n\nbody")).toBeNull();
     expect(getPgpMimeEnvelopeContentType('Content-Type: multipart/encrypted; boundary="x"\n\n--x--')).toBe('multipart/encrypted; boundary="x"');
-  });
-  it("detects armored PGP envelopes", () => {
-    expect(containsArmoredPgpMessage("plain text")).toBe(false);
-    expect(
-      containsArmoredPgpMessage(
-        `${PGP_MESSAGE_BEGIN}\nabc\n${PGP_MESSAGE_END}`,
-      ),
-    ).toBe(true);
   });
 
   it("detects complete armored envelopes", () => {

@@ -41,10 +41,10 @@ export function isVerifiedMailSignature(
   return state === "verified" || state === "verified_previous";
 }
 
-export function containsArmoredPgpMessage(
-  value: string | null | undefined,
-): boolean {
-  return typeof value === "string" && value.includes(PGP_MESSAGE_BEGIN);
+/** True when the armor is the whole text; one the server cut short has no END yet. */
+export function isArmoredPgpText(value: string | null | undefined): value is string {
+  const text = value?.trim() ?? "";
+  return text.startsWith(PGP_MESSAGE_BEGIN) && (text.endsWith(PGP_MESSAGE_END) || !text.includes(PGP_MESSAGE_END));
 }
 
 /** True when an armored block includes both BEGIN and END markers. */
@@ -52,8 +52,8 @@ export function isCompleteArmoredPgpMessage(
   value: string | null | undefined,
 ): boolean {
   return (
-    containsArmoredPgpMessage(value) &&
     typeof value === "string" &&
+    value.includes(PGP_MESSAGE_BEGIN) &&
     value.includes(PGP_MESSAGE_END)
   );
 }

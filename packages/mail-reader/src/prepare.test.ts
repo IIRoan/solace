@@ -158,6 +158,27 @@ describe("prepareMailReader trackers", () => {
     expect(analysis.hasRemoteContent).toBe(true);
   });
 
+  it("removes trackers in any background, across a CSS line continuation, and in hidden or zero-size pictures", () => {
+    const { html, analysis } = prepare(
+      '<table><tbody background="https://mailtrack.io/trace/mail/a"><tr><td>x</td></tr></tbody></table>' +
+        '<style>.a{background:url("https://mailtrack.io\\\n/trace/mail/b")}</style>' +
+        '<img src="https://open.example/a.gif?id=7" width="0" height="0">' +
+        '<img src="https://open.example/b.gif?id=7" style="color:red; display:none !important">' +
+        '<img src="https://open.example/c.gif?id=7" style="visibility:hidden">' +
+        '<img class="phone" src="https://cdn.example/phone.png" style="display:none">',
+      { blockTrackingPixels: true },
+    );
+    expect(html).not.toMatch(/mailtrack|open\.example/);
+    expect(html).toContain("phone.png");
+    expect(analysis.trackers).toEqual({ count: 5, hosts: ["mailtrack.io", "open.example"] });
+  });
+
+  it("offers to load a remote picture behind any table part", () => {
+    const { html, analysis } = prepare('<table><tbody background="https://cdn.example/a.png"><tr><td>x</td></tr></tbody></table>', { blockRemoteImages: true });
+    expect(html).not.toContain("cdn.example");
+    expect(analysis.hasRemoteContent).toBe(true);
+  });
+
   it("counts nothing and keeps everything when tracker blocking is off", () => {
     const { html, analysis } = prepare(TRACKERS);
     expect(analysis.trackers).toEqual({ count: 0, hosts: [] });
