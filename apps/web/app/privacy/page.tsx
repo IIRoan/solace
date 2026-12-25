@@ -591,6 +591,17 @@ function PrivacySubprocessors() {
         the title and your chosen country to JustWatch. These providers see
         Solace&apos;s requests; Solace does not store or log those searches.
       </p>
+      <p className="mt-3">
+        Some features read public information from other sites through Solace.
+        When you see mail from a verified sender whose logo is not built in,
+        Solace looks for one at the sender&apos;s domain. When you paste a link
+        into Lists, Solace reads that page and its picture, and looks films,
+        series, anime and games up on IMDb, MyAnimeList, IGDB or Wikidata. If
+        you set up Riftbound events in Calendar, Solace asks Riot Games for
+        events at the stores you chose, never with your Riot ID. These sites
+        see Solace&apos;s requests, not your device or account, and Solace
+        keeps no record of who asked.
+      </p>
     </section>
   );
 }
