@@ -2032,6 +2032,51 @@ async fn an_invitation_declined_while_other_devices_open_it_stays_declined() {
 }
 
 #[tokio::test]
+async fn an_invitation_accepted_while_other_devices_open_it_stays_accepted() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let personal = calendar_id(&mut user, "Personal").await;
+    let uid = hex(16);
+    let ics = request_ics(&uid, "REQUEST", &guest(), &user.email);
+    // Each device found no copy yet and seals the content for an id of its own.
+    let request = |ics: &str, status| {
+        let mut request = import_request(ics.to_owned(), status);
+        request.encryption = Some(vec![bound_entry(&uid, &hex(16))]);
+        request
+    };
+    let statuses = at_once(
+        &user,
+        (0..8).map(|i| {
+            let status = (i % 2 == 0).then_some(InvitationImportStatus::Accepted);
+            let body = to_json(&request(&ics, status));
+            (Method::POST, IMPORT.to_owned(), Some(body))
+        }),
+    )
+    .await;
+    assert_eq!(statuses, [200; 8]);
+    assert_eq!(
+        import(&mut user, &request(&ics, None)).await,
+        summary(0, 0, &[]),
+        "the last device to open it changes nothing"
+    );
+    let accepted = person(&user.email, "attendee", "accepted");
+    let copy = lookup(&mut user, &uid).await.expect("copy");
+    assert_eq!(copy.calendar.id.0, personal);
+    assert!(people(&copy).contains(&accepted));
+    let copies = "SELECT count(*) FROM calendar_event WHERE user_id = $1";
+    assert_eq!(count(&app.db, copies, &user.id).await, 1);
+
+    let moved = ics.replace("DTSTART:20990302T09", "DTSTART:20990302T08");
+    import(&mut user, &request(&moved, None)).await;
+    let copy = lookup(&mut user, &uid).await.expect("copy");
+    assert_eq!(copy.calendar.name, "Invitations");
+    assert!(
+        !people(&copy).contains(&accepted),
+        "a new time asks for a new answer"
+    );
+}
+
+#[tokio::test]
 async fn an_invitation_accepted_and_declined_at_once_ends_as_one_of_the_two() {
     let app = TestApp::spawn().await;
     let mut organizer = app.user().await;

@@ -527,6 +527,17 @@ fn user_declined(user_id: &str, rows: &[event_participant::Model]) -> bool {
         .is_some_and(|row| row.status == "declined")
 }
 
+/// Whether the organizer changed or revived the event the copy holds, whose sealed text cannot be compared.
+fn changed_since(existing: &calendar_event::Model, parsed: &ParsedEvent) -> bool {
+    let mut stored = subscriptions::stored(existing);
+    if existing.encryption_state == "encrypted" {
+        stored.title = &parsed.title;
+        stored.description = parsed.description.as_deref().filter(|d| !d.is_empty());
+        stored.location = parsed.location.as_deref().filter(|l| !l.is_empty());
+    }
+    existing.is_cancelled || parse::is_modified(&stored, parsed)
+}
+
 async fn apply_attendee_status(
     db: &DatabaseTransaction,
     options: &Ingest,
@@ -636,7 +647,9 @@ async fn change_copy(
     (existing, people): (&calendar_event::Model, &[event_participant::Model]),
     options: &Ingest,
 ) -> Result<bool, AppError> {
-    if user_declined(user_id, people) && options.status.is_none() {
+    // Opening the mail again never undoes an answer; only a change by the organizer asks for a new one.
+    let answered = existing.calendar_id != target.calendar.id && !changed_since(existing, parsed);
+    if options.status.is_none() && (answered || user_declined(user_id, people)) {
         return Ok(false);
     }
     // Content bound to another row id would not open on this copy, so the copy stays readable for the sweep.
