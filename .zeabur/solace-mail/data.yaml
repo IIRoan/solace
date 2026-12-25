@@ -863,23 +863,8 @@ metadata:
   namespace: solace-mail
 spec:
   affinity:
-    nodeAffinity:
-      preferredDuringSchedulingIgnoredDuringExecution:
-        - preference:
-            matchExpressions:
-              - key: kubernetes.io/hostname
-                operator: In
-                values:
-                  - webdock-1
-          weight: 60
-      requiredDuringSchedulingIgnoredDuringExecution:
-        nodeSelectorTerms:
-          - matchExpressions:
-              - key: kubernetes.io/hostname
-                operator: In
-                values:
-                  - webdock-1
-                  - webdock-mail
+    nodeSelector:
+      roan.dev/solace: 'true'
     podAntiAffinityType: required
     tolerations:
       - effect: NoSchedule
