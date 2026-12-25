@@ -299,6 +299,8 @@ async function fetchThreadMessages(
 const EMPTY_THREAD_MESSAGES: JmapEmailMessage[] = [];
 const SENT_THREAD_PREFETCH_LIMIT = 50;
 
+const MAIL_NOT_READY = "Mail is not ready yet.";
+
 const PROTECTED_ROLES = new Set([
   "inbox",
   "sent",
@@ -2768,7 +2770,7 @@ export function useMailApp() {
   };
 
   const handleRenameMailbox = async (mailboxId: string, name: string) => {
-    if (!activeMailbox || !name.trim()) return;
+    if (!activeMailbox) throw new Error(MAIL_NOT_READY);
     const mailbox = activeMailbox.mailboxes.find((m) => m.id === mailboxId);
     if (!mailbox || PROTECTED_ROLES.has(mailbox.role?.toLowerCase() ?? ""))
       return;
@@ -2777,10 +2779,7 @@ export function useMailApp() {
       trimmed,
       activeMailbox.mailServerPolicy,
     );
-    if (validationError) {
-      toast.error(validationError);
-      return;
-    }
+    if (validationError) throw new Error(validationError);
     setActiveMailbox((cur) =>
       cur
         ? {
@@ -2799,7 +2798,6 @@ export function useMailApp() {
       );
     } catch (error) {
       log.error("Failed to rename mailbox", error);
-      toast.error(mailErrorMessage(error, "Could not rename the mailbox."));
       setActiveMailbox((cur) =>
         cur
           ? {
@@ -2810,11 +2808,12 @@ export function useMailApp() {
             }
           : cur,
       );
+      throw error;
     }
   };
 
   const handleCreateMailbox = async (name: string) => {
-    if (!activeMailbox || !name.trim()) return;
+    if (!activeMailbox) throw new Error(MAIL_NOT_READY);
     const mailbox = await refreshActiveMailboxPolicy(activeMailbox, {
       force: true,
     });
@@ -2825,10 +2824,7 @@ export function useMailApp() {
       },
       mailbox.mailServerPolicy,
     );
-    if (validationError) {
-      toast.error(validationError);
-      return;
-    }
+    if (validationError) throw new Error(validationError);
     setIsBusy(true);
     try {
       const created = await mailbox.client.createMailbox(
@@ -2841,13 +2837,14 @@ export function useMailApp() {
       toast(`Mailbox "${name.trim()}" created.`);
     } catch (error) {
       log.error("Failed to create mailbox", error);
-      toast.error(mailErrorMessage(error, "Could not create the mailbox."));
+      setIsBusy(false);
+      throw error;
     }
     setIsBusy(false);
   };
 
   const handleDeleteMailbox = async (mailboxId: string) => {
-    if (!activeMailbox) return;
+    if (!activeMailbox) throw new Error(MAIL_NOT_READY);
     const mailbox = activeMailbox.mailboxes.find((m) => m.id === mailboxId);
     if (!mailbox || PROTECTED_ROLES.has(mailbox.role?.toLowerCase() ?? ""))
       return;
@@ -2878,7 +2875,7 @@ export function useMailApp() {
     };
     await deleteMailbox().catch((error: unknown) => {
       log.error("Failed to delete mailbox", error);
-      toast.error(mailErrorMessage(error, "Could not delete the mailbox."));
+      throw error;
     }).finally(() => setIsBusy(false));
   };
 
@@ -3438,7 +3435,7 @@ export function useMailApp() {
   const saveLabelsToVault = async (
     change: (labels: LabelDef[]) => LabelDef[],
   ) => {
-    if (!activeMailbox || !loginPassword) return;
+    if (!activeMailbox || !loginPassword) throw new Error(MAIL_NOT_READY);
     const saved = await saveMailVaultLabels({
       opened: {
         vault: activeMailbox.unlockedVault,
@@ -3458,28 +3455,25 @@ export function useMailApp() {
   const handleCreateLabel = async (
     name: string,
     color: string,
-  ): Promise<LabelDef | null> => {
-    if (!activeMailbox) return null;
+  ): Promise<LabelDef> => {
     const newLabel: LabelDef = { id: crypto.randomUUID(), name, color };
     try {
       await saveLabelsToVault((labels) => [...labels, newLabel]);
       return newLabel;
     } catch (error) {
       log.error("Failed to create label", error);
-      toast.error("Could not save the label.");
-      return null;
+      throw error;
     }
   };
 
   const handleDeleteLabel = async (labelId: string) => {
-    if (!activeMailbox) return;
     try {
       await saveLabelsToVault((labels) =>
         labels.filter((label) => label.id !== labelId),
       );
     } catch (error) {
       log.error("Failed to delete label", error);
-      toast.error("Could not delete the label.");
+      throw error;
     }
   };
 
@@ -3487,7 +3481,6 @@ export function useMailApp() {
     labelId: string,
     updates: { name: string; color: string },
   ): Promise<void> => {
-    if (!activeMailbox) return;
     try {
       await saveLabelsToVault((labels) =>
         labels.map((label) =>
@@ -3498,7 +3491,6 @@ export function useMailApp() {
       );
     } catch (error) {
       log.error("Failed to update label", error);
-      toast.error("Could not update the label.");
       throw error;
     }
   };

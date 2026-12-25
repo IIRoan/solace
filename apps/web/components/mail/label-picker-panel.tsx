@@ -6,11 +6,13 @@ import { cn } from "@workspace/ui/lib/utils";
 import type { LabelDef } from "@/lib/mail/types";
 import {
   MAIL_LABEL_CUSTOM_DEFAULT_COLOR,
+  mailErrorMessage,
   normalizeLabelColorInput,
   resolveLabelDisplayColor,
 } from "@workspace/calendar-core";
 import { LabelColorPicker } from "./label-color-picker";
 import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
+import { toast } from "@workspace/ui/lib/toast";
 
 const DEFAULT_LABEL_COLOR = MAIL_LABEL_CUSTOM_DEFAULT_COLOR;
 
@@ -105,7 +107,6 @@ export function LabelPickerPanel({
       return;
     }
     patch({ isSavingEdit: true });
-    // Callee label handlers report save failures to the user; nothing more to do here.
     let saved = true;
     try {
       await Promise.resolve(
@@ -114,7 +115,8 @@ export function LabelPickerPanel({
           color: normalizeLabelColorInput(editColor),
         }),
       );
-    } catch {
+    } catch (error) {
+      toast.error(mailErrorMessage(error, "Could not update the label."));
       saved = false;
     }
     patch({ isSavingEdit: false });
@@ -309,11 +311,11 @@ function NewLabelForm({
       return;
     }
     setIsSaving(true);
-    // Callee label handlers report save failures to the user; nothing more to do here.
     let saved = true;
     try {
       await onCreateLabel(name.trim(), normalizeLabelColorInput(color));
-    } catch {
+    } catch (error) {
+      toast.error(mailErrorMessage(error, "Could not save the label."));
       saved = false;
     }
     setIsSaving(false);

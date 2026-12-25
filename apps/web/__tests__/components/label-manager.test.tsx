@@ -101,7 +101,7 @@ describe("LabelManager", () => {
     expect(container.textContent).toContain("Work");
   });
 
-  it("asks in the toaster before deleting a label", async () => {
+  it("asks before deleting a label", async () => {
     const onDeleteLabel = jest.fn<Parameters<typeof Harness>[0]["onDeleteLabel"]>(async () => undefined);
     act(() => {
       root.render(
@@ -161,7 +161,7 @@ describe("LabelManager", () => {
       root.render(
         <Harness
           onCreateLabel={jest.fn(async () => {
-            throw new Error("boom");
+            throw new TypeError("boom");
           })}
           onUpdateLabel={jest.fn(async () => undefined)}
           onDeleteLabel={jest.fn(async () => undefined)}
