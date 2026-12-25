@@ -4,7 +4,6 @@ use std::sync::LazyLock;
 
 use regex_lite::Regex;
 use sea_orm::{IntoActiveModel, Set, TransactionTrait};
-use solace_api_types::common::OperationWarning;
 use solace_api_types::events::{
     BulkEventAction, BulkEventRequest, BulkEventResult, CreateEventRequest, Event, EventDeleted,
     InvitationLookup, ParticipantInput, ParticipantRole, ParticipantStatus, RsvpStatus,
@@ -505,21 +504,6 @@ pub async fn create(
     Ok(created)
 }
 
-/// Mails the REQUEST to new invitees once their rows exist; without the transient copy, nobody is mailed.
-async fn invite(
-    state: &AppState,
-    event: &calendar_event::Model,
-    synced: &participants::Synced,
-    calendar_name: &str,
-    content: Option<InvitationContentSource>,
-) -> Result<Vec<OperationWarning>, AppError> {
-    let Some(content) = content else {
-        return Ok(Vec::new());
-    };
-    let invitation = invitation_event(event, content)?;
-    Ok(request::send_pending(state, &event.id, synced, calendar_name, &invitation).await)
-}
-
 /// The REQUEST a new invitee is mailed: the stored event with the invitation's plaintext.
 pub fn invitation_event(
     event: &calendar_event::Model,
@@ -663,24 +647,30 @@ pub async fn update(
         set_ciphertext(&mut row, content.clone(), request.encryption_key_version);
     }
     row.updated_at = Set(instant::now());
-    let updated = queries::update_if_unchanged(&state.db, row, &id, seen)
+    // One transaction, so the reminders and guests are always those of the event as it was last saved.
+    let transaction = state.db.begin().await?;
+    let updated = queries::update_if_unchanged(&transaction, row, &id, seen)
         .await?
         .ok_or_else(|| {
             AppError::Conflict(
                 "Event was modified by another process. Please refresh and try again.".into(),
             )
         })?;
-    let mut warnings = Vec::new();
-    let mut shown = None;
-    if let Some(given) = &request.participants {
-        let synced = participants::sync(&state.db, &updated.id, given, Some(user)).await?;
-        let content = resolve_invitation_content(request.invitation_content.as_ref());
-        warnings = invite(state, &updated, &synced, &final_calendar.name, content).await?;
-        shown = Some(participants::sort(synced.participants));
-    }
-    if (start.is_some() || end.is_some() || request.reminder.is_some())
-        && let Err(error) = reschedule_reminders(
-            &state.db,
+    let synced = match &request.participants {
+        Some(given) => {
+            Some(participants::sync(&transaction, &updated.id, given, Some(user)).await?)
+        }
+        None => None,
+    };
+    let invitation = resolve_invitation_content(request.invitation_content.as_ref())
+        .map(|content| invitation_event(&updated, content))
+        .transpose()?;
+    let mut reminder_warning = None;
+    if start.is_some() || end.is_some() || request.reminder.is_some() {
+        // A savepoint, so reminders that cannot be stored cost a warning and not the edit.
+        let savepoint = transaction.begin().await?;
+        let rescheduled = reschedule_reminders(
+            &savepoint,
             &id,
             request.reminder.is_some().then(|| {
                 final_reminder.filter(|m| *m > 0 && schedules_reminders(settings.as_ref()))
@@ -688,18 +678,35 @@ pub async fn update(
             final_start,
             &timezone,
         )
-        .await
-    {
-        tracing::error!(error = %redact_pii(&error.to_string()), "Failed to update notifications");
-        warnings.push(email::reminder_schedule_warning(
-            email::ReminderContext::Update,
-        ));
+        .await;
+        match rescheduled {
+            Ok(()) => savepoint.commit().await?,
+            Err(error) => {
+                savepoint.rollback().await?;
+                tracing::error!(error = %redact_pii(&error.to_string()), "Failed to update notifications");
+                reminder_warning = Some(email::reminder_schedule_warning(
+                    email::ReminderContext::Update,
+                ));
+            }
+        }
     }
+    transaction.commit().await?;
+    // Mail goes out only once the participant rows are committed.
+    let mut warnings = match (&synced, &invitation) {
+        (Some(synced), Some(invitation)) => {
+            request::send_pending(state, &updated.id, synced, &final_calendar.name, invitation)
+                .await
+        }
+        _ => Vec::new(),
+    };
+    warnings.extend(reminder_warning);
     let relations = Relations::held(&state.db, &updated, final_calendar, category).await?;
     let mut event = view::event_dto(&updated, &relations)?;
     // Participants the edit did not send are the rows read for the attendee check.
-    event.participants =
-        Some(shown.unwrap_or_else(|| participants::map_and_sort(&existing_participants)));
+    event.participants = Some(match synced {
+        Some(synced) => participants::sort(synced.participants),
+        None => participants::map_and_sort(&existing_participants),
+    });
     event.warnings = (!warnings.is_empty()).then_some(warnings);
     Ok(event)
 }

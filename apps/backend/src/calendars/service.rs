@@ -1,6 +1,6 @@
 //! `CalendarService`: listing, the client-encrypted starting set, create and update with name and color rules, and delete with its event handling.
 
-use sea_orm::{EntityTrait, IntoActiveModel, QuerySelect, Set, TransactionTrait};
+use sea_orm::{IntoActiveModel, Set, TransactionTrait};
 use solace_api_types::calendars::{
     Calendar, CalendarDeleteResult, CalendarList, CreateCalendarRequest, DeleteCalendarAction,
     DeleteCalendarQuery, SeedDefaultCalendarsRequest, UpdateCalendarRequest,
@@ -8,7 +8,7 @@ use solace_api_types::calendars::{
 
 use super::queries;
 use crate::auth::guard::RouteUser;
-use crate::db::entities::{calendar, user};
+use crate::db::entities::calendar;
 use crate::entity_metadata::{
     NameInput, apply_name, assert_valid_entity_color, calendar_kind, encryption_state,
     is_mail_invitation_staging_calendar, resolve_name_persistence,
@@ -63,11 +63,7 @@ pub async fn seed_defaults(
         rows.push(row);
     }
     let transaction = state.db.begin().await?;
-    // Concurrent first launches serialize on the user row, so only one set is stored.
-    user::Entity::find_by_id(user.id.clone())
-        .lock_exclusive()
-        .one(&transaction)
-        .await?;
+    queries::lock_owner(&transaction, &user.id).await?;
     if queries::count_editable(&transaction, &user.id).await? == 0 {
         for row in rows {
             queries::insert(&transaction, row).await?;
@@ -110,6 +106,7 @@ pub async fn create(
     let row = new_row(user, request)?;
     let transaction = state.db.begin().await?;
     if is_default {
+        queries::lock_owner(&transaction, &user.id).await?;
         queries::clear_default(&transaction, &user.id, None).await?;
     }
     let created = queries::insert(&transaction, row).await?;
@@ -128,7 +125,9 @@ pub async fn update(
         encrypted_name: request.encrypted_name.as_deref(),
         encryption_key_version: request.encryption_key_version,
     })?;
-    let Some(existing) = queries::find(&state.db, &user.id, id).await? else {
+    let transaction = state.db.begin().await?;
+    queries::lock_owner(&transaction, &user.id).await?;
+    let Some(existing) = queries::find(&transaction, &user.id, id).await? else {
         return Err(AppError::validation("Calendar not found or access denied"));
     };
     let visibility_only = request.is_visible.is_some()
@@ -168,7 +167,6 @@ pub async fn update(
     if let Some(is_default) = request.is_default {
         row.is_default = Set(is_default);
     }
-    let transaction = state.db.begin().await?;
     if is_default {
         queries::clear_default(&transaction, &user.id, Some(id)).await?;
     }
@@ -184,7 +182,9 @@ pub async fn delete(
     query: DeleteCalendarQuery,
 ) -> Result<CalendarDeleteResult, AppError> {
     let action = query.action.unwrap_or(DeleteCalendarAction::DeleteEvents);
-    let Some(existing) = queries::find(&state.db, &user.id, id).await? else {
+    let transaction = state.db.begin().await?;
+    queries::lock_owner(&transaction, &user.id).await?;
+    let Some(existing) = queries::lock(&transaction, &user.id, id).await? else {
         return Err(AppError::validation("Calendar not found or access denied"));
     };
     if existing.kind != "owned" {
@@ -192,13 +192,13 @@ pub async fn delete(
             "Only owned calendars can be deleted here. Manage subscribed or public calendars from subscriptions instead.",
         ));
     }
-    if queries::count_editable(&state.db, &user.id).await? <= 1 {
+    if queries::count_editable(&transaction, &user.id).await? <= 1 {
         return Err(AppError::field(
             "Cannot delete the last editable calendar. Create another calendar first.",
             "calendarId",
         ));
     }
-    let events = queries::count_events(&state.db, id).await?;
+    let events = queries::count_events(&transaction, id).await?;
     if events > 0 {
         if action == DeleteCalendarAction::MoveEvents {
             let Some(target_id) = query.target_calendar_id.filter(|t| !t.0.is_empty()) else {
@@ -207,7 +207,7 @@ pub async fn delete(
                     "targetCalendarId",
                 ));
             };
-            let target = queries::find(&state.db, &user.id, &target_id.0)
+            let target = queries::find(&transaction, &user.id, &target_id.0)
                 .await?
                 .filter(|target| {
                     !is_mail_invitation_staging_calendar(
@@ -229,21 +229,18 @@ pub async fn delete(
                     "targetCalendarId",
                 ));
             }
-            let transaction = state.db.begin().await?;
             queries::move_events(&transaction, &user.id, id, &target).await?;
-            transaction.commit().await?;
         } else {
-            let transaction = state.db.begin().await?;
             queries::delete_events(&transaction, &user.id, id).await?;
-            transaction.commit().await?;
         }
     }
     if existing.is_default
-        && let Some(next) = queries::next_default(&state.db, &user.id, id).await?
+        && let Some(next) = queries::next_default(&transaction, &user.id, id).await?
     {
-        queries::make_default(&state.db, next).await?;
+        queries::make_default(&transaction, next).await?;
     }
-    queries::delete(&state.db, existing).await?;
+    queries::delete(&transaction, existing).await?;
+    transaction.commit().await?;
     let message = if action == DeleteCalendarAction::MoveEvents {
         format!("Calendar deleted successfully. {events} events moved to target calendar.")
     } else if events > 0 {

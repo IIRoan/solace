@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use reqwest::Method;
 use serde_json::{Value, json};
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::events::{Event, InvitationContent, ParticipantInput, ParticipantStatus};
@@ -17,7 +18,8 @@ use crate::event_fixtures::{
     stored_content, to_json, unfold,
 };
 use crate::helpers::{
-    TestApp, TestUser, count, expect_unauthorized, expect_unknown_field, hex, ok, until_blocked,
+    TestApp, TestUser, at_once, count, expect_unauthorized, expect_unknown_field, hex, ok,
+    until_blocked,
 };
 use crate::notifications::{lead_ciphertext, title_ciphertext};
 
@@ -3586,4 +3588,26 @@ async fn the_half_a_split_makes_keeps_the_exceptions_of_its_occurrences() {
         ],
         "an occurrence put on a deleted day shows, and the changed one still shows once"
     );
+}
+
+#[tokio::test]
+async fn a_series_split_on_many_devices_at_once_is_split_once() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await.id.0;
+    let day = "2099-03-16T09:00:00.000Z";
+    let mut statuses = at_once(
+        &owner,
+        (0..8).map(|_| {
+            let edit = edit_request("this_and_future", Some(day), RecurringUpdates::default());
+            let path = format!("/api/recurring/event/{series}");
+            (Method::PUT, path, Some(to_json(&edit)))
+        }),
+    )
+    .await;
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409, 409, 409, 409, 409, 409, 409]);
+    let list = list_events(&mut owner, day, "2099-03-17T00:00:00.000Z").await;
+    assert_eq!(list.events.len(), 1);
 }

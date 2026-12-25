@@ -157,11 +157,18 @@ impl AppError {
 impl From<sea_orm::DbErr> for AppError {
     fn from(error: sea_orm::DbErr) -> Self {
         // The TypeScript handler turned Prisma's unique violations into this 409.
-        if matches!(
-            error.sql_err(),
-            Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
-        ) {
-            return Self::Conflict("Resource already exists".into());
+        match error.sql_err() {
+            Some(sea_orm::SqlErr::UniqueConstraintViolation(_)) => {
+                return Self::Conflict("Resource already exists".into());
+            }
+            // The calendar or category a write names went after its check. Not a 409, which clients read as an earlier try that was stored.
+            Some(sea_orm::SqlErr::ForeignKeyConstraintViolation(_)) => {
+                tracing::warn!(error = %telemetry::redact_pii(&error.to_string()), "A write named a row that is gone");
+                return Self::validation(
+                    "Something this belongs to was just deleted. Reload and try again.",
+                );
+            }
+            _ => {}
         }
         if database_unavailable(&error) {
             tracing::warn!(error = %telemetry::redact_pii(&error.to_string()), "Database unavailable");

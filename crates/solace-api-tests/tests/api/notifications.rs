@@ -12,7 +12,9 @@ use crate::event_fixtures::{
     insert_plaintext_event, insert_staging_calendar, iso_from_now, row_snapshot, to_json,
 };
 use crate::events::overdue_schedule_shape;
-use crate::helpers::{TestApp, TestUser, count, expect_unauthorized, expect_unknown_field, ok};
+use crate::helpers::{
+    TestApp, TestUser, count, expect_unauthorized, expect_unknown_field, ok, until_blocked,
+};
 
 pub fn title_ciphertext() -> String {
     format!(
@@ -934,4 +936,61 @@ async fn writes_are_rate_limited_per_event_url() {
         to_json(&update(vec![setting("email", 15, true)])),
     )
     .await;
+}
+
+/// The event's reminders that are not due their own minutes before it starts.
+const ASTRAY: &str = "SELECT count(*) FROM event_notification n JOIN calendar_event e ON e.id = n.event_id \
+     WHERE e.id = $1 AND n.notification_time <> e.start - n.minutes_before * interval '1 minute'";
+
+#[tokio::test]
+async fn a_reminder_set_while_the_event_moves_fits_its_new_time() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let event = upcoming_event(&mut owner).await;
+    let mut moving = app.db.begin().await.expect("transaction");
+    let pid: i32 = sqlx::query_scalar("UPDATE calendar_event SET start = start - interval '2 hours' WHERE id = $1 RETURNING pg_backend_pid()")
+        .bind(&event)
+        .fetch_one(&mut *moving)
+        .await
+        .expect("move");
+    let mut device = owner.agent.clone();
+    let path = format!("/api/notifications/event/{event}");
+    let body = to_json(&update(vec![setting("email", 15, true)]));
+    let request = tokio::spawn(async move { device.put(&path, body).await });
+    until_blocked(&app.db, pid, &request).await;
+    moving.commit().await.expect("commit");
+    ok(ok(request.await.expect("request")).expect_status(200));
+    assert_eq!(schedules(&app, &event).await.len(), 1);
+    assert_eq!(count(&app.db, ASTRAY, &event).await, 0);
+}
+
+#[tokio::test]
+async fn an_event_is_never_seen_moved_before_its_reminders() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let event = upcoming_event(&mut owner).await;
+    put(
+        &mut owner,
+        &event,
+        to_json(&update(vec![setting("email", 15, true)])),
+    )
+    .await;
+    let mut reading = app.db.begin().await.expect("transaction");
+    let pid: i32 = sqlx::query_scalar(
+        "SELECT pg_backend_pid() FROM event_notification WHERE event_id = $1 FOR UPDATE",
+    )
+    .bind(&event)
+    .fetch_one(&mut *reading)
+    .await
+    .expect("hold the reminder");
+    let mut device = owner.agent.clone();
+    let path = format!("/api/events/{event}");
+    let body = json!({"start": "2099-03-02T07:00:00.000Z"});
+    let request = tokio::spawn(async move { device.put(&path, body).await });
+    until_blocked(&app.db, pid, &request).await;
+    assert_eq!(count(&app.db, ASTRAY, &event).await, 0);
+    reading.commit().await.expect("commit");
+    ok(ok(request.await.expect("request")).expect_status(200));
+    assert_eq!(schedules(&app, &event).await.len(), 1);
+    assert_eq!(count(&app.db, ASTRAY, &event).await, 0);
 }

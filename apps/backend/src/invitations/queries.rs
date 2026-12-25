@@ -3,8 +3,10 @@
 use sea_orm::sea_query::{Condition, Expr, Func};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder};
 
+use crate::calendars::queries as calendars;
 use crate::db::entities::{calendar, calendar_event, event_participant, mail_directory_entry};
 use crate::entity_metadata::MAIL_INVITATION_STAGING_CALENDAR_NAME;
+use crate::events::queries as events;
 
 /// `writableOwnedCalendarWhere`: owned, writable, and not the hidden staging calendar.
 fn writable_owned(user_id: &str) -> Condition {
@@ -71,17 +73,33 @@ pub async fn stalwart_account_id<C: ConnectionTrait>(
 }
 
 /// The attendee's own copies of these UIDs, outside any subscription.
+fn own_copies(user_id: &str, external_ids: Vec<String>) -> Condition {
+    Condition::all()
+        .add(calendar_event::Column::UserId.eq(user_id))
+        .add(calendar_event::Column::ExternalId.is_in(external_ids))
+        .add(calendar_event::Column::SubscriptionId.is_null())
+}
+
 pub async fn copies<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
     external_ids: Vec<String>,
 ) -> Result<Vec<calendar_event::Model>, sea_orm::DbErr> {
     calendar_event::Entity::find()
-        .filter(calendar_event::Column::UserId.eq(user_id))
-        .filter(calendar_event::Column::ExternalId.is_in(external_ids))
-        .filter(calendar_event::Column::SubscriptionId.is_null())
+        .filter(own_copies(user_id, external_ids))
         .all(db)
         .await
+}
+
+/// Locks the account and its copies for the transaction, so no other device stores, answers or seals them meanwhile.
+pub async fn lock_copies<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    external_ids: Vec<String>,
+) -> Result<(), sea_orm::DbErr> {
+    calendars::lock_owner(db, user_id).await?;
+    let copies = events::ids_where(own_copies(user_id, external_ids));
+    events::lock_series(db, user_id, copies).await
 }
 
 /// Marks every copy of these UIDs cancelled, returning how many there were.

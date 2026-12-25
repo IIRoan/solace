@@ -1,6 +1,7 @@
 //! Participants, invitation mail, mailed-invitation imports, RSVP replies and attendee copies.
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use reqwest::Method;
 use serde_json::json;
 use solace_api_tests::seed::fake_envelope;
 use solace_api_types::common::OperationWarningCode;
@@ -15,7 +16,7 @@ use crate::event_fixtures::{
     FUTURE_END, FUTURE_START, StoredContent, assert_no_mail, calendar_id, create_event,
     encrypted_event, list_events, row_snapshot, sent_mail, stored_content, to_json, unfold,
 };
-use crate::helpers::{TestApp, TestUser, count, expect_unknown_field, hex, ok};
+use crate::helpers::{TestApp, TestUser, at_once, count, expect_unknown_field, hex, ok};
 
 fn guest() -> String {
     format!("guest-{}@example.com", hex(6))
@@ -1974,4 +1975,125 @@ async fn an_existing_copy_is_sealed_only_with_content_bound_to_its_own_id() {
         ),
         ("", "encrypted", 2)
     );
+}
+
+const IMPORT: &str = "/api/events/invitations/import-ics";
+const DECLINE: &str = "/api/events/invitations/decline-ics";
+
+#[tokio::test]
+async fn an_invitation_opened_on_many_devices_at_once_is_stored_once() {
+    let app = TestApp::spawn().await;
+    for _ in 0..3 {
+        let user = app.user().await;
+        let ics = request_ics(&hex(16), "REQUEST", &guest(), &user.email);
+        let statuses = at_once(
+            &user,
+            (0..8).map(|_| {
+                let body = to_json(&import_request(ics.clone(), None));
+                (Method::POST, IMPORT.to_owned(), Some(body))
+            }),
+        )
+        .await;
+        assert_eq!(statuses, [200; 8]);
+        for table in ["calendar", "calendar_event"] {
+            let rows = format!("SELECT count(*) FROM {table} WHERE user_id = $1");
+            assert_eq!(count(&app.db, &rows, &user.id).await, 1, "{table}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_invitation_declined_while_other_devices_open_it_stays_declined() {
+    let app = TestApp::spawn().await;
+    for _ in 0..3 {
+        let user = app.user().await;
+        let ics = request_ics(&hex(16), "REQUEST", &guest(), &user.email);
+        let statuses = at_once(
+            &user,
+            (0..8).map(|i| match i % 2 {
+                0 => {
+                    let body = to_json(&import_request(ics.clone(), None));
+                    (Method::POST, IMPORT.to_owned(), Some(body))
+                }
+                _ => {
+                    let body = json!({"icsContent": ics});
+                    (Method::POST, DECLINE.to_owned(), Some(body))
+                }
+            }),
+        )
+        .await;
+        assert_eq!(statuses, [200; 8]);
+        let copies = "SELECT count(*) FROM calendar_event WHERE user_id = $1";
+        assert_eq!(count(&app.db, copies, &user.id).await, 1);
+        let declined = "SELECT count(*) FROM calendar_event e JOIN event_participant p ON p.event_id = e.id \
+             WHERE p.user_id = $1 AND p.status = 'declined' AND e.title = ''";
+        assert_eq!(count(&app.db, declined, &user.id).await, 1);
+    }
+}
+
+#[tokio::test]
+async fn an_invitation_accepted_and_declined_at_once_ends_as_one_of_the_two() {
+    let app = TestApp::spawn().await;
+    let mut organizer = app.user().await;
+    for _ in 0..4 {
+        let mut attendee = app.user().await;
+        calendar_id(&mut attendee, "Work").await;
+        let event = invite(&mut organizer, &attendee.email).await;
+        let copy = staged_copy(&mut attendee, &organizer, &event).await.id;
+        let statuses = at_once(
+            &attendee,
+            (0..8).map(|i| {
+                let status = ["accepted", "declined"][i % 2];
+                let path = format!("/api/events/{copy}/rsvp");
+                (Method::POST, path, Some(json!({"status": status})))
+            }),
+        )
+        .await;
+        assert_eq!(statuses, [200; 8]);
+        let (status, visible, title): (String, bool, String) = sqlx::query_as(
+            "SELECT p.status, c.is_visible, e.title FROM calendar_event e \
+             JOIN calendar c ON c.id = e.calendar_id JOIN event_participant p ON p.event_id = e.id \
+             WHERE e.id = $1 AND p.email = $2",
+        )
+        .bind(&copy.0)
+        .bind(&attendee.email)
+        .fetch_one(&app.db)
+        .await
+        .expect("answer");
+        assert_eq!(visible, status == "accepted", "{status}");
+        assert!(status == "accepted" || title.is_empty(), "{status}");
+    }
+}
+
+#[tokio::test]
+async fn an_event_the_database_refuses_leaves_the_ones_before_it() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let event = |title: &str| {
+        let uid = hex(16);
+        format!(
+            "BEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:{title}\r\nDTSTART:20990302T090000Z\r\nDTEND:20990302T100000Z\r\nEND:VEVENT\r\n"
+        )
+    };
+    // PostgreSQL stores no zero byte in text.
+    let ics = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{}{}END:VCALENDAR\r\n",
+        event("Fine"),
+        event("Not \0 fine")
+    );
+    assert_eq!(
+        import(&mut user, &import_request(ics, None)).await,
+        summary(
+            0,
+            0,
+            &["Decrypted mail invitation: Unknown ICS import error"]
+        )
+    );
+    let titles: Vec<String> =
+        sqlx::query_scalar("SELECT title FROM calendar_event WHERE user_id = $1")
+            .bind(&user.id)
+            .fetch_all(&app.db)
+            .await
+            .expect("titles");
+    assert_eq!(titles, ["Fine"]);
 }

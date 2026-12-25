@@ -4,7 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use solace_api_tests::Result;
-use solace_api_tests::client::{Agent, ApiResponse, ClientKind};
+use solace_api_tests::client::{Agent, ApiResponse, CURRENT_ENCRYPTION_HEADERS, ClientKind};
 use solace_api_tests::env::{
     BackendTarget, DEVELOPMENT_FRONTEND_URL, PRODUCTION_BACKEND_URL, PRODUCTION_FRONTEND_URL,
     TestEnv,
@@ -509,6 +509,24 @@ pub async fn count(db: &PgPool, sql: &str, bind: &str) -> i64 {
         .fetch_one(db)
         .await
         .expect("count query")
+}
+
+/// Sends every request at the same moment, each from a device of its own, and returns the statuses.
+pub async fn at_once(
+    user: &TestUser,
+    requests: impl IntoIterator<Item = (reqwest::Method, String, Option<Value>)>,
+) -> Vec<u16> {
+    let mut sending = tokio::task::JoinSet::new();
+    for (method, path, body) in requests {
+        let mut device = user.agent.clone();
+        sending.spawn(async move {
+            let answer = device
+                .send(method, &path, body, &CURRENT_ENCRYPTION_HEADERS)
+                .await;
+            ok(answer).status.as_u16()
+        });
+    }
+    sending.join_all().await
 }
 
 /// Waits until `request` is held up by the transaction of backend `pid`, or answered without it.

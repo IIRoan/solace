@@ -10,9 +10,10 @@ use sqlx::PgPool;
 use crate::calendars::{
     COLOR_MESSAGE, EventRow, create_calendar, db_json, event_row, insert_event, wire_timestamps,
 };
+use crate::event_fixtures::{FUTURE_END, FUTURE_START, encrypted_event, to_json};
 use crate::helpers::{
     TestApp, TestUser, count, expect_field_error, expect_invalid, expect_unauthorized,
-    expect_unknown_field, hex, ok,
+    expect_unknown_field, hex, ok, until_blocked,
 };
 
 const NOT_FOUND: &str = "Category not found or access denied";
@@ -520,4 +521,33 @@ async fn owner_ids_in_bodies_are_rejected() {
         (&row["color"], &row["user_id"]),
         (&json!("blue"), &json!(attacker.id))
     );
+}
+
+#[tokio::test]
+async fn an_event_for_a_category_that_is_being_deleted_is_refused() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let calendar = create_calendar(&mut user, "blue").await.id.0;
+    let category = create_category(&mut user, "teal").await.id;
+    let mut deleting = app.db.begin().await.expect("transaction");
+    let pid: i32 =
+        sqlx::query_scalar("DELETE FROM event_category WHERE id = $1 RETURNING pg_backend_pid()")
+            .bind(&category.0)
+            .fetch_one(&mut *deleting)
+            .await
+            .expect("delete");
+    let mut device = user.agent.clone();
+    let mut event = encrypted_event(&calendar, FUTURE_START, FUTURE_END);
+    event.category_id = Some(category);
+    event.attributes_encrypted = None;
+    let request = tokio::spawn(async move { device.post("/api/events", to_json(&event)).await });
+    until_blocked(&app.db, pid, &request).await;
+    deleting.commit().await.expect("commit");
+    ok(ok(request.await.expect("request")).expect_error(
+        400,
+        "Validation Error",
+        "Something this belongs to was just deleted. Reload and try again.",
+    ));
+    let events = "SELECT count(*) FROM calendar_event WHERE user_id = $1";
+    assert_eq!(count(&app.db, events, &user.id).await, 0);
 }
