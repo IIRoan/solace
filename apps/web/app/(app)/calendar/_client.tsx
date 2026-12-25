@@ -101,6 +101,7 @@ function CalendarSearchParamHandlers() {
   const { data: session, isPending } = useSession();
   const { openEventEditor } = useCommandPaletteContext();
   const calendarData = useSharedCalendarData();
+  const { setCurrentDate } = useCalendarContext();
   const handledPaletteRef = useRef<string | null>(null);
 
   useLinkedEvent({
@@ -110,7 +111,7 @@ function CalendarSearchParamHandlers() {
       calendarData.events.find((candidate) => candidate.id === id) ??
       calendarApiService.getEvent(id),
     show: (event) => {
-      if (event.start) calendarData.setMonth(new Date(event.start));
+      setCurrentDate(new Date(event.start));
       openEventEditor(event, { eventViewMode: "view" });
     },
   });
