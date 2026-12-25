@@ -1718,6 +1718,35 @@ async fn deleting_an_owner_also_removes_activated_mailboxes_missing_from_the_dir
 }
 
 #[tokio::test]
+async fn a_mail_server_that_cannot_be_reached_is_a_503_for_the_mail_token() {
+    let app =
+        TestApp::spawn_with_config(|config| config.stalwart_base_url = "http://127.0.0.1:9".into())
+            .await;
+    let mut user = app.user().await;
+    let (local_part, domain) = user.email.split_once('@').expect("email");
+    sqlx::query(
+        "INSERT INTO mail_directory_entry (id, email, local_part, domain, stalwart_account_id, stalwart_domain_id, \
+         public_key_armored, public_key_fingerprint, created_at, updated_at, user_id) \
+         VALUES ($1, $2, $3, $4, $1, 'domain', 'key', 'FINGERPRINT', now(), now(), $5)",
+    )
+    .bind(format!("outage-{}", hex(8)))
+    .bind(&user.email)
+    .bind(local_part)
+    .bind(domain)
+    .bind(&user.id)
+    .execute(&app.db)
+    .await
+    .expect("mailbox on the unreachable server");
+
+    let error: Value = ok(user
+        .get("/api/mail/oauth/access-token")
+        .await
+        .expect_status(503)
+        .and_then(|response| response.json()));
+    assert_eq!(error["code"], json!("UPSTREAM_SERVICE"), "{error}");
+}
+
+#[tokio::test]
 async fn missing_explicit_provisioner_credentials_never_provision_a_mailbox() {
     let app = TestApp::spawn_with_config(|config| config.stalwart_provision_token.clear()).await;
     let mut user = app.user().await;
