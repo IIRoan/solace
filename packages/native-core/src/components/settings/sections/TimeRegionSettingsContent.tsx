@@ -55,10 +55,7 @@ export function TimeRegionSettingsContent() {
             <SheetItem
               icon="globe"
               label="Timezone"
-              value={
-                settings?.timezone ??
-                Intl.DateTimeFormat().resolvedOptions().timeZone
-              }
+              value={settings?.timezone}
               chevron
               onPress={() => navigate(SETTINGS_TIMEZONE_ROUTE)}
             />

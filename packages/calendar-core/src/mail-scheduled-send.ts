@@ -86,6 +86,11 @@ export function formatScheduledSendTime(sendAt: string, timezone: string, timeFo
   return formatDateTimeLabel(new Date(sendAt), timezone, timeFormat);
 }
 
+/** Names the zone the picker's times are in, which can differ from the device's. */
+export function scheduledSendZoneNotice(timezone: string): string {
+  return `Times are in ${timezone.replaceAll("_", " ")}.`;
+}
+
 /** Presets are at most a week out, so the year only costs room beside their labels. */
 export function formatScheduledSendShortTime(sendAt: string, timezone: string, timeFormat: TimeFormat): string {
   const at = new Date(sendAt);

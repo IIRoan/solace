@@ -3,7 +3,6 @@ import { describe, expect, it, jest } from "@jest/globals";
 
 import {
   DEFAULT_CALENDAR_TIMEZONE,
-  getAccountTimezoneSeed,
   getDeviceTimezone,
   eventOverlapsZonedCalendarDay,
   comparePickerDays,
@@ -25,7 +24,6 @@ import {
   pickerDateAndTimeToUtc,
   pickerDateToAllDayUtcRange,
   resolveTimezone,
-  shouldSeedAccountTimezone,
   utcToPickerDate,
   wallClockFromCalendarDayKey,
   wallClockToUtc,
@@ -65,50 +63,6 @@ describe("getDeviceTimezone", () => {
     } finally {
       spy.mockRestore();
     }
-  });
-});
-
-describe("getAccountTimezoneSeed", () => {
-  it("returns the device zone only for never-edited UTC settings", () => {
-    const stamp = "2026-01-01T00:00:00.000Z";
-    expect(
-      getAccountTimezoneSeed({ timezone: "UTC", createdAt: stamp, updatedAt: stamp }),
-    ).toBe(getDeviceTimezone() === "UTC" ? null : getDeviceTimezone());
-    expect(
-      getAccountTimezoneSeed({
-        timezone: "UTC",
-        createdAt: stamp,
-        updatedAt: "2026-02-01T00:00:00.000Z",
-      }),
-    ).toBeNull();
-  });
-});
-
-describe("shouldSeedAccountTimezone", () => {
-  const stamp = "2026-01-01T00:00:00.000Z";
-
-  it("seeds only the never-edited UTC default", () => {
-    expect(
-      shouldSeedAccountTimezone({
-        timezone: "UTC",
-        createdAt: stamp,
-        updatedAt: stamp,
-      }),
-    ).toBe(true);
-    expect(
-      shouldSeedAccountTimezone({
-        timezone: "Europe/Amsterdam",
-        createdAt: stamp,
-        updatedAt: stamp,
-      }),
-    ).toBe(false);
-    expect(
-      shouldSeedAccountTimezone({
-        timezone: "UTC",
-        createdAt: stamp,
-        updatedAt: "2026-01-02T00:00:00.000Z",
-      }),
-    ).toBe(false);
   });
 });
 

@@ -1,6 +1,5 @@
-import { useEffect, createContext, use, useRef } from "react";
+import { createContext, use } from "react";
 import {
-  getAccountTimezoneSeed,
   type UserSettings,
   type UpdateSettingsRequest,
   type ApiError,
@@ -35,7 +34,6 @@ export function useSettings() {
 export function useSettingsState(): SettingsContextValue {
   const { data: session } = useSession();
   const queryClient = useQueryClient();
-  const seededSettingsId = useRef<string | null>(null);
 
   // Scope indefinitely cached settings to the signed-in user to prevent cross-account reuse.
   const settingsQueryKey = webQueryKeys.settings(session?.user?.id ?? null);
@@ -86,17 +84,6 @@ export function useSettingsState(): SettingsContextValue {
       queryClient.invalidateQueries({ queryKey: settingsQueryKey });
     },
   });
-
-  const { mutate: mutateSettings } = updateSettingsMutation;
-  // One attempt per settings row (a reset creates a new one), so a failed seed never loops.
-  useEffect(() => {
-    const settings = settingsQuery.data;
-    if (!settings || seededSettingsId.current === settings.id) return;
-    const timezone = getAccountTimezoneSeed(settings);
-    if (!timezone) return;
-    seededSettingsId.current = settings.id;
-    mutateSettings({ updates: { timezone } });
-  }, [settingsQuery.data, mutateSettings]);
 
   return {
     settings: settingsQuery.data || null,

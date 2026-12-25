@@ -42,6 +42,8 @@ import {
   pickUserSettingsPreferences,
   readUserSettingsPreferences,
   splitUserSettingsUpdate,
+  STARTING_TIMEZONE,
+  getDeviceTimezone,
   type UserSettingsPreferences,
   storedEventId,
   newClientEntityId,
@@ -1211,12 +1213,16 @@ export class CalendarApiService {
   ): Promise<UserSettings> {
     const generation = this.providerGeneration;
     const current = () => isCurrent() && generation === this.providerGeneration;
-    // One write at a time on this device, so two quick changes never merge onto the same preferences.
-    const write = this.settingsWrites.then(() =>
+    return this.queueSettingsWrite(() =>
       this.writeUserSettings(settings, 0, current),
     );
-    this.settingsWrites = write.catch(() => undefined);
-    return write;
+  }
+
+  /** One write at a time on this device, so two quick changes never merge onto the same preferences. */
+  private queueSettingsWrite<T>(write: () => Promise<T>): Promise<T> {
+    const run = this.settingsWrites.then(write);
+    this.settingsWrites = run.catch(() => undefined);
+    return run;
   }
 
   private async writeUserSettings(
@@ -1263,11 +1269,36 @@ export class CalendarApiService {
   /** Seals preferences a server still holds in plaintext; true when it moved them. */
   async ensureSealedUserSettings(): Promise<boolean> {
     const isCurrent = await this.captureSessionGuard();
-    const run = this.settingsWrites.then(() =>
+    return this.queueSettingsWrite(() =>
       this.sealPlaintextUserSettings(isCurrent),
     );
-    this.settingsWrites = run.catch(() => undefined);
-    return run;
+  }
+
+  /** Moves an account off the UTC every account starts with to this device's zone, unless UTC was picked; true when it did. */
+  async adoptDeviceTimezone(): Promise<boolean> {
+    const isCurrent = await this.captureSessionGuard();
+    return this.queueSettingsWrite(() => this.replaceStartingTimezone(isCurrent));
+  }
+
+  private async replaceStartingTimezone(
+    isCurrent: () => boolean,
+  ): Promise<boolean> {
+    const timezone = getDeviceTimezone();
+    if (timezone === STARTING_TIMEZONE || !isCurrent()) return false;
+    const stored = await this.client.get("/api/settings", { isCurrent });
+    if (stored.timezone !== STARTING_TIMEZONE) return false;
+    const opened = stored.encryptedPreferences
+      ? await this.e2ee.decryptJson(
+          stored.encryptedPreferences,
+          USER_SETTINGS_PREFERENCES_AAD,
+        )
+      : {};
+    // Preferences that do not open may say that UTC was picked.
+    if (opened === null || readUserSettingsPreferences(opened).utcChosen) {
+      return false;
+    }
+    await this.client.put("/api/settings", { body: { timezone }, isCurrent });
+    return true;
   }
 
   private async sealPlaintextUserSettings(
@@ -1345,7 +1376,9 @@ export class CalendarApiService {
 
   async resetUserSettings(): Promise<Schema<"SuccessMessage">> {
     try {
-      return await this.client.delete("/api/settings");
+      const answer = await this.client.delete("/api/settings");
+      await this.adoptDeviceTimezone().catch(() => undefined);
+      return answer;
     } catch (error) {
       throw this.transformError(error, "Failed to reset user settings");
     }

@@ -45,9 +45,7 @@ export function SettingsHomeScreen({
 
   const summaries: Record<string, string | undefined> = {
     appearance: themeLabel,
-    "time-region":
-      settings?.timezone ??
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    "time-region": settings?.timezone,
     notifications: formatNotificationChannelsSummary(settings),
   };
 

@@ -38,7 +38,6 @@ import {
   useNotificationExtensionSync,
   type NotificationExtensionSecrets,
 } from "@workspace/native-core/hooks/use-notification-extension-sync";
-import { useAccountTimezoneSeed } from "@workspace/native-core/hooks/use-account-timezone-seed";
 import {
   STARTUP_CRYPTO_INITIAL_PHASE,
   retrySessionStartup,
@@ -255,7 +254,6 @@ export function NavigationGuard({
   const { isAuthenticated, isLoading, user, signOut } = useAuth();
   const { isReady: isE2eeReady, bootstrap, clearSession, provider } = useE2ee();
   useNotificationExtensionSync(notificationExtensionSecrets);
-  useAccountTimezoneSeed(isAuthenticated && Boolean(user));
   const queryClient = useQueryClient();
   const segments = useSegments();
   const { replace } = useRouter();
@@ -405,6 +403,16 @@ export function NavigationGuard({
       void upgradeStoredEncryption(calendarApiService)
         .then(async (settingsSealed) => {
           if (settingsSealed && !isCancelled()) {
+            await queryClient.invalidateQueries({
+              queryKey: QUERY_KEYS.settings(),
+            });
+          }
+        })
+        .catch(() => undefined);
+      void calendarApiService
+        .adoptDeviceTimezone()
+        .then(async (adopted) => {
+          if (adopted && !isCancelled()) {
             await queryClient.invalidateQueries({
               queryKey: QUERY_KEYS.settings(),
             });

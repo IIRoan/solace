@@ -5,6 +5,7 @@ import {
   getScheduledSendPresets,
   parseScheduledSendInput,
   resolveMailSendHold,
+  scheduledSendZoneNotice,
   scheduledSendLatest,
   parsedAddressesToEmails,
   validateComposeRecipients,
@@ -100,7 +101,9 @@ export function ComposeScheduleSheet({
         ) : null}
         <SheetSection
           title="Pick a time"
-          footer={hasExternalRecipients ? SCHEDULED_SEND_EXTERNAL_NOTICE : undefined}
+          footer={[scheduledSendZoneNotice(timezone), hasExternalRecipients && SCHEDULED_SEND_EXTERNAL_NOTICE]
+            .filter(Boolean)
+            .join(" ")}
         >
           <SheetTextField
             value={day}

@@ -25,8 +25,7 @@ export function TimezoneSettingsContent() {
 
   const { settings, updateSetting } = useNativeUserSettings();
 
-  const currentTimezone =
-    settings?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const currentTimezone = settings?.timezone;
 
   const handleSelect = useCallback(
     (timezone: string) => {
