@@ -435,16 +435,7 @@ export function listSearchQuery(text: string): string | null {
 export type ListSearchSource = Schema<"ListSearchSource">;
 
 /** The sites a search asks, each on its own so its titles show as soon as it answers. */
-export const LIST_SEARCH_SITES = [
-  { source: "imdb", label: "IMDb" },
-  { source: "myanimelist", label: "MyAnimeList" },
-  { source: "steam", label: "Steam" },
-  { source: "igdb", label: "IGDB" },
-  { source: "bgg", label: "BoardGameGeek" },
-] as const satisfies readonly { source: ListSearchSource; label: string }[];
-
-/** The button that asks every site. */
-export const LIST_SEARCH_LABEL = "Search IMDb, MyAnimeList, Steam, IGDB and BoardGameGeek";
+export const LIST_SEARCH_SOURCES = ["imdb", "myanimelist", "steam", "igdb", "bgg"] as const satisfies readonly ListSearchSource[];
 
 export const BOARD_GAME_GEEK_URL = "https://boardgamegeek.com";
 
@@ -488,6 +479,11 @@ function listTitleMatch(query: string, title: string): number {
   if (plain.startsWith(wanted)) return 1;
   const words = titleWords(title);
   return titleWords(query).every((word) => words.some((own) => own.startsWith(word))) ? 2 : 3;
+}
+
+/** Whether a title still holds every word typed, so an earlier search's rows stay only while they fit the newer one. */
+export function listTitleFits(query: string, title: string): boolean {
+  return listTitleMatch(query, title) < 3;
 }
 
 /** One list across all sites, one row per title: the section in view's kind first, then the closest titles, each site's best before anyone's second; a title two sites found keeps the richer site's details. */

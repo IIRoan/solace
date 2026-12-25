@@ -17,14 +17,12 @@ import Animated, { useAnimatedScrollHandler, useSharedValue, type SharedValue } 
 import { Feather } from "@expo/vector-icons";
 import {
   BOARD_GAME_GEEK_URL,
-  LIST_SEARCH_LABEL,
   LIST_STAGE_LABELS,
   groupListIdeas,
   isBoardGameGeekLink,
   isListLink,
   listLinkHost,
   listOrderAt,
-  listSearchQuery,
   listSearchResultSummary,
   listSectionIcon,
   listSectionOf,
@@ -145,35 +143,6 @@ function ArrivingItem(props: SheetItemProps) {
   );
 }
 
-/** The sites a search asks, each spinning until it answers, since they can take seconds. */
-function SiteChips({ sites }: { sites: ReturnType<typeof useNativeListSearch>["sites"] }) {
-  const { theme } = useTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
-  return (
-    <View style={styles.chips}>
-      {sites.map((site) => (
-        <View
-          key={site.source}
-          style={styles.chip}
-          accessible
-          accessibilityLabel={`${site.label}, ${site.done ? "answered" : "searching"}`}
-        >
-          <View style={styles.chipMark}>
-            {site.done ? (
-              <Arriving>
-                <Feather name="check" size={12} color={theme.colors.primaryBase} />
-              </Arriving>
-            ) : (
-              <ActivityIndicator size="small" color={theme.colors.mutedForeground} style={styles.chipSpinner} />
-            )}
-          </View>
-          <Text style={[styles.chipLabel, site.done && styles.chipDone]}>{site.label}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
 /** What typing in the add field shows in place of the board: one list of matching titles across every site, or the link. */
 function ListsSearchResults({
   add,
@@ -188,8 +157,7 @@ function ListsSearchResults({
 }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const [submitted, setSubmitted] = useState<string | null>(null);
-  const { results, sites, message } = useNativeListSearch(text, kind, text === submitted);
+  const { results, searching, message } = useNativeListSearch(text, kind);
   const value = text.trim();
 
   if (isListLink(value)) {
@@ -212,12 +180,6 @@ function ListsSearchResults({
 
   return (
     <>
-      {listSearchQuery(value) !== null && text !== submitted ? (
-        <SheetGroup>
-          <SheetItem icon="search" label={LIST_SEARCH_LABEL} wrap onPress={() => setSubmitted(text)} />
-        </SheetGroup>
-      ) : null}
-      {listSearchQuery(value) !== null && text === submitted ? <SiteChips sites={sites} /> : null}
       {results.length > 0 ? (
         <Arriving>
           <SheetSection>
@@ -246,22 +208,27 @@ function ListsSearchResults({
         </Arriving>
       ) : null}
       {results.some((result) => isBoardGameGeekLink(result.url)) ? <BoardGameGeekCredit href={BOARD_GAME_GEEK_URL} /> : null}
+      {searching ? <BusyStatus label="Searching…" /> : null}
       {message ? <Text style={[styles.meta, styles.status]}>{message}</Text> : null}
     </>
   );
 }
 
-/** What is being added, while a title or link is on its way in. */
-function AddingStatus({ adding }: { adding: string | null }) {
+function BusyStatus({ label }: { label: string }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  if (!adding) return null;
   return (
     <View style={styles.status} accessibilityLiveRegion="polite">
       <ActivityIndicator size="small" color={theme.colors.mutedForeground} />
-      <Text style={styles.meta}>{isListLink(adding) ? "Reading the link…" : `Adding ${adding}…`}</Text>
+      <Text style={styles.meta}>{label}</Text>
     </View>
   );
+}
+
+/** What is being added, while a title or link is on its way in. */
+function AddingStatus({ adding }: { adding: string | null }) {
+  if (!adding) return null;
+  return <BusyStatus label={isListLink(adding) ? "Reading the link…" : `Adding ${adding}…`} />;
 }
 
 /** Typing in the bottom bar: the typed text as an idea of the user's own, then matching titles or the link. */
@@ -536,31 +503,6 @@ function createStyles(theme: ThemeTokens) {
       gap: theme.spacing["2"],
       paddingHorizontal: theme.spacing["4"],
     },
-    chips: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: 6,
-      paddingHorizontal: theme.spacing["4"],
-    },
-    chip: {
-      height: 28,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 6,
-      paddingLeft: theme.spacing["2"],
-      paddingRight: theme.spacing["3"],
-      borderRadius: theme.borderRadius.full,
-      backgroundColor: theme.colors.muted,
-    },
-    chipMark: {
-      width: 12,
-      height: 12,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    chipSpinner: {
-      transform: [{ scale: 0.6 }],
-    },
     mosaic: {
       flexDirection: "row",
       gap: theme.spacing["2"],
@@ -631,15 +573,6 @@ function createStyles(theme: ThemeTokens) {
       fontSize: 14,
       lineHeight: 19,
       fontWeight: "500",
-    },
-    chipLabel: {
-      fontSize: 12,
-      lineHeight: 16,
-      fontWeight: "500",
-      color: theme.colors.mutedForeground,
-    },
-    chipDone: {
-      color: theme.colors.foreground,
     },
     meta: {
       fontSize: 13,

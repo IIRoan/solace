@@ -140,8 +140,8 @@ export function deleteListIdea(lists: IdeaWrites, idea: ListIdea) {
 }
 
 /** Films, series, anime and games matching what is typed in the Lists search field. */
-export function useListSearch(text: string, kind: string | null, submitted = false) {
-  return useSharedListSearch(calendarApiService, text, kind, submitted);
+export function useListSearch(text: string, kind: string | null) {
+  return useSharedListSearch(calendarApiService, text, kind);
 }
 
 /** Places Apple Maps suggests for what is typed in a place field. */
