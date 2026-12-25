@@ -108,7 +108,7 @@ spec:
             - stalwart-gate.railway.internal
           ip: 127.0.0.1
       nodeSelector:
-        roan.dev/provider: webdock
+        roan.dev/solace: 'true'
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -302,7 +302,7 @@ spec:
             - stalwart-gate.railway.internal
           ip: 127.0.0.1
       nodeSelector:
-        roan.dev/provider: webdock
+        roan.dev/solace: 'true'
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -454,7 +454,7 @@ spec:
             - stalwart-gate.railway.internal
           ip: 127.0.0.1
       nodeSelector:
-        roan.dev/provider: webdock
+        roan.dev/solace: 'true'
       securityContext:
         fsGroup: 10001
         runAsGroup: 10001
