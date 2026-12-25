@@ -19,7 +19,7 @@ export type QuickAddOptions = { now: Date; timezone: string; defaultDurationMinu
 const QUICK_ADD_MAX_LENGTH = 255;
 
 type Span = { start: number; end: number };
-type ClockTime = { hours: number; minutes: number };
+type ClockTime = { hours: number; minutes: number; meridiem?: true };
 type RawTime = { hour: string; minute?: string; meridiem?: string };
 
 const WEEKDAYS: Record<string, number> = {
@@ -109,7 +109,7 @@ function resolveTime(raw: RawTime, meridiem = raw.meridiem): ClockTime | null {
   if (minutes > 59) return null;
   if (meridiem) {
     if (hours < 1 || hours > 12) return null;
-    return { hours: (hours % 12) + (meridiem.toLowerCase() === "pm" ? 12 : 0), minutes };
+    return { hours: (hours % 12) + (meridiem.toLowerCase() === "pm" ? 12 : 0), minutes, meridiem: true };
   }
   if (hours > 23) return null;
   return { hours, minutes };
@@ -210,9 +210,11 @@ export function parseQuickAdd(input: string, options: QuickAddOptions): QuickAdd
     (match[1] ?? "").toLowerCase(),
   );
   const tonight = relativeDay === "tonight";
-  // Tonight means the evening, so a morning hour moves past noon.
+  // Tonight means the evening, so an hour without am or pm moves past noon; midnight and am stay, on the night's next day.
   const evening = (clock: ClockTime) =>
-    tonight && clock.hours < 12 ? { hours: clock.hours + 12, minutes: clock.minutes } : clock;
+    tonight && !clock.meridiem && clock.hours > 0 && clock.hours < 12
+      ? { hours: clock.hours + 12, minutes: clock.minutes }
+      : clock;
   const day = relativeDay
     ? addDays(today, relativeDay === "tomorrow" || relativeDay === "tmrw" ? 1 : 0)
     : claimCalendarDay(input, spans, today);
@@ -249,13 +251,14 @@ export function parseQuickAdd(input: string, options: QuickAddOptions): QuickAdd
   }
 
   const startClock = range ? range[0] : evening(time ?? TONIGHT_DEFAULT);
-  const start = wallClockToUtc(calendarDay, startClock.hours, startClock.minutes, timezone);
+  const startDay = tonight && startClock.hours < 12 ? addDays(calendarDay, 1) : calendarDay;
+  const start = wallClockToUtc(startDay, startClock.hours, startClock.minutes, timezone);
   if (!range) {
     return { title, start, end: new Date(start.getTime() + duration), allDay: false };
   }
   const endClock = range[1];
   const overnight = toMinutes(endClock) <= toMinutes(startClock);
-  const endDay = overnight ? addDays(calendarDay, 1) : calendarDay;
+  const endDay = overnight ? addDays(startDay, 1) : startDay;
   return {
     title,
     start,
