@@ -62,7 +62,7 @@ spec:
     spec:
       serviceAccountName: solace-production-status
       nodeSelector:
-        roan.dev/solace: 'true'
+        roan.dev/provider: webdock
       tolerations:
         - {effect: NoSchedule, key: roan.dev/apps-only, operator: Equal, value: 'true'}
         - {effect: NoSchedule, key: roan.dev/mail-only, operator: Equal, value: 'true'}

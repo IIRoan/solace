@@ -19,7 +19,7 @@ spec:
     spec:
       automountServiceAccountToken: false
       nodeSelector:
-        roan.dev/solace: 'true'
+        roan.dev/provider: webdock
       tolerations:
         - effect: NoSchedule
           key: roan.dev/apps-only

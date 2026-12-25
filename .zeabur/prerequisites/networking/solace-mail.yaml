@@ -4,7 +4,6 @@ metadata:
   name: mail-live
   namespace: solace-mail
 spec:
-  trafficDistribution: PreferSameNode
   internalTrafficPolicy: Cluster
   ipFamilies:
     - IPv4
@@ -303,8 +302,6 @@ spec:
         - ipBlock:
             cidr: 10.200.31.2/32
         - ipBlock:
-            cidr: 10.200.31.14/32
-        - ipBlock:
             cidr: 192.168.2.106/32
         - ipBlock:
             cidr: 10.42.214.192/32
@@ -312,8 +309,6 @@ spec:
             cidr: 10.42.162.192/32
         - ipBlock:
             cidr: 10.42.133.64/32
-        - ipBlock:
-            cidr: 10.42.116.192/32
       ports:
         - port: 8081
           protocol: TCP
