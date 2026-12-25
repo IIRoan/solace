@@ -23,7 +23,7 @@ spec:
     podAntiAffinityType: required
     topologyKey: kubernetes.io/hostname
     nodeSelector:
-      roan.dev/solace: "true"
+      roan.dev/provider: webdock
     tolerations:
       - key: roan.dev/apps-only
         operator: Equal

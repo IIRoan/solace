@@ -37,9 +37,9 @@ spec:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
               - matchExpressions:
-                  - key: roan.dev/solace
+                  - key: kubernetes.io/hostname
                     operator: In
-                    values: ["true"]
+                    values: [webdock-1, webdock-mail]
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             - labelSelector:

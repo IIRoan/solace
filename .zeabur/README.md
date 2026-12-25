@@ -9,7 +9,7 @@ This directory contains Solace's Kubernetes configuration for Zeabur OSS. It inc
 
 ## Placement
 
-Solace runs only on the VPSs labelled `roan.dev/solace=true`: never on `roan-server` (a home machine) or `oracle-monitor`. The Redis Sentinel witness is the only exception. Every other workload selects that label or the hostname of one of these VPSs and tolerates `roan.dev/apps-only` and `roan.dev/mail-only`. This covers the release controller, the Stalwart settings applier, the production status reporter and the Solace database backup gateway. The Flux controllers in `solace-gitops` and the CloudNativePG operator run on the Webdock VPSs. A running pod stays where it is when a label changes; it follows the label when it is replaced. `scripts/check-zeabur.ts` refuses any pod spec placed elsewhere.
+Solace runs only on the two Webdock VPSs, `webdock-1` and `webdock-mail`: never on `roan-server` (a home machine) or `oracle-monitor`. The Redis Sentinel witness is the only exception. Every other workload selects `roan.dev/provider: webdock` or one of the two hostnames and tolerates `roan.dev/apps-only` and `roan.dev/mail-only`. This covers the release controller, the Stalwart settings applier, the production status reporter, the Flux controllers in `solace-gitops`, the CloudNativePG operator and the Solace database backup gateway. `scripts/check-zeabur.ts` refuses any pod spec placed elsewhere.
 
 The witness runs on `roan-server`. It votes on which Redis is the master and stores no Solace data. With one Sentinel on each of three servers, losing any one of them leaves two of three votes, and a VPS that is cut off from the others cannot elect its own master. While `roan-server` is down, mail keeps running, but Redis fails over only if both VPSs are up.
 

@@ -397,13 +397,14 @@ function checkPodSecurity(workload: Manifest, volumeOwner?: 999 | 1000): void {
 // Pods that can start on the other VPS move there when theirs is lost.
 const MOVABLE = ["solace-api-jobs", "solace-release-controller", "stalwart-config"];
 
-/** Solace runs only on the VPSs labelled for it; roan-server is a home machine whose outage must never stop mail. */
+/** Solace runs only on the two Webdock VPSs; roan-server is a home machine whose outage must never stop mail. */
 function checkPlacement(docs: Manifest[]): void {
-  const nodes = new Set(["webdock-mail", "webdock-1", "servury-1"]);
+  const nodes = new Set(["webdock-1", "webdock-mail"]);
+  const providers = new Set(["webdock"]);
   const onVps = (key: string, values: string[]): boolean =>
     values.length > 0 &&
     ((key === "kubernetes.io/hostname" && values.every((value) => nodes.has(value))) ||
-      (key === "roan.dev/solace" && values.every((value) => value === "true")));
+      (key === "roan.dev/provider" && values.every((value) => providers.has(value))));
   for (const doc of docs) {
     const pod =
       doc.kind === "Cluster" ? doc.spec.affinity
@@ -431,7 +432,7 @@ function checkPlacement(docs: Manifest[]): void {
       terms.every((term: Manifest) =>
         (term.matchExpressions ?? []).some((rule: Manifest) => rule.operator === "In" && onVps(rule.key, rule.values ?? [])),
       );
-    assert.ok(selected || required, `${identity(doc)} must be placed on a Solace VPS`);
+    assert.ok(selected || required, `${identity(doc)} must be placed on webdock-1 or webdock-mail`);
   }
 }
 
