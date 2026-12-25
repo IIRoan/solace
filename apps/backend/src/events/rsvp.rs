@@ -97,7 +97,9 @@ pub async fn respond(
         None
     } else {
         let kept = queries::find(&transaction, &user.id, event_id).await?;
-        Some(kept.ok_or(AppError::EventNotFound)?)
+        let kept = kept.ok_or(AppError::EventNotFound)?;
+        // Read here, because its calendar can be gone by the time the mail is out.
+        Some(view::one(&transaction, &kept).await?)
     };
     transaction.commit().await?;
     // The organizer hears of an answer only once it is stored.
@@ -128,12 +130,10 @@ pub async fn respond(
         )
         .await;
     }
-    let Some(kept) = kept else {
-        return Ok(RsvpResult::Deleted(RsvpDeleted { deleted: true }));
-    };
-    Ok(RsvpResult::Event(Box::new(
-        view::one(&state.db, &kept).await?,
-    )))
+    Ok(match kept {
+        Some(event) => RsvpResult::Event(Box::new(event)),
+        None => RsvpResult::Deleted(RsvpDeleted { deleted: true }),
+    })
 }
 
 /// `purgeInvitationEventRecord`: a declined copy the attendee deleted leaves no row behind.

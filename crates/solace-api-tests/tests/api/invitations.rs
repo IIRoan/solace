@@ -11,12 +11,15 @@ use solace_api_types::events::{
     InvitationImportSummary, InvitationLookup, ParticipantInput, ParticipantRole,
     ParticipantStatus, RsvpDeleted, UpdateEventRequest,
 };
+use sqlx::Connection;
 
 use crate::event_fixtures::{
     FUTURE_END, FUTURE_START, StoredContent, assert_no_mail, calendar_id, create_event,
     encrypted_event, list_events, row_snapshot, sent_mail, stored_content, to_json, unfold,
 };
-use crate::helpers::{TestApp, TestUser, at_once, count, expect_unknown_field, hex, ok};
+use crate::helpers::{
+    TestApp, TestUser, at_once, count, expect_unknown_field, hex, hold, ok, until_waiting,
+};
 
 fn guest() -> String {
     format!("guest-{}@example.com", hex(6))
@@ -2174,4 +2177,38 @@ async fn an_edit_whose_guests_are_refused_is_not_stored() {
     );
     let guests = "SELECT count(*) FROM event_participant WHERE event_id = $1 AND role = 'attendee'";
     assert_eq!(count(&app.db, guests, &event).await, 0);
+}
+
+const HOLD_COPY: &str = "SELECT id FROM calendar_event WHERE id = $1 FOR UPDATE";
+
+#[tokio::test]
+async fn an_answer_is_returned_although_its_calendar_goes_while_the_organizer_is_mailed() {
+    let app = TestApp::spawn().await;
+    let mut organizer = app.user().await;
+    let mut attendee = app.user().await;
+    let target = calendar_id(&mut attendee, "Personal").await;
+    let event = invite(&mut organizer, &attendee.email).await;
+    let copy = staged_copy(&mut attendee, &organizer, &event).await.id.0;
+    let holding = hold(&app, HOLD_COPY, &copy).await;
+    let mut phone = attendee.agent.clone();
+    let path = format!("/api/events/{copy}/rsvp");
+    let answer = json!({"status": "accepted"});
+    let answering = tokio::spawn(async move { phone.post(&path, answer).await });
+    until_waiting(&app.db, 1).await;
+    // Another device's delete of the calendar, which waits for the account and runs before the mail is out.
+    let delete = "WITH owner AS MATERIALIZED (SELECT id FROM \"user\" WHERE id = $1 FOR UPDATE) \
+         DELETE FROM calendar WHERE id = $2 AND user_id = (SELECT id FROM owner)";
+    let delete = sqlx::query(delete)
+        .bind(attendee.id.clone())
+        .bind(target.clone());
+    let db = app.db.clone();
+    let deleting = tokio::spawn(async move { delete.execute(&db).await });
+    until_waiting(&app.db, 2).await;
+    holding.close().await.expect("let go");
+    let deleted = deleting.await.expect("task").expect("delete");
+    assert_eq!(deleted.rows_affected(), 1);
+    let accepted: Event = ok(ok(answering.await.expect("request"))
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    assert_eq!(accepted.calendar.id.0, target);
 }
