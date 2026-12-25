@@ -49,6 +49,14 @@ async function openPopulatedBoard(page: Page) {
   await waitForWorkspace(page);
   const board = page.getByRole("region", { name: "Lists board" });
   for (const title of ideas) await expect(board.getByText(title, { exact: true })).toBeVisible();
+  await board.getByRole("button", { name: "Search your lists", exact: true }).click();
+  const search = board.getByRole("textbox", { name: "Search your lists", exact: true });
+  await search.fill("picnic");
+  const found = board.getByRole("list", { name: "Found ideas" }).getByRole("listitem");
+  await expect(found).toHaveCount(1);
+  await expect(found).toContainText("Playwright picnic");
+  await search.press("Escape");
+  for (const title of ideas) await expect(board.getByText(title, { exact: true })).toBeVisible();
   await button(page, "Lists settings").click();
   await expect(button(page, "Stop sharing")).toBeVisible();
 }

@@ -423,9 +423,9 @@
     color: var(--muted-foreground);
   }
 
-  /* iOS Safari zooms the page into any field under 16px, so touch screens get 16px text in every editable field. */
+  /* iOS Safari zooms the page into any field under 16px, so touch screens get 16px text in every editable field but one already larger ([data-large-text]). */
   @media (pointer: coarse) {
-    input,
+    input:not([data-large-text]),
     textarea,
     select,
     [contenteditable="true"] {
