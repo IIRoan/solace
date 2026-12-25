@@ -14,7 +14,7 @@ jest.mock("@workspace/calendar-core", () => ({
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-it("keeps drafts local, searches only the submitted text, and keeps private inputs out of query keys", async () => {
+it("asks each site once typing pauses, and keeps private inputs out of query keys", async () => {
   jest.useFakeTimers();
   const searchListTitles = jest.fn(async () => []);
   const searchListPlaces = jest.fn(async () => ({ results: [], near: null }));
@@ -23,28 +23,29 @@ it("keeps drafts local, searches only the submitted text, and keeps private inpu
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const root = createRoot(document.createElement("div"));
   const address = "Private draft at 42 Example Street";
-  function Probe({ text, submitted = false, places = false }: { text: string; submitted?: boolean; places?: boolean }) {
-    useListSearch(api, text, "date", submitted);
+  function Probe({ text, places }: { text: string; places: boolean }) {
+    useListSearch(api, text, "date");
     useListPlaceSearch(api, places ? address : "");
     useListPlaceMap(api, places ? { latitude: 52.0601, longitude: 4.4943 } : null, "light");
     return null;
   }
-  async function render(text: string, submitted = false, places = false) {
-    await act(async () => root.render(React.createElement(QueryClientProvider, { client }, React.createElement(Probe, { text, submitted, places }))));
-    await act(async () => { jest.advanceTimersByTime(500); });
+  async function render(text: string, places = false, pause = 500) {
+    await act(async () => root.render(React.createElement(QueryClientProvider, { client }, React.createElement(Probe, { text, places }))));
+    await act(async () => { jest.advanceTimersByTime(pause); });
   }
   try {
-    await render(address);
     await render("");
+    await render("Synthetic", false, 300);
+    await render("Synthetic catalog", false, 300);
+    await render("https://example.com/page");
     expect(searchListTitles).not.toHaveBeenCalled();
-    await render("Synthetic catalog title", true, true);
+    await render("Synthetic catalog title", true);
     expect(searchListTitles).toHaveBeenCalledTimes(5);
     expect(searchListPlaces).toHaveBeenCalledTimes(1);
     expect(getListPlaceMap).toHaveBeenCalledTimes(1);
-    await render("Another private draft");
-    expect(searchListTitles).toHaveBeenCalledTimes(5);
+    expect(searchListTitles).toHaveBeenLastCalledWith("Synthetic catalog title", "bgg");
     const keys = JSON.stringify(client.getQueryCache().getAll().map((query) => query.queryKey));
-    for (const privateInput of [address, "Synthetic catalog title", "52.0601", "4.4943", "Another private draft"]) {
+    for (const privateInput of [address, "Synthetic catalog title", "52.0601", "4.4943"]) {
       expect(keys.toLowerCase()).not.toContain(privateInput.toLowerCase());
     }
   } finally {

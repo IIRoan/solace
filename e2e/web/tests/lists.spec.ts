@@ -23,7 +23,7 @@ async function shareBoard(owner: Page, peer: Page) {
 
   await owner.reload();
   await waitForWorkspace(owner);
-  const input = owner.getByLabel("Write an idea or paste a link");
+  const input = owner.getByLabel("Search or paste a link to add an idea");
   const known: { id: string; updatedAt: string }[] = [];
   for (const title of ideas) {
     await input.fill(title);

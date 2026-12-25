@@ -347,7 +347,7 @@ function PrivacyOverview() {
       >
         Overview
       </h2>
-      <p className="mt-2">Last updated 24 December 2026.</p>
+      <p className="mt-2">Last updated 25 December 2026.</p>
       <p className="mt-3">
         This policy covers the Solace website and the Solace Calendar and
         Solace Mail apps. Solace is run by Roan van Westerop, the controller
@@ -583,14 +583,13 @@ function PrivacySubprocessors() {
         GitHub; Solace does not send it any account data.
       </p>
       <p className="mt-3">
-        Lists drafts stay on your device until you add them or choose catalog
-        search. Catalog search sends the text to IMDb, MyAnimeList, Steam, IGDB
-        and BoardGameGeek through Solace. Place search sends your query and the
-        principal city of your time zone to Apple Maps; map previews send the
-        selected coordinates.
-        Where-to-watch lookups send the title and your chosen country to
-        JustWatch. These providers see Solace&apos;s requests; Solace does not
-        store or log those searches.
+        Lists searches while you type: when you pause, the text in its search
+        field goes to IMDb, MyAnimeList, Steam, IGDB and BoardGameGeek through
+        Solace, also when you are writing an idea of your own. Place search
+        sends your query and the principal city of your time zone to Apple Maps;
+        map previews send the selected coordinates. Where-to-watch lookups send
+        the title and your chosen country to JustWatch. These providers see
+        Solace&apos;s requests; Solace does not store or log those searches.
       </p>
     </section>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   CALENDARS_QUERY_KEY,
@@ -7,7 +7,7 @@ import {
   LIST_EPISODE_MUTATION_KEY,
   LIST_IDEAS_QUERY_KEY,
   LIST_PICTURES_VERSION,
-  LIST_SEARCH_SITES,
+  LIST_SEARCH_SOURCES,
   getErrorMessage,
   isApiError,
   listContentFromPreview,
@@ -28,6 +28,7 @@ import {
   listSearchQueryKey,
   listWhereToWatchQueryKey,
   listShareInviteQueryKey,
+  listTitleFits,
   listSectionOf,
   listSharePartner,
   listWriteShare,
@@ -47,6 +48,7 @@ import {
   type ListPlanDraft,
   type ListPlanned,
   type ListSearchResult,
+  type ListSearchSource,
   type ListSection,
   type ListShareInviteView,
   type ListWhereToWatchRequest,
@@ -93,6 +95,8 @@ export type ListsPlatform = {
 };
 
 const SEARCH_DELAY_MS = 300;
+/** Longer for titles, because each search asks five sites that limit how often Solace may ask. */
+const TITLE_SEARCH_DELAY_MS = 500;
 
 export type ListIdeaChange = { id: string; content: ListItemContent };
 
@@ -129,63 +133,59 @@ export function useListWhereToWatch(
   });
 }
 
-type ListSearchSite = (typeof LIST_SEARCH_SITES)[number];
-
-/** One site's titles; its last answer stays shown until it answers the newer query. */
-function useSiteSearch(api: Pick<ListsApi, "searchListTitles">, query: string | null, site: ListSearchSite) {
+/** One site's titles; its last answer stays until it answers the newer query. */
+function useSiteSearch(api: Pick<ListsApi, "searchListTitles">, query: string | null, source: ListSearchSource) {
   const lookup = useOpaqueLookup(query);
   const search = useQuery({
-    queryKey: listSearchQueryKey(lookup, site.source),
-    queryFn: () => (query ? api.searchListTitles(query, site.source) : Promise.resolve([])),
+    queryKey: listSearchQueryKey(lookup, source),
+    queryFn: () => (query ? api.searchListTitles(query, source) : Promise.resolve([])),
     enabled: query !== null,
     placeholderData: (previous) => previous,
     staleTime: 5 * 60_000,
     retry: false,
   });
-  return { site, search };
+  return { source, search };
 }
 
 /** `value` once it has stayed the same for a moment, so typing asks once it pauses. */
-function useSettled<T>(value: T): T {
+function useSettled<T>(value: T, delay = SEARCH_DELAY_MS): T {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), SEARCH_DELAY_MS);
+    const timer = setTimeout(() => setSettled(value), delay);
     return () => clearTimeout(timer);
-  }, [value]);
+  }, [value, delay]);
   return settled;
 }
 
-/** Titles matching a submitted catalog query, each site shown as it answers, the section in view's `kind` first; `sites` says which have, `message` why there are none. */
-export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: string, kind: string | null, submitted = false) {
-  const typed = submitted ? listSearchQuery(text) : null;
-  const settled = useSettled(typed);
-  const query = typed === settled ? settled : null;
+/** Titles matching what is typed, asked once typing pauses and shown as each site answers, the section in view's `kind` first; `message` says why there are none. */
+export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: string, kind: string | null) {
+  const typed = listSearchQuery(text);
+  const query = useSettled(typed, TITLE_SEARCH_DELAY_MS);
   // One hook per site, not useQueries, so each keeps its placeholder when the query changes.
   const answers = [
-    useSiteSearch(api, query, LIST_SEARCH_SITES[0]),
-    useSiteSearch(api, query, LIST_SEARCH_SITES[1]),
-    useSiteSearch(api, query, LIST_SEARCH_SITES[2]),
-    useSiteSearch(api, query, LIST_SEARCH_SITES[3]),
-    useSiteSearch(api, query, LIST_SEARCH_SITES[4]),
+    useSiteSearch(api, query, LIST_SEARCH_SOURCES[0]),
+    useSiteSearch(api, query, LIST_SEARCH_SOURCES[1]),
+    useSiteSearch(api, query, LIST_SEARCH_SOURCES[2]),
+    useSiteSearch(api, query, LIST_SEARCH_SOURCES[3]),
+    useSiteSearch(api, query, LIST_SEARCH_SOURCES[4]),
   ];
-  const answered = typed !== null && typed === query;
-  const sites = answers.map(({ site, search }) => ({
-    ...site,
-    done: answered && !search.isPlaceholderData && !search.isFetching,
-  }));
-  const arrived = answers
-    .filter(({ search }) => search.data !== undefined)
+  const settled = typed === query;
+  const searching = typed !== null && (!settled || answers.some(({ search }) => search.isFetching || search.isPlaceholderData));
+  const arrived = [...answers]
     .sort((a, b) => a.search.dataUpdatedAt - b.search.dataUpdatedAt)
-    .map(({ site, search }) => ({ source: site.source, results: search.data ?? [] }));
+    .map(({ source, search }) => {
+      const titles = search.data ?? [];
+      const current = settled && !search.isPlaceholderData;
+      return { source, results: current ? titles : titles.filter((result) => listTitleFits(text, result.title)) };
+    });
   const results = typed === null ? [] : mergeListSearchAnswers(typed, arrived, kind);
-  const searching = typed !== null && sites.some((site) => !site.done);
   let message: string | null = null;
-  if (answered && !searching && results.length === 0) {
+  if (typed !== null && !searching && results.length === 0) {
     message = answers.every(({ search }) => search.isError)
       ? "Search is not available right now."
       : "No shows, anime or games match.";
   }
-  return { results, sites, searching, message };
+  return { results, searching, message };
 }
 
 /** Places Apple Maps suggests for what is typed, asked once typing pauses; `near` names the city they are measured from, `message` says why there are none. */
@@ -243,9 +243,17 @@ async function changeCachedIdeas(
   return { previous };
 }
 
-/** Each input gets an opaque lookup id for this mounted session; private input stays in the query closure. */
+/** Each input gets an opaque lookup id for this mounted session; private input stays out of the query keys. */
 function useOpaqueLookup(value: string | null): string {
-  return useMemo(() => ({ value, id: newClientEntityId() }), [value]).id;
+  const [ids] = useState(() => new Map<string | null, string>());
+  return lookupId(ids, value);
+}
+
+/** Takes the input, because React Compiler keeps the result of a call without arguments for every later one. */
+function lookupId(ids: Map<string | null, string>, value: string | null): string {
+  const id = ids.get(value) ?? newClientEntityId();
+  ids.set(value, id);
+  return id;
 }
 
 /** Upserts, since a refresh that ran while the write was on its way may not have it yet. */
