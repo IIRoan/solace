@@ -16,8 +16,8 @@ use solace_api_tests::stalwart::{REGISTRY, admin_jmap};
 use solace_api_types::auth::AuthError;
 use solace_server::config::Config;
 use solace_server::db::scratch::ScratchDatabase;
-use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{Connection, PgPool};
 
 /// `NODE_ENV` of the backend under test (`TEST_BACKEND_MODE`); production changes cookie names and attributes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -545,6 +545,37 @@ pub async fn until_blocked<T>(db: &PgPool, pid: i32, request: &tokio::task::Join
         assert!(attempt < 1200, "the request never reached the series");
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
+}
+
+/// Locks the row `sql` selects as another device's change of it does, until the returned connection closes.
+pub async fn hold(app: &TestApp, sql: &str, id: &str) -> sqlx::PgConnection {
+    let mut device = sqlx::PgConnection::connect(&app.database_url)
+        .await
+        .expect("connection");
+    sqlx::query("BEGIN")
+        .execute(&mut device)
+        .await
+        .expect("begin");
+    let held = sqlx::query(sql).bind(id).fetch_all(&mut device).await;
+    assert_eq!(held.expect("hold a row").len(), 1);
+    device
+}
+
+/// Waits until `waiting` queries on this database are held up by another transaction.
+pub async fn until_waiting(db: &PgPool, waiting: i64) {
+    let blocked =
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'";
+    let database: String = sqlx::query_scalar("SELECT current_database()::text")
+        .fetch_one(db)
+        .await
+        .expect("database name");
+    for _ in 0..1200 {
+        if count(db, blocked, &database).await >= waiting {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("never {waiting} blocked queries");
 }
 
 /// Turns a request failure into a test failure with the server's answer.

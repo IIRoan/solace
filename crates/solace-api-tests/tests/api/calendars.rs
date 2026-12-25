@@ -8,7 +8,7 @@ use solace_api_types::calendars::{
     UpdateCalendarRequest,
 };
 use solace_api_types::common::EncryptionState;
-use sqlx::PgPool;
+use sqlx::{Connection, PgPool};
 
 use crate::event_fixtures::{
     DEFAULT_CALENDARS, FUTURE_END, FUTURE_START, encrypted_calendar, encrypted_event,
@@ -16,7 +16,7 @@ use crate::event_fixtures::{
 };
 use crate::helpers::{
     TestApp, TestUser, at_once, count, expect_field_error, expect_invalid, expect_plain_error,
-    expect_unauthorized, expect_unknown_field, hex, ok, until_blocked,
+    expect_unauthorized, expect_unknown_field, hex, hold, ok, until_blocked, until_waiting,
 };
 
 pub const NAMED_COLORS: [&str; 12] = [
@@ -1676,4 +1676,70 @@ async fn an_event_added_while_its_calendar_is_emptied_moves_along() {
     assert_eq!(deleted.events_affected, 1);
     let moved = "SELECT count(*) FROM calendar_event WHERE id = 'late' AND calendar_id = $1";
     assert_eq!(count(&app.db, moved, &to).await, 1);
+}
+
+const HOLD_EVENT: &str = "SELECT id FROM calendar_event WHERE id = $1 FOR UPDATE";
+
+/// Stores an event whose id starts with `rank`, which sets where it comes among the ones locked by id.
+async fn ranked_event(user: &mut TestUser, calendar: &str, rank: char) -> String {
+    let mut event = encrypted_event(calendar, FUTURE_START, FUTURE_END);
+    event.id = format!("{rank}{}", &hex(16)[1..]).into();
+    let stored = user.post("/api/events", to_json(&event)).await;
+    ok(stored.expect_status(200));
+    event.id.0
+}
+
+#[tokio::test]
+async fn events_moved_into_a_calendar_that_is_being_emptied_end_up_in_one_calendar() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let kept = create_calendar(&mut user, "blue").await.id.0;
+    let emptied = create_calendar(&mut user, "red").await.id.0;
+    let outside = ranked_event(&mut user, &kept, 'a').await;
+    let inside = ranked_event(&mut user, &emptied, 'b').await;
+    let holding = hold(&app, HOLD_EVENT, &inside).await;
+    let (mut phone, mut laptop) = (user.agent.clone(), user.agent.clone());
+    let body =
+        json!({"action": "move", "eventIds": [outside, inside], "targetCalendarId": emptied});
+    let moving = tokio::spawn(async move { phone.post("/api/events/bulk", body).await });
+    until_waiting(&app.db, 1).await;
+    let path = format!("/api/calendars/{emptied}?action=move_events&targetCalendarId={kept}");
+    let emptying = tokio::spawn(async move { laptop.delete(&path).await });
+    until_waiting(&app.db, 2).await;
+    holding.close().await.expect("let go");
+    for request in [moving, emptying] {
+        ok(ok(request.await.expect("request")).expect_status(200));
+    }
+    let events = "SELECT count(*) FROM calendar_event WHERE calendar_id = $1";
+    assert_eq!(count(&app.db, events, &kept).await, 2);
+}
+
+#[tokio::test]
+async fn events_deleted_together_while_their_calendar_is_emptied_are_deleted() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let kept = create_calendar(&mut user, "blue").await.id.0;
+    let emptied = create_calendar(&mut user, "red").await.id.0;
+    // A bulk delete takes them by id, a calendar being emptied as they are stored.
+    let last = ranked_event(&mut user, &emptied, 'c').await;
+    let between = ranked_event(&mut user, &emptied, 'b').await;
+    let first = ranked_event(&mut user, &emptied, 'a').await;
+    let holding = hold(&app, HOLD_EVENT, &between).await;
+    let (mut phone, mut laptop) = (user.agent.clone(), user.agent.clone());
+    let path = format!("/api/calendars/{emptied}?action=move_events&targetCalendarId={kept}");
+    let emptying = tokio::spawn(async move { laptop.delete(&path).await });
+    until_waiting(&app.db, 1).await;
+    let body = json!({"action": "delete", "eventIds": [first, last]});
+    let deleting = tokio::spawn(async move { phone.post("/api/events/bulk", body).await });
+    until_waiting(&app.db, 2).await;
+    holding.close().await.expect("let go");
+    for request in [emptying, deleting] {
+        ok(ok(request.await.expect("request")).expect_status(200));
+    }
+    let left: Vec<String> = sqlx::query_scalar("SELECT id FROM calendar_event WHERE user_id = $1")
+        .bind(&user.id)
+        .fetch_all(&app.db)
+        .await
+        .expect("events");
+    assert_eq!(left, [between]);
 }

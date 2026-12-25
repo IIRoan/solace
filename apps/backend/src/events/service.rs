@@ -885,9 +885,12 @@ pub async fn bulk(
                 &target,
                 events.iter().map(|e| e.encrypted_content.as_deref()),
             )?;
+            let transaction = state.db.begin().await?;
+            calendars::lock_owner(&transaction, &user.id).await?;
             let moved =
-                queries::move_to_calendar(&state.db, &user.id, ids, &target.id, instant::now())
+                queries::move_to_calendar(&transaction, &user.id, ids, &target.id, instant::now())
                     .await?;
+            transaction.commit().await?;
             Ok(BulkEventResult {
                 success: true,
                 message: format!("Successfully moved {moved} events"),
@@ -916,10 +919,10 @@ pub async fn bulk(
             let mut deleted = declined + trashable.len() as u64;
             if !cancelled.is_empty() || !trashable.is_empty() {
                 let transaction = state.db.begin().await?;
+                trash::trash_events(&transaction, &user.id, &trashable).await?;
                 queries::delete_reminders(&transaction, cancelled.clone()).await?;
                 queries::delete_notification_logs(&transaction, None, cancelled.clone()).await?;
                 deleted += queries::delete(&transaction, &user.id, cancelled).await?;
-                trash::trash_events(&transaction, &user.id, &trashable).await?;
                 transaction.commit().await?;
             }
             Ok(BulkEventResult {

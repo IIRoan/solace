@@ -499,6 +499,7 @@ async fn lock_parent(
     id: &str,
 ) -> Result<(DatabaseTransaction, calendar_event::Model), AppError> {
     let transaction = state.db.begin().await?;
+    calendars::lock_owner(&transaction, user_id).await?;
     let row = queries::lock_series(&transaction, user_id, id)
         .await?
         .ok_or(AppError::EventNotFound)?;
@@ -935,6 +936,7 @@ pub async fn delete(
         RecurrenceScope::All => {
             let transaction = state.db.begin().await?;
             if is_attendee_invitation(&user.id, &existing.row, &existing.participants) {
+                calendars::lock_owner(&transaction, &user.id).await?;
                 queries::lock_series(&transaction, &user.id, id).await?;
                 queries::delete_series(&transaction, &user.id, id).await?;
             } else {
