@@ -408,12 +408,16 @@ function patchSingleMessageInCache(
 }
 
 /** One message leaving its mailbox; the outcome travels with it because the reader that started it is usually gone by then. */
-export interface MailRemovalInput {
-  messageId: string;
+/** What a move or delete reports; it travels with the mutation because a second `mutate` drops the callbacks of the first. */
+export interface MailRemovalOutcome {
   /** `left` is the mail a permanent delete left alone because it was no longer in the folder. */
   onRemoved?: (snapshot: MailMoveSnapshot | undefined, left: MailMailboxRestore[]) => void;
   onRemoveFailed?: (error: Error) => void;
 }
+
+export type MailRemovalInput = MailRemovalOutcome & { messageId: string };
+
+type BulkRemovalInput = MailRemovalOutcome & { messageIds: string[] };
 
 export function useMailMutations(runtime: MailRuntime | undefined) {
   const queryClient = useQueryClient();
@@ -493,15 +497,15 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
 
   const settleRemoval = {
     mutationKey: MAIL_MOVE_MUTATION_KEY,
-    onSuccess: (left: MailMailboxRestore[] | void, input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) => {
+    onSuccess: (left: MailMailboxRestore[] | void, input: MailRemovalOutcome, snapshot: MailMoveSnapshot | undefined) => {
       if (isMoveSessionCurrent(snapshot)) input.onRemoved?.(snapshot, left ?? []);
     },
-    onError: (error: Error, input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) => {
+    onError: (error: Error, input: MailRemovalOutcome, snapshot: MailMoveSnapshot | undefined) => {
       if (!isMoveSessionCurrent(snapshot)) return;
       rollbackOptimisticMove(queryClient, snapshot);
       input.onRemoveFailed?.(error);
     },
-    onSettled: (left: MailMailboxRestore[] | void, _error: unknown, _input: MailRemovalInput, snapshot: MailMoveSnapshot | undefined) =>
+    onSettled: (left: MailMailboxRestore[] | void, _error: unknown, _input: MailRemovalOutcome, snapshot: MailMoveSnapshot | undefined) =>
       invalidateMoveLists(queryClient, snapshot, left ?? []),
   };
 
@@ -627,24 +631,20 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
     },
   });
 
+  // These settle only after the lists were read again, so swiped rows are gone before they reset.
   const bulkMoveToTrash = useMutation({
-    mutationKey: MAIL_MOVE_MUTATION_KEY,
-    mutationFn: (messageIds: string[]) => {
+    ...settleRemoval,
+    mutationFn: ({ messageIds }: BulkRemovalInput) => {
       const rt = requireRuntime();
       return rt.client.bulkMoveToMailbox(rt.session, messageIds, requireTrashMailboxId(rt));
     },
-    onMutate: (messageIds) =>
+    onMutate: ({ messageIds }) =>
       beginOptimisticMove(queryClient, messageIds, resolveTrashMailboxId(runtime)),
-    onError: (_error, _messageIds, snapshot) =>
-      rollbackOptimisticMove(queryClient, snapshot),
-    // Resolve only after the refetch so swiped rows are gone before they reset.
-    onSettled: (_data, _error, _messageIds, snapshot) =>
-      invalidateMoveLists(queryClient, snapshot),
   });
 
   const bulkMoveToMailbox = useMutation({
-    mutationKey: MAIL_MOVE_MUTATION_KEY,
-    mutationFn: (input: { messageIds: string[]; targetMailboxId: string }) => {
+    ...settleRemoval,
+    mutationFn: (input: BulkRemovalInput & { targetMailboxId: string }) => {
       const rt = requireRuntime();
       return rt.client.bulkMoveToMailbox(
         rt.session,
@@ -654,29 +654,24 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
     },
     onMutate: (input) =>
       beginOptimisticMove(queryClient, input.messageIds, input.targetMailboxId),
-    onError: (_error, _input, snapshot) =>
-      rollbackOptimisticMove(queryClient, snapshot),
-    onSettled: (_data, _error, _input, snapshot) =>
-      invalidateMoveLists(queryClient, snapshot),
   });
 
   const bulkDestroyMessages = useMutation({
-    mutationKey: MAIL_MOVE_MUTATION_KEY,
-    mutationFn: ({ messageIds, folderId }: { messageIds: string[]; folderId: string }) => {
+    ...settleRemoval,
+    mutationFn: ({ messageIds, folderId }: BulkRemovalInput & { folderId: string }) => {
       const rt = requireRuntime();
       return rt.client.destroyMessagesIn(rt.session, messageIds, folderId);
     },
     onMutate: ({ messageIds }) =>
       beginOptimisticMove(queryClient, messageIds, null),
-    onError: (_error, _input, snapshot) =>
-      rollbackOptimisticMove(queryClient, snapshot),
-    onSettled: (left, _error, _input, snapshot) =>
-      invalidateMoveLists(queryClient, snapshot, left),
   });
 
   const emptyMailbox = useMutation({
     mutationFn: async (targetMailboxId: string) => {
       const rt = requireRuntime();
+      // Mail on its way out would still be listed here and deleted for good.
+      if (queryClient.isMutating({ mutationKey: MAIL_MOVE_MUTATION_KEY }) > 0)
+        throw new Error("Nothing was deleted, because mail is still being moved. Try again in a moment.");
       const { deletedIds } = await rt.client.emptyMailbox(rt.session, targetMailboxId);
       return deletedIds.length;
     },

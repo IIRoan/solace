@@ -48,8 +48,8 @@ export function useMailRowHandlers({
   // `mutate` is stable while the mutation result object is not; rows stay memoized across swipes.
   const markReadMutate = mutations.bulkMarkAsRead.mutate;
   const markUnreadMutate = mutations.bulkMarkAsUnread.mutate;
-  const moveToTrashMutate = mutations.bulkMoveToTrash.mutate;
-  const moveToMailboxMutate = mutations.bulkMoveToMailbox.mutate;
+  const moveToTrashMutate = mutations.bulkMoveToTrash.mutateAsync;
+  const moveToMailboxMutate = mutations.bulkMoveToMailbox.mutateAsync;
   const toggleFlaggedMutate = mutations.toggleFlagged.mutate;
 
   const handleOpenMessage = (message: JmapEmailMessage) => {
@@ -73,17 +73,11 @@ export function useMailRowHandlers({
 
   const handleSwipeTrash = (ids: string[]) => {
     if (ids.length === 0) return;
-    return new Promise<void>((resolve) => {
-      moveToTrashMutate(ids, {
-        onSuccess: (_data, _ids, snapshot) =>
-          showMoveToast("Moved to trash", snapshot),
-        onError: (error) =>
-          toast(
-            mailErrorMessage(error, "Failed to move message to trash."),
-            "error",
-          ),
-        onSettled: () => resolve(),
-      });
+    return moveToTrashMutate({
+      messageIds: ids,
+      onRemoved: (snapshot) => showMoveToast("Moved to trash", snapshot),
+      onRemoveFailed: (error) =>
+        toast(mailErrorMessage(error, "Failed to move message to trash."), "error"),
     });
   };
 
@@ -96,17 +90,12 @@ export function useMailRowHandlers({
       },
     );
     if (!targetMailboxId) return;
-    await new Promise<void>((resolve) => {
-      moveToMailboxMutate(
-        { messageIds: ids, targetMailboxId },
-        {
-          onSuccess: (_data, _input, snapshot) =>
-            showMoveToast("Archived", snapshot),
-          onError: (error) =>
-            toast(mailErrorMessage(error, "Failed to archive."), "error"),
-          onSettled: () => resolve(),
-        },
-      );
+    await moveToMailboxMutate({
+      messageIds: ids,
+      targetMailboxId,
+      onRemoved: (snapshot) => showMoveToast("Archived", snapshot),
+      onRemoveFailed: (error) =>
+        toast(mailErrorMessage(error, "Failed to archive."), "error"),
     });
   };
 
