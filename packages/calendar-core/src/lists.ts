@@ -486,6 +486,102 @@ export function listTitleFits(query: string, title: string): boolean {
   return listTitleMatch(query, title) < 3;
 }
 
+function withoutAccents(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "");
+}
+
+type ListIdeaText = { label: string; text: string; words: string[]; prose: boolean };
+
+/** What an idea says beside its title, each part under the name an open idea gives it. */
+function listIdeaTexts(content: ListItemContent): ListIdeaText[] {
+  const { source, places = [], place, todos = [], ingredients, links, platform, when, cost } = content;
+  const spots = [...(place ? [place] : []), ...places].map(({ name, area }) => [name, area].filter(Boolean).join(", "));
+  const part = (label: string, texts: readonly (string | number | null | undefined)[], prose = false): ListIdeaText => {
+    const text = texts.filter((value) => value != null && value !== "").join(" · ");
+    return { label, text, words: titleWords(withoutAccents(text)), prose };
+  };
+  return [
+    part(spots.length > 1 ? LIST_BLOCK_LABELS.places.label : "Place", spots),
+    part(LIST_BLOCK_LABELS.todos.label, todos.map((todo) => todo.text)),
+    part(LIST_DETAIL_TAB_LABELS.ingredients, ingredients.map((item) => item.name)),
+    part(LIST_BLOCK_LABELS.links.label, links.map((link) => link.label)),
+    part(LIST_BLOCK_LABELS.when.label, [when]),
+    part(LIST_BLOCK_LABELS.budget.label, [cost]),
+    part("Details", [source?.englishTitle, source?.site, source?.year, source?.mediaType, platform]),
+    part(listNoteWording(content.kind).label, [content.note], true),
+    part(LIST_DETAIL_TAB_LABELS.steps, content.steps, true),
+  ];
+}
+
+/** In long text a short word counts only whole, or "star" would find every "starring". */
+function holdsWord({ words, prose }: ListIdeaText, word: string): boolean {
+  return words.some((own) => own === word || ((!prose || word.length > 4) && own.startsWith(word)));
+}
+
+/** The words typed that an idea's title leaves out; none when it is named so. */
+function titleMisses(query: string, content: ListItemContent): string[] {
+  const title = withoutAccents(content.title);
+  if (plainTitle(title).includes(plainTitle(query))) return [];
+  const own = titleWords(title);
+  return titleWords(query).filter((word) => !own.some((candidate) => candidate.startsWith(word)));
+}
+
+/** The ideas of a section, or of all, that hold every word typed, found on the device: those named so first, else in board order. */
+export function findListIdeas(ideas: readonly ListIdea[], section: string | null, sections: readonly ListSection[], typed: string): ListIdea[] {
+  const query = withoutAccents(typed);
+  const plain = plainTitle(query);
+  if (!plain) return [];
+  const groups = groupListIdeas(ideas, section, sections);
+  const named: ListIdea[] = [];
+  const others: ListIdea[] = [];
+  for (const idea of LIST_STAGES.flatMap((stage) => groups[stage])) {
+    if (!idea.content) continue;
+    const missing = titleMisses(query, idea.content);
+    if (missing.length === 0) {
+      named.push(idea);
+      continue;
+    }
+    const texts = listIdeaTexts(idea.content);
+    const held = (word: string) => texts.some((part) => holdsWord(part, word));
+    // Words typed apart also find a name written as one, like "board game" in BoardGameGeek.
+    if (missing.every(held) || held(plain)) others.push(idea);
+  }
+  return [...named, ...others];
+}
+
+/** Text cut around what was typed, every second piece a match, so a found idea shows why it was found. */
+export function markListMatches(text: string, typed: string): string[] {
+  const query = withoutAccents(typed);
+  const plain = plainTitle(query);
+  const wanted = [plain, ...titleWords(query)].sort((a, b) => b.length - a.length);
+  const source = text.normalize("NFC");
+  const pieces: string[] = [];
+  let end = 0;
+  for (const match of plain ? source.matchAll(/[\p{L}\p{N}]+/gu) : []) {
+    const own = withoutAccents(match[0]).toLowerCase();
+    const word = wanted.find((candidate) => own.startsWith(candidate));
+    const from = word ? 0 : plain.length > 1 ? own.indexOf(plain) : -1;
+    if (from < 0) continue;
+    const start = match.index + from;
+    pieces.push(source.slice(end, start));
+    end = start + (word ?? plain).length;
+    pieces.push(source.slice(start, end));
+  }
+  return [...pieces, source.slice(end)];
+}
+
+/** Where an idea not named so holds what was typed, cut to start just before it; null when its title says it. */
+export function listIdeaMention(content: ListItemContent, typed: string): { label: string; text: string } | null {
+  const query = withoutAccents(typed);
+  const missing = titleMisses(query, content);
+  const held = (part: ListIdeaText) => (holdsWord(part, plainTitle(query)) ? missing.length : missing.filter((word) => holdsWord(part, word)).length);
+  const [best] = listIdeaTexts(content).sort((a, b) => held(b) - held(a));
+  if (!best || held(best) === 0) return null;
+  const [before = ""] = markListMatches(best.text, typed);
+  const cut = best.text.lastIndexOf(" ", before.length - 14) + 1;
+  return { label: best.label, text: cut > 0 ? `…${best.text.slice(cut)}` : best.text };
+}
+
 /** One list across all sites, one row per title: the section in view's kind first, then the closest titles, each site's best before anyone's second; a title two sites found keeps the richer site's details. */
 export function mergeListSearchAnswers(
   query: string,

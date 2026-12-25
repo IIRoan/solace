@@ -87,7 +87,7 @@ function slotIndex(board: HTMLElement, stage: ListStage, activeId: string, point
 }
 
 /** Call the returned capture just before a move; once the new layout has painted each tile but `skip` glides there from where it was. */
-function useTileGlide(root: RefObject<HTMLElement | null>, layout: string, gapId: string | null) {
+export function useTileGlide(root: RefObject<HTMLElement | null>, layout: string, gapId: string | null) {
   const before = useRef<Map<string, DOMRect> | null>(null);
   useLayoutEffect(() => {
     const rects = before.current;
