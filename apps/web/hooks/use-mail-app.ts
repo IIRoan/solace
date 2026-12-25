@@ -58,6 +58,7 @@ import {
   resolveMailReadState,
   type JmapAttachmentInput,
   type OutgoingMimeAttachment,
+  mailTextPreview,
   resolveAttachmentPreviewKind,
   appendMailboxMessages,
   formatQuotedMailDate,
@@ -2564,7 +2565,7 @@ export function useMailApp() {
         blob.type || attachment.type || "application/octet-stream";
 
       if (previewKind === "text") {
-        const text = (await blob.text()).slice(0, 200000);
+        const text = mailTextPreview(await blob.text());
         replaceAttachmentPreview({
           kind: "text",
           name: filename,
