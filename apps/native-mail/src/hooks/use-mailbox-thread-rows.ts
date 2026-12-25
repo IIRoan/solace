@@ -1,6 +1,8 @@
 import { useState } from "react";
 import {
   applyMailListFilters,
+  hasDecryptedFile,
+  mayHoldMailFile,
   type MailListFilters,
 } from "@workspace/calendar-core";
 import {
@@ -44,6 +46,25 @@ function companionMailboxIdFor(
   if (role === "inbox") return getPrimaryMailboxId(mailboxes, "sent");
   if (role === "sent") return getPrimaryMailboxId(mailboxes, "inbox");
   return null;
+}
+
+/** Decrypted previews of the rows, and with `onlyFiles` the rows left once each encrypted mail's files are known. */
+function useDecryptedRows(
+  runtime: MailRuntime | undefined,
+  rows: ReturnType<typeof buildMailboxThreadRows>,
+  onlyFiles: boolean,
+) {
+  const { previews, attachments } = useConversationDecryptedPreviews(
+    runtime,
+    rows.flatMap((row) => (onlyFiles ? row.messages : [row.latestMessage])),
+  );
+  if (!onlyFiles) return { rows, previews, attachments };
+  const files = new Map(Object.entries(attachments).map(([id, listed]) => [id, hasDecryptedFile(listed)]));
+  return {
+    rows: rows.filter((row) => row.messages.some((entry) => mayHoldMailFile(entry, files))),
+    previews,
+    attachments,
+  };
 }
 
 export function useMailboxThreadRows({
@@ -98,7 +119,7 @@ export function useMailboxThreadRows({
 
   const allThreadRows = buildMailboxThreadRows(mailboxMessages, conversationExtras);
 
-  const threadRows = listFilterActive
+  const filteredRows = listFilterActive
     ? buildMailboxThreadRows(
         applyMailListFilters(
           searchActive ? searchMessages : mailboxMessages,
@@ -117,10 +138,10 @@ export function useMailboxThreadRows({
     ),
   ).length;
 
-  const latestMessages = threadRows.map((row) => row.latestMessage);
-  const { previews: decryptedPreviews, attachments: decryptedAttachments } = useConversationDecryptedPreviews(
+  const { rows: threadRows, previews: decryptedPreviews, attachments: decryptedAttachments } = useDecryptedRows(
     runtime,
-    latestMessages,
+    filteredRows,
+    listFilters.attachments,
   );
 
   const activeMessagesQuery = searchActive ? searchQuery : messagesQuery;

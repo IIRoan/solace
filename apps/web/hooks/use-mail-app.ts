@@ -183,6 +183,7 @@ import type {
 } from "@/lib/mail/types";
 import { parseMailSyncResponse } from "@/lib/mail/types";
 import {
+  buildAttachmentPreviewBlob,
   createAttachmentBlobLoader,
   buildTextAttachmentPreview,
   describeSubmittedMessage,
@@ -2560,25 +2561,23 @@ export function useMailApp() {
     }
     const showPreview = async () => {
       const { blob, filename } = await loadAttachmentBlob(attachment, activeMailboxRef.current);
-      const normalizedType =
-        blob.type || attachment.type || "application/octet-stream";
-
       if (previewKind === "text") {
         const text = (await blob.text()).slice(0, 200000);
         replaceAttachmentPreview({
           kind: "text",
           name: filename,
-          type: normalizedType,
+          type: attachment.type || blob.type,
           text,
         });
         return;
       }
 
-      const url = URL.createObjectURL(blob);
+      const shown = await buildAttachmentPreviewBlob(previewKind, blob);
+      const url = URL.createObjectURL(shown);
       replaceAttachmentPreview({
         kind: previewKind,
         name: filename,
-        type: normalizedType,
+        type: shown.type,
         url,
       });
     };
@@ -2602,19 +2601,17 @@ export function useMailApp() {
     }
 
     const { blob } = await loadAttachmentBlob(attachment, activeMailboxRef.current);
-    const normalizedType =
-      blob.type || attachment.type || "application/octet-stream";
-
     let preview: MailAttachmentHoverPreview;
     if (previewKind === "text") {
-      preview = await buildTextAttachmentPreview(blob, normalizedType);
+      preview = await buildTextAttachmentPreview(blob, attachment.type || blob.type);
     } else {
-      const url = URL.createObjectURL(blob);
+      const shown = await buildAttachmentPreviewBlob(previewKind, blob);
+      const url = URL.createObjectURL(shown);
       attachmentHoverPreviewUrlsRef.current.add(url);
       preview = {
         kind: previewKind,
         url,
-        type: normalizedType,
+        type: shown.type,
       };
     }
 

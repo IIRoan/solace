@@ -363,16 +363,16 @@ describe("MessageList", () => {
     root = createRoot(container);
     const renderedRoot = root;
     const encrypted: JmapEmailMessage = { ...message, hasAttachment: true, "header:Content-Type:asText": " multipart/encrypted; boundary=x" };
-    const label = (decryptedFileIds?: ReadonlySet<string>) => {
+    const label = (decryptedFiles?: ReadonlyMap<string, boolean>) => {
       act(() => {
         renderedRoot.render(
-          <MessageList messages={[encrypted]} decryptedFileIds={decryptedFileIds} selectedMessageId={null} timeFormat="24h" onSelect={jest.fn()} />,
+          <MessageList messages={[encrypted]} decryptedFiles={decryptedFiles} selectedMessageId={null} timeFormat="24h" onSelect={jest.fn()} />,
         );
       });
       return document.body.querySelector("button[aria-label*='Hello']")?.getAttribute("aria-label");
     };
     expect(label()).not.toContain("Has attachment");
-    expect(label(new Set([message.id]))).toContain("Has attachment");
+    expect(label(new Map([[message.id, true]]))).toContain("Has attachment");
   });
 
   it("drops selected messages that a filter hides", () => {

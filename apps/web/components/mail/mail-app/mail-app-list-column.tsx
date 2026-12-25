@@ -305,7 +305,7 @@ export function MailAppListColumn({
   const { requestSignOut, signOutPrompt } = useSignOutPrompt(() => {
     void handleSignOut().catch((error) => log.error("Failed to sign out", error));
   });
-  const decryptedFileIds = useDecryptedMailFiles();
+  const decryptedFiles = useDecryptedMailFiles();
   const suggestions = useSearchSuggestionsOpen(searchUiActive);
   useSearchNoticeToasts(searchCoverageText, searchIssues, isSearchDebouncing);
 
@@ -476,7 +476,7 @@ export function MailAppListColumn({
                 timezone={timezone}
                 weekStartsOn={composeScheduling.weekStartsOn}
                 scheduledSendAtById={scheduledSendAtById}
-                decryptedFileIds={decryptedFileIds}
+                decryptedFiles={decryptedFiles}
                 onLoadMore={
                   searchActive
                     ? undefined

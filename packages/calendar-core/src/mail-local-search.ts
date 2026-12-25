@@ -1,3 +1,4 @@
+import { mayHoldMailFile, type KnownMailFiles } from "./mail-list-view-filter";
 import { normalizeSearchText } from "./mail-search-relevance";
 import {
   buildMailSearchFilters,
@@ -124,13 +125,24 @@ export function searchIndexedMailbox(
         .map((entry) => entry.document);
   return ranked
     .slice(0, input.limit ?? LOCAL_MAIL_SEARCH_LIMIT)
-    .map((document) => document.messageId ?? document.id.replace(/^mail:/, ""));
+    .map(mailDocumentMessageId);
 }
 
-export type MailSearchRowMessage = {
+function mailDocumentMessageId(document: TitleIndexDocument): string {
+  return document.messageId ?? document.id.replace(/^mail:/, "");
+}
+
+/** What the index read about each message's files, for the attachment filters. */
+export function indexedMailFiles(documents: readonly TitleIndexDocument[]): KnownMailFiles {
+  return new Map(
+    documents.flatMap((document) =>
+      document.hasFile === undefined ? [] : [[mailDocumentMessageId(document), document.hasFile] as const],
+    ),
+  );
+}
+
+export type MailSearchRowMessage = Parameters<typeof mayHoldMailFile>[0] & {
   keywords?: Record<string, boolean> | null;
-  hasAttachment?: boolean | null;
-  attachments?: readonly unknown[] | null;
   cc?: { email?: string | null; name?: string | null }[] | null;
   size?: number | null;
   mailboxIds?: Record<string, boolean> | null;
@@ -139,12 +151,11 @@ export type MailSearchRowMessage = {
 function matchesRowFields(
   message: MailSearchRowMessage,
   condition: MailSearchFilterCondition,
+  files: KnownMailFiles | undefined,
 ): boolean {
   const size = message.size;
   return (
-    (!condition.hasAttachment ||
-      message.hasAttachment === true ||
-      (message.attachments?.length ?? 0) > 0) &&
+    (!condition.hasAttachment || mayHoldMailFile(message, files)) &&
     (!condition.isFlagged || message.keywords?.$flagged === true) &&
     (!condition.isUnread || message.keywords?.$seen !== true) &&
     (!condition.isRead || message.keywords?.$seen === true) &&
@@ -163,11 +174,12 @@ function matchesRowFields(
 export function matchesMessageConditions(
   message: MailSearchRowMessage,
   conditions: MailSearchFilterCondition[],
+  files?: KnownMailFiles,
 ): boolean {
   return conditions.every(
     (condition) =>
       !hasRowStageConditions([condition]) ||
-      matchesRowFields(message, condition) !== Boolean(condition.negated),
+      matchesRowFields(message, condition, files) !== Boolean(condition.negated),
   );
 }
 
@@ -189,12 +201,13 @@ export async function searchIndexedMailboxMessages<T extends MailSearchRowMessag
     timezone: input.timezone,
     limit: hasRowStageConditions(conditions) ? LOCAL_MAIL_SEARCH_LIMIT : limit,
   });
+  const files = indexedMailFiles(input.documents);
   const messages = ids.length > 0 ? await input.getMessagesByIds(ids) : [];
   return {
     messages: orderByIds(messages, ids)
       // The index can still list a message in a folder it has left, such as one moved to Trash.
       .filter((message) => message.mailboxIds?.[mailboxId] === true)
-      .filter((message) => matchesMessageConditions(message, conditions))
+      .filter((message) => matchesMessageConditions(message, conditions, files))
       .slice(0, limit),
     matchCount: ids.length,
   };

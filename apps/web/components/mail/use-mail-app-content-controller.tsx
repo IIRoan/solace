@@ -1,5 +1,6 @@
 "use client";
 
+import { useListedMailFiles } from "@/hooks/use-conversation-decrypted-previews";
 import { useMailboxSearch } from "@/hooks/use-mailbox-search";
 import {
   hasMailSearchConditions,
@@ -23,7 +24,7 @@ import {
   type RefObject,
 } from "react";
 import { toast } from "@workspace/ui/lib/toast";
-import { canArchiveFromMailboxRole, mailErrorMessage } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole, mailErrorMessage, mayHoldMailFile } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { useIsMobile } from "@workspace/ui/hooks";
 import { useMailApp } from "@/hooks/use-mail-app";
@@ -300,10 +301,13 @@ export function useMailAppContentController(
           : foundMessages
       : (activeMailbox?.messages ?? []);
 
+  const asksForFiles = searchFilters?.conditions.some((condition) => condition.hasAttachment && !condition.negated) ?? false;
+  const knownFiles = useListedMailFiles(activeMailbox, listSourceMessages, listViewFilter === "attachments" || asksForFiles);
   const filteredListMessages = applyMailListViewFilter(
-    listSourceMessages,
+    asksForFiles ? listSourceMessages.filter((message) => mayHoldMailFile(message, knownFiles)) : listSourceMessages,
     listViewFilter,
     activeLabelId,
+    knownFiles,
   );
 
   const messages: JmapEmailMessage[] = activeMailbox?.messages ?? [];

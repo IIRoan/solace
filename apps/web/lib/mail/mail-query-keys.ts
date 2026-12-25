@@ -34,6 +34,8 @@ export const mailQueryKeys = {
   decryptedPreview: (messageId: string) =>
     [...mailQueryKeys.message(messageId), "decrypted-preview"] as const,
   decryptedFiles: () => [...mailQueryKeys.all, "decrypted-files"] as const,
+  listedFiles: (messageIds: string[]) =>
+    [...mailQueryKeys.all, "listed-files", messageIds] as const,
   syncedSettings: (userId: string | null) =>
     [...mailKeys.syncedSettings(), userId] as const,
   vacationResponse: (userId: string | null) =>

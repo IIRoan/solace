@@ -10,10 +10,11 @@ const loadedPage = {
 };
 let mockPage: object = loadedPage;
 const mockExtras: never[] = [];
+const mockDecryptedAttachments = { text: [], file: [{ name: "plan.pdf", type: "application/pdf" }] };
 jest.mock("@/lib/mail/use-mail", () => ({ useMailboxMessages: () => mockPage }));
 jest.mock("@/lib/mail/use-conversation-thread", () => ({ useConversationListExtras: () => mockExtras }));
 jest.mock("@/lib/mail/use-conversation-decrypted-previews", () => ({
-  useConversationDecryptedPreviews: () => ({ previews: {} }),
+  useConversationDecryptedPreviews: () => ({ previews: {}, attachments: mockDecryptedAttachments }),
 }));
 const mockPagePrefetch = jest.fn((..._args: unknown[]) => ({}));
 jest.mock("./use-mailbox-page-prefetch", () => ({ useMailboxPagePrefetch: (...args: unknown[]) => mockPagePrefetch(...args) }));
@@ -118,6 +119,38 @@ it("pages the folder and each search in it as lists of their own", async () => {
     }
     expect(listIds.size).toBe(3);
   } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("drops encrypted mail from the attachment filter once its preview shows no file", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  let shown: string[] = [];
+  function Rows() {
+    const { threadRows } = useMailboxThreadRows({
+      runtime: undefined,
+      mailboxId: "inbox",
+      searchActive: false,
+      searchRevision: 0,
+      searchMessages: [],
+      searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
+      listFilters: { ...DEFAULT_MAIL_LIST_FILTERS, attachments: true },
+      listFilterActive: true,
+      timezone: "UTC",
+      dayKey: "2026-03-28",
+      refetchRuntime: async () => undefined,
+    });
+    useEffect(() => { shown = threadRows.map((row) => row.latestMessage.id); });
+    return null;
+  }
+  try {
+    const messages = ["file", "text", "unread"].map((id) => ({ id, threadId: id, hasAttachment: true, bodyStructure: { type: "multipart/encrypted" } }));
+    mockPage = { data: { pages: [{ messages }] } };
+    await act(async () => root.render(<Rows />));
+    expect(shown.sort()).toEqual(["file", "unread"]);
+  } finally {
+    mockPage = loadedPage;
     await act(async () => root.unmount());
   }
 });

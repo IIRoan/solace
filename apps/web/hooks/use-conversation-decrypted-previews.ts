@@ -1,10 +1,16 @@
 "use client";
 
-import { useQueries, useQueryClient } from "@tanstack/react-query";
-import type { MailDemoConfig } from "@workspace/calendar-core";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  mayHoldMailFile,
+  messageHasVisibleAttachments,
+  runTasksWithConcurrencyLimit,
+  type KnownMailFiles,
+  type MailDemoConfig,
+} from "@workspace/calendar-core";
 import { limitMailDisplayContent } from "@workspace/calendar-core/mail-mime-limits";
 import { createLogger } from "@workspace/logger";
-import { noteDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
+import { noteDecryptedMailFiles, useDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
 import { decryptMessageForCompose } from "@/lib/mail/decrypt-message-for-compose";
 import {
   buildMailPreviewSnippet,
@@ -180,4 +186,36 @@ export function useConversationDecryptedPreviews(
     }
   }
   return { previews, attachments, loading };
+}
+
+/** Reads the encrypted mail of a list that asks for files, a few at a time, so each message stays only if it holds one. */
+export function useListedMailFiles(
+  mailbox: { client: StalwartJmapClient; session: JmapSession } | null,
+  messages: JmapEmailMessage[],
+  enabled: boolean,
+): KnownMailFiles {
+  const queryClient = useQueryClient();
+  const files = useDecryptedMailFiles();
+  const sealed = enabled
+    ? messages.filter((message) => mayHoldMailFile(message) && !messageHasVisibleAttachments(message))
+    : [];
+  useQuery({
+    queryKey: mailQueryKeys.listedFiles(sealed.map((message) => message.id)),
+    enabled: mailbox !== null && sealed.length > 0,
+    staleTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      if (!mailbox) throw new Error("Mail session not available");
+      const known = queryClient.getQueryData<KnownMailFiles>(mailQueryKeys.decryptedFiles());
+      await runTasksWithConcurrencyLimit(
+        sealed.map((message) => async () => {
+          if (signal.aborted || known?.has(message.id)) return;
+          await resolveDecryptedPreview({ message, ...mailbox, config: null, queryClient }).catch(() => undefined);
+        }),
+        2,
+      );
+      return null;
+    },
+  });
+  return files;
 }

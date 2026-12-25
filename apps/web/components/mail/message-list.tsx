@@ -1,6 +1,6 @@
 "use client";
 
-import { canArchiveFromMailboxRole, createMailListDayLabeler, type TimeFormat } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole, createMailListDayLabeler, type KnownMailFiles, type TimeFormat } from "@workspace/calendar-core";
 import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
 import type { JmapEmailMessage, JmapMailbox, LabelDef } from "@/lib/mail/types";
@@ -115,7 +115,7 @@ export interface MessageListProps {
   /** First day of the account's week, for the "Earlier this week" heading. */
   weekStartsOn?: number;
   scheduledSendAtById?: ReadonlyMap<string, string>;
-  decryptedFileIds?: ReadonlySet<string>;
+  decryptedFiles?: KnownMailFiles;
   onLoadMore?: () => void;
   hasMore?: boolean;
   isLoadingMore?: boolean;
@@ -156,7 +156,7 @@ export function MessageList({
   timezone,
   weekStartsOn = 1,
   scheduledSendAtById,
-  decryptedFileIds,
+  decryptedFiles,
   onLoadMore,
   hasMore,
   isLoadingMore,
@@ -249,7 +249,7 @@ export function MessageList({
     timeFormat,
     timezone,
     scheduledSendAtById,
-    decryptedFileIds,
+    decryptedFiles,
     mailboxActions: {
       onDelete,
       onMove,

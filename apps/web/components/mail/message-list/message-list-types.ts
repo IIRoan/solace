@@ -1,4 +1,4 @@
-import type { TimeFormat } from "@workspace/calendar-core";
+import type { KnownMailFiles, TimeFormat } from "@workspace/calendar-core";
 import type { JmapEmailMessage, JmapMailbox, LabelDef } from "@/lib/mail/types";
 
 export type MessageListSpamActions = {
@@ -64,6 +64,6 @@ export type MessageListRowPresentation = {
   /** Sealed copies of pending scheduled sends, by email id. */
   scheduledSendAtById?: ReadonlyMap<string, string>;
   /** Encrypted messages this device decrypted and found a file in. */
-  decryptedFileIds?: ReadonlySet<string>;
+  decryptedFiles?: KnownMailFiles;
   mailboxActions: MessageListRowMailboxActions;
 };

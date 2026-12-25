@@ -7,9 +7,11 @@ import {
   mergeMailMessagePreservingKeywords,
   type MailKeywordGuard,
   sealOutgoingMessageBody,
+  sniffAttachmentPreviewType,
   MAIL_KEY_CONTINUITY_ENABLED,
   type JmapAttachmentInput,
   type MailSealer,
+  type MailAttachmentPreviewKind,
   type MailServerPolicy,
   type OutgoingMessageBody,
   type OutgoingMailContent,
@@ -206,13 +208,16 @@ export function createAttachmentBlobLoader() {
   return load;
 }
 
+/** A page URL to a file never carries the type its sender declared, which could make it an active document here. */
+const UNTYPED_FILE = "application/octet-stream";
+
 async function resolveAttachmentBlob(input: {
   attachment: MailAttachment;
   activeMailbox: AttachmentMailbox | null;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; filename: string }> {
   const filename = input.attachment.name?.trim() || "attachment";
-  const contentType = input.attachment.type ?? "application/octet-stream";
+  const contentType = input.attachment.type ?? UNTYPED_FILE;
 
   if (input.attachment.blobId) {
     if (!input.activeMailbox) {
@@ -225,13 +230,13 @@ async function resolveAttachmentBlob(input: {
       contentType,
       input.signal,
     );
-    return { blob, filename };
+    return { blob: blob.slice(0, blob.size, UNTYPED_FILE), filename };
   }
 
   if (input.attachment.content != null) {
     return {
       blob: new Blob([toAttachmentBlobPart(input.attachment.content)], {
-        type: contentType,
+        type: UNTYPED_FILE,
       }),
       filename,
     };
@@ -281,6 +286,16 @@ export function createOptimisticReplyMessage(input: {
       size: attachment.size,
     })),
   };
+}
+
+/** A picture or PDF under the type its own bytes show; throws for a file that is neither. */
+export async function buildAttachmentPreviewBlob(
+  kind: Exclude<MailAttachmentPreviewKind, "text">,
+  blob: Blob,
+): Promise<Blob> {
+  const type = sniffAttachmentPreviewType(kind, new Uint8Array(await blob.slice(0, 16).arrayBuffer()));
+  if (!type) throw new Error("The attachment is not a picture or PDF.");
+  return blob.slice(0, blob.size, type);
 }
 
 export async function buildTextAttachmentPreview(

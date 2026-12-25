@@ -1,3 +1,5 @@
+import { rasterImageType } from "./mail-inline-pictures";
+
 export type MailAttachmentPreviewKind = "image" | "pdf" | "text";
 
 const SAFE_IMAGE_MIME_TYPES = new Set([
@@ -85,4 +87,13 @@ export function resolveAttachmentPreviewKind(input: {
   }
 
   return null;
+}
+
+/** The type a picture or PDF preview may be shown as, read from the file's own bytes; null when they are no such file. */
+export function sniffAttachmentPreviewType(
+  kind: Exclude<MailAttachmentPreviewKind, "text">,
+  content: Uint8Array,
+): string | null {
+  if (kind === "image") return rasterImageType({ content, mimeType: "image/bmp" });
+  return String.fromCharCode(...content.subarray(0, 5)) === "%PDF-" ? "application/pdf" : null;
 }

@@ -3,7 +3,8 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, jest } from "@jest/globals";
-import { useConversationDecryptedPreviews } from "@/hooks/use-conversation-decrypted-previews";
+import { useConversationDecryptedPreviews, useListedMailFiles } from "@/hooks/use-conversation-decrypted-previews";
+import { decryptMessageForCompose } from "@/lib/mail/decrypt-message-for-compose";
 import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,6 +32,37 @@ it("keeps the previous reader's text on its own row while the next decrypt is pe
       ));
       expect(container.textContent).toBe("First body|");
     }
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+  }
+});
+
+it("reads which encrypted mail of a list holds a file, only while asked", async () => {
+  const client = new QueryClient();
+  const root = createRoot(document.createElement("div"));
+  const messages = ["file", "text"].map((id) => ({
+    id, hasAttachment: true, "header:Content-Type:asText": "multipart/encrypted", textBody: [], htmlBody: [], bodyValues: {}, bodyStructure: { type: "multipart/encrypted" },
+  }));
+  const decrypt = jest.mocked(decryptMessageForCompose).mockImplementation(async ({ message }) => ({
+    text: "Body", html: null, attachments: message.id === "file" ? [{ name: "plan.pdf", type: "application/pdf" }] : [],
+  }));
+  const mailbox = { client: {}, session: {} } as unknown as Parameters<typeof useListedMailFiles>[0];
+  let files: ReturnType<typeof useListedMailFiles> | undefined;
+  function List({ enabled }: { enabled: boolean }) {
+    const known = useListedMailFiles(mailbox, messages, enabled);
+    React.useEffect(() => { files = known; });
+    return null;
+  }
+  const render = (enabled: boolean) =>
+    act(async () => root.render(<QueryClientProvider client={client}><List enabled={enabled} /></QueryClientProvider>));
+  try {
+    await render(false);
+    expect(decrypt).not.toHaveBeenCalled();
+    await render(true);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(files).toEqual(new Map([["file", true], ["text", false]]));
+    expect(decrypt).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
     client.clear();

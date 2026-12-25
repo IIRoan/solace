@@ -55,7 +55,7 @@ export function readCidNames(html: string): Set<string> {
 }
 
 /** Only raster formats every browser draws, read from the bytes, so nothing active or mislabelled reaches the page. */
-function rasterImageType({ content, mimeType }: PictureFile): string | null {
+export function rasterImageType({ content, mimeType }: PictureFile): string | null {
   const start = String.fromCharCode(...content.subarray(0, 12));
   if (start.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
   if (start.startsWith("\xff\xd8\xff")) return "image/jpeg";
