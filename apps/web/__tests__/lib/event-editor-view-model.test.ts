@@ -114,7 +114,6 @@ describe("describeEventSaveError", () => {
       "DUPLICATE_REMINDERS",
       "Cannot have multiple notifications for the same time. Please remove duplicate notification times.",
     ],
-    [400, "VALIDATION", "Invalid event data - please check all fields"],
     [403, "FORBIDDEN", "You don't have permission to save this event"],
     [404, "EVENT_NOT_FOUND", "This event is no longer available."],
     [500, "INTERNAL", "Server error - please try again later"],
@@ -126,6 +125,21 @@ describe("describeEventSaveError", () => {
         message: "x",
         statusCode,
         code,
+      }),
+    ).toBe(expected);
+  });
+
+  it.each([
+    ["a refused field", { field: "end" }, "Invalid event data - please check all fields"],
+    ["a deleted calendar", undefined, "Something this belongs to was just deleted."],
+  ])("explains %s", (_label, details, expected) => {
+    expect(
+      describeEventSaveError({
+        error: "Validation Error",
+        message: "Something this belongs to was just deleted.",
+        statusCode: 400,
+        code: "VALIDATION",
+        details,
       }),
     ).toBe(expected);
   });
