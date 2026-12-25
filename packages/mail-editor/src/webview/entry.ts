@@ -164,6 +164,9 @@ function start(config: EditorPageConfig) {
       case "focus":
         editor.commands.focus(command.position);
         return;
+      case "blur":
+        editor.commands.blur();
+        return;
       case "format":
         format(command.format);
         return;

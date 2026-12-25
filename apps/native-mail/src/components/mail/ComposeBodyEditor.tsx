@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
   ScrollView,
   StyleSheet,
   Text,
@@ -62,6 +63,8 @@ export type ComposeBodyEditorHandle = {
   applySignature: (input: ComposeSignatureCommand) => void;
   /** Puts loaded quoted images in place (and drops failed ones) without replacing the page's content. */
   updateImages: (sources: ReadonlyMap<string, string>, drop: ReadonlySet<string>) => void;
+  /** Closes the keyboard, whether the body or another compose field holds it. */
+  hideKeyboard: () => void;
   /** The editor's current HTML, including keystrokes it has not posted yet; null while composing plain text. */
   flush: () => Promise<string | null>;
 };
@@ -258,6 +261,10 @@ export const ComposeBodyEditor = forwardRef<
     applySignature: (input) => run({ type: "applySignature", ...input }),
     updateImages: (sources, drop) =>
       run({ type: "updateImages", sources: Object.fromEntries(sources), drop: Array.from(drop) }),
+    hideKeyboard: () => {
+      Keyboard.dismiss();
+      if (rich) run({ type: "blur" });
+    },
     flush: () => {
       if (!rich) return Promise.resolve(null);
       // Before the page is ready it holds nothing newer than the body it is being given.

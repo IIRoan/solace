@@ -10,7 +10,6 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { OptionSheet } from "./OptionSheet";
 import { ParticipantPickerSheet } from "./ParticipantPickerSheet";
 import { EventFormDateTimeSheet } from "./EventFormDateTimeSheet";
-import type { EventFormStyles } from "./event-form-styles";
 import type { useEventFormDateTime } from "./use-event-form-date-time";
 import type { useEventFormParticipants } from "./use-event-form-participants";
 import {
@@ -32,7 +31,6 @@ export function EventFormSheets({
   startWallClock,
   endWallClock,
   timeFormat,
-  styles,
   bottomInset,
   calendars,
   calendarId,
@@ -53,7 +51,6 @@ export function EventFormSheets({
   startWallClock: Date;
   endWallClock: Date;
   timeFormat: TimeFormat;
-  styles: EventFormStyles;
   bottomInset: number;
   calendars: Calendar[];
   calendarId: string;
@@ -87,7 +84,6 @@ export function EventFormSheets({
         endWallClock={endWallClock}
         timeFormat={timeFormat}
         bottomInset={bottomInset}
-        styles={styles}
         onClose={() => updateUi({ dateTimePickerOpen: false })}
         onStartDate={dateTime.handleStartDateSelect}
         onEndDate={dateTime.handleEndDateSelect}

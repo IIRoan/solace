@@ -1,15 +1,5 @@
-import { View } from "react-native";
 import type { TimeFormat } from "@workspace/calendar-core";
-import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useUserWeekStartDay } from "@workspace/native-core/hooks/use-user-week-start-day";
-import {
-  SheetActions,
-  SheetPrimaryButton,
-} from "@workspace/native-core/components/sheet";
-import { PickerSheet } from "./EventPickerSheets";
-import { CalendarGrid } from "./CalendarGrid";
-import { TimeWheelPicker } from "./TimeWheelPicker";
-import type { EventFormStyles } from "./event-form-styles";
+import { DateTimePickerSheet } from "@workspace/native-core/components/picker/DateTimePickerSheet";
 import type { DateTimeTarget } from "./use-event-form-state";
 
 const DATE_TIME_TITLES: Record<DateTimeTarget, string> = {
@@ -26,7 +16,6 @@ export function EventFormDateTimeSheet({
   endWallClock,
   timeFormat,
   bottomInset,
-  styles,
   onClose,
   onStartDate,
   onEndDate,
@@ -39,53 +28,26 @@ export function EventFormDateTimeSheet({
   endWallClock: Date;
   timeFormat: TimeFormat;
   bottomInset: number;
-  styles: EventFormStyles;
   onClose: () => void;
   onStartDate: (date: Date) => void;
   onEndDate: (date: Date) => void;
   onStartTime: (time: Date) => void;
   onEndTime: (time: Date) => void;
 }) {
-  const { theme } = useTheme();
-  const weekStartDay = useUserWeekStartDay();
   const isStart = target === "start-date" || target === "start-time";
   const isDate = target === "start-date" || target === "end-date";
   return (
-    <PickerSheet
+    <DateTimePickerSheet
       visible={visible}
-      onClose={onClose}
+      mode={isDate ? "day" : "time"}
       title={DATE_TIME_TITLES[target]}
-      theme={theme}
+      value={isStart ? startWallClock : endWallClock}
+      minDate={isStart ? undefined : startWallClock}
+      timeFormat={timeFormat}
       bottomInset={bottomInset}
-      maxHeightRatio={0.7}
-    >
-      <View style={styles.dateTimeSheetBody}>
-        {isDate ? (
-          <CalendarGrid
-            key={target}
-            selectedDate={isStart ? startWallClock : endWallClock}
-            onSelect={isStart ? onStartDate : onEndDate}
-            minDate={isStart ? undefined : startWallClock}
-            weekStartDay={weekStartDay ?? 1}
-            theme={theme}
-          />
-        ) : (
-          <>
-            <TimeWheelPicker
-              key={target}
-              value={isStart ? startWallClock : endWallClock}
-              onChange={isStart ? onStartTime : onEndTime}
-              timeFormat={timeFormat}
-              accessibilityLabel={DATE_TIME_TITLES[target]}
-            />
-            <View style={styles.dateTimeSheetActions}>
-              <SheetActions chrome={false}>
-                <SheetPrimaryButton label="Done" onPress={onClose} />
-              </SheetActions>
-            </View>
-          </>
-        )}
-      </View>
-    </PickerSheet>
+      onPickDay={isStart ? onStartDate : onEndDate}
+      onPickTime={isStart ? onStartTime : onEndTime}
+      onClose={onClose}
+    />
   );
 }

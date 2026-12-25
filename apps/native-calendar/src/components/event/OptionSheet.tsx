@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import type { ThemeTokens } from "@workspace/design-tokens";
-import { PickerSheet } from "./EventPickerSheets";
+import { PickerSheet } from "@workspace/native-core/components/picker/PickerSheet";
 
 export interface OptionSheetItem {
   key: string;

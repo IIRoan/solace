@@ -22,7 +22,7 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { RecipientSuggestInput } from "@workspace/native-core/components/mail/RecipientSuggestInput";
 import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { SheetActions, SheetPrimaryButton } from "@workspace/native-core/components/sheet";
-import { PickerSheet } from "./EventPickerSheets";
+import { PickerSheet } from "@workspace/native-core/components/picker/PickerSheet";
 import { createEditorFieldStyle } from "./event-editor-styles";
 
 const FIELD_ICON_SIZE = 16;

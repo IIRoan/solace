@@ -6,8 +6,9 @@ import { scheduleOnRN } from "react-native-worklets";
 import { Feather } from "@expo/vector-icons";
 // repo-rules-allow timezone-safe-calendar-code: format() renders the picker's local month-grid navigation state, never event instants.
 import { format } from "date-fns";
-import { afterPaint, getWeekdayLabels } from "@workspace/calendar-core";
+import { afterPaint, comparePickerDays, getWeekdayLabels, utcToPickerDate } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
+import { useUserTimezone } from "@workspace/native-core/hooks/use-user-timezone";
 import { buildCalendarGridWeeks } from "./calendar-grid-utils";
 
 const MONTH_SLIDE = { duration: 220, easing: Easing.out(Easing.cubic) };
@@ -19,15 +20,18 @@ export function CalendarGrid({
   selectedDate,
   onSelect,
   minDate,
+  maxDate,
   weekStartDay,
   theme,
 }: {
   selectedDate: Date;
   onSelect: (date: Date) => void;
   minDate?: Date;
+  maxDate?: Date;
   weekStartDay: number;
   theme: ThemeTokens;
 }) {
+  const timezone = useUserTimezone();
   const [viewMonth, setViewMonth] = useState(
     new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1),
   );
@@ -91,17 +95,14 @@ export function CalendarGrid({
     year === selectedDate.getFullYear();
 
   const isDisabled = (day: number) => {
-    if (!minDate) return false;
-    const d = new Date(year, month, day);
-    const min = new Date(
-      minDate.getFullYear(),
-      minDate.getMonth(),
-      minDate.getDate(),
+    const date = new Date(year, month, day);
+    return (
+      (minDate !== undefined && comparePickerDays(date, minDate) < 0) ||
+      (maxDate !== undefined && comparePickerDays(date, maxDate) > 0)
     );
-    return d < min;
   };
 
-  const today = new Date();
+  const today = utcToPickerDate(new Date(), timezone);
   const isToday = (day: number) =>
     day === today.getDate() &&
     month === today.getMonth() &&
@@ -190,7 +191,7 @@ export function CalendarGrid({
                       key={key}
                       accessibilityRole="button"
                       accessibilityLabel={`${format(new Date(year, month, day), "MMMM d, yyyy")}${todayDay ? ", today" : ""}`}
-                      accessibilityState={{ selected }}
+                      accessibilityState={{ selected, disabled }}
                       style={{
                         flex: 1,
                         alignItems: "center",
