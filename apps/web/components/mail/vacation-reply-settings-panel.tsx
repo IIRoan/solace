@@ -65,8 +65,7 @@ export function VacationReplySettingsPanel({
         </PaletteEmptyState>
       ) : (
         <VacationReplyForm
-          key={vacation.dataUpdatedAt}
-          initial={vacationResponseToForm(vacation.response, timezone)}
+          stored={vacationResponseToForm(vacation.response, timezone)}
           timezone={timezone}
           saving={vacation.saving}
           onSave={vacation.save}
@@ -77,23 +76,25 @@ export function VacationReplySettingsPanel({
 }
 
 function VacationReplyForm({
-  initial,
+  stored,
   timezone,
   saving,
   onSave,
 }: {
-  initial: MailVacationForm;
+  stored: MailVacationForm;
   timezone?: string | null;
   saving: boolean;
   onSave: (update: VacationResponseUpdate) => Promise<void>;
 }) {
   const id = useId();
-  const [form, setForm] = useState(initial);
+  const [edits, setEdits] = useState<Partial<MailVacationForm>>({});
+  // A later read of the stored reply fills in only the fields the user has not touched.
+  const form = { ...stored, ...edits };
   const [submitted, setSubmitted] = useState(false);
   const error = submitted ? validateVacationForm(form) : null;
   const errorId = `${id}-error`;
   const patch = (next: Partial<MailVacationForm>) =>
-    setForm((current) => ({ ...current, ...next }));
+    setEdits((current) => ({ ...current, ...next }));
   const fieldError = (field: keyof MailVacationForm) =>
     error?.field === field
       ? { "aria-invalid": true, "aria-describedby": errorId }

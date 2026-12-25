@@ -20,7 +20,6 @@ const mockVacation = {
   response: null as VacationResponse | null,
   loadError: null as Error | null,
   reload: jest.fn(),
-  dataUpdatedAt: 1,
   save: (update: VacationResponseUpdate) => mockSave(update),
   saving: false,
 };
@@ -159,6 +158,42 @@ describe("VacationReplySettingsPanel", () => {
 
     expect(container.querySelector("textarea")?.value).toBe("Back on Monday.");
     expect(container.querySelector('button[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps what was typed when the stored reply is read again, also when that read fails", async () => {
+    mockRealHook = true;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const stored = { isEnabled: false, fromDate: null, toDate: null, subject: "Away", textBody: "Back soon.", htmlBody: null };
+    const getVacationResponse = jest.fn(async () => stored);
+    const connection = {
+      client: { getVacationResponse },
+      session: { capabilities: { [VACATION_RESPONSE_CAPABILITY]: {} } },
+    } as unknown as MailConnection; // Only the fields the auto-reply reads.
+    act(() => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <VacationReplySettingsPanel goBack={() => {}} connection={connection} userId="u1" timezone="Europe/Amsterdam" />
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+    const subject = () => container.querySelector<HTMLInputElement>('input[type="text"]')?.value;
+    const text = () => container.querySelector("textarea")?.value;
+    expect(subject()).toBe("Away");
+    const textarea = container.querySelector("textarea");
+    if (!textarea) throw new Error("No message field");
+    setValue(textarea, "Back on Monday.");
+
+    getVacationResponse.mockResolvedValueOnce({ ...stored, subject: "Changed on the phone" });
+    void queryClient.refetchQueries();
+    await flush();
+    expect([subject(), text()]).toEqual(["Changed on the phone", "Back on Monday."]);
+
+    getVacationResponse.mockRejectedValueOnce(new Error("offline"));
+    void queryClient.refetchQueries();
+    await flush();
+    expect(getVacationResponse).toHaveBeenCalledTimes(3);
+    expect(text()).toBe("Back on Monday.");
   });
 
   it("explains when the mail server has no auto-reply", () => {
