@@ -1,16 +1,22 @@
 import { useState } from "react";
+// repo-rules-allow timezone-safe-calendar-code: format() renders the picker's local wall-clock carrier, never an instant.
+import { format } from "date-fns";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  formatInstantCalendarDayKey,
+  firstScheduledSendTime,
   formatScheduledSendShortTime,
   getScheduledSendPresets,
-  parseScheduledSendInput,
   resolveMailSendHold,
   scheduledSendZoneNotice,
   scheduledSendLatest,
   parsedAddressesToEmails,
   validateComposeRecipients,
   shouldEncryptOutgoingMail,
+  toHoldUntil,
+  utcToPickerDate,
+  wallClockToUtc,
   SCHEDULED_SEND_EXTERNAL_NOTICE,
+  type TimeFormat,
 } from "@workspace/calendar-core";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { useUserTimeFormat } from "@workspace/native-core/hooks/use-user-time-format";
@@ -19,16 +25,17 @@ import {
   BottomSheet,
   BottomSheetFooter,
   BottomSheetHeader,
-  BottomSheetScrollView,
   BottomSheetTitle,
 } from "@workspace/native-core/components/BottomSheet";
+import { DateTimePickerSheet } from "@workspace/native-core/components/picker/DateTimePickerSheet";
+import { formatPickerTime } from "@workspace/native-core/components/picker/time-wheel-utils";
 import {
   SheetButton,
   SheetGroup,
   SheetItem,
   SheetMessage,
+  SheetScroll,
   SheetSection,
-  SheetTextField,
 } from "@workspace/native-core/components/sheet/SheetSections";
 
 type ComposeScheduleSheetProps = {
@@ -56,18 +63,14 @@ export function ComposeScheduleSheet({
   const timezone = useUserTimezone();
   const timeFormat = useUserTimeFormat();
   const [openedAt] = useState(() => Date.now());
-  const [day, setDay] = useState(() => formatInstantCalendarDayKey(new Date(openedAt), timezone));
-  const [time, setTime] = useState("09:00");
+  const [day, setDay] = useState(() => firstScheduledSendTime(openedAt, timezone).day);
+  const [time, setTime] = useState(() => firstScheduledSendTime(openedAt, timezone).time);
   const [error, setError] = useState<string | null>(null);
   const policy = { maxDelayedSendSeconds };
   const latest = scheduledSendLatest(openedAt, policy, hasExternalRecipients);
   const presets = getScheduledSendPresets(new Date(openedAt), timezone, latest);
 
-  const schedule = (sendAt: string | null, now: number) => {
-    if (!sendAt) {
-      setError("Enter the day as YYYY-MM-DD and the time as HH:MM.");
-      return;
-    }
+  const schedule = (sendAt: string, now: number) => {
     const resolved = resolveMailSendHold({ sendAt, undoSendSeconds: 0, policy, hasExternalRecipients, now });
     if (resolved.error) {
       setError(resolved.error);
@@ -83,21 +86,19 @@ export function ComposeScheduleSheet({
       <BottomSheetHeader>
         <BottomSheetTitle>Schedule send</BottomSheetTitle>
       </BottomSheetHeader>
-      <BottomSheetScrollView>
+      <SheetScroll>
         {presets.length > 0 ? (
-          <SheetSection>
-            <SheetGroup>
-              {presets.map((preset) => (
-                <SheetItem
-                  key={preset.label}
-                  icon="clock"
-                  label={preset.label}
-                  value={formatScheduledSendShortTime(preset.sendAt, timezone, timeFormat)}
-                  onPress={() => schedule(preset.sendAt, Date.now())}
-                />
-              ))}
-            </SheetGroup>
-          </SheetSection>
+          <SheetGroup>
+            {presets.map((preset) => (
+              <SheetItem
+                key={preset.label}
+                icon="clock"
+                label={preset.label}
+                value={formatScheduledSendShortTime(preset.sendAt, timezone, timeFormat)}
+                onPress={() => schedule(preset.sendAt, Date.now())}
+              />
+            ))}
+          </SheetGroup>
         ) : null}
         <SheetSection
           title="Pick a time"
@@ -105,30 +106,78 @@ export function ComposeScheduleSheet({
             .filter(Boolean)
             .join(" ")}
         >
-          <SheetTextField
-            value={day}
-            onChangeText={setDay}
-            placeholder="YYYY-MM-DD"
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="numbers-and-punctuation"
-            accessibilityLabel="Day"
-          />
-          <SheetTextField
-            value={time}
-            onChangeText={setTime}
-            placeholder="HH:MM"
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="numbers-and-punctuation"
-            accessibilityLabel="Time"
+          <ScheduleTimeRows
+            day={day}
+            time={time}
+            minDate={utcToPickerDate(new Date(openedAt), timezone)}
+            maxDate={utcToPickerDate(new Date(latest), timezone)}
+            timeFormat={timeFormat}
+            onDayChange={(picked) => {
+              setDay(picked);
+              setError(null);
+            }}
+            onTimeChange={(picked) => {
+              setTime(picked);
+              setError(null);
+            }}
           />
           {error ? <SheetMessage text={error} tone="destructive" /> : null}
         </SheetSection>
-      </BottomSheetScrollView>
+      </SheetScroll>
       <BottomSheetFooter>
-        <SheetButton label="Set time" onPress={() => schedule(parseScheduledSendInput(day, time, timezone), Date.now())} />
+        <SheetButton label="Set time" onPress={() => schedule(toHoldUntil(wallClockToUtc(day, time.getHours(), time.getMinutes(), timezone)), Date.now())} />
       </BottomSheetFooter>
     </BottomSheet>
+  );
+}
+
+/** The picked day and time as two rows, each opening its picker in a drawer. */
+function ScheduleTimeRows({
+  day,
+  time,
+  minDate,
+  maxDate,
+  timeFormat,
+  onDayChange,
+  onTimeChange,
+}: {
+  day: Date;
+  time: Date;
+  minDate: Date;
+  maxDate: Date;
+  timeFormat: TimeFormat;
+  onDayChange: (day: Date) => void;
+  onTimeChange: (time: Date) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [mode, setMode] = useState<"day" | "time">("day");
+  const [open, setOpen] = useState(false);
+  const openPicker = (next: "day" | "time") => {
+    setMode(next);
+    setOpen(true);
+  };
+  return (
+    <>
+      <SheetGroup>
+        <SheetItem icon="calendar" label="Day" value={format(day, "EEE, MMM d")} chevron onPress={() => openPicker("day")} />
+        <SheetItem icon="clock" label="Time" value={formatPickerTime(time, timeFormat)} chevron onPress={() => openPicker("time")} />
+      </SheetGroup>
+      <DateTimePickerSheet
+        visible={open}
+        mode={mode}
+        title={mode === "day" ? "Day" : "Time"}
+        value={mode === "day" ? day : time}
+        minDate={minDate}
+        maxDate={maxDate}
+        timeFormat={timeFormat}
+        bottomInset={insets.bottom}
+        onPickDay={(picked) => {
+          onDayChange(picked);
+          setOpen(false);
+        }}
+        onPickTime={onTimeChange}
+        onClose={() => setOpen(false)}
+      />
+    </>
   );
 }

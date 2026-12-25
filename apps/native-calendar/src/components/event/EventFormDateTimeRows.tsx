@@ -9,7 +9,7 @@ import {
 } from "./EventEditorPrimitives";
 import type { EventFormStyles } from "./event-form-styles";
 import type { DateTimeTarget } from "./use-event-form-state";
-import { formatPickerTime } from "./time-wheel-utils";
+import { formatPickerTime } from "@workspace/native-core/components/picker/time-wheel-utils";
 
 export function EventFormDateTimeRows({
   startWallClock,

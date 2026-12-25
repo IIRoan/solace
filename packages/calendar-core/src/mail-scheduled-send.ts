@@ -2,6 +2,7 @@ import type { MailServerPolicy } from "./mail-server-policy";
 import { formatClockTime, formatDateTimeLabel, type TimeFormat } from "./time-format";
 import {
   formatInUserTimezone,
+  getZonedDateParts,
   utcToPickerDate,
   wallClockFromCalendarDayKey,
   wallClockToUtc,
@@ -69,6 +70,14 @@ export function getScheduledSendPresets(now: Date, timezone: string, latest: num
     const time = Date.parse(preset.sendAt);
     return time >= now.getTime() + MIN_SCHEDULE_LEAD_MS && time <= latest;
   });
+}
+
+/** Where the picker starts: the first whole hour that can still be scheduled, as wall-clock dates in the user's zone. */
+export function firstScheduledSendTime(now: number, timezone: string): { day: Date; time: Date } {
+  const hour = 3_600_000;
+  const first = new Date(Math.ceil((now + MIN_SCHEDULE_LEAD_MS) / hour) * hour);
+  const { hours, minutes } = getZonedDateParts(first, timezone);
+  return { day: utcToPickerDate(first, timezone), time: new Date(2000, 0, 1, hours, minutes) };
 }
 
 /** Day `YYYY-MM-DD` and time `HH:MM` as wall-clock time in the user's zone. */

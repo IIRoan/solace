@@ -237,9 +237,9 @@ function createModalStyles(theme: ThemeTokens) {
       justifyContent: "flex-end",
     },
     sheet: {
-      backgroundColor: theme.colors.card + "F2",
-      borderTopLeftRadius: 16,
-      borderTopRightRadius: 16,
+      backgroundColor: theme.colors.card,
+      borderTopLeftRadius: theme.borderRadius.sheet,
+      borderTopRightRadius: theme.borderRadius.sheet,
       overflow: "hidden",
     },
     handleArea: {
@@ -248,10 +248,10 @@ function createModalStyles(theme: ThemeTokens) {
       paddingBottom: 8,
     },
     handle: {
-      width: 42,
-      height: 4,
-      borderRadius: 2,
-      backgroundColor: theme.colors.muted,
+      width: 38,
+      height: 5,
+      borderRadius: 3,
+      backgroundColor: theme.colors.mutedForeground + "99",
     },
     title: {
       fontSize: theme.typography.fontSize.base.size,

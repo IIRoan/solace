@@ -47,13 +47,6 @@ export function createEventFormStyles(theme: ThemeTokens) {
       marginVertical: theme.spacing["1"],
       backgroundColor: theme.colors.border,
     },
-    dateTimeSheetBody: {
-      paddingHorizontal: theme.spacing["4"],
-      paddingBottom: theme.spacing["2"],
-    },
-    dateTimeSheetActions: {
-      marginTop: theme.spacing["4"],
-    },
     participantSection: {
       gap: theme.spacing["2"],
     },

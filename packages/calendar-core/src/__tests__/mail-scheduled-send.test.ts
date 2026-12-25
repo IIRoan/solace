@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 import {
   assertMailSendHold,
+  firstScheduledSendTime,
   isMailSendHeld,
   formatScheduledSendShortTime,
   getScheduledSendPresets,
@@ -15,6 +16,22 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const policy = { maxDelayedSendSeconds: 30 * 86_400 };
 const zone = "Europe/Amsterdam";
+
+describe("the picker's starting time", () => {
+  const start = (now: string, timezone = zone) => {
+    const { day, time } = firstScheduledSendTime(Date.parse(now), timezone);
+    return [day.getDate(), time.getHours(), time.getMinutes()];
+  };
+
+  it("is the next whole hour in the user's zone, on the next day near midnight", () => {
+    expect(start("2026-12-25T10:45:00Z")).toEqual([25, 12, 0]);
+    expect(start("2026-12-25T22:30:00Z")).toEqual([26, 0, 0]);
+  });
+
+  it("skips an hour that starts too soon to be scheduled", () => {
+    expect(start("2026-12-25T10:59:00Z")).toEqual([25, 13, 0]);
+  });
+});
 
 describe("scheduled send presets", () => {
   it("builds wall-clock presets across the October DST change", () => {

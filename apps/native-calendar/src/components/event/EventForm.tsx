@@ -414,7 +414,6 @@ export function EventForm({
         startWallClock={startWallClock}
         endWallClock={endWallClock}
         timeFormat={timeFormat}
-        styles={styles}
         bottomInset={insets.bottom}
         calendars={selectableCalendars}
         calendarId={calendarId}
