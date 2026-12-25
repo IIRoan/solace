@@ -11,7 +11,7 @@ priv fn enforce(user: str, path: str, per_minute: i64) needs { sql.Db, solace.Se
 /// The caller's event, held until the transaction ends so its reminders always fit its time; `None` for recurring instances and synced events, which have no reminders of their own.
 priv fn reminded_event(user: str, id: str) -> Option<solace.events.EventRow> needs { sql.Db } fails { solace.AppError, sql.Error } {
     if solace.events.series_id(id) != id { return .None }
-    // Not `FOR UPDATE`: the worker queueing a reminder holds the key of its event, and would wait for this and be waited for.
+    // Not `FOR UPDATE`, because a guest or a reminder being added needs only the event's key and does not have to wait.
     let _ = sql"SELECT 1 FROM calendar_event WHERE id = $id AND user_id = $user FOR NO KEY UPDATE".exec()?
     let event = solace.events.find_event(user, id)? ?? { fail solace.AppError.not_found("Event not found or access denied") }
     if event.is_synced { .None } else { .Some(event) }

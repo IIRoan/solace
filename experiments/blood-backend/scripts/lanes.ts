@@ -7,7 +7,7 @@ const firstPort = Number(process.env.SOLACE_PARITY_PORT ?? 16120)
 
 /** One database per build is migrated and kept; every lane copies it. */
 function template(backend: string) {
-  const prefix = `solace_test_blood_template_${backend.replace("-", "_")}_`
+  const prefix = `solace_test_blood_template_${backend.replace(/[^a-z0-9]+/g, "_").slice(-20)}_`
   const database = `${prefix}${Math.round(statSync(backendBinary(backend)).mtimeMs).toString(36)}`
   const known = psql("postgres", `SELECT datname FROM pg_database WHERE datname ~ '^${prefix}[a-z0-9]+$'`).split("\n").filter(Boolean)
   if (known.includes(database)) return database
