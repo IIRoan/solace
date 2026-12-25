@@ -34,7 +34,7 @@ function listMessage(urls: string[], oneClick = false): JmapEmailMessage {
   return {
     id: "opaque-list-mail",
     to: [{ email: "owner@solace.test" }],
-    "header:Authentication-Results:asText:all": ["mx.solace.test; dkim=pass header.d=news.example"],
+    "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=news.example"],
     "header:List-Unsubscribe:asURLs": urls,
     "header:List-Unsubscribe-Post:asText": oneClick ? "List-Unsubscribe=One-Click" : null,
   };

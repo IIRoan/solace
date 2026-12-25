@@ -1,8 +1,9 @@
+import { getEmailDomain } from "./mail-addresses";
 import {
   getTrustedAuthResultsHeader,
   parseAuthResults,
   type MailAuthResultsFields,
-} from "./mail-auth-results";
+} from "./mail-auth-header";
 import { assessMailLink, describeMailLink, getLinkHost } from "./mail-links";
 import { parseMailtoLink } from "./mail-mailto";
 import {
@@ -50,7 +51,8 @@ export function getMailUnsubscribe(
   options: { allowOneClick: boolean; allowMailto: boolean },
 ): MailUnsubscribe | null {
   if (getSimpleLoginForward(message)) return null;
-  if (parseAuthResults(getTrustedAuthResultsHeader(message)).dkim !== "pass") return null;
+  const { dkimDomains } = parseAuthResults(getTrustedAuthResultsHeader(message));
+  if (dkimDomains.length === 0) return null;
 
   const urls = (message["header:List-Unsubscribe:asURLs"] ?? [])
     .slice(0, MAX_UNSUBSCRIBE_URLS)
@@ -69,11 +71,14 @@ export function getMailUnsubscribe(
       const draft = parseMailtoLink(url);
       const to = draft?.to[0];
       if (!draft || !to || draft.to.length + draft.cc.length + draft.bcc.length !== 1) continue;
+      // Only a signer writing to its own domain chooses the words sent in the user's name.
+      const domain = getEmailDomain(to) ?? "";
+      const own = dkimDomains.some((signer) => domain === signer || domain.endsWith(`.${signer}`));
       targets.push({
         type: "mailto",
         to,
-        subject: draft.subject || "Unsubscribe",
-        body: draft.body.trim() || "Please unsubscribe me.",
+        subject: (own && draft.subject) || "Unsubscribe",
+        body: (own && draft.body.trim()) || "Please unsubscribe me.",
       });
       break;
     }

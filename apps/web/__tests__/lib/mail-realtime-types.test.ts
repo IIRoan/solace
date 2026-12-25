@@ -143,7 +143,7 @@ describe("parseMailRealtimeEvent", () => {
               "header:Received": [],
               "header:DKIM-Signature": null,
               "header:Auto-Submitted:asText": "auto-replied",
-              "header:Authentication-Results:asText:all": ["mx; dkim=pass"],
+              "header:Authentication-Results:asRaw:all": ["mx; dkim=pass"],
             },
           ],
         },
@@ -155,7 +155,7 @@ describe("parseMailRealtimeEvent", () => {
     const record = event.sync?.email.records[0];
     expect(record?.["header:Received"]).toBeUndefined();
     expect(record?.["header:DKIM-Signature"]).toBeUndefined();
-    expect(record?.["header:Authentication-Results:asText:all"]).toEqual(["mx; dkim=pass"]);
+    expect(record?.["header:Authentication-Results:asRaw:all"]).toEqual(["mx; dkim=pass"]);
     expect(record?.["header:Auto-Submitted:asText"]).toBe("auto-replied");
   });
 
@@ -219,7 +219,7 @@ describe("every property the API asks Stalwart for", () => {
 
   it.each(["FULL_PROPERTIES", "HEADER_PROPERTIES"])("may be null in %s", (name) => {
     const properties = requested(name);
-    expect(properties).toEqual(expect.arrayContaining(["id", "subject", "header:Authentication-Results:asText:all"]));
+    expect(properties).toEqual(expect.arrayContaining(["id", "subject", "header:Authentication-Results:asRaw:all"]));
     const bare = Object.fromEntries(properties.map((property) => [property, alwaysSet[property] ?? null]));
     const unparsed = Object.fromEntries(
       properties.map((property) => [property, property.endsWith(":all") ? [null] : (alwaysSet[property] ?? null)]),

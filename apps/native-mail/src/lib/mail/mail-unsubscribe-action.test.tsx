@@ -39,7 +39,7 @@ const message: JmapEmailMessage = {
   id: "opaque-list-mail",
   to: [{ email: "owner@solace.test" }],
   keywords: {},
-  "header:Authentication-Results:asText:all": ["mx.solace.test; dkim=pass header.d=news.example"],
+  "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=news.example"],
   "header:List-Unsubscribe:asURLs": ["mailto:leave@news.example?subject=stop", "https://news.example/u?t=1"],
   "header:List-Unsubscribe-Post:asText": "List-Unsubscribe=One-Click",
 };
