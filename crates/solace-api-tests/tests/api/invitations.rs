@@ -2212,3 +2212,28 @@ async fn an_answer_is_returned_although_its_calendar_goes_while_the_organizer_is
         .and_then(|r| r.dto()));
     assert_eq!(accepted.calendar.id.0, target);
 }
+
+#[tokio::test]
+async fn an_invitation_deleted_on_one_device_is_not_accepted_on_another() {
+    let app = TestApp::spawn().await;
+    let mut organizer = app.user().await;
+    let mut attendee = app.user().await;
+    calendar_id(&mut attendee, "Work").await;
+    let event = invite(&mut organizer, &attendee.email).await;
+    let copy = staged_copy(&mut attendee, &organizer, &event).await.id.0;
+    let holding = hold(&app, HOLD_COPY, &copy).await;
+    let (mut phone, mut laptop) = (attendee.agent.clone(), attendee.agent.clone());
+    let path = format!("/api/events/{copy}");
+    let deleting = tokio::spawn(async move { phone.delete(&path).await });
+    until_waiting(&app.db, 1).await;
+    let path = format!("/api/events/{copy}/rsvp");
+    let answer = json!({"status": "accepted"});
+    let accepting = tokio::spawn(async move { laptop.post(&path, answer).await });
+    until_waiting(&app.db, 2).await;
+    holding.close().await.expect("let go");
+    ok(ok(deleting.await.expect("request")).expect_status(200));
+    ok(ok(accepting.await.expect("request")).expect_status(404));
+    let replies = sent_mail(&app, &organizer.email, 1).await;
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].subject, "Declined: Planning");
+}

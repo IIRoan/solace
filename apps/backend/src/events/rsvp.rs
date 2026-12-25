@@ -26,15 +26,16 @@ pub async fn answer(
     event_id: &str,
     request: &RsvpRequest,
 ) -> Result<RsvpResult, AppError> {
-    respond(state, user, event_id, request.status).await
+    respond(state, user, event_id, request.status, true).await
 }
 
-/// `respondToInvitation`: sets the caller's attendee status, moves the copy, and replies to the organizer.
+/// `respondToInvitation`: sets the caller's attendee status, moves the copy, and replies to the organizer; a declined copy goes unless `keeps_declined`.
 pub async fn respond(
     state: &AppState,
     user: &RouteUser,
     event_id: &str,
     status: RsvpStatus,
+    keeps_declined: bool,
 ) -> Result<RsvpResult, AppError> {
     let user_email = js_trim(&user.email).to_lowercase();
     // One transaction that holds the account, so an answer from another device is never mixed into this one.
@@ -92,8 +93,12 @@ pub async fn respond(
     let kept = if status == RsvpStatus::Declined {
         queries::delete_reminders(&transaction, vec![event.id.clone()]).await?;
         queries::delete_notification_logs(&transaction, None, vec![event.id.clone()]).await?;
-        let staging = resolve_invitation_staging_calendar(&transaction, &user.id).await?;
-        queries::stage_declined(&transaction, &event.id, &staging.id, instant::now()).await?;
+        if keeps_declined {
+            let staging = resolve_invitation_staging_calendar(&transaction, &user.id).await?;
+            queries::stage_declined(&transaction, &event.id, &staging.id, instant::now()).await?;
+        } else {
+            queries::delete(&transaction, &user.id, vec![event.id.clone()]).await?;
+        }
         None
     } else {
         let kept = queries::find(&transaction, &user.id, event_id).await?;
@@ -134,12 +139,4 @@ pub async fn respond(
         Some(event) => RsvpResult::Event(Box::new(event)),
         None => RsvpResult::Deleted(RsvpDeleted { deleted: true }),
     })
-}
-
-/// `purgeInvitationEventRecord`: a declined copy the attendee deleted leaves no row behind.
-pub async fn purge(state: &AppState, user: &RouteUser, event_id: &str) -> Result<(), AppError> {
-    queries::delete_reminders(&state.db, vec![event_id.to_owned()]).await?;
-    queries::delete_notification_logs(&state.db, Some(&user.id), vec![event_id.to_owned()]).await?;
-    queries::delete(&state.db, &user.id, vec![event_id.to_owned()]).await?;
-    Ok(())
 }

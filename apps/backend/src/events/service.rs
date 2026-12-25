@@ -786,8 +786,7 @@ pub async fn delete(
         queries::participants_with_users(&state.db, std::slice::from_ref(&existing.id)).await?;
     let attendee_invitation = is_attendee_invitation(&user.id, &existing, &participants);
     if attendee_invitation && !existing.is_cancelled {
-        rsvp::respond(state, user, &id, RsvpStatus::Declined).await?;
-        rsvp::purge(state, user, &id).await?;
+        rsvp::respond(state, user, &id, RsvpStatus::Declined, false).await?;
         return Ok(EventDeleted {
             success: true,
             message: "Invitation declined and removed from your calendar".into(),
@@ -905,7 +904,7 @@ pub async fn bulk(
             };
             let mut declined: u64 = 0;
             for event in events.iter().filter(|e| invitation(e) && !e.is_cancelled) {
-                rsvp::respond(state, user, &event.id, RsvpStatus::Declined).await?;
+                rsvp::respond(state, user, &event.id, RsvpStatus::Declined, true).await?;
                 declined += 1;
             }
             let (cancelled, trashable): (Vec<&calendar_event::Model>, Vec<_>) = events
