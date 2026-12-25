@@ -166,7 +166,7 @@ export function useBoardDrag(ideas: ListIdea[], kind: string | null, sections: r
       putBack(active.id);
       return;
     }
-    update.mutate({ id: move.id, content: withListPlace(content, move) }, { onError: () => setMove(null) });
+    update.mutate({ id: move.id, content: withListPlace(content, move) }, { onSettled: () => setMove((current) => (current === move ? null : current)) });
   };
 
   const announcements: Announcements = {
