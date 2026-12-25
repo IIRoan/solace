@@ -958,9 +958,9 @@ export function ListDetail({
 
       {tabs.length > 1 ? (
         <Tabs defaultValue={tabs.includes("progress") ? "progress" : tabs[0]} className="mt-6">
-          <TabsList aria-label="Idea details">
+          <TabsList aria-label="Idea details" className="-mr-3 -ml-2">
             {tabs.map((tab) => (
-              <TabsTrigger key={tab} value={tab}>
+              <TabsTrigger key={tab} value={tab} className="px-2">
                 {listDetailTabLabel(content.kind, tab)}
               </TabsTrigger>
             ))}
