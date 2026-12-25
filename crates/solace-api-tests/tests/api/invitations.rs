@@ -2142,3 +2142,36 @@ async fn an_event_the_database_refuses_leaves_the_ones_before_it() {
             .expect("titles");
     assert_eq!(titles, ["Fine"]);
 }
+
+#[tokio::test]
+async fn an_edit_whose_guests_are_refused_is_not_stored() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let event = create_event(
+        &mut owner,
+        &encrypted_event(&calendar, FUTURE_START, FUTURE_END),
+    )
+    .await
+    .id
+    .0;
+    let before = row_snapshot(&app.db, "calendar_event", &event).await;
+    let mut unstorable = participant(&guest());
+    // PostgreSQL stores no zero byte in text.
+    unstorable.display_name = Some("\0".into());
+    let update = UpdateEventRequest {
+        start: Some("2099-03-02T08:00:00.000Z".into()),
+        participants: Some(vec![participant(&guest()), unstorable]),
+        ..UpdateEventRequest::default()
+    };
+    ok(owner
+        .put(&format!("/api/events/{event}"), to_json(&update))
+        .await
+        .expect_status(500));
+    assert_eq!(
+        row_snapshot(&app.db, "calendar_event", &event).await,
+        before
+    );
+    let guests = "SELECT count(*) FROM event_participant WHERE event_id = $1 AND role = 'attendee'";
+    assert_eq!(count(&app.db, guests, &event).await, 0);
+}
