@@ -102,7 +102,7 @@ request_schema!(ListLinkPreviewRequest => zod::object([
 
 request_schema!(ListSearchRequest => zod::object([
     ("query", zod::string().trim().min(2).max(100)),
-    ("source", zod::enumeration(&["imdb", "myanimelist", "steam", "igdb"])),
+    ("source", zod::enumeration(&["imdb", "myanimelist", "steam", "igdb", "bgg"])),
 ])
 .strict());
 
@@ -283,7 +283,7 @@ pub async fn preview(
     Ok(Json(service::preview(&state, &user, &body.url).await?))
 }
 
-/// Titles matching a typed search from one site (films, series and anime from IMDb or MyAnimeList, games from Steam or IGDB); nothing is stored or logged.
+/// Titles matching a typed search from one site (films, series and anime from IMDb or MyAnimeList, games from Steam or IGDB, board games from BoardGameGeek); nothing is stored or logged.
 #[utoipa::path(post, path = "/api/lists/search", operation_id = "searchListTitles", tag = "Lists", request_body = ListSearchRequest, responses((status = 200, body = ListSearchResults)))]
 #[tracing::instrument(skip_all)]
 pub async fn search(

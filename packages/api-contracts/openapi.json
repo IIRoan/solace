@@ -2055,7 +2055,7 @@
         "tags": [
           "Lists"
         ],
-        "summary": "Titles matching a typed search from one site (films, series and anime from IMDb or MyAnimeList, games from Steam or IGDB); nothing is stored or logged.",
+        "summary": "Titles matching a typed search from one site (films, series and anime from IMDb or MyAnimeList, games from Steam or IGDB, board games from BoardGameGeek); nothing is stored or logged.",
         "operationId": "searchListTitles",
         "requestBody": {
           "content": {
@@ -7098,6 +7098,7 @@
           "myanimelist",
           "imdb",
           "igdb",
+          "bgg",
           "web"
         ]
       },
@@ -7305,7 +7306,7 @@
           },
           "site": {
             "type": "string",
-            "description": "Where it was found: IMDb, MyAnimeList, Steam or IGDB."
+            "description": "Where it was found: IMDb, MyAnimeList, Steam, IGDB or BoardGameGeek."
           },
           "title": {
             "type": "string"
@@ -7344,7 +7345,8 @@
           "imdb",
           "myanimelist",
           "steam",
-          "igdb"
+          "igdb",
+          "bgg"
         ]
       },
       "ListShare": {

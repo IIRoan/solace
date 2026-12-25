@@ -11,6 +11,7 @@ use crate::integrations::safe_fetch::SafeFetch;
 use crate::integrations::stalwart::gate::StalwartGate;
 use crate::integrations::stalwart::mailer::MailerConfig;
 use crate::integrations::storage::AvatarStorage;
+use crate::lists::bgg::Bgg;
 use crate::lists::igdb::Igdb;
 use crate::lists::places::AppleMaps;
 use crate::mail::realtime::Realtime;
@@ -34,6 +35,8 @@ pub struct AppState {
     pub avatar_storage: Option<Arc<AvatarStorage>>,
     /// IGDB with its cached app token; `None` without Twitch credentials.
     pub igdb: Option<Arc<Igdb>>,
+    /// BoardGameGeek; `None` without its token.
+    pub bgg: Option<Arc<Bgg>>,
     /// Apple Maps with its cached access token; `None` without a Maps ID key.
     pub apple_maps: Option<Arc<AppleMaps>>,
     /// Mail tokens per user, bridge passwords already set, and Stalwart's limits.
@@ -56,6 +59,11 @@ impl AppState {
                 .and_then(|bucket| AvatarStorage::new(bucket, http.clone()))
                 .map(Arc::new),
             igdb: config.igdb.as_ref().map(|igdb| Arc::new(Igdb::new(igdb))),
+            bgg: config
+                .bgg_api_token
+                .as_deref()
+                .and_then(Bgg::new)
+                .map(Arc::new),
             apple_maps: config
                 .apple_maps
                 .as_ref()

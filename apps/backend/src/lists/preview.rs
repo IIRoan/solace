@@ -16,6 +16,7 @@ use serde_json::Value;
 use solace_api_types::lists::{ListKind, ListLinkPreview, ListLinkSource, ListRelatedLink};
 use url::Url;
 
+use super::bgg::{self, Bgg};
 use super::igdb::{self, Igdb};
 use super::watch;
 use crate::error::AppError;
@@ -143,6 +144,7 @@ pub(super) async fn get_with(
 pub async fn preview(
     fetch: &SafeFetch,
     igdb: Option<&Igdb>,
+    bgg: Option<&Bgg>,
     raw_url: &str,
 ) -> Result<ListLinkPreview, AppError> {
     let url = Url::parse(raw_url.trim()).map_err(|_| fetch_error(SafeFetchError::InvalidUrl))?;
@@ -160,6 +162,14 @@ pub async fn preview(
                 .as_ref()
                 .and_then(igdb::link_preview)
                 .ok_or_else(unreadable);
+        }
+        if let Some(id) = bgg::game_id(&url) {
+            // boardgamegeek.com refuses page requests from servers, so a game is read only through the API.
+            let game = match bgg {
+                Some(bgg) => bgg.game(fetch, id).await,
+                None => None,
+            };
+            return game.map(bgg::link_preview).ok_or_else(unreadable);
         }
         let page = get(
             fetch,
@@ -608,7 +618,7 @@ fn iso_minutes(duration: &str) -> Option<i32> {
     (minutes > 0).then_some(minutes)
 }
 
-fn decode_entities(text: &str) -> String {
+pub(super) fn decode_entities(text: &str) -> String {
     let without_tags = TAG.replace_all(text, " ");
     ENTITY
         .replace_all(&without_tags, |captures: &regex_lite::Captures<'_>| {
@@ -981,9 +991,14 @@ mod tests {
         let port = serve(app).await;
         let fetch = safe_fetch(public_lookup());
 
-        let preview = preview(&fetch, None, &format!("http://recipes.test:{port}/curry/"))
-            .await
-            .unwrap();
+        let preview = preview(
+            &fetch,
+            None,
+            None,
+            &format!("http://recipes.test:{port}/curry/"),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(preview.title, "Weeknight Curry");
         assert!(
@@ -1002,7 +1017,7 @@ mod tests {
             "ftp://files.example.com/",
             "not a link",
         ] {
-            let error = preview(&fetch, None, link).await.unwrap_err();
+            let error = preview(&fetch, None, None, link).await.unwrap_err();
             assert!(
                 matches!(error, AppError::Validation { .. }),
                 "{link}: {error}"

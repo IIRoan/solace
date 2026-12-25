@@ -27,10 +27,10 @@ it("keeps native private drafts local until catalog search is chosen", async () 
     expect(searchListTitles).not.toHaveBeenCalled();
     await render("Synthetic catalog title", true);
     await act(async () => { jest.advanceTimersByTime(500); });
-    expect(searchListTitles).toHaveBeenCalledTimes(4);
+    expect(searchListTitles).toHaveBeenCalledTimes(5);
     await render("Another private draft", false);
     await act(async () => { jest.advanceTimersByTime(500); });
-    expect(searchListTitles).toHaveBeenCalledTimes(4);
+    expect(searchListTitles).toHaveBeenCalledTimes(5);
   } finally {
     await act(async () => root.unmount());
     client.clear();

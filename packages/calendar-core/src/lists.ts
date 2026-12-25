@@ -180,7 +180,7 @@ export type ListLink = z.infer<typeof listLinkSchema>;
 export type ListPlace = z.infer<typeof listPlaceSchema>;
 export type ListPlanned = z.infer<typeof listPlannedSchema>;
 
-export const LIST_DETAIL_TAB_LABELS = {
+const LIST_DETAIL_TAB_LABELS = {
   watch: "Where to watch",
   progress: "Progress",
   ingredients: "Ingredients",
@@ -189,6 +189,17 @@ export const LIST_DETAIL_TAB_LABELS = {
 } as const;
 
 export type ListDetailTab = keyof typeof LIST_DETAIL_TAB_LABELS;
+
+/** What an idea calls its text: a description of anything watched or played, else the user's own note. */
+export function listNoteWording(kind: string): { label: string; tab: string; placeholder: string } {
+  return kind === "watch" || kind === "play"
+    ? { label: "Description", tab: "Description", placeholder: "What it is about" }
+    : { label: "Note", tab: LIST_DETAIL_TAB_LABELS.notes, placeholder: "Anything to remember" };
+}
+
+export function listDetailTabLabel(kind: string, tab: ListDetailTab): string {
+  return tab === "notes" ? listNoteWording(kind).tab : LIST_DETAIL_TAB_LABELS[tab];
+}
 
 /** The tabs an open idea shows, in order, for each kind. */
 export const LIST_DETAIL_TABS: Record<ListKind, readonly ListDetailTab[]> = {
@@ -429,7 +440,18 @@ export const LIST_SEARCH_SITES = [
   { source: "myanimelist", label: "MyAnimeList" },
   { source: "steam", label: "Steam" },
   { source: "igdb", label: "IGDB" },
+  { source: "bgg", label: "BoardGameGeek" },
 ] as const satisfies readonly { source: ListSearchSource; label: string }[];
+
+/** The button that asks every site. */
+export const LIST_SEARCH_LABEL = "Search IMDb, MyAnimeList, Steam, IGDB and BoardGameGeek";
+
+export const BOARD_GAME_GEEK_URL = "https://boardgamegeek.com";
+
+/** Whether a link is BoardGameGeek's, whose terms ask for its linked logo wherever its data shows. */
+export function isBoardGameGeekLink(url: string): boolean {
+  return listLinkHost(url) === "boardgamegeek.com";
+}
 
 export function listSearchQueryKey(query: string, source: ListSearchSource) {
   return [...LIST_SEARCH_QUERY_KEY, query.toLowerCase(), source] as const;
@@ -447,6 +469,11 @@ function plainTitle(title: string): string {
 
 function sameListTitle(a: ListSearchResult, b: ListSearchResult): boolean {
   return a.kind === b.kind && a.year != null && a.year === b.year && plainTitle(a.title) === plainTitle(b.title);
+}
+
+/** Two sites' rows can be one title, but a board game never is the video game of the same name. */
+function mergesListSites(a: ListSearchSource, b: ListSearchSource): boolean {
+  return a !== b && a !== "bgg" && b !== "bgg";
 }
 
 function titleWords(title: string): string[] {
@@ -473,7 +500,7 @@ export function mergeListSearchAnswers(
   for (const { source, results } of answers) {
     results.forEach((result, place) => {
       const index = rows.findIndex(
-        (row) => row.result.url === result.url || (row.source !== source && sameListTitle(row.result, result)),
+        (row) => row.result.url === result.url || (sameListTitle(row.result, result) && mergesListSites(row.source, source)),
       );
       const existing = rows[index];
       if (!existing) {

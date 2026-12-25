@@ -16,8 +16,11 @@ import { scheduleOnRN } from "react-native-worklets";
 import Animated, { useAnimatedScrollHandler, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { Feather } from "@expo/vector-icons";
 import {
+  BOARD_GAME_GEEK_URL,
+  LIST_SEARCH_LABEL,
   LIST_STAGE_LABELS,
   groupListIdeas,
+  isBoardGameGeekLink,
   isListLink,
   listLinkHost,
   listOrderAt,
@@ -56,6 +59,7 @@ import {
 import { resolveEventBlockColor } from "@/lib/calendar-color-utils";
 import { LIST_SECTION_FEATHER } from "@/lib/list-section-icons";
 import { pagerIndexAt, splitMosaic } from "@/lib/lists-sheet";
+import { BoardGameGeekCredit } from "./BoardGameGeekCredit";
 import { ListKindChips, ListStageSwitch } from "./ListControls";
 import { DraggableIdeaTile, ListDragLayer, useListDrag } from "./ListsDrag";
 
@@ -210,7 +214,7 @@ function ListsSearchResults({
     <>
       {listSearchQuery(value) !== null && text !== submitted ? (
         <SheetGroup>
-          <SheetItem icon="search" label="Search IMDb, MyAnimeList, Steam and IGDB" onPress={() => setSubmitted(text)} />
+          <SheetItem icon="search" label={LIST_SEARCH_LABEL} wrap onPress={() => setSubmitted(text)} />
         </SheetGroup>
       ) : null}
       {listSearchQuery(value) !== null && text === submitted ? <SiteChips sites={sites} /> : null}
@@ -241,6 +245,7 @@ function ListsSearchResults({
           </SheetSection>
         </Arriving>
       ) : null}
+      {results.some((result) => isBoardGameGeekLink(result.url)) ? <BoardGameGeekCredit href={BOARD_GAME_GEEK_URL} /> : null}
       {message ? <Text style={[styles.meta, styles.status]}>{message}</Text> : null}
     </>
   );

@@ -3,7 +3,7 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
-import { DEFAULT_LIST_SECTIONS, newListSection, type ListSearchResult } from "@workspace/calendar-core";
+import { DEFAULT_LIST_SECTIONS, LIST_SEARCH_LABEL, newListSection, type ListSearchResult } from "@workspace/calendar-core";
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
@@ -94,7 +94,7 @@ describe("ListsSearch", () => {
   it("searches only after the explicit action and keeps subsequent edits private", () => {
     type("Private plan");
     expect(mockListSearch).toHaveBeenLastCalledWith("Private plan", vacation.id, false);
-    act(() => button("Search IMDb, MyAnimeList, Steam and IGDB")?.click());
+    act(() => button(LIST_SEARCH_LABEL)?.click());
     expect(mockListSearch).toHaveBeenLastCalledWith("Private plan", vacation.id, true);
     type("Another private plan");
     expect(mockListSearch).toHaveBeenLastCalledWith("Another private plan", vacation.id, false);
@@ -134,10 +134,20 @@ describe("ListsSearch", () => {
     expect(mockAddResult).toHaveBeenCalledWith(film);
   });
 
+  it("credits BoardGameGeek with its linked logo only beside its games", () => {
+    const credit = () => document.querySelector<HTMLAnchorElement>('a[href="https://boardgamegeek.com"]');
+    mockResults = [film];
+    type("Japan");
+    expect(credit()).toBeNull();
+    mockResults = [film, { ...film, kind: "play", site: "BoardGameGeek", title: "Japan Game", url: "https://boardgamegeek.com/boardgame/7" }];
+    type("Japan game");
+    expect(credit()?.querySelector("img")?.alt).toBe("Powered by BoardGameGeek");
+  });
+
   it("shows which sites have answered and waits for a first result before Enter adds anything", () => {
     mockSearching = true;
     type("Japan");
-    act(() => button("Search IMDb, MyAnimeList, Steam and IGDB")?.click());
+    act(() => button(LIST_SEARCH_LABEL)?.click());
     const chips = Array.from(document.querySelectorAll('[aria-label="Sites searched"] li'), (chip) => chip.textContent);
     expect(chips).toEqual(["IMDb, answered", "Steam, searching"]);
     press({ key: "Enter" });

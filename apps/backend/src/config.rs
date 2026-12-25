@@ -90,6 +90,8 @@ pub struct Config {
     pub avatar_bucket: Option<AvatarBucketConfig>,
     /// Twitch app credentials for IGDB; Lists finds games only on Steam without them.
     pub igdb: Option<IgdbConfig>,
+    /// The application token BoardGameGeek issued for its XML API; Lists finds no board games without it.
+    pub bgg_api_token: Option<String>,
     /// A Maps ID key from the Apple Developer account; Lists places are typed by hand without it.
     pub apple_maps: Option<AppleMapsConfig>,
 }
@@ -193,6 +195,7 @@ impl Config {
             mail_bridge_hmac_key: trimmed(&var, "MAIL_BRIDGE_HMAC_KEY"),
             avatar_bucket: avatar_bucket(&var),
             igdb: igdb(&var),
+            bgg_api_token: trimmed(&var, "BGG_API_TOKEN"),
             apple_maps: apple_maps(&var)?,
             backend_url,
         })

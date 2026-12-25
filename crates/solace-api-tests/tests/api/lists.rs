@@ -560,17 +560,32 @@ async fn link_previews_refuse_private_hosts_and_non_web_links() {
 }
 
 #[tokio::test]
-async fn an_igdb_link_is_read_only_through_igdbs_api() {
+async fn igdb_and_boardgamegeek_links_are_read_only_through_their_apis() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     grant(&app.db, &user).await;
-    let response = user
-        .post(
-            "/api/lists/link-preview",
-            json!({"url": "https://www.igdb.com/games/solace-test-missing-game"}),
-        )
-        .await;
-    expect_field_error(&response, "That page could not be read.", "url");
+    for url in [
+        "https://www.igdb.com/games/solace-test-missing-game",
+        "https://boardgamegeek.com/boardgame/999999999/solace-test-missing-game",
+    ] {
+        let response = user
+            .post("/api/lists/link-preview", json!({"url": url}))
+            .await;
+        expect_field_error(&response, "That page could not be read.", "url");
+    }
+}
+
+#[tokio::test]
+async fn a_board_game_search_that_finds_nothing_answers_an_empty_list() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let search = json!({"query": "solace test missing board game", "source": "bgg"});
+    let refused = user.post("/api/lists/search", search.clone()).await;
+    assert_eq!(refused.status.as_u16(), 403, "{}", refused.text());
+    grant(&app.db, &user).await;
+    let response = user.post("/api/lists/search", search).await;
+    assert_eq!(response.status.as_u16(), 200, "{}", response.text());
+    assert_eq!(ok(response.value()), json!({"results": []}));
 }
 
 #[tokio::test]
@@ -634,7 +649,7 @@ async fn title_search_needs_two_to_a_hundred_characters_and_a_known_site() {
                 json!({"query": "example", "source": "example.com"}),
             )
             .await,
-        "Invalid enum value. Expected 'imdb' | 'myanimelist' | 'steam' | 'igdb', received 'example.com'",
+        "Invalid enum value. Expected 'imdb' | 'myanimelist' | 'steam' | 'igdb' | 'bgg', received 'example.com'",
         "source",
     );
     expect_unknown_field(

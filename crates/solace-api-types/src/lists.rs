@@ -174,6 +174,7 @@ pub enum ListLinkSource {
     Myanimelist,
     Imdb,
     Igdb,
+    Bgg,
     Web,
 }
 
@@ -201,6 +202,7 @@ pub enum ListSearchSource {
     Myanimelist,
     Steam,
     Igdb,
+    Bgg,
 }
 
 /// A title the search found; adding it reads `url` like a pasted link.
@@ -210,7 +212,7 @@ pub struct ListSearchResult {
     pub kind: ListKind,
     pub title: String,
     pub url: String,
-    /// Where it was found: IMDb, MyAnimeList, Steam or IGDB.
+    /// Where it was found: IMDb, MyAnimeList, Steam, IGDB or BoardGameGeek.
     pub site: String,
     #[schema(required = true)]
     pub media_type: Option<String>,
