@@ -12,6 +12,15 @@ type WorkerMessage = {
   error?: string;
 };
 
+type VaultInput = {
+  privateKeyArmored: string;
+  privateKeyPassphrase: string;
+  publicKeyArmored: string;
+  previousPrivateKeysArmored?: string[];
+  ownAddresses?: readonly string[];
+  ownerUserId?: string;
+};
+
 type PendingRequest = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -33,6 +42,8 @@ export class MailCryptoWorkerClient {
   private worker: Worker | null = null;
   private vaultGeneration = 0;
   private verificationContext: MailVaultVerificationContext | null = null;
+  /** What a replacement worker needs to open mail again; held only while the vault is loaded. */
+  private loadedVault: VaultInput | null = null;
   private requestId = 0;
   private readonly requestTimeoutMs: number;
   private readonly createWorker: () => Worker;
@@ -78,13 +89,26 @@ export class MailCryptoWorkerClient {
     this.pending.clear();
   }
 
-  private resetWorker(worker: Worker) {
+  private forgetVault() {
     this.vaultGeneration += 1;
     this.verificationContext = null;
+    this.loadedVault = null;
+  }
+
+  private resetWorker(worker: Worker) {
+    this.forgetVault();
     worker.terminate();
     if (this.worker === worker) {
       this.worker = null;
     }
+  }
+
+  /** A crashed worker is replaced with the same vault open; one that crashed while loading it is not tried again. */
+  private replaceWorker(worker: Worker, error: Error) {
+    const vault = this.loadedVault;
+    this.rejectAllPending(error);
+    this.resetWorker(worker);
+    if (vault) this.loadVault(vault).catch(() => undefined);
   }
 
   private getWorker(): Worker {
@@ -108,16 +132,14 @@ export class MailCryptoWorkerClient {
     worker.onerror = (event) => {
       const error = new MailServerError(event.message || "Mail crypto worker failed.");
       event.preventDefault?.();
-      this.rejectAllPending(error);
-      this.resetWorker(worker);
+      this.replaceWorker(worker, error);
     };
 
     worker.onmessageerror = () => {
       const error = new MailServerError(
         "Mail crypto worker returned an unreadable response.",
       );
-      this.rejectAllPending(error);
-      this.resetWorker(worker);
+      this.replaceWorker(worker, error);
     };
 
     this.worker = worker;
@@ -133,11 +155,12 @@ export class MailCryptoWorkerClient {
 
     return new Promise<T>((resolve, reject) => {
       const timeoutId = setTimeout(() => {
-        const error = new MailServerError(
-          `Mail crypto worker request timed out after ${this.requestTimeoutMs}ms.`,
+        this.pending.delete(requestId);
+        reject(
+          new MailServerError(
+            `Mail crypto worker request timed out after ${this.requestTimeoutMs}ms.`,
+          ),
         );
-        this.rejectAllPending(error);
-        this.resetWorker(worker);
       }, this.requestTimeoutMs);
 
       this.pending.set(requestId, {
@@ -156,7 +179,6 @@ export class MailCryptoWorkerClient {
             ? error
             : new MailServerError("Failed to post message to the mail crypto worker."),
         );
-        this.resetWorker(worker);
       }
     });
   }
@@ -169,16 +191,9 @@ export class MailCryptoWorkerClient {
     return this.call<GenerateKeyPairResult>("GENERATE_PGP_KEYPAIR", input);
   }
 
-  async loadVault(input: {
-    privateKeyArmored: string;
-    privateKeyPassphrase: string;
-    publicKeyArmored: string;
-    previousPrivateKeysArmored?: string[];
-    ownAddresses?: readonly string[];
-    ownerUserId?: string;
-  }): Promise<{ fingerprint: string }> {
-    const generation = ++this.vaultGeneration;
-    this.verificationContext = null;
+  async loadVault(input: VaultInput): Promise<{ fingerprint: string }> {
+    this.forgetVault();
+    const generation = this.vaultGeneration;
     const { ownAddresses, ownerUserId, ...payload } = input;
     const result = await this.call<{ fingerprint: string }>(
       "LOAD_ACTIVE_VAULT",
@@ -193,6 +208,7 @@ export class MailCryptoWorkerClient {
       ownAddresses: Object.freeze([...(ownAddresses ?? [])]),
       hasPreviousKeys: Boolean(input.previousPrivateKeysArmored?.length),
     });
+    this.loadedVault = input;
     return result;
   }
 
@@ -269,8 +285,7 @@ export class MailCryptoWorkerClient {
   }
 
   clear(): Promise<{ cleared: boolean }> {
-    this.vaultGeneration += 1;
-    this.verificationContext = null;
+    this.forgetVault();
     if (!this.worker) {
       return Promise.resolve({ cleared: true });
     }
@@ -287,8 +302,7 @@ export class MailCryptoWorkerClient {
   }
 
   dispose(): void {
-    this.vaultGeneration += 1;
-    this.verificationContext = null;
+    this.forgetVault();
     this.rejectAllPending(new Error("Mail encryption session ended."));
     if (this.worker) this.resetWorker(this.worker);
   }
