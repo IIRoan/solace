@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { PageLoadingOverlay } from "@workspace/ui/components/ui";
 import { CalendarDataProvider } from "@/components/calendar-data-provider";
+import { CalendarProviderWrapper } from "@/components/calendar-provider-wrapper";
 import { UnifiedSettingsWorkspace } from "@/components/settings/unified-settings-workspace";
 import { resolveInitialSettingsSection } from "@/components/settings/unified-settings-nav";
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
@@ -63,10 +64,12 @@ export function SettingsPageClient() {
 
   return (
     <CalendarDataProvider>
-      <UnifiedSettingsWorkspace
-        initialSection={initialSection}
-        backHref={backHref}
-      />
+      <CalendarProviderWrapper>
+        <UnifiedSettingsWorkspace
+          initialSection={initialSection}
+          backHref={backHref}
+        />
+      </CalendarProviderWrapper>
     </CalendarDataProvider>
   );
 }
