@@ -1,0 +1,249 @@
+/// Events through the whole API: what is stored, what is refused, the trash, and the ranges a client reads.
+namespace solace.events
+
+test "a sealed event is stored without anything readable" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let id = solace.web.proposed_id()
+        let made = d.send("POST", "/api/events", d.body(id, ",'timezone':'Europe/Amsterdam','reminder':15,'blindIndexTokens':['a'],'color':'red'"))
+        assert made.status == 200 && made.at("/title") == "" && made.at("/encryptedContent") == "sealed" && made.at("/color") == "red" && made.at("/reminder") == "15"
+        assert made.at("/timezone") == "Europe/Amsterdam" && made.at("/participants/0/role") == "organizer" && made.at("/participants/1") == "null"
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE id = $id AND title = '' AND description IS NULL AND location IS NULL AND blind_index_tokens IS NULL")? == 1
+        assert d.count(sql"SELECT 1 FROM event_notification WHERE event_id = $id AND notification_time = '2099-06-01 08:45:00'")? == 1
+        // The same id again is a conflict, and changes nothing.
+        assert d.send("POST", "/api/events", d.body(id, ",'color':'blue'")).status == 409
+        assert d.send("GET", "/api/events/$id", "").at("/color") == "red"
+        // Colour and category inside the ciphertext leave no readable copy.
+        let sealed = d.send("POST", "/api/events", d.body(solace.web.proposed_id(), ",'attributesEncrypted':true,'color':'red','categoryId':'nowhere'"))
+        assert sealed.status == 200 && sealed.at("/color") == "null" && sealed.at("/categoryId") == "null"
+    }
+}
+
+test "an event that makes no sense is refused with the field at fault" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let other = d.app.send(d.app.account()?, "POST", "/api/calendars", "{'encryptedName':'c','color':'blue'}").at("/id")
+        let good = d.body(solace.web.proposed_id(), "")
+        let cases: Vec<(str, str, str)> = [
+            ("'start':'2099-06-01T09:00:00.000Z'", "'start':''", "Start date is required"),
+            ("'end':'2099-06-01T10:00:00.000Z'", "'end':''", "End date is required"),
+            ("'end':'2099-06-01T10:00:00.000Z'", "'end':'2099-06-01T09:00:00.000Z'", "End time must be after start time"),
+            ("'end':'2099-06-01T10:00:00.000Z'", "'end':'soon'", "Invalid end date format. Use ISO 8601 format"),
+            ("'calendarId':'${d.calendar}'", "'calendarId':''", "Calendar ID is required"),
+            ("'calendarId':'${d.calendar}'", "'calendarId':'$other'", "Invalid calendar or calendar does not belong to user"),
+            ("'encryptedContent':'sealed'", "'encryptedContent':' '", "Event encryption requires an active encryption session."),
+            ("'encryptionKeyVersion':2", "'recurrence':'whenever','encryptionKeyVersion':2", "Invalid recurrence rule format"),
+        ]
+        for (from, to, message) in cases {
+            let refused = d.send("POST", "/api/events", std.text.replace(good, from, to))
+            std.test.assert_eq(to, refused.at("/message"), message)
+            assert refused.status == 400
+        }
+        // Content that is not bound to its row id needs a newer app, and an id is 32 hex digits.
+        assert d.send("POST", "/api/events", std.text.replace(good, "'encryptionKeyVersion':2", "'encryptionKeyVersion':1")).status == 409
+        for id in ["", "short", "0123456789ABCDEF0123456789ABCDEF"] { assert d.send("POST", "/api/events", d.body(id, "")).status == 400 }
+        for more in [",'title':'readable'", ",'reminder':1.5", ",'timezone':'Mars/Base'", ",'participants':[{'email':'nobody'}]", ",'color':'#12'"] {
+            assert d.send("POST", "/api/events", d.body(solace.web.proposed_id(), more)).status == 400
+        }
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE user_id = ${d.who.id}")? == 0
+    }
+}
+
+test "an update keeps what it does not name" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let category = d.send("POST", "/api/categories", "{'encryptedName':'k','color':'blue'}").at("/id")
+        let id = d.event(",'color':'red','reminder':30,'categoryId':'$category'${solace.web.DAILY}")
+        let at = "/api/events/$id"
+        let moved = d.send("PUT", at, "{'start':'2099-06-01T08:00:00.000Z'}")
+        assert moved.at("/start") == "2099-06-01T08:00:00.000Z" && moved.at("/end") == "2099-06-01T10:00:00.000Z"
+        assert moved.at("/color") == "red" && moved.at("/categoryId") == category && moved.at("/reminder") == "30" && moved.at("/encryptedContent") == "sealed"
+        // The reminder moves with the start.
+        assert d.count(sql"SELECT 1 FROM event_notification WHERE event_id = $id AND NOT is_sent")? == 1
+        let cleared = d.send("PUT", at, "{'reminder':null,'recurrence':null,'categoryId':''}")
+        assert cleared.status == 200
+        for field in ["/reminder", "/recurrence", "/categoryId"] { assert cleared.at(field) == "null" }
+        assert d.count(sql"SELECT 1 FROM event_notification WHERE event_id = $id")? == 0
+        let refused = d.send("PUT", at, "{'start':'2099-06-01T10:00:00.000Z'}")
+        assert refused.status == 400 && refused.at("/message") == "End time must be after start time"
+        assert d.send("PUT", at, "{'encryptedContent':'unbound','encryptionKeyVersion':1}").status == 409
+        // An occurrence's id edits its series.
+        assert d.send("PUT", "${at}_2099-06-03T09:00:00.000Z", "{'color':'blue'}").at("/id") == id
+        assert d.send("GET", "${at}_2099-06-03T09:00:00.000Z", "").at("/color") == "blue"
+        let other = d.app.account()?
+        for method in ["GET", "PUT", "DELETE"] {
+            let hidden = d.app.send(other, method, at, if method == "PUT" { "{}" } else { "" })
+            assert hidden.status == 400 && hidden.at("/message") == "Event not found or access denied"
+        }
+    }
+}
+
+test "a feed's events are read only" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let id = d.event("")
+        d.run(sql"UPDATE calendar_event SET is_synced = true WHERE id = $id")?
+        let edited = d.send("PUT", "/api/events/$id", "{'color':'red'}")
+        assert edited.status == 400 && edited.at("/message") == "Cannot edit synced events. Synced events are read-only."
+        assert d.send("DELETE", "/api/events/$id", "").at("/message") == "Cannot delete synced events. Synced events are read-only."
+        assert d.send("POST", "/api/events/bulk", "{'action':'delete','eventIds':['$id']}").at("/message") == "Cannot modify synced events. Synced events are read-only (1 selected)."
+        assert d.send("POST", "/api/events/$id/seal-encryption", "{'encryptedContent':'new','encryptionKeyVersion':2}").status == 400
+        d.run(sql"UPDATE calendar_event SET is_synced = false WHERE id = $id")?
+        d.run(sql"UPDATE calendar SET is_sync_only = true WHERE id = ${d.calendar}")?
+        assert d.send("POST", "/api/events", d.body(solace.web.proposed_id(), "")).status == 400
+        let other = d.send("POST", "/api/calendars", "{'encryptedName':'n','color':'blue'}").at("/id")
+        let mine = d.send("POST", "/api/events", std.text.replace(d.body(solace.web.proposed_id(), ""), d.calendar, other)).at("/id")
+        assert d.send("PUT", "/api/events/$mine", "{'calendarId':'${d.calendar}'}").at("/message") == "Cannot move events to a read-only calendar."
+        assert d.send("POST", "/api/events/bulk", "{'action':'move','eventIds':['$mine'],'targetCalendarId':'${d.calendar}'}").status == 400
+    }
+}
+
+test "a deleted event comes back exactly as it was" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let id = d.event(",'color':'red','start':'2099-06-01T09:00:00.000Z','end':'2099-06-01T10:00:00.000Z','reminder':30")
+        let before = d.send("GET", "/api/events/$id", "")
+        let gone = d.send("DELETE", "/api/events/$id", "")
+        assert gone.status == 200 && gone.at("/deletedEventId") == id
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE id = $id UNION ALL SELECT 1 FROM event_notification WHERE event_id = $id")? == 0
+        let trash = d.send("GET", "/api/events/trash", "")
+        assert trash.at("/events/0/id") == gone.at("/trashId") && trash.at("/events/0/calendarMissing") == "false" && trash.at("/events/0/encryptedContent") == "sealed"
+        let restore = "/api/events/trash/${gone.at("/trashId")}/restore"
+        let other = d.app.account()?
+        assert d.app.send(other, "POST", restore, "").status == 404
+        assert d.app.send(other, "DELETE", "/api/events/trash/${gone.at("/trashId")}", "").status == 404
+        let back = d.send("POST", restore, "")
+        for field in ["/id", "/color", "/start", "/encryptedContent", "/calendarId", "/reminder", "/createdAt"] { std.test.assert_eq(field, back.at(field), before.at(field)) }
+        assert d.count(sql"SELECT 1 FROM event_notification WHERE event_id = $id")? == 1
+        assert d.send("POST", restore, "").status == 404 && d.send("GET", "/api/events/trash", "").text == "{\"events\":[]}"
+        // Purging or emptying the trash is final.
+        let again = d.send("DELETE", "/api/events/$id", "").at("/trashId")
+        assert d.send("DELETE", "/api/events/trash/$again", "").status == 200 && d.send("DELETE", "/api/events/trash/$again", "").status == 404
+        let _ = d.send("DELETE", "/api/events/${d.event("")}", "")
+        assert d.send("DELETE", "/api/events/trash", "").status == 200 && d.count(sql"SELECT 1 FROM event_trash WHERE user_id = ${d.who.id}")? == 0
+    }
+}
+
+test "a restore finds another calendar when the old one is gone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let spare = d.send("POST", "/api/calendars", "{'encryptedName':'spare','color':'blue','isDefault':true}").at("/id")
+        let entry = d.send("DELETE", "/api/events/${d.event("")}", "").at("/trashId")
+        d.run(sql"DELETE FROM calendar WHERE id = ${d.calendar}")?
+        assert d.send("GET", "/api/events/trash", "").at("/events/0/calendarMissing") == "true"
+        assert d.send("POST", "/api/events/trash/$entry/restore", "").at("/calendarId") == spare
+        let last = d.send("DELETE", "/api/events/bulk", "").status
+        assert last == 400 || last == 404
+        let id = d.send("GET", "/api/events?start=2099-01-01&end=2099-12-31", "").at("/events/0/id")
+        let second = d.send("DELETE", "/api/events/$id", "").at("/trashId")
+        d.run(sql"DELETE FROM calendar WHERE user_id = ${d.who.id}")?
+        let nowhere = d.send("POST", "/api/events/trash/$second/restore", "")
+        assert nowhere.status == 409 && nowhere.at("/message") == "No calendar to restore into"
+        assert d.count(sql"SELECT 1 FROM event_trash WHERE id = $second")? == 1
+    }
+}
+
+test "several events move and go together or not at all" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let target = d.send("POST", "/api/calendars", "{'encryptedName':'t','color':'blue'}").at("/id")
+        let (one, two) = (d.event(""), d.event(""))
+        let moved = d.send("POST", "/api/events/bulk", "{'action':'move','eventIds':['$one','$two'],'targetCalendarId':'$target'}")
+        assert moved.at("/eventsProcessed") == "2" && moved.at("/message") == "Successfully moved 2 events"
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE calendar_id = $target")? == 2
+        let copied = d.send("POST", "/api/events/bulk", "{'action':'duplicate','eventIds':['$one']}")
+        assert copied.status == 400 && copied.at("/message") == "Duplicate this event in the app."
+        let partial = d.send("POST", "/api/events/bulk", "{'action':'delete','eventIds':['$one','missing']}")
+        assert partial.status == 400 && d.count(sql"SELECT 1 FROM calendar_event WHERE id = $one")? == 1
+        for body in ["{'action':'move','eventIds':['$one']}", "{'action':'burn','eventIds':['$one']}", "{'action':'delete','eventIds':[]}"] { assert d.send("POST", "/api/events/bulk", body).status == 400 }
+        assert d.send("POST", "/api/events/bulk", "{'action':'delete','eventIds':['$one','$two']}").at("/eventsProcessed") == "2"
+        assert d.send("GET", "/api/events/trash", "").at("/events/1/calendarId") == target
+    }
+}
+
+test "a new seal replaces only the content it read" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let id = d.event(",'color':'red'")
+        let at = "/api/events/$id/seal-encryption"
+        // Without the content it read, a sealed event is only shown.
+        assert d.send("POST", at, "{'encryptedContent':'new','encryptionKeyVersion':2}").at("/encryptedContent") == "sealed"
+        assert d.send("POST", at, "{'encryptedContent':'new','encryptionKeyVersion':2,'expectedEncryptedContent':'older'}").status == 409
+        let resealed = d.send("POST", at, "{'encryptedContent':'new','encryptionKeyVersion':2,'expectedEncryptedContent':'sealed'}")
+        assert resealed.at("/encryptedContent") == "new" && resealed.at("/color") == "null"
+        // Readable text of an imported copy goes with its first seal.
+        d.run(sql"UPDATE calendar_event SET title = 'readable', location = 'here', encryption_state = 'plaintext', encrypted_content = NULL WHERE id = $id")?
+        assert d.send("GET", "/api/events/search?q=readable", "").at("/total") == "1"
+        let first = d.send("POST", at, "{'encryptedContent':'closed','encryptionKeyVersion':2}")
+        assert first.at("/title") == "" && first.at("/location") == "null" && first.at("/encryptionState") == "encrypted"
+        assert d.send("GET", "/api/events/search?q=readable", "").at("/total") == "0"
+    }
+}
+
+test "eight devices sealing one event leave one winner" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let id = d.event("")
+        let statuses = std.tasks.for_n_bounded<u16>(8, 8, |i| {
+            d.send("POST", "/api/events/$id/seal-encryption", "{'encryptedContent':'by $i','encryptionKeyVersion':2,'expectedEncryptedContent':'sealed'}").status
+        })
+        assert statuses.count { s => s == 200 } == 1 && statuses.count { s => s == 409 } == 7
+        // Deleting it eight times at once makes one trash entry.
+        let deleted = std.tasks.for_n_bounded<u16>(8, 8, |_i| d.send("DELETE", "/api/events/$id", "").status)
+        assert deleted.count { s => s >= 500 } == 0 && d.count(sql"SELECT 1 FROM event_trash WHERE user_id = ${d.who.id}")? == 1
+    }
+}
+
+test "a range shows what touches it, in order, and no more" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let daily = d.event(solace.web.DAILY)
+        let single = d.event("")
+        let listed = d.send("GET", "/api/events?start=2099-06-01T00:00:00.000Z&end=2099-06-04T00:00:00.000Z", "")
+        assert listed.at("/events/3/id") == "${daily}_2099-06-03T09:00:00.000Z" && listed.at("/events/3/parentEventId") == daily && listed.at("/events/4") == "null"
+        assert listed.at("/events/3/end") == "2099-06-03T10:00:00.000Z" && listed.at("/calendars/0/id") == d.calendar
+        // An event that spans the whole range is in it.
+        assert d.send("GET", "/api/events?start=2099-06-01T09:20:00.000Z&end=2099-06-01T09:40:00.000Z", "").at("/events/0/id") == single
+        assert d.send("GET", "/api/events?start=2099-05-01&end=2099-05-31", "").at("/events") == "[]"
+        let refusals: Vec<(str, str)> = [
+            ("start=&end=2026-01-01", "Start and end date parameters are required"), ("start=2026-01-02&end=2026-01-01", "End date must be after start date"),
+            ("start=2026-01-01&end=2029-01-01", "Date range must not exceed 732 days"),
+        ]
+        for (query, message) in refusals { std.test.assert_eq(query, d.send("GET", "/api/events?$query", "").at("/message"), message) }
+        assert d.send("GET", "/api/events", "").status == 400
+    }
+}
+
+test "the search corpus pages through every event once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let made: Vec<str> = []
+        for _ in 0..7 { made.push(d.event("")) }
+        let offset = "0"
+        let seen: Set<str> = Set.new()
+        let pages: i64 = 0
+        while offset != "null" && pages < 9 {
+            let page = d.send("GET", "/api/events/search-corpus?limit=3&offset=$offset", "")
+            assert page.at("/total") == "7"
+            for i in 0..3 { let id = page.at("/events/$i/id"); if id != "null" { assert !seen.contains(id); seen.insert(id) } }
+            offset = page.at("/nextOffset")
+            pages += 1
+        }
+        assert pages == 3 && seen.len() == 7
+        for id in made { assert seen.contains(id) }
+        assert d.send("GET", "/api/events/search-corpus?updatedAfter=2999-01-01T00:00:00.000Z", "").at("/total") == "0"
+        assert d.send("GET", "/api/events/search-corpus?updatedAfter=later", "").status == 400
+        assert d.send("GET", "/api/events/search-corpus?readableInvitations=true", "").at("/total") == "0"
+    }
+}

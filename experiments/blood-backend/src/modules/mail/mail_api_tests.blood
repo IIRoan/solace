@@ -1,0 +1,117 @@
+/// Mail's own routes through the whole API, with a mailbox in the directory and no mail server to ask.
+namespace solace.mail
+
+/// Gives the desk's account a mailbox, as provisioning leaves it.
+priv fn give_mailbox(d: solace.web.Desk) needs { solace.System } fails { sql.Error } {
+    d.run(sql"""
+        INSERT INTO mail_directory_entry (id, email, local_part, domain, stalwart_account_id, stalwart_domain_id, public_key_armored, public_key_fingerprint, updated_at, user_id)
+        VALUES (${solace.cuid()}, ${d.who.email}, ${d.who.id}, 'solace.test', ${"account-${d.who.id}"}, 'domain', 'an armored key', 'ABCD', now(), ${d.who.id})
+        """)?
+}
+
+test "a mailbox is shown to its owner and its key to everyone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let before = d.send("GET", "/api/mail/account", "")
+        assert before.at("/provisioned") == "false" && before.at("/mailboxApproved") == "false" && before.at("/email") == d.who.email
+        assert d.send("GET", "/api/mail/keys/${d.who.email}", "").status == 404 && d.send("GET", "/api/mail/account/vault-backup", "").status == 404
+        give_mailbox(d)?
+        let after = d.send("GET", "/api/mail/account", "")
+        assert after.at("/provisioned") == "true" && after.at("/fingerprint") == "ABCD" && after.at("/displayName") == "Test"
+        let guest = solace.web.guest()
+        let key = d.app.send(guest, "GET", "/api/mail/keys/${std.text.upper(d.who.email)}", "")
+        assert key.at("/publicKeyArmored") == "an armored key" && key.at("/fingerprint") == "ABCD" && !key.text.contains("account-")
+        // Sixty a minute for one address, in the words mail clients read.
+        for _ in 0..59 { let _ = d.app.send(guest, "GET", "/api/mail/keys/nobody@solace.test", "") }
+        let refused = d.app.send(guest, "GET", "/api/mail/keys/${d.who.email}", "")
+        assert refused.status == 429 && refused.at("/error") == "Too many requests" && refused.at("/requestId") == "null"
+        let config = d.app.send(guest, "GET", "/api/mail/config", "")
+        assert config.at("/defaultDomain") == "solace.test" && config.at("/discoveryBaseUrl") == "http://localhost:4001/api/mail/jmap" && config.at("/serverLimits") == "null"
+        let token = d.send("GET", "/api/mail/oauth/access-token", "")
+        assert token.status == 400 && token.at("/error") == "mail_token_error" && d.app.send(guest, "GET", "/api/mail/oauth/access-token", "").status == 401
+    }
+}
+
+priv fn vault_body(sealed: str, more: str) -> str {
+    "{'vaultVersion':3,'encryptedVaultB64':'$sealed','kdf':'argon2id','kdfParams':{'saltB64':'c2FsdA==','memoryKiB':65536,'iterations':3,'parallelism':1}$more}"
+}
+
+test "a vault is replaced only by a device that has read it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let at = "/api/mail/account/vault-backup"
+        let sealed = ",'wrappedSecret':'secret','wrapAlgorithm':'$WRAP_ALGORITHM'"
+        assert d.send("PUT", at, vault_body("dmF1bHQ=", sealed)).status == 404
+        give_mailbox(d)?
+        assert d.send("PUT", at, vault_body("dmF1bHQ=", "")).status == 400
+        assert d.send("PUT", at, vault_body("b25l", sealed)).at("/encryptedVaultB64") == "b25l"
+        assert d.send("PUT", at, vault_body("dHdv", sealed)).status == 409 && d.send("PUT", at, vault_body("dHdv", ",'expectedEncryptedVaultB64':'eHh4'")).status == 409
+        // Leaving out the seal keeps the stored one.
+        let second = d.send("PUT", at, vault_body("dHdv", ",'expectedEncryptedVaultB64':'b25l'"))
+        assert second.at("/encryptedVaultB64") == "dHdv" && second.at("/wrappedSecret") == "secret" && d.send("GET", at, "").at("/encryptedVaultB64") == "dHdv"
+        let statuses = std.tasks.for_n_bounded<u16>(6, 6, |i| d.send("PUT", at, vault_body("dmF1bHQ$i", ",'expectedEncryptedVaultB64':'dHdv'")).status)
+        assert statuses.count { s => s == 200 } == 1 && statuses.count { s => s != 200 && s != 409 && s != 423 && s != 503 } == 0
+        assert d.count(sql"SELECT 1 FROM mail_vault_backup")? >= 1
+    }
+}
+
+test "saved keys change from the copy a device read, all together" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let (one, two) = (solace.web.proposed_id(), solace.web.proposed_id())
+        let trust = "/api/mail/trust"
+        assert d.send("GET", trust, "").at("/encryptedTrust") == "null"
+        assert d.send("PUT", trust, "{'encryptedTrust':'v1','expectedEncryptedTrust':null,'records':[{'recordId':'$one','encryptedRecord':'first'}]}").at("/encryptedTrust") == "v1"
+        assert d.send("POST", "$trust/record", "{'recordId':'$one'}").at("/encryptedRecord") == "first" && d.send("POST", "$trust/record", "{'recordId':'$two'}").status == 404
+        // A stale copy, a kept record that is unknown and one sent twice change nothing.
+        for (body, status) in [
+            ("{'encryptedTrust':'v2','expectedEncryptedTrust':null,'records':[]}", 409u16), ("{'encryptedTrust':'v2','expectedEncryptedTrust':'v1','records':[{'recordId':'$two'}]}", 409u16),
+            ("{'encryptedTrust':'v2','expectedEncryptedTrust':'v1','records':[{'recordId':'$one'},{'recordId':'$one'}]}", 400u16), ("{'encryptedTrust':'v2','records':[]}", 400u16),
+        ] { std.test.assert_eq(body, d.send("PUT", trust, body).status, status) }
+        assert d.send("GET", trust, "").at("/encryptedTrust") == "v1"
+        assert d.send("PUT", trust, "{'encryptedTrust':'v2','expectedEncryptedTrust':'v1','records':[{'recordId':'$two','encryptedRecord':'second'}]}").status == 200
+        assert d.send("POST", "$trust/record", "{'recordId':'$one'}").status == 404 && d.send("POST", "$trust/record", "{'recordId':'$two'}").at("/encryptedRecord") == "second"
+        let other = d.app.account()?
+        assert d.app.send(other, "POST", "$trust/record", "{'recordId':'$two'}").status == 404 && d.app.send(other, "GET", trust, "").at("/encryptedTrust") == "null"
+    }
+}
+
+priv fn delivery(account: str, document: str, more: str) -> str {
+    "{\"events\":[{\"id\":\"1\",\"createdAt\":\"2026-06-01T09:00:00Z\",\"type\":\"$INGEST_EVENT\",\"data\":{\"accountId\":\"$account\",\"documentId\":\"$document\"$more}},{\"type\":\"other\"}]}"
+}
+priv fn signed_by(body: str, secret: str) -> solace.web.Client needs { std.sys.Random } {
+    let sender = solace.web.guest()
+    sender.headers.push(solace.web.Pair { name: "x-signature", value: std.enc.base64_str(std.crypto.hmac_sha256(secret, body), .Standard) })
+    sender
+}
+
+test "a delivered mail is announced once, only when the mail server says so" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        give_mailbox(d)?
+        let at = "/api/internal/stalwart/webhook"
+        let body = delivery("account-${d.who.id}", "mail-1", "")
+        assert d.app.send(signed_by(body, "secret"), "POST", at, body).status == 503
+        d.app.config.webhook_secret = .Some("secret")
+        assert d.app.send(solace.web.guest(), "POST", at, body).status == 401 && d.app.send(signed_by(body, "another"), "POST", at, body).status == 401
+        assert d.app.send(signed_by("$body ", "secret"), "POST", at, body).status == 401 && d.app.send(signed_by("[1", "secret"), "POST", at, "[1").status == 400
+        let sender = signed_by(body, "secret")
+        let first = d.app.send(sender, "POST", at, body)
+        assert first.at("/processedCount") == "1" && first.at("/enqueuedCount") == "1" && first.at("/ignoredCount") == "1"
+        let again = std.tasks.for_n_bounded<u16>(8, 8, |_i| d.app.send(sender, "POST", at, body).status)
+        assert again.count { s => s != 200 } == 0
+        assert d.count(sql"SELECT 1 FROM notification_job WHERE user_id = ${d.who.id} AND kind = 'new_mail' AND payload->>'emailId' = 'mail-1'")? == 1
+        // Only opaque ids are stored, and neither an unknown mailbox nor a muted owner gets a push.
+        assert d.count(sql"SELECT 1 FROM notification_job WHERE user_id = ${d.who.id} AND payload::text LIKE '%@%'")? == 0
+        let unknown = delivery("nobody", "mail-2", ",\"subject\":\"Hello\",\"from\":[\"ada@example.com\"]")
+        assert d.app.send(signed_by(unknown, "secret"), "POST", at, unknown).at("/enqueuedCount") == "0"
+        assert d.send("PUT", "/api/settings", "{'pushNotifications':false}").status == 200
+        let muted = delivery("account-${d.who.id}", "mail-3", "")
+        assert d.app.send(signed_by(muted, "secret"), "POST", at, muted).status == 200
+        assert d.count(sql"SELECT 1 FROM notification_job WHERE user_id = ${d.who.id} AND kind = 'new_mail'")? == 1
+    }
+}

@@ -1,0 +1,73 @@
+/// `/api/recent-contacts` and `/api/mail-settings`: one opaque encrypted blob each per user, stored byte for byte.
+namespace solace.settings
+
+@derive(contract.Dto, sql.Row)
+pub struct RecentContacts { pub encrypted_content: str, pub encryption_key_version: i32, pub updated_at: solace.Instant }
+
+@derive(contract.Dto, sql.Row)
+pub struct MailSettings { pub encrypted_content: str, pub encryption_key_version: i32, pub updated_at: solace.Instant }
+
+priv fn blob_version() -> contract.Rule { contract.integer().gte(1.0).lte(1000.0) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct PutRecentContactsRequest {
+    @contract.Dto(rule: sealed) pub encrypted_content: str,
+    /// Defaults to 1 on the first upload and is kept when omitted later.
+    @contract.Dto(rule: solace.settings.blob_version) pub encryption_key_version: Option<i32>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct PutMailSettingsRequest {
+    @contract.Dto(rule: sealed) pub encrypted_content: str,
+    /// Defaults to 1 on the first upload and is kept when omitted later.
+    @contract.Dto(rule: solace.settings.blob_version) pub encryption_key_version: Option<i32>,
+}
+
+@derive(solace.web.Api)
+pub service Blobs {
+    /// The caller's encrypted recent contacts, or `null` before the first upload.
+    @solace.web.get(path: "/api/recent-contacts", tag: "Recent contacts")
+    fn get_recent_contacts(user: solace.web.User) -> contract.Nullable<RecentContacts> fails { sql.Error }
+    /// Stores or replaces the caller's blob; an omitted key version keeps the stored one.
+    @solace.web.put(path: "/api/recent-contacts", tag: "Recent contacts")
+    fn put_recent_contacts(user: solace.web.User, body: PutRecentContactsRequest) -> RecentContacts fails { sql.Error }
+    /// The caller's encrypted mail settings, or `null` before the first upload.
+    @solace.web.get(path: "/api/mail-settings", tag: "Mail settings")
+    fn get_mail_settings(user: solace.web.User) -> contract.Nullable<MailSettings> fails { sql.Error }
+    /// Stores or replaces the caller's blob; an omitted key version keeps the stored one.
+    @solace.web.put(path: "/api/mail-settings", tag: "Mail settings")
+    fn put_mail_settings(user: solace.web.User, body: PutMailSettingsRequest) -> MailSettings fails { sql.Error }
+}
+
+priv fn read_blob<T: sql.Row>(table: sql.Query, user: str) -> contract.Nullable<T> needs { sql.Db } fails { sql.Error } {
+    contract.Nullable.of(sql"SELECT encrypted_content, encryption_key_version, updated_at FROM $table WHERE user_id = $user".query_opt<T>()?)
+}
+
+priv fn store_blob<T: sql.Row>(table: sql.Query, user: str, content: str, version: Option<i32>) -> T
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let at = solace.now()
+    sql"""
+        INSERT INTO $table AS stored (id, user_id, encrypted_content, encryption_key_version, created_at, updated_at)
+        VALUES (${solace.cuid()}, $user, $content, ${version ?? 1}, $at, $at)
+        ON CONFLICT (user_id) DO UPDATE SET encrypted_content = excluded.encrypted_content, updated_at = excluded.updated_at,
+        encryption_key_version = COALESCE($version, stored.encryption_key_version)
+        RETURNING encrypted_content, encryption_key_version, updated_at
+        """.returning_one<T>()?
+}
+
+pub layer StoredBlobs: Blobs needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    fn get_recent_contacts(user: solace.web.User) -> contract.Nullable<RecentContacts> fails { sql.Error } {
+        read_blob<RecentContacts>(sql.frag("user_recent_contacts"), user.id)?
+    }
+    fn put_recent_contacts(user: solace.web.User, body: PutRecentContactsRequest) -> RecentContacts fails { sql.Error } {
+        store_blob<RecentContacts>(sql.frag("user_recent_contacts"), user.id, body.encrypted_content, body.encryption_key_version)?
+    }
+    fn get_mail_settings(user: solace.web.User) -> contract.Nullable<MailSettings> fails { sql.Error } {
+        read_blob<MailSettings>(sql.frag("user_mail_settings"), user.id)?
+    }
+    fn put_mail_settings(user: solace.web.User, body: PutMailSettingsRequest) -> MailSettings fails { sql.Error } {
+        store_blob<MailSettings>(sql.frag("user_mail_settings"), user.id, body.encrypted_content, body.encryption_key_version)?
+    }
+}

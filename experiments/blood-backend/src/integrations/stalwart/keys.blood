@@ -1,0 +1,238 @@
+/// A mailbox's OpenPGP keys and its encryption at rest, always with its owner's bearer.
+namespace solace.stalwart
+
+const SETTINGS: str = "singleton"
+
+priv fn fingerprint_of(key: std.json.Value) -> Option<str> needs { native.Native } {
+    solace.openpgp.describe(solace.text_at(key, "/key") ?? "").public_fingerprint
+}
+priv fn wanted_fingerprint(armored: str) -> str needs { native.Native } fails { AdminError } {
+    solace.openpgp.describe(armored).public_fingerprint ?? { fail failed("Stalwart public-key registration requires a valid public key.") }
+}
+priv fn id_of(key: std.json.Value) -> str fails { AdminError } {
+    let id = solace.text_at(key, "/id") ?? ""
+    if id.is_empty() { fail failed("Stalwart public key has no id.") }
+    id
+}
+
+/// Fails unless Stalwart's record of a key has the wanted fingerprint, has not expired and carries only advisory warnings.
+pub fn validate_public_key(key: std.json.Value, wanted: str, now: solace.Instant) needs { native.Native } fails { AdminError } {
+    if fingerprint_of(key) != .Some(wanted.clone()) { fail AdminError.PolicyDrift }
+    let expires = solace.jmap.pointer(key, "/expiresAt")
+    let expires_at = solace.Instant.parse(expires.as_str() ?? "")
+    if expires_at is .Some(at) && !at.is_after(now) { fail AdminError.ExpiredKey }
+    let warnings = solace.jmap.pointer(key, "/warnings")
+    if !warnings.is_array() { fail failed("Stalwart public-key warnings were not returned.") }
+    let expiring = false
+    for warning in solace.jmap.items(warnings) {
+        // Advisory warnings cannot stop delivery policy when account binding and the independent fingerprint match.
+        match warning.as_str() ?? "" {
+            "expiresSoon" => expiring = true,
+            "addressMismatch" | "postQuantumOnly" => (),
+            _ => fail AdminError.PolicyDrift,
+        }
+    }
+    let known = if key.get_view("expiresAt") is .Some(.Null) { !expiring } else { expires_at is .Some(_) }
+    if !known { fail failed("Stalwart public-key expiry is unavailable.") }
+}
+
+/// Whether a key expires within two weeks.
+pub fn expires_soon(key: std.json.Value, now: solace.Instant) -> bool {
+    let at = solace.Instant.parse(solace.text_at(key, "/expiresAt") ?? "") ?? { return false }
+    at.is_after(now) && !at.is_after(now.plus_days(14))
+}
+
+priv fn scoped(account_id: str, name: str, value: std.json.Value) -> std.json.Value {
+    solace.jmap.object([("accountId", solace.jmap.text(account_id)), (name.clone(), value.clone())])
+}
+
+pub fn Admin.public_keys(a: Admin, account_id: str) -> Vec<std.json.Value> needs { solace.Settings, solace.System } fails { AdminError } {
+    let ids = solace.jmap.pointer(a.call("x:PublicKey/query", solace.jmap.object([("accountId", solace.jmap.text(account_id))]))?, "/ids")
+    if !ids.is_array() || ids.len() == 0 { return [] }
+    a.get("x:PublicKey/get", scoped(account_id, "ids", ids))?
+}
+
+/// The key of `account_id` naming `email`, else its only key.
+pub fn Admin.mailbox_public_key(a: Admin, account_id: str, email: str) -> Option<str> needs { solace.Settings, solace.System, native.Native } fails { AdminError } {
+    let keys = a.public_keys(account_id)?
+    let chosen: Option<std.json.Value> = if keys.len() == 1 { .Some(keys[0].clone()) } else { .None }
+    for key in keys { if names_address(key, email) { chosen = .Some(key.clone()); break } }
+    let .Some(key) = chosen else { return .None }
+    let armored = solace.trim(solace.text_at(key, "/key") ?? "")
+    if armored.is_empty() || (solace.text_at(key, "/id") ?? "").is_empty() { return .None }
+    let fingerprint = fingerprint_of(key) ?? { return .None }
+    validate_public_key(key, fingerprint, solace.now())?
+    .Some(armored)
+}
+priv fn names_address(key: std.json.Value, email: str) -> bool {
+    let addresses = solace.jmap.pointer(key, "/emailAddresses")
+    if addresses.is_object() { return member(addresses, email).as_bool() == .Some(true) }
+    for address in solace.jmap.strings(addresses) { if solace.addresses.normalize(address) == email { return true } }
+    false
+}
+
+/// The id of the account's key with this fingerprint, registered and read back when it is not there yet; other keys are kept.
+pub fn Admin.ensure_public_key(a: Admin, account_id: str, armored: str) -> str needs { solace.Settings, solace.System, native.Native } fails { AdminError } {
+    let wanted = wanted_fingerprint(armored)?
+    for key in a.public_keys(account_id)? {
+        if fingerprint_of(key) == .Some(wanted.clone()) {
+            validate_public_key(key, wanted, solace.now())?
+            return id_of(key)?
+        }
+    }
+    a.create_public_key(account_id, armored, wanted)?
+}
+
+/// Registers the only key of a mailbox; an unrelated key is never replaced.
+pub fn Admin.register_public_key(a: Admin, account_id: str, existing: Vec<std.json.Value>, armored: str) -> str needs { solace.Settings, solace.System, native.Native } fails { AdminError } {
+    let wanted = wanted_fingerprint(armored)?
+    if existing.is_empty() { return a.create_public_key(account_id, armored, wanted)? }
+    if existing.len() != 1 || fingerprint_of(existing[0]) != .Some(wanted.clone()) {
+        fail failed("Stalwart mailbox has an unrelated or ambiguous public key; refusing replacement.")
+    }
+    validate_public_key(existing[0], wanted, solace.now())?
+    id_of(existing[0])?
+}
+
+priv fn Admin.create_public_key(a: Admin, account_id: str, armored: str, wanted: str) -> str needs { solace.Settings, solace.System, native.Native } fails { AdminError } {
+    let key = solace.jmap.object([("description", solace.jmap.text("Solace mailbox OpenPGP key")), ("key", solace.jmap.text(armored))])
+    let result = a.call("x:PublicKey/set", scoped(account_id, "create", solace.jmap.object([("pk1", key)])))?
+    let id = solace.text_at(result, "/created/pk1/id") ?? ""
+    if id.is_empty() { fail failed("Stalwart public-key registration was not acknowledged.") }
+    for read in a.get("x:PublicKey/get", scoped(account_id, "ids", solace.jmap.texts([id.clone()])))? {
+        if solace.text_at(read, "/id") == .Some(id.clone()) {
+            validate_public_key(read, wanted, solace.now())?
+            return id
+        }
+    }
+    fail failed("Stalwart public-key readback failed.")
+}
+
+priv fn Admin.destroy_public_keys(a: Admin, account_id: str, ids: Vec<str>, unacknowledged: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    if ids.is_empty() { return }
+    let result = a.call("x:PublicKey/set", scoped(account_id, "destroy", solace.jmap.texts(ids)))?
+    let destroyed = solace.jmap.strings(solace.jmap.pointer(result, "/destroyed"))
+    let complete = destroyed.len() == ids.len() && solace.jmap.pointer(result, "/notDestroyed").len() == 0
+    for id in ids { if !destroyed.contains(id) { complete = false } }
+    if !complete { fail failed(unacknowledged) }
+}
+
+/// Removes every key but `keep_id`, once encryption at rest names only that one.
+pub fn Admin.destroy_other_public_keys(a: Admin, account_id: str, keep_id: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    let ids: Vec<str> = []
+    for key in a.public_keys(account_id)? {
+        let id = solace.text_at(key, "/id") ?? ""
+        if !id.is_empty() && id != keep_id { ids.push(id) }
+    }
+    a.destroy_public_keys(account_id, ids, "Replaced public key cleanup was not acknowledged.")?
+}
+
+/// Clears another key from a stage the directory never committed; one that already holds mail needs an operator.
+pub fn Admin.prepare_uncommitted_key(a: Admin, account_id: str, armored: str) -> Vec<std.json.Value> needs { solace.Settings, solace.System, native.Native } fails { AdminError } {
+    let wanted = wanted_fingerprint(armored)?
+    let keys = a.public_keys(account_id)?
+    if keys.len() == 1 && fingerprint_of(keys[0]) == .Some(wanted) { return keys }
+    if !a.mailbox_is_empty(account_id)? { fail failed("Staged mailbox contains stored messages; operator recovery required.") }
+    let disabled = typed("Disabled")
+    if !solace.jmap.same(a.encryption_settings(account_id)?, disabled) {
+        a.set_encryption(account_id, disabled, "Staged encryption reset failed.", "Staged encryption reset was not acknowledged.")?
+        if !solace.jmap.same(a.encryption_settings(account_id)?, disabled) { fail failed("Staged encryption reset readback failed.") }
+    }
+    let ids: Vec<str> = []
+    for key in keys { ids.push(id_of(key)?) }
+    a.destroy_public_keys(account_id, ids, "Staged public key cleanup was not acknowledged.")?
+    []
+}
+
+/// Whether the mailbox holds no mail, from its totals only.
+pub fn Admin.mailbox_is_empty(a: Admin, account_id: str) -> bool needs { solace.Settings, solace.System } fails { AdminError } {
+    let get = solace.jmap.call("Mailbox/get", scoped(account_id, "properties", solace.jmap.texts(["id", "totalEmails"])), "empty")
+    let result = result_of(a.request(["urn:ietf:params:jmap:core", MAIL], [get])?, "Mailbox/get")?
+    let mailboxes = solace.jmap.pointer(result, "/list")
+    if !mailboxes.is_array() { fail failed("Mailbox totals are unavailable.") }
+    if solace.jmap.pointer(result, "/notFound").len() > 0 { fail failed("Mailbox totals are incomplete.") }
+    let empty = true
+    for mailbox in solace.jmap.items(mailboxes) {
+        let total = solace.jmap.pointer(mailbox, "/totalEmails").as_u64() ?? { fail failed("Mailbox total is unavailable.") }
+        if total > 0 { empty = false }
+    }
+    empty
+}
+
+/// Names the sender, because Stalwart otherwise copies the ownership marker into the default From name.
+pub fn Admin.set_sender_name(a: Admin, account_id: str, email: str, name: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    let using: [str; 2] = ["urn:ietf:params:jmap:core", SUBMISSION]
+    let get = solace.jmap.call("Identity/get", scoped(account_id, "properties", solace.jmap.texts(["id", "email"])), "i")
+    let id: str = ""
+    for identity in solace.jmap.items(solace.jmap.pointer(result_of(a.request(using, [get])?, "Identity/get")?, "/list")) {
+        if id.is_empty() && (solace.text_at(identity, "/email") ?? "").eq_ignore_ascii_case(email) { id = solace.text_at(identity, "/id") ?? "" }
+    }
+    if id.is_empty() { fail failed("Mailbox sending identity is unavailable.") }
+    let patch = solace.jmap.object([("name", solace.jmap.text(sender_name(name, email)))])
+    let set = solace.jmap.call("Identity/set", update(.Some(account_id.clone()), id, patch), "i")
+    acknowledged(result_of(a.request(using, [set])?, "Identity/set")?, id, "Mailbox sender name update failed.", "Mailbox sender name update was not acknowledged.")?
+}
+
+/// `value` on one line and within 254 bytes, else the address.
+pub fn sender_name(value: str, email: str) -> str {
+    let out: str = ""
+    let space = false
+    for c in value.chars() {
+        if c < '\u{20}' || (c >= '\u{7f}' && c < '\u{a0}') || std.text.is_whitespace(c) {
+            space = !out.is_empty()
+            continue
+        }
+        let next = std.text.from_scalar(c)
+        let gap: u64 = if space { 1 } else { 0 }
+        if out.len() + gap + next.len() > 254 { break }
+        if space { out.push(" ") }
+        out.push(next)
+        space = false
+    }
+    if out.is_empty() { email.clone() } else { out }
+}
+
+/// Delivered mail is sealed to the owner's key; appends stay as the client wrote them.
+pub fn encryption_policy(public_key_id: str) -> std.json.Value {
+    solace.jmap.object([
+        ("@type", solace.jmap.text("Enabled")), ("publicKey", solace.jmap.text(public_key_id)), ("headerProtection", solace.jmap.text("none")),
+        ("encryptOnAppend", solace.jmap.flag(false)), ("allowSpamTraining", solace.jmap.flag(false)),
+    ])
+}
+
+priv fn Admin.encryption_settings(a: Admin, account_id: str) -> std.json.Value needs { solace.Settings, solace.System } fails { AdminError } {
+    for settings in a.get("x:AccountSettings/get", scoped(account_id, "ids", solace.jmap.texts([SETTINGS])))? {
+        if solace.text_at(settings, "/id") == .Some(SETTINGS) && settings.get_view("encryptionAtRest") is .Some(held) { return held.to_owned() }
+    }
+    fail failed("Stalwart encryption settings readback failed.")
+}
+priv fn Admin.set_encryption(a: Admin, account_id: str, settings: std.json.Value, refused: str, unacknowledged: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    let change = update(.Some(account_id.clone()), SETTINGS, solace.jmap.object([("encryptionAtRest", settings.clone())]))
+    acknowledged(a.call("x:AccountSettings/set", change)?, SETTINGS, refused, unacknowledged)?
+}
+
+pub fn Admin.enable_encryption_at_rest(a: Admin, account_id: str, public_key_id: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    let policy = encryption_policy(public_key_id)
+    if solace.jmap.same(a.encryption_settings(account_id)?, policy) { return }
+    a.set_encryption(account_id, policy, "Stalwart encryption-at-rest update failed.", "Stalwart encryption-at-rest update was not acknowledged.")?
+    a.verify_encryption_at_rest(account_id, public_key_id)?
+}
+pub fn Admin.verify_encryption_at_rest(a: Admin, account_id: str, public_key_id: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    if !solace.jmap.same(a.encryption_settings(account_id)?, encryption_policy(public_key_id)) { fail AdminError.PolicyDrift }
+}
+
+/// Turns off encrypt-on-append in the settings Stalwart holds now, keeping their key and every other field.
+pub fn Admin.disable_append_encryption(a: Admin, account_id: str) needs { solace.Settings, solace.System } fails { AdminError } {
+    let held = a.encryption_settings(account_id)?
+    if solace.text_at(held, "/@type") != .Some("Enabled") || solace.jmap.pointer(held, "/encryptOnAppend").as_bool() != .Some(true) { return }
+    let settings = solace.jmap.with_field(held, "encryptOnAppend", .Some(solace.jmap.flag(false)))
+    a.set_encryption(account_id, settings, "Stalwart append-encryption update failed.", "Stalwart append-encryption update was not acknowledged.")?
+    if !solace.jmap.same(a.encryption_settings(account_id)?, settings) { fail AdminError.PolicyDrift }
+}
+
+/// Checks the committed key as Stalwart holds it; true when it expires within two weeks.
+pub fn Admin.verify_mailbox_key(a: Admin, account_id: str, key_id: str, fingerprint: str) -> bool needs { solace.Settings, solace.System, native.Native } fails { AdminError } {
+    let key = a.committed("x:PublicKey/get", scoped(account_id, "ids", solace.jmap.texts([key_id.clone()])), key_id, "Stalwart committed public key is unavailable.")?
+    validate_public_key(key, fingerprint, solace.now())?
+    expires_soon(key, solace.now())
+}

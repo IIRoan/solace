@@ -1,0 +1,93 @@
+/// Delivers one job to the account's devices, remembering which took it so a retry reaches only the rest.
+namespace solace.notifications.worker
+
+/// The preview route answers for a pushed message this long.
+const PREVIEW_SECONDS: i64 = 86_400
+/// A new account may register its first device a moment after its first push.
+const ATTEMPTS_WITHOUT_DEVICE: i32 = 3
+
+/// Test pushes go to every app, so either app's settings can verify delivery.
+fn is_test(event_id: str) -> bool { event_id == "test-notification" || event_id == "manual-test" }
+
+fn Worker.send_push(w: Worker, job: Job, until: u64)
+    needs { sql.Db, solace.System, solace.Memory, native.Native, Apple, std.Log } fails { Undelivered, sql.Error } {
+    let .Some(key) = w.apple else { skip(job, "push sending is not configured")?; return }
+    let devices = push_devices(job.user_id)?
+    if devices.is_empty() {
+        if job.attempts >= ATTEMPTS_WITHOUT_DEVICE { skip(job, "no registered devices")? }
+        fail Undelivered.Failed { reason: "no registered devices" }
+    }
+    if !is_test(job.event()) {
+        devices.retain({ d => solace.push.receives(d.bundle_id, job.kind) })
+        if devices.is_empty() { skip(job, "no devices for this push kind")? }
+    }
+    let delivered = delivered_devices(job.id)?
+    devices.retain({ d => !delivered.contains(d.token_hash) })
+    if devices.is_empty() { return }
+    let alert = alert_for(job)?
+    std.Log.info("Sending push", [.Str("kind", job.kind), .Uint("devices", devices.len())])
+    let sent: u64 = 0
+    let last_error: str = ""
+    for device in devices {
+        if std.sys.Clock.now() >= until { fail Undelivered.TimedOut }
+        match try send_to_device(key, device, alert, until) {
+            .Ok(_) => { record_push_delivery(job.id, device.token_hash)?; sent += 1 },
+            .Err(Refused { reason }) => {
+                if std.sys.Clock.now() >= until { fail Undelivered.TimedOut }
+                let cause = solace.redact_pii(reason)
+                std.Log.warn("APNs delivery failed", [.Str("bundle", device.bundle_id), .Str("environment", device.environment), .Str("error", cause)])
+                last_error = reason
+            },
+        }
+    }
+    if sent < devices.len() {
+        std.Log.warn("Push only partly delivered", [.Str("kind", job.kind), .Uint("sent", sent), .Uint("devices", devices.len())])
+        fail Undelivered.Failed { reason: last_error }
+    }
+    std.Log.info("Push delivered", [.Str("kind", job.kind), .Uint("sent", sent)])
+}
+
+/// What the job shows: opaque ids, and for a reminder its sealed title and lead.
+priv fn alert_for(job: Job) -> Alert needs { sql.Db, std.sys.Random, std.sys.Clock, std.Log } fails { Undelivered, sql.Error } {
+    let event_id = job.event()
+    match job.kind {
+        "new_mail" => {
+            let alert = mail_alert(std.num.max(job.payload.inbound_count ?? 0, 1), job.payload.email_id, job.payload.account_id)
+            if alert.collapse_id == "mail:" { alert.collapse_id = "mail:${job.id}" }
+            alert.job_id = job.id.clone()
+            alert.expires_at = .Some(job.created_at.seconds() + PREVIEW_SECONDS)
+            alert
+        },
+        "event_reminder" => {
+            let sealed = !event_id.is_empty() && !is_test(event_id)
+            let title = if sealed { load_reminder(event_id, job.user_id)?.encrypted_title } else { "" }
+            let lead = if sealed { load_lead(job)? } else { "" }
+            // The scheduled instant, not now: a late or retried push must not show the event later than it starts.
+            reminder_alert(event_id, title, lead, job.payload.due_at ?? solace.now().seconds())
+        },
+        _ => { skip(job, "unknown kind")?; fail Undelivered.Skipped },
+    }
+}
+
+/// Apple or the way to it refused a push.
+struct Refused { reason: str }
+
+fn send_to_device(key: AppleKey, device: Device, alert: Alert, until: u64)
+    needs { sql.Db, native.Native, solace.Memory, std.sys.Clock, Apple, std.Log } fails { Refused } {
+    let (delivery, environment) = try { send_preferring(key, device, alert, until)? } catch { e => fail Refused { reason: e.text() } }
+    if delivery.unregistered {
+        if (try delete_push_device(device.token_hash)) is .Err(e) { warn_device("Failed to delete an unregistered device", e) }
+        fail Refused { reason: "APNs rejected an unregistered token" }
+    }
+    if delivery.status >= 400 { fail Refused { reason: if delivery.reason.is_empty() { "APNs rejected push" } else { "APNs rejected push: ${delivery.reason}" } } }
+    if environment != device.environment {
+        if (try set_push_device_environment(device.token_hash, environment)) is .Err(e) { warn_device("Failed to store the device's APNs environment", e) }
+    }
+    std.Log.info("APNs accepted push", [
+        .Str("kind", alert.kind), .Str("environment", environment), .Uint("status", delivery.status.to_u64()), .Str("bundle", device.bundle_id),
+    ])
+}
+priv fn warn_device(message: str, e: sql.Error) needs { std.Log } {
+    let reason = failed_query(e)
+    std.Log.warn(message, [.Str("error", reason)])
+}

@@ -1,0 +1,56 @@
+/// Better Auth's conventions: `{ message, code }` errors and Zod 4 validation messages.
+namespace solace.auth
+
+/// An error in Better Auth's shape; an empty code is left out.
+pub fn refused(status: u16, code: str, message: str) -> solace.AppError {
+    let o = std.json.object()
+    o.push("message", .Str { value: message.clone() })
+    if !code.is_empty() { o.push("code", .Str { value: code.clone() }) }
+    solace.AppError { status, error: "", code: code.clone(), message: message.clone(), anonymous: true, raw: .Some(o.finish()) }
+}
+
+pub fn unauthorized() -> solace.AppError { refused(401, "UNAUTHORIZED", "Unauthorized") }
+pub fn broken() -> solace.AppError { refused(500, "INTERNAL_SERVER_ERROR", "Internal Server Error") }
+pub fn invalid_email() -> solace.AppError { refused(400, "INVALID_EMAIL", "Invalid email") }
+pub fn invalid_password() -> solace.AppError { refused(400, "INVALID_PASSWORD", "Invalid password") }
+pub fn no_credential() -> solace.AppError { refused(400, "CREDENTIAL_ACCOUNT_NOT_FOUND", "Credential account not found") }
+priv fn invalid_login() -> solace.AppError { refused(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password") }
+
+/// The routes of this module that answer in Better Auth's shape.
+pub fn is_wire_path(path: str) -> bool { path.starts_with("/api/auth/") && path != "/api/auth/get-session" }
+
+/// A database failure as Better Auth reports it.
+pub fn wire_failure(e: sql.Error) -> solace.AppError {
+    let shown = if e == sql.Error.Connection || e == sql.Error.Timeout {
+        refused(503, "SERVICE_UNAVAILABLE", solace.AppError.unavailable().message)
+    } else { broken() }
+    shown.cause = "database: $e"
+    shown.anonymous = false
+    shown
+}
+
+/// The parsed body as `T`, with better-call's `[body.path] message; …`.
+pub fn read<T: contract.Dto>(cx: solace.web.Context) -> T fails { solace.AppError } {
+    let input: Option<view std.json.Value> = if cx.parsed is .Some(v) { .Some(v) } else { .None }
+    valid<T>(input, "body")?
+}
+
+/// The query as `T`, reported like `read` does.
+pub fn read_query<T: contract.Dto>(cx: solace.web.Context) -> T fails { solace.AppError } {
+    let input = solace.web.form_value(cx.query)
+    valid<T>(.Some(input), "query")?
+}
+
+priv fn valid<T: contract.Dto>(input: Option<view std.json.Value>, source: str) -> T fails { solace.AppError } {
+    try { contract.validate<T>(input)? } catch {
+        contract.Issues { found, .. } => {
+            let message: str = ""
+            for i in found {
+                if !message.is_empty() { message.push("; ") }
+                message.push(if i.path.is_empty() { "[$source] ${i.zod4}" } else { "[$source.${i.path_string()}] ${i.zod4}" })
+            }
+            fail refused(400, "VALIDATION_ERROR", message)
+        },
+        contract.Mismatch {} => fail broken(),
+    }
+}

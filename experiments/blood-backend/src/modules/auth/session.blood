@@ -1,0 +1,96 @@
+/// Better Auth's `getSession` over the session table.
+namespace solace.auth
+
+@derive(sql.Row)
+pub struct Session {
+    pub id: str,
+    pub token: str,
+    pub user_id: str,
+    pub expires_at: solace.Instant,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(sql.Row)
+pub struct Account {
+    pub id: str,
+    pub name: str,
+    pub email: str,
+    pub email_verified: bool,
+    pub image: Option<str>,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+pub struct ActiveSession { pub session: Session, pub user: Account }
+
+/// The session, if any, and when its step-up expires. New cookies go to the context.
+pub struct Lookup {
+    pub active: Option<ActiveSession>,
+    pub step_up_expires: Option<i64>,
+}
+
+/// The signing keys and names of every auth cookie.
+pub shareable service CookieJar { fn settings() -> Cookies }
+pub layer CookieJarOf(c: Cookies): CookieJar { fn settings() -> Cookies { c.clone() } }
+
+@derive(sql.Row)
+struct Found {
+    id: str, token: str, user_id: str, expires_at: solace.Instant, created_at: solace.Instant, updated_at: solace.Instant,
+    owner_name: str, owner_email: str, owner_verified: bool, owner_image: Option<str>,
+    owner_created: solace.Instant, owner_updated: solace.Instant,
+}
+
+/// Reads the signed session cookie, deletes an expired session and renews one older than a day.
+pub fn lookup(mut cx: solace.web.Context, renew_step_up: bool) -> Lookup needs { sql.Db, CookieJar, std.sys.Clock } fails { sql.Error } {
+    let jar = CookieJar.settings()
+    let cookies = request_cookies(cx)
+    let none = Lookup { active: .None, step_up_expires: .None }
+    // No cookie cache: a `session_data` cookie is expired, never trusted.
+    let data_name = jar.name("session_data")
+    if cookie(cookies, data_name) is .Some(_) { cx.set_cookies.push(jar.expired(data_name)) }
+    let token_name = jar.name("session_token")
+    let signed = cookie(cookies, token_name) ?? { return none }
+    let token = jar.verify(signed) ?? { return none }
+    let found = sql"""
+        SELECT s.id, s.token, s.user_id, s.expires_at, s.created_at, s.updated_at,
+        u.name AS owner_name, u.email AS owner_email, u.email_verified AS owner_verified, u.image AS owner_image,
+        u.created_at AS owner_created, u.updated_at AS owner_updated
+        FROM session s JOIN "user" u ON u.id = s.user_id WHERE s.token = $token
+        """.query_opt<Found>()?
+    let at = solace.now()
+    let row: Option<Found> = match move found { .Some(f) => if f.expires_at.ms >= at.ms { .Some(f) } else { .None }, .None => .None }
+    let .Some(f) = move row else {
+        for name in [token_name.clone(), data_name.clone(), jar.name("dont_remember")] {
+            let expired = jar.expired(name)
+            let known = false
+            for c in cx.set_cookies { if c == expired { known = true } }
+            if !known { cx.set_cookies.push(expired) }
+        }
+        let _ = sql"DELETE FROM session WHERE token = $token".exec()?
+        return none
+    }
+    let session = Session { id: f.id, token: f.token, user_id: f.user_id.clone(), expires_at: f.expires_at, created_at: f.created_at, updated_at: f.updated_at }
+    let user = Account {
+        id: f.user_id, name: f.owner_name, email: f.owner_email, email_verified: f.owner_verified, image: f.owner_image,
+        created_at: f.owner_created, updated_at: f.owner_updated,
+    }
+    let forgetful = if cookie(cookies, jar.name("dont_remember")) is .Some(raw) { jar.verify(raw) is .Some(_) } else { false }
+    if !forgetful && session.expires_at.plus_seconds(DAY_SECONDS - SESSION_SECONDS).ms <= at.ms {
+        session.expires_at = at.plus_seconds(SESSION_SECONDS)
+        session.updated_at = at
+        let _ = sql"UPDATE session SET expires_at = ${session.expires_at}, updated_at = $at WHERE id = ${session.id}".exec()?
+        cx.set_cookies.push(jar.signed(token_name, session.token, .Some(SESSION_SECONDS)))
+    }
+    let step_up: Option<i64> = .None
+    if renew_step_up {
+        if cookie(cookies, jar.step_up_name) is .Some(raw) {
+            let seconds = at.seconds()
+            step_up = jar.verified_step_up(raw, user.id, session.id, seconds)
+            if step_up is .Some(expires) {
+                if expires - SESSION_SECONDS + DAY_SECONDS <= seconds { cx.set_cookies.push(jar.step_up(user.id, session.id, seconds)) }
+            }
+        }
+    }
+    Lookup { active: .Some(ActiveSession { session, user }), step_up_expires: step_up }
+}

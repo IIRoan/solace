@@ -1,0 +1,239 @@
+/// Mailbox provisioning: the Stalwart account, its key and encryption at rest, then the directory entry with the vault, then activation.
+namespace solace.mail
+
+/// The directory's `key_algorithm` for an ML-DSA-65+Ed25519 key that encrypts with ML-KEM-768+X25519.
+const KEY_ALGORITHM: str = "openpgp-mldsa65-ed25519-mlkem768-x25519"
+const NEEDS_RECOVERY: str = "This mailbox needs operator recovery before its vault can be replaced. Contact support."
+
+/// The Stalwart half as it progresses; an account this run created is deleted again when a later step fails.
+struct Remote { domain_id: str, account_id: str, account_created: bool, public_key_id: str }
+
+/// Only for approved accounts and only with a vault the server cannot open; an entry without a vault is repaired.
+priv fn bootstrap_mailbox(user: solace.web.User, body: MailBootstrapRequest) -> MailSignup
+    needs { sql.Db, Process, solace.Settings, native.Native, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let lock = provisioning_lock(user.id)?
+    defer Process.unlock(lock)
+    if solace.account.deletion_pending(user.id)? { fail solace.AppError.conflict("Account deletion is pending.") }
+    if !is_approved(user.id)? { fail solace.AppError.forbidden("This account is not approved for a mailbox yet.") }
+    let wrapped_secret = optional_text(.Some(body.wrapped_secret.clone())) ?? {
+        fail solace.AppError.field("A vault secret sealed to your account key is required.", "wrappedSecret")
+    }
+    let armored = contract.js_trim(body.public_key_armored)
+    let key = solace.openpgp.describe(armored)
+    if body.vault_version != 3 || key.generation != 3 {
+        fail solace.AppError.field("Mailbox setup requires the current post-quantum signing and encryption profile.", "publicKeyArmored")
+    }
+    if account_key_version(user.id)? != 2 { fail solace.AppError.conflict("Upgrade your account encryption key before your mail key.") }
+    if given(body.wrap_algorithm) != .Some(WRAP_ALGORITHM) { fail solace.AppError.field("The mailbox key requires an upgraded encrypted vault.", "wrapAlgorithm") }
+    if !solace.openpgp.is_usable(armored, user.email) {
+        fail solace.AppError.field("The mailbox key must be current, unrevoked and name your address.", "publicKeyArmored")
+    }
+    let entry = new_entry(user)?
+    let existing = mailbox_of(user.id, entry.email)?
+    if existing is .Some(mailbox) && vault_of(mailbox.id)? is .Some(_) {
+        let secret = owner_secret(user.id, mailbox.email)?
+        let bearer = try { owner_login(mailbox.email, secret)? } catch { e => fail upstream(e) }
+        reconcile_activation(user.id, mailbox, bearer.token)?
+        fail solace.AppError.field("A mailbox has already been provisioned for this account.", "email")
+    }
+    if std.text.lower(contract.js_trim(body.algorithm)) != "openpgp" {
+        fail solace.AppError.field("Only OpenPGP mailbox keys are supported by this demo.", "algorithm")
+    }
+    let _ = solace.Instant.parse(body.created_at) ?? { fail solace.AppError.field("Key creation time must be a valid ISO date.", "createdAt") }
+    let encrypted = contract.js_trim(body.encrypted_vault_b64)
+    if encrypted.is_empty() { fail solace.AppError.field("An encrypted vault backup is required.", "encryptedVaultB64") }
+    let vault = stored_vault(body.vault_version, encrypted, body.kdf, body.kdf_params, wrapped_secret, optional_text(given(body.wrap_algorithm)))?
+    entry.public_key_armored = armored
+    entry.key_created_at = key.created_at
+    if existing is .Some(mailbox) { repair_mailbox(user.id, mailbox, mut entry, vault, key, body.fingerprint)? } else { create_mailbox(user.id, mut entry, vault, key, body.fingerprint)? }
+    MailSignup {
+        email: entry.email.clone(), display_name: contract.Nullable.of(entry.display_name.clone()), stalwart_account_id: entry.stalwart_account_id.clone(),
+        stalwart_public_key_id: entry.stalwart_public_key_id ?? "", fingerprint: entry.public_key_fingerprint.clone(), encryption_at_rest_enabled: true,
+    }
+}
+
+/// The entry provisioning will write, with the caller's address and name.
+priv fn new_entry(user: solace.web.User) -> Entry needs { std.sys.Clock, std.sys.Random } fails { solace.AppError } {
+    let email = checked_email(user.email)?
+    let at = std.text.rfind(email, "@") ?? 0
+    let local_part = email[0..at].clone()
+    if !is_mailbox_name(local_part) {
+        fail solace.AppError.field("Mailbox local parts may only contain lowercase letters, numbers, dots, underscores, and hyphens.", "email")
+    }
+    Entry {
+        id: solace.cuid(), user_id: .Some(user.id.clone()), domain: email[at + 1..email.len()].clone(), email, local_part, display_name: optional_text(.Some(user.name.clone())),
+        stalwart_account_id: "", stalwart_domain_id: "", stalwart_public_key_id: .None, public_key_armored: "", public_key_fingerprint: "",
+        key_algorithm: KEY_ALGORITHM, source: "internal", trust: "verified", key_created_at: .None,
+    }
+}
+
+/// `^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$`.
+pub fn is_mailbox_name(name: str) -> bool {
+    let n = name.len()
+    if n == 0 || n > 64 { return false }
+    for i in 0..n {
+        let c = name.byte(i)
+        let plain = std.text.is_ascii_alnum(c) && c == std.text.ascii_lower(c)
+        if !plain && (i == 0 || i == n - 1 || (c != '.' && c != '_' && c != '-')) { return false }
+    }
+    true
+}
+
+/// The key's own fingerprint, which must be the one the client claims.
+priv fn verified_fingerprint(key: solace.openpgp.Key, claimed: str) -> str fails { solace.AppError } {
+    let own = key.fingerprint ?? { fail solace.AppError.field("The submitted public key could not be parsed as OpenPGP.", "publicKeyArmored") }
+    if own != normalize_fingerprint(claimed) { fail solace.AppError.field("The submitted public-key fingerprint does not match the uploaded key.", "fingerprint") }
+    own.clone()
+}
+/// Upper case without spaces.
+pub fn normalize_fingerprint(value: str) -> str {
+    let out: str = ""
+    for c in value.chars() { if !std.text.is_whitespace(c) && c != 0xfeff { out.push(std.text.from_scalar(c)) } }
+    std.text.upper(out)
+}
+
+/// Resolves the domain, creates the account when there is none, registers the key and turns on encryption at rest.
+priv fn provision(mut remote: Remote, e: Entry) needs { sql.Db, Process, solace.Settings, native.Native, solace.System, std.Log } fails { solace.stalwart.AdminError } {
+    let user_id = e.user_id ?? ""
+    let admin = provisioner()
+    let marker = solace.stalwart.managed_marker(user_id)
+    let secret = solace.stalwart.bridge_secret(solace.Settings.config().bridge_hmac_key, user_id, e.email)?
+    remote.domain_id = admin.resolve_domain(e.domain)?
+    if remote.account_id.is_empty() {
+        let account = admin.create_account(e.local_part, secret, remote.domain_id, marker)?
+        remote.account_id = account.account_id.clone()
+        remote.account_created = account.created
+    } else {
+        admin.ensure_staging(remote.account_id, marker)?
+    }
+    let owner = solace.stalwart.Admin.owner(owner_login(e.email, secret)?.token)
+    let account = remote.account_id.clone()
+    owner.set_sender_name(account, e.email, e.display_name ?? e.email)?
+    // A just created account has no old key, and a committed one keeps its own; an adopted stage must prove it is empty.
+    remote.public_key_id = if remote.account_created { owner.register_public_key(account, [], e.public_key_armored)? } else {
+        let committed = entry_by_account(account) ?? { fail solace.stalwart.AdminError.Failed { message: "Mailbox directory check failed." } }
+        if committed is .Some(_) { owner.ensure_public_key(account, e.public_key_armored)? } else {
+            let held = owner.prepare_uncommitted_key(account, e.public_key_armored)?
+            owner.register_public_key(account, held, e.public_key_armored)?
+        }
+    }
+    owner.enable_encryption_at_rest(account, remote.public_key_id)?
+}
+
+priv fn create_mailbox(user_id: str, mut e: Entry, vault: Vault, key: solace.openpgp.Key, claimed: str)
+    needs { sql.Db, Process, solace.Settings, native.Native, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    if solace.addresses.is_reserved(e.email, .Some(e.domain.clone())) { fail solace.AppError.field("That mailbox address is reserved.", "email") }
+    if entry_by_email(e.email)? is .Some(_) { fail solace.AppError.field("That mailbox already exists.", "email") }
+    commit_mailbox(user_id, "", mut e, vault, key, claimed)?
+}
+
+/// Gives an entry without a vault the new key, reusing its Stalwart account.
+priv fn repair_mailbox(user_id: str, mailbox: Entry, mut e: Entry, vault: Vault, key: solace.openpgp.Key, claimed: str)
+    needs { sql.Db, Process, solace.Settings, native.Native, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    if !mailbox.stalwart_account_id.is_empty() {
+        let stage = try { provisioner().managed_stage(mailbox.stalwart_account_id, solace.stalwart.managed_marker(user_id))? } catch { failure => fail upstream(failure) }
+        if stage is .None { fail solace.AppError.conflict(NEEDS_RECOVERY) }
+    }
+    e.id = mailbox.id.clone()
+    commit_mailbox(user_id, mailbox.stalwart_account_id, mut e, vault, key, claimed)?
+}
+
+/// Provisions Stalwart, commits the entry, then activates the account; a failure before the commit removes what this run created.
+priv fn commit_mailbox(user_id: str, account_id: str, mut e: Entry, vault: Vault, key: solace.openpgp.Key, claimed: str)
+    needs { sql.Db, Process, solace.Settings, native.Native, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    e.public_key_fingerprint = verified_fingerprint(key, claimed)?
+    let remote = Remote { domain_id: "", account_id: account_id.clone(), account_created: false, public_key_id: "" }
+    try { provision(mut remote, e)? } catch {
+        failure => {
+            let reason = solace.redact_pii(failure.text())
+            std.Log.error("Mailbox provisioning on Stalwart failed", [.Bool("account_created", remote.account_created), .Str("reason", reason)])
+            delete_orphan(remote)?
+            fail provisioning_error(failure.text())
+        }
+    }
+    if remote.domain_id.is_empty() || remote.account_id.is_empty() || remote.public_key_id.is_empty() {
+        fail solace.AppError.upstream(503, "Mailbox provisioning did not complete successfully.")
+    }
+    e.stalwart_domain_id = remote.domain_id.clone()
+    e.stalwart_account_id = remote.account_id.clone()
+    e.stalwart_public_key_id = .Some(remote.public_key_id.clone())
+    let refusal = persist(user_id, e, vault) ?? .Some(solace.AppError.upstream(500, "Mailbox directory persistence failed."))
+    if refusal is .Some(error) {
+        std.Log.error("Failed to persist the provisioned mailbox", [])
+        delete_orphan(remote)?
+        fail error.clone()
+    }
+    try { provisioner().activate_account(remote.account_id, solace.stalwart.managed_marker(user_id))? } catch { failure => fail upstream(failure) }
+}
+
+/// Writes the entry and its vault in one transaction, reconciling an entry the account id already has; answers why it refused.
+priv fn persist(user_id: str, e: Entry, vault: Vault) -> Option<solace.AppError> needs { sql.Db, std.sys.Clock, std.sys.Random, std.Log } fails { sql.Error } {
+    try {
+        sql.tx(|tx| { provide { sql.InTx(tx.id()) } { persist_in(user_id, e, vault)? } })?
+        .None
+    } catch {
+        sql.Error.UniqueViolation => .Some(clash(user_id, e)?),
+        solace.AppError { status, error, code, message, details, retry_after, anonymous, cause, raw } =>
+            .Some(solace.AppError { status, error, code, message, details, retry_after, anonymous, cause, raw }),
+        failure => fail failure,
+    }
+}
+priv fn persist_in(user_id: str, e: Entry, vault: Vault) needs { sql.Db, std.sys.Clock, std.sys.Random, std.Log } fails { solace.AppError, sql.Error } {
+    let known = committed_entry(e)?
+    if known is .None {
+        if insert_entry(e, vault)? { return }
+        known = committed_entry(e)?
+    }
+    let .Some(existing) = known else { fail clash(user_id, e)? }
+    if existing.user_id is .Some(owner) && owner != user_id {
+        std.Log.warn("The provisioned Stalwart account is already linked to another Solace account", [])
+        fail linked_elsewhere()
+    }
+    // A version 2 vault keeps the only copies of rotated keys; provisioning never replaces it.
+    if vault_of(existing.id)? is .Some(kept) && kept.vault_version >= 2 { fail solace.AppError.conflict(NEEDS_RECOVERY) }
+    if existing.email != e.email { let _ = sql"DELETE FROM mail_jmap_sync_state WHERE directory_entry_id = ${existing.id}".exec()? }
+    let entry = e.clone()
+    entry.id = existing.id.clone()
+    rewrite_entry(entry, vault)?
+}
+
+/// The entry under repair, else the one that already holds the account.
+priv fn committed_entry(e: Entry) -> Option<Entry> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT * FROM mail_directory_entry WHERE id = ${e.id} OR stalwart_account_id = ${e.stalwart_account_id} ORDER BY id = ${e.id} DESC LIMIT 1".query_opt<Entry>()?
+}
+
+/// Which of the entry's unique values another entry already holds.
+priv fn clash(user_id: str, e: Entry) -> solace.AppError needs { sql.Db } fails { sql.Error } {
+    if entry_by_email(e.email)? is .Some(held) && held.id != e.id { return solace.AppError.conflict("That mailbox already exists.") }
+    if entry_by_user(user_id)? is .Some(held) && held.id != e.id {
+        return solace.AppError.field("A mailbox has already been provisioned for this account.", "email")
+    }
+    solace.AppError.conflict("That mailbox is already linked to an existing mail account.")
+}
+
+/// Deletes an account this run created, unless the directory already points at it.
+priv fn delete_orphan(remote: Remote) needs { sql.Db, solace.Settings, solace.System, std.Log } fails { sql.Error } {
+    if remote.account_id.is_empty() || !remote.account_created || entry_by_account(remote.account_id)? is .Some(_) { return }
+    try {
+        provisioner().delete_account(remote.account_id)?
+        std.Log.warn("Deleted the orphaned Stalwart account of a failed provisioning", [])
+    } catch { _ => std.Log.error("Failed to delete the orphaned Stalwart account of a failed provisioning", []) }
+}
+
+/// Stalwart's failures are told apart by their text.
+pub fn provisioning_error(text: str) -> solace.AppError {
+    let message = solace.trim(text)
+    if message.is_empty() { return solace.AppError.upstream(503, "Mailbox provisioning failed for an unknown reason.") }
+    let lower = std.text.lower(message)
+    for sign in ["already exists", "already in use", "duplicate"] {
+        if lower.contains(sign) { return solace.AppError.conflict("That mailbox already exists on the mail server.") }
+    }
+    let domain = std.text.find(lower, "domain ") ?? lower.len()
+    if std.text.trim_view(lower[domain..lower.len()]).contains("not found") {
+        return solace.AppError.upstream(503, "The configured mail domain was not found on the mail server.")
+    }
+    for shown in ["account creation failed", "public-key registration failed", "admin session", "admin jmap request failed", "encryption"] {
+        if lower.contains(shown) { return solace.AppError.upstream(503, message) }
+    }
+    solace.AppError.upstream(503, "Mailbox provisioning failed: $message")
+}

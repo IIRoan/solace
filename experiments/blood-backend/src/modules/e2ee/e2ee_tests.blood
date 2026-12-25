@@ -1,0 +1,66 @@
+namespace solace.e2ee
+
+priv fn envelope(extra: str) -> str {
+    try {
+        let v = std.json.Value.parse("{\"kdfSalt\":\" salt \",\"wrappedAccountKey\":\"a\",\"wrappedSearchKey\":\"s\"$extra}")?
+        let k = PasswordKeys.of(contract.validate<PasswordEnvelopeRequest>(.Some(v))?)?
+        "${k.kdf.algorithm} ${k.kdf.iterations} ${k.kdf.memory ?? 0} ${k.kdf.lanes ?? 0} ${k.salt} ${k.wrap_algorithm} ${k.wrapped.version}"
+    } catch {
+        solace.AppError { message, .. } => message,
+        contract.Issues { found, .. } => "${found[0].path_string()}: ${found[0].message}",
+        std.json.Bad | contract.Mismatch => "unreadable",
+    }
+}
+
+test "an envelope is trimmed, filled in and checked per algorithm" {
+    let argon = ",\"kdfAlgorithm\":\"Argon2id\",\"kdfIterations\":3"
+    let cases: Vec<(str, str)> = [
+        ("", "PBKDF2-SHA-256 310000 0 0 salt AES-GCM-256 1"),
+        (",\"kdfAlgorithm\":\"  \",\"wrapAlgorithm\":\" w \",\"keyVersion\":2", "PBKDF2-SHA-256 310000 0 0 salt w 2"),
+        (",\"kdfIterations\":99999", "KDF iterations must be at least 100000"),
+        (",\"kdfMemoryKiB\":65536", "PBKDF2 takes no memory parameter"),
+        (",\"kdfParallelism\":1", "PBKDF2 takes no parallelism parameter"),
+        ("$argon,\"kdfMemoryKiB\":65536,\"kdfParallelism\":4", "Argon2id 3 65536 4 salt AES-GCM-256 1"),
+        (",\"kdfAlgorithm\":\"Argon2id\",\"kdfIterations\":11", "Argon2id passes must be 3 to 10"),
+        (",\"kdfAlgorithm\":\"Argon2id\"", "Argon2id passes must be 3 to 10"),
+        (argon.clone(), "Argon2id memory is required"),
+        ("$argon,\"kdfMemoryKiB\":65536", "Argon2id parallelism is required"),
+        (",\"kdfAlgorithm\":\"scrypt\"", "KDF algorithm must be PBKDF2-SHA-256 or Argon2id"),
+        (",\"kdfMemoryKiB\":65535", "kdfMemoryKiB: Number must be greater than or equal to 65536"),
+        (",\"keyVersion\":3", "keyVersion: Number must be less than or equal to 2"),
+    ]
+    for (extra, expected) in cases { std.test.assert_eq(extra, envelope(extra), expected) }
+}
+
+test "blank keys are refused by field" {
+    let blank = try { let _ = WrappedKeys.of(" ", "s", .None)?; "" } catch { solace.AppError { message, .. } => message }
+    assert blank == "Wrapped account key is required"
+}
+
+test "unreadable blind-index tokens are an empty list" {
+    let cases: Vec<(str, str)> = [("", "[]"), ("not json", "[]"), ("{\"a\":1}", "[]"), ("[\"a\",1,null,\"b\"]", "[\"a\",\"b\"]")]
+    for (stored, expected) in cases {
+        let tokens = sql.FromVal<BlindIndexTokens>.from_val(.Text(stored.clone()))?
+        std.test.assert_eq(stored, contract.encode(tokens), expected)
+    }
+}
+
+test "only a current kit with a salted verifier counts" {
+    let key: str = "rk2:"
+    for _ in 0..43 { key.push("A") }
+    assert is_recovery_key(key) && !is_recovery_key("${key}A") && !is_recovery_key("ak1:${key[4..key.len()]}")
+    let kit = RecoveryKit { auth_key_hash: "rk2:scrypt:aa:bb", wrapped_account_key: "", wrapped_search_key: "", key_version: 2, created_at: solace.Instant { ms: 0 } }
+    assert kit.verifier() == .Some("aa:bb")
+    assert contract.encode(status_of(.None, 2)) == "{\"exists\":false}"
+    assert contract.encode(status_of(.Some(kit), 1)) == "{\"exists\":false,\"requiresRenewal\":true}"
+    let old = RecoveryKit { auth_key_hash: "rk2:00", wrapped_account_key: "", wrapped_search_key: "", key_version: 2, created_at: solace.Instant { ms: 0 } }
+    assert old.verifier() is .None
+    assert contract.encode(status_of(.Some(old), 2)) == "{\"exists\":false,\"requiresRenewal\":true}"
+}
+
+test "reminder wires have a version, a 12-byte iv and an authenticated ciphertext" {
+    assert is_notification_wire("v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA")
+    for wire in ["v2.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA", "v1.AAAA.AAAAAAAAAAAAAAAAAAAAAA", "v1.AAAAAAAAAAAAAAAA.AAAA", "v1.AAAAAAAAAAAAAAAA", "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA==", "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA.x"] {
+        std.test.assert_eq(wire, is_notification_wire(wire), false)
+    }
+}

@@ -1,0 +1,157 @@
+/// A file's own VTIMEZONE, evaluated by its STANDARD and DAYLIGHT rules. Wall times are seconds since a local 1970-01-01, offsets seconds east of UTC.
+namespace solace.ics
+
+/// A STANDARD or DAYLIGHT part: its first onset (wall time before the change), offsets, RRULE and RDATEs.
+struct Observance {
+    daylight: bool,
+    start: i64,
+    from: i64,
+    to: i64,
+    /// Whether it has an RRULE, readable or not.
+    has_rule: bool = false,
+    rule: Option<YearlyRule> = .None,
+    dates: Vec<i64> = [],
+}
+
+/// The yearly rules VTIMEZONEs use.
+struct YearlyRule {
+    interval: i64 = 1,
+    count: Option<i64> = .None,
+    until: Option<WallTime> = .None,
+    month: Option<i64> = .None,
+    weekday: Option<RuleWeekday> = .None,
+    month_days: Vec<i64> = [],
+}
+
+/// An ordinal of 0 is any such weekday, a negative one counts from the month's end.
+@derive(Copy)
+struct RuleWeekday { ordinal: i64, day: i64 }
+
+@derive(Copy)
+struct WallTime { at: i64, utc: bool }
+
+/// The weekday of a day number; Sunday is 0.
+pub fn weekday_of(day: i64) -> i64 { mod_floor(day + 4, 7) }
+
+/// `YYYYMMDD[THHMMSS]`, a trailing `Z` reported.
+fn basic_date_time(value: str) -> Option<WallTime> {
+    let text = contract.unicode_trim(value)
+    let utc = text.ends_with("Z")
+    let length = if utc { text.len() - 1 } else { text.len() }
+    if length != 8 && (length != 15 || text.byte(8) != 'T') { return .None }
+    let day = day_number(digits(text, 0, 4) ?? { return .None }, digits(text, 4, 2) ?? { return .None }, digits(text, 6, 2) ?? { return .None }) ?? { return .None }
+    if length == 8 { return .Some(WallTime { at: day * DAY_SECS, utc }) }
+    let hour = digits(text, 9, 2) ?? { return .None }
+    let minute = digits(text, 11, 2) ?? { return .None }
+    let second = digits(text, 13, 2) ?? { return .None }
+    if hour > 23 || minute > 59 || second > 59 { return .None }
+    .Some(WallTime { at: day * DAY_SECS + (hour * 60 + minute) * 60 + second, utc })
+}
+
+priv fn whole_number(text: str) -> Option<i64> { (try std.text.parse_i64(text)).ok() }
+
+/// The rule in an RRULE value; anything but a yearly one reads as no rule.
+fn yearly_rule(text: str) -> Option<YearlyRule> {
+    let rule = YearlyRule {}
+    let yearly = false
+    for part in split(text, ';') {
+        let equals = std.text.find(part, "=") ?? { return .None }
+        let value: str = part[equals + 1..part.len()].clone()
+        let values = split(value, ',')
+        match std.text.upper(part[0..equals]) {
+            "FREQ" => yearly = std.text.upper(value) == "YEARLY",
+            "INTERVAL" => {
+                rule.interval = whole_number(value) ?? { return .None }
+                if rule.interval < 1 { return .None }
+            },
+            "COUNT" => rule.count = whole_number(value),
+            "UNTIL" => rule.until = basic_date_time(value),
+            "BYMONTH" => rule.month = whole_number(values[0]),
+            "BYMONTHDAY" => {
+                rule.month_days = []
+                for day in values { if whole_number(day) is .Some(n) { rule.month_days.push(n) } }
+            },
+            "BYDAY" => rule.weekday = .Some(rule_weekday(std.text.upper(values[0])) ?? { return .None }),
+            _ => {},
+        }
+    }
+    if yearly { .Some(rule) } else { .None }
+}
+
+/// `-1SU`, `2SU` or `SU`; no month has a weekday more than five times.
+priv fn rule_weekday(token: str) -> Option<RuleWeekday> {
+    if token.len() < 2 || !token.is_char_boundary(token.len() - 2) { return .None }
+    let day = weekday_index(token[token.len() - 2..token.len()]) ?? { return .None }
+    if token.len() == 2 { return .Some(RuleWeekday { ordinal: 0, day }) }
+    let ordinal = whole_number(token[0..token.len() - 2]) ?? { return .None }
+    .Some(RuleWeekday { ordinal: std.num.clamp(ordinal, -9, 9), day })
+}
+
+/// The day number a yearly rule falls on in `year` and `month`.
+priv fn rule_day(rule: YearlyRule, year: i64, month: i64, fallback: i64) -> Option<i64> {
+    let first = day_number(year, month, 1) ?? { return .None }
+    let length = days_in_month(year, month)
+    let .Some(weekday) = rule.weekday else {
+        return day_number(year, month, if rule.month_days.is_empty() { fallback } else { rule.month_days[0] })
+    }
+    let earliest = 1 + mod_floor(weekday.day - weekday_of(first), 7)
+    if weekday.ordinal > 0 { return day_number(year, month, earliest + 7 * (weekday.ordinal - 1)) }
+    if weekday.ordinal < 0 {
+        let latest = length - mod_floor(weekday_of(first + length - 1) - weekday.day, 7)
+        return day_number(year, month, latest + 7 * (weekday.ordinal + 1))
+    }
+    if rule.month_days.is_empty() { return .Some(first + earliest - 1) }
+    for day in rule.month_days {
+        if day_number(year, month, day) is .Some(at) { if weekday_of(at) == weekday.day { return .Some(at) } }
+    }
+    .None
+}
+
+/// The onset a part's rule gives in `year`; `ends` is the start of a later era of the same kind, as Exchange writes them.
+priv fn rule_onset(part: Observance, year: i64, ends: i64) -> Option<i64> {
+    let .Some(rule) = part.rule else { return .None }
+    let start = fields(part.start * 1000)
+    let since = year - start.year
+    if since < 0 || since % rule.interval != 0 { return .None }
+    if rule.count is .Some(count) { if since / rule.interval >= count { return .None } }
+    let day = rule_day(rule, year, rule.month ?? start.month, start.day) ?? { return .None }
+    let onset = day * DAY_SECS + mod_floor(part.start, DAY_SECS)
+    if onset < part.start || onset >= ends { return .None }
+    if rule.until is .Some(until) { if onset > (if until.utc { until.at + part.from } else { until.at }) { return .None } }
+    .Some(onset)
+}
+
+/// The UTC second of a wall time under a file's parts; nothing when they only sketch a pattern (differing offsets, onsets in one year, no RRULE or RDATE), which node-ical matches to a zone instead.
+fn observed_instant(parts: Vec<Observance>, local: i64) -> Option<i64> {
+    if parts.is_empty() { return .None }
+    let first: u64 = 0
+    for i in 1..parts.len() { if parts[i].start < parts[first].start { first = i } }
+    let year = fields(local * 1000).year
+    let first_year = fields(parts[first].start * 1000).year
+    let (recurring, single_offset, one_year): (bool, bool, bool) = (false, true, true)
+    for part in parts {
+        if part.has_rule || !part.dates.is_empty() { recurring = true }
+        if part.to != parts[first].to { single_offset = false }
+        if fields(part.start * 1000).year != first_year { one_year = false }
+    }
+    if !recurring && !single_offset && one_year { return .None }
+
+    let best: Option<(i64, u64)> = .None
+    for i in 0..parts.len() {
+        let ends = std.i64.MAX
+        for other in parts {
+            if other.daylight == parts[i].daylight && other.has_rule && other.start > parts[i].start { ends = std.num.min(ends, other.start) }
+        }
+        let onsets: Vec<i64> = [parts[i].start]
+        onsets.append_copy(parts[i].dates)
+        for candidate in year - 1..year + 1 { if rule_onset(parts[i], candidate, ends) is .Some(onset) { onsets.push(onset) } }
+        for onset in onsets {
+            let later = if best is .Some((at, _)) { onset > at } else { true }
+            if onset <= local && later { best = .Some((onset, i)) }
+        }
+    }
+    let .Some((onset, at)) = best else { return .Some(local - parts[first].from) }
+    // A wall time a spring-forward skips keeps the offset before the jump, as RFC 5545 and node-ical read it.
+    let skipped = local < onset + parts[at].to - parts[at].from
+    .Some(local - if skipped { parts[at].from } else { parts[at].to })
+}

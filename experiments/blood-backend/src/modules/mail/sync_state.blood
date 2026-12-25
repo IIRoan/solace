@@ -1,0 +1,52 @@
+/// The JMAP states a mailbox was last synced to, and the mailboxes that have an owner.
+namespace solace.mail
+
+/// A mailbox with its Solace owner, as whom every JMAP call for it runs.
+@derive(sql.Row)
+pub struct Owned { pub entry_id: str, pub user_id: str, pub email: str, pub account_id: str }
+
+@derive(sql.Row)
+priv struct SyncState { id: str, email_state: str, mailbox_state: str, thread_state: Option<str> }
+
+pub fn owned_by_account(account_id: str) -> Option<Owned> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT id AS entry_id, user_id, email, stalwart_account_id AS account_id FROM mail_directory_entry
+        WHERE stalwart_account_id = $account_id AND user_id IS NOT NULL
+        """.query_opt<Owned>()?
+}
+priv fn owned_by_email(email: str) -> Option<Owned> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT id AS entry_id, user_id, email, stalwart_account_id AS account_id FROM mail_directory_entry
+        WHERE email = $email AND user_id IS NOT NULL
+        """.query_opt<Owned>()?
+}
+priv fn owned_by_user(user_id: str) -> Option<Owned> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id AS entry_id, user_id, email, stalwart_account_id AS account_id FROM mail_directory_entry WHERE user_id = $user_id".query_opt<Owned>()?
+}
+priv fn every_owned() -> Vec<Owned> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id AS entry_id, user_id, email, stalwart_account_id AS account_id FROM mail_directory_entry WHERE user_id IS NOT NULL".query_as<Owned>()?
+}
+
+priv fn sync_state(entry_id: str) -> Option<SyncState> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, email_state, mailbox_state, thread_state FROM mail_jmap_sync_state WHERE directory_entry_id = $entry_id".query_opt<SyncState>()?
+}
+
+/// Stores a mailbox's states, whether or not it had some.
+priv fn store_states(box: Owned, email: str, mailbox: str, thread: str) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let at = solace.now()
+    let _ = sql"""
+        INSERT INTO mail_jmap_sync_state (id, directory_entry_id, stalwart_account_id, email_state, mailbox_state, thread_state, last_synced_at, created_at, updated_at)
+        VALUES (${solace.cuid()}, ${box.entry_id}, ${box.account_id}, $email, $mailbox, $thread, $at, $at, $at)
+        ON CONFLICT (directory_entry_id) DO UPDATE SET stalwart_account_id = EXCLUDED.stalwart_account_id, email_state = EXCLUDED.email_state,
+            mailbox_state = EXCLUDED.mailbox_state, thread_state = EXCLUDED.thread_state, last_synced_at = EXCLUDED.last_synced_at, updated_at = EXCLUDED.updated_at
+        """.exec()?
+}
+
+/// Moves the stored states on; fails when the row is gone, because its mailbox was unlinked meanwhile.
+priv fn advance_states(id: str, email: str, mailbox: str, thread: str) needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let at = solace.now()
+    let moved = sql"""
+        UPDATE mail_jmap_sync_state SET email_state = $email, mailbox_state = $mailbox, thread_state = $thread, last_synced_at = $at, updated_at = $at WHERE id = $id
+        """.exec()?
+    if moved == 0 { fail solace.AppError.internal("the mail sync state is gone") }
+}

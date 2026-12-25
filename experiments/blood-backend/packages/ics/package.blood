@@ -1,0 +1,16 @@
+/// ICS for feeds, exports and invitation mail: node-ical's reading behavior and Solace's writer.
+Package {
+    name: "solace.ics"
+    caps: [.Clock, .Fs, .Random]
+    deps: [
+        Dep { name: "contract", caps: [.Clock] },
+        Dep { name: "native", allow_ffi: true },
+        Dep { name: "regex", source: .Blood },
+        Dep { name: "time", source: .Blood, caps: [.Fs] },
+    ]
+    test_caps: []
+    batches: [
+        Batch { name: "solace.ics", include: ["packages/ics/src/*.blood"], exclude: ["packages/ics/src/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["packages/ics/src/*_tests.blood"] }
+    ]
+}

@@ -1,0 +1,196 @@
+/// A rule's occurrences, walked period by period in the rule's wall clock.
+namespace solace.recurrence
+
+const DAY_MS: i64 = 86_400_000
+/// Occurrences one call walks, from the first period that can reach the range.
+const MAX_ITERATIONS: i64 = 1000
+/// Periods one call scans: a daily rule with weekdays can miss six in a row.
+const MAX_PERIODS: i64 = 7007
+
+@derive(Copy)
+pub struct UnknownZone {}
+
+@derive(Copy, Eq, Show)
+pub struct Occurrence { pub at: solace.Instant, pub is_original: bool }
+
+/// Sunday is 0, as `getUTCDay()` counts.
+priv fn weekday(day: i64) -> i64 { solace.floor_mod(day + 4, 7) }
+
+/// The first day of a month counted from January of year 0.
+priv fn month_start(month: i64) -> i64 {
+    let first = std.time.Date { year: solace.floor_div(month, 12).to_i32(), month: std.time.Month((solace.floor_mod(month, 12) + 1).to_u8()), day: std.time.Day(1) }
+    std.time.days_from_civil(first)
+}
+
+/// Months since January of year 0.
+priv fn month_of(day: i64) -> i64 {
+    let d = std.time.civil_from_days(day)
+    d.year.to_i64() * 12 + d.month.to_i64() - 1
+}
+
+/// The values in order, each once, or `fallback` when there are none.
+priv fn sorted_or(values: Vec<i64>, fallback: i64) -> Vec<i64> {
+    if values.is_empty() { return [fallback] }
+    let sorted = values.clone()
+    sorted.sort()
+    let out: Vec<i64> = []
+    for v in sorted { if out.is_empty() || out[out.len() - 1] != v { out.push(v) } }
+    out
+}
+
+/// The instant as the zone's wall clock written in UTC fields, so UTC arithmetic walks local days.
+pub fn to_wall_clock(ms: i64, zone: Option<time.TimeZone>) -> i64 {
+    if zone is .Some(z) { ms + solace.zones.offset_ms(z, ms) } else { ms }
+}
+
+/// Back to an instant, correcting twice so times beside a DST change land where `Intl` puts them.
+pub fn from_wall_clock(wall: i64, zone: Option<time.TimeZone>) -> i64 {
+    let .Some(z) = zone else { return wall }
+    let guess = wall
+    for _ in 0..2 {
+        let diff = wall - (guess + solace.zones.offset_ms(z, guess))
+        if diff == 0 { break }
+        guess += diff
+    }
+    guess
+}
+
+/// A rule's days one period (its interval of days, weeks, months or years) at a time, from the first occurrence.
+struct Periods {
+    frequency: Frequency,
+    interval: i64,
+    count: Option<f64>,
+    /// The first occurrence's day and time of day in the rule's wall clock.
+    first_day: i64,
+    time: i64,
+    first_monday: i64,
+    first_month: i64,
+    first_year: i64,
+    week_days: Vec<i64>,
+    /// Weekdays counted from Monday, the week start (`WKST=MO`).
+    week_offsets: Vec<i64>,
+    month_days: Vec<i64>,
+    months: Vec<i64>,
+}
+
+fn Periods.of(rule: Rule, wall: i64) -> Periods {
+    let first_day = solace.floor_div(wall, DAY_MS)
+    let date = std.time.civil_from_days(first_day)
+    let first_monday = first_day - (weekday(first_day) + 6) % 7
+    let offsets: Vec<i64> = []
+    for day in rule.by_week_day { offsets.push((day + 6) % 7) }
+    Periods {
+        frequency: rule.frequency,
+        interval: rule.interval,
+        count: rule.count,
+        first_day,
+        time: wall - first_day * DAY_MS,
+        first_monday,
+        first_month: month_of(first_day),
+        first_year: date.year.to_i64(),
+        week_days: rule.by_week_day.clone(),
+        week_offsets: sorted_or(offsets, first_day - first_monday),
+        month_days: sorted_or(rule.by_month_day, date.day.to_i64()),
+        months: sorted_or(rule.by_month, date.month.to_i64()),
+    }
+}
+
+/// The days of period `p`, in order and each once.
+fn Periods.days(x: Periods, p: i64) -> Vec<i64> {
+    let step = p * x.interval
+    let out: Vec<i64> = []
+    match x.frequency {
+        .Daily => {
+            let day = x.first_day + step
+            if x.week_days.is_empty() || x.week_days.contains(weekday(day)) { out.push(day) }
+        },
+        .Weekly => for offset in x.week_offsets { out.push(x.first_monday + 7 * step + offset) },
+        .Monthly => x.push_month(x.first_month + step, mut out),
+        .Yearly => for month in x.months { x.push_month((x.first_year + step) * 12 + month - 1, mut out) },
+    }
+    out
+}
+
+/// The listed days of a month; days past its end fall on its last day.
+fn Periods.push_month(x: Periods, month: i64, mut out: Vec<i64>) {
+    let start = month_start(month)
+    let length = month_start(month + 1) - start
+    let last: i64 = 0
+    for day in x.month_days {
+        let kept = std.num.min(day, length)
+        if kept != last { out.push(start + kept - 1) }
+        last = kept
+    }
+}
+
+/// The first period that can hold `day`: every day of an earlier one comes before it.
+fn Periods.reaching(x: Periods, day: i64) -> i64 {
+    let elapsed: i64 = match x.frequency {
+        .Daily => solace.floor_div(day - x.first_day, x.interval),
+        .Weekly => solace.floor_div(day - x.first_monday, 7 * x.interval),
+        .Monthly => solace.floor_div(month_of(day) - x.first_month, x.interval),
+        .Yearly => solace.floor_div(std.time.civil_from_days(day).year.to_i64() - x.first_year, x.interval),
+    }
+    std.num.max(elapsed, 0)
+}
+
+/// Occurrences before period `p`, counted no further than COUNT and over one week of days or 400 years at most.
+fn Periods.count_before(x: Periods, p: i64) -> i64 {
+    let limit: i64 = if x.count is .Some(count) { std.f64.ceil(count).to_i64() } else { std.i64.MAX }
+    if limit <= 1 { return 1 }
+    let cycle: i64 = match x.frequency { .Daily => 7, .Weekly => 1, .Monthly => 4800, .Yearly => 400 }
+    let first: i64 = 1
+    for day in x.days(0) { if day > x.first_day { first += 1 } }
+    if first >= limit { return first }
+    let (whole, rest) = ((p - 1) / cycle, (p - 1) % cycle)
+    let total = first
+    let remainder: i64 = 0
+    for next in 1..=std.num.min(p - 1, cycle) {
+        let size = x.days(next).len().to_i64()
+        total += size
+        if total >= limit { return total }
+        if next <= rest { remainder += size }
+    }
+    std.num.min(limit, first + whole * (total - first) + remainder)
+}
+
+/// The occurrences in `[from, to]` without excepted days, at most 1000 from the first period that can reach the range.
+pub fn expand_in(zone: Option<time.TimeZone>, start: solace.Instant, rule: Rule, from: solace.Instant, to: solace.Instant, exceptions: Vec<solace.Instant>) -> Vec<Occurrence> {
+    let excepted: Set<i64> = Set.new()
+    for e in exceptions { excepted.insert(solace.floor_div(to_wall_clock(e.ms, zone), DAY_MS)) }
+    let x = Periods.of(rule, to_wall_clock(start.ms, zone))
+    let out: Vec<Occurrence> = []
+    let first = from_wall_clock(x.first_day * DAY_MS + x.time, zone)
+    let ended = if rule.until is .Some(until) { !(first.to_f64() <= until) } else { false }
+    if first >= from.ms && first <= to.ms && !ended && !excepted.contains(x.first_day) {
+        out.push(Occurrence { at: solace.Instant { ms: first }, is_original: true })
+    }
+    let begin = x.reaching(solace.floor_div(from.ms, DAY_MS) - 2)
+    let limit = rule.count ?? std.f64.INFINITY
+    let generated: i64 = if begin > 0 && rule.count is .Some(_) { x.count_before(begin) } else { 1 }
+    if generated.to_f64() >= limit { return out }
+    let iterations: i64 = 0
+    for period in begin..begin + MAX_PERIODS {
+        for day in x.days(period) {
+            if day <= x.first_day { continue }
+            if iterations == MAX_ITERATIONS || generated.to_f64() >= limit { return out }
+            iterations += 1
+            generated += 1
+            let wall = day * DAY_MS + x.time
+            if wall > to.ms + DAY_MS { return out }
+            let at = from_wall_clock(wall, zone)
+            if at > to.ms { return out }
+            if rule.until is .Some(until) { if at.to_f64() > until { return out } }
+            if at >= from.ms && !excepted.contains(day) { out.push(Occurrence { at: solace.Instant { ms: at }, is_original: false }) }
+        }
+    }
+    out
+}
+
+/// [[expand_in]] in the rule's own time zone.
+pub fn expand(start: solace.Instant, rule: Rule, from: solace.Instant, to: solace.Instant, exceptions: Vec<solace.Instant>) -> Vec<Occurrence>
+    needs { std.sys.Fs } fails { UnknownZone } {
+    let zone: Option<time.TimeZone> = .None
+    if rule.timezone is .Some(name) { zone = .Some(solace.zones.load(name) ?? { fail UnknownZone {} }) }
+    expand_in(zone, start, rule, from, to, exceptions)
+}

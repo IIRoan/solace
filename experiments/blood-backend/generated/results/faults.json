@@ -1,0 +1,506 @@
+{
+ "date": "2026-12-24T19:25:37.699Z",
+ "experiments": {
+  "round trips to the database": {
+   "rust": {
+    "session": 1,
+    "calendars": 3,
+    "settings": 3,
+    "categories": 4,
+    "events of a month": 12,
+    "new category": 3,
+    "trash": 3
+   },
+   "blood": {
+    "session": 1,
+    "calendars": 3,
+    "settings": 3,
+    "categories": 4,
+    "events of a month": 12,
+    "new category": 3,
+    "trash": 5
+   }
+  },
+  "database 0 ms away, 128 clients": {
+   "rust": {
+    "rps": 4381,
+    "p50": 27.3,
+    "p99": 46.8,
+    "statuses": {
+     "200": 13029
+    },
+    "errors": 0,
+    "bystander": {
+     "requests": 576,
+     "p50": 0.3,
+     "p99": 1.5,
+     "max": 2.6
+    },
+    "healthProbe": {
+     "requests": 148,
+     "p50": 0.3,
+     "p99": 1.5,
+     "max": 1.5
+    }
+   },
+   "blood": {
+    "rps": 3412,
+    "p50": 26.3,
+    "p99": 275,
+    "statuses": {
+     "200": 10119
+    },
+    "errors": 0,
+    "bystander": {
+     "requests": 138,
+     "p50": 22.8,
+     "p99": 213.8,
+     "max": 298.7
+    },
+    "healthProbe": {
+     "requests": 110,
+     "p50": 2.3,
+     "p99": 69.1,
+     "max": 77.5
+    }
+   }
+  },
+  "database 4 ms away, 128 clients": {
+   "rust": {
+    "rps": 318,
+    "p50": 383.5,
+    "p99": 654.5,
+    "statuses": {
+     "200": 828
+    },
+    "errors": 0,
+    "bystander": {
+     "requests": 535,
+     "p50": 0.4,
+     "p99": 5.1,
+     "max": 15.6
+    },
+    "healthProbe": {
+     "requests": 141,
+     "p50": 0.4,
+     "p99": 8.9,
+     "max": 12.5
+    }
+   },
+   "blood": {
+    "rps": 674,
+    "p50": 173.7,
+    "p99": 445.2,
+    "statuses": {
+     "200": 1897
+    },
+    "errors": 0,
+    "bystander": {
+     "requests": 54,
+     "p50": 131.5,
+     "p99": 311.6,
+     "max": 311.6
+    },
+    "healthProbe": {
+     "requests": 146,
+     "p50": 0.3,
+     "p99": 11.6,
+     "max": 14.5
+    }
+   }
+  },
+  "database 20 ms away, 128 clients": {
+   "rust": {
+    "rps": 99,
+    "p50": 1444.8,
+    "p99": 1768,
+    "statuses": {
+     "200": 168
+    },
+    "errors": 0,
+    "bystander": {
+     "requests": 544,
+     "p50": 0.4,
+     "p99": 3.7,
+     "max": 4.9
+    },
+    "healthProbe": {
+     "requests": 144,
+     "p50": 0.3,
+     "p99": 3.5,
+     "max": 3.8
+    }
+   },
+   "blood": {
+    "rps": 179,
+    "p50": 773.6,
+    "p99": 1327.9,
+    "statuses": {
+     "200": 410
+    },
+    "errors": 0,
+    "bystander": {
+     "requests": 12,
+     "p50": 615.4,
+     "p99": 816,
+     "max": 816
+    },
+    "healthProbe": {
+     "requests": 177,
+     "p50": 0.2,
+     "p99": 5.5,
+     "max": 6.8
+    }
+   }
+  },
+  "database silent for 4 s, 64 clients": {
+   "rust": {
+    "duringIt": {
+     "200": 5
+    },
+    "firstGoodAnswerAfterMs": 15,
+    "lastFailureAfterMs": 0,
+    "bystander": {
+     "requests": 782,
+     "p50": 0.1,
+     "p99": 0.5,
+     "max": 0.8
+    },
+    "healthProbe": {
+     "requests": 198,
+     "p50": 0.1,
+     "p99": 0.4,
+     "max": 1
+    }
+   },
+   "blood": {
+    "duringIt": {
+     "200": 10
+    },
+    "firstGoodAnswerAfterMs": 21,
+    "lastFailureAfterMs": 0,
+    "bystander": {
+     "requests": 2,
+     "p50": 4021.2,
+     "p99": 4021.2,
+     "max": 4021.2
+    },
+    "healthProbe": {
+     "requests": 196,
+     "p50": 0.2,
+     "p99": 1.7,
+     "max": 2.3
+    }
+   }
+  },
+  "database gone for 4 s, 64 clients": {
+   "rust": {
+    "duringIt": {
+     "503": 29197
+    },
+    "firstGoodAnswerAfterMs": 32,
+    "lastFailureAfterMs": 4,
+    "bystander": {
+     "requests": 698,
+     "p50": 1.4,
+     "p99": 2.5,
+     "max": 3.2
+    },
+    "healthProbe": {
+     "requests": 187,
+     "p50": 1.3,
+     "p99": 2.6,
+     "max": 2.8
+    }
+   },
+   "blood": {
+    "duringIt": {
+     "200": 24,
+     "503": 35785
+    },
+    "firstGoodAnswerAfterMs": 237,
+    "lastFailureAfterMs": 68,
+    "bystander": {
+     "requests": 419,
+     "p50": 5.7,
+     "p99": 100.6,
+     "max": 117.9
+    },
+    "healthProbe": {
+     "requests": 154,
+     "p50": 2.7,
+     "p99": 79.5,
+     "max": 95
+    }
+   }
+  },
+  "200 relayed requests to a silent mail server": {
+   "rust": {
+    "bystander": {
+     "requests": 562,
+     "p50": 0.4,
+     "p99": 2.4,
+     "max": 13.8
+    },
+    "healthProbe": {
+     "requests": 145,
+     "p50": 0.4,
+     "p99": 3.2,
+     "max": 13.8
+    },
+    "calendars": {
+     "requests": 10411,
+     "p50": 1.8,
+     "p99": 8.7,
+     "max": 41
+    },
+    "memoryMb": 84.4,
+    "secondsUntilOthersAreServedOnceTheyLeave": 0
+   },
+   "blood": {
+    "bystander": {
+     "requests": 554,
+     "p50": 0.6,
+     "p99": 2.9,
+     "max": 4.3
+    },
+    "healthProbe": {
+     "requests": 147,
+     "p50": 0.3,
+     "p99": 1.8,
+     "max": 2.5
+    },
+    "calendars": {
+     "requests": 14455,
+     "p50": 1.3,
+     "p99": 6.5,
+     "max": 10.7
+    },
+    "memoryMb": 20.4,
+    "secondsUntilOthersAreServedOnceTheyLeave": 0
+   }
+  },
+  "48 clients that keep hanging up on listings": {
+   "rust": {
+    "hungUp": 4188,
+    "writesOfOthersPerSecond": 45,
+    "requests": 226,
+    "p50": 83.1,
+    "p99": 146.8,
+    "max": 192.5,
+    "secondsUntilOthersAreServedOnceTheyLeave": 0
+   },
+   "blood": {
+    "hungUp": 3371,
+    "writesOfOthersPerSecond": 2,
+    "requests": 72,
+    "p50": 3.9,
+    "p99": 6886.1,
+    "max": 6886.1,
+    "secondsUntilOthersAreServedOnceTheyLeave": 4.48
+   }
+  },
+  "4,000 idle connections": {
+   "rust": {
+    "open": 4000,
+    "memoryMb": [
+     48,
+     125.7
+    ],
+    "calendars": {
+     "requests": 827,
+     "p50": 1.1,
+     "p99": 14.7,
+     "max": 16.9
+    },
+    "statuses": {
+     "200": 827
+    }
+   },
+   "blood": {
+    "open": 4000,
+    "memoryMb": [
+     45.4,
+     47.1
+    ],
+    "calendars": {
+     "requests": 1019,
+     "p50": 0.7,
+     "p99": 2.7,
+     "max": 4.7
+    },
+    "statuses": {
+     "200": 1019
+    }
+   }
+  },
+  "16 MB read at 400 KB/s": {
+   "rust": {
+    "readMb": 16.2,
+    "ofMb": 16.2,
+    "seconds": 40.4
+   },
+   "blood": {
+    "readMb": 16.2,
+    "ofMb": 16.2,
+    "seconds": 39.9
+   }
+  },
+  "a connection used again after 75 s": {
+   "rust": [
+    "200",
+    "200"
+   ],
+   "blood": [
+    "200",
+    "200"
+   ]
+  },
+  "overload, 256 clients": {
+   "rust": {
+    "rps": 5619,
+    "p50": 34.5,
+    "p99": 451.4,
+    "statuses": {
+     "200": 22237
+    },
+    "errors": 0,
+    "memoryMb": 57.1
+   },
+   "blood": {
+    "rps": 8375,
+    "p50": 30.1,
+    "p99": 46.4,
+    "statuses": {
+     "200": 33286
+    },
+    "errors": 0,
+    "memoryMb": 22.4
+   }
+  },
+  "overload, 1024 clients": {
+   "rust": {
+    "rps": 4222,
+    "p50": 148.3,
+    "p99": 1258.9,
+    "statuses": {
+     "200": 15998
+    },
+    "errors": 0,
+    "memoryMb": 109
+   },
+   "blood": {
+    "rps": 33985,
+    "p50": 10.6,
+    "p99": 124.8,
+    "statuses": {
+     "200": 23843,
+     "503": 111367
+    },
+    "errors": 0,
+    "memoryMb": 25.7
+   }
+  },
+  "overload, 4000 clients": {
+   "rust": {
+    "rps": 5339,
+    "p50": 528.2,
+    "p99": 3241.4,
+    "statuses": {
+     "200": 17443
+    },
+    "errors": 0,
+    "memoryMb": 301.7
+   },
+   "blood": {
+    "rps": 32174,
+    "p50": 60.8,
+    "p99": 279.9,
+    "statuses": {
+     "200": 19093,
+     "503": 106277
+    },
+    "errors": 0,
+    "memoryMb": 31.5
+   }
+  },
+  "six stops with 64 clients each": {
+   "rust": {
+    "exitCodes": [
+     0
+    ],
+    "slowestExitMs": 203,
+    "underWay": 384,
+    "answered": 379,
+    "cutOff": 5,
+    "longestUnderWayOfThoseMs": 4.1
+   },
+   "blood": {
+    "exitCodes": [
+     0
+    ],
+    "slowestExitMs": 73,
+    "underWay": 384,
+    "answered": 374,
+    "cutOff": 10,
+    "longestUnderWayOfThoseMs": 11.2
+   }
+  },
+  "the least memory, 64 clients": {
+   "rust": {
+    "8M": "does not start",
+    "12M": "killed under load",
+    "16M": "killed under load",
+    "24M": {
+     "rps": 3139,
+     "p99": 150.2,
+     "errors": 0
+    },
+    "32M": {
+     "rps": 5012,
+     "p99": 27,
+     "errors": 0
+    },
+    "64M": {
+     "rps": 4436,
+     "p99": 30.6,
+     "errors": 0
+    },
+    "128M": {
+     "rps": 2320,
+     "p99": 172.2,
+     "errors": 0
+    }
+   },
+   "blood": {
+    "8M": "killed under load",
+    "12M": "killed under load",
+    "16M": {
+     "rps": 5677,
+     "p99": 24.7,
+     "errors": 0
+    },
+    "24M": {
+     "rps": 5753,
+     "p99": 24,
+     "errors": 0
+    },
+    "32M": {
+     "rps": 5715,
+     "p99": 24.8,
+     "errors": 0
+    },
+    "64M": {
+     "rps": 5656,
+     "p99": 24.1,
+     "errors": 0
+    },
+    "128M": {
+     "rps": 5742,
+     "p99": 24.9,
+     "errors": 0
+    }
+   }
+  }
+ }
+}

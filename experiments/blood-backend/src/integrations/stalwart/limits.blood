@@ -1,0 +1,89 @@
+/// Stalwart's mail and JMAP limits, as clients plan uploads and paging with them.
+namespace solace.stalwart
+
+const SIZE_UNITS: [(str, f64); 7] = [("b", 1.0), ("kb", 1e3), ("mb", 1e6), ("gb", 1e9), ("kib", 1024.0), ("mib", 1_048_576.0), ("gib", 1_073_741_824.0)]
+const TIME_UNITS: [(str, f64); 4] = [("s", 1e3), ("m", 6e4), ("h", 3.6e6), ("d", 8.64e7)]
+
+/// Read from the Email and Jmap settings singletons with the provisioning token.
+pub fn Admin.server_limits(a: Admin) -> solace.mail.MailServerLimits needs { solace.Settings, solace.System } fails { AdminError } {
+    let get = solace.jmap.object([("ids", solace.jmap.texts(["singleton"])), ("properties", solace.jmap.texts([
+        "maxAttachmentSize", "maxMessageSize", "maxMailboxDepth", "maxMailboxNameLength", "maxMailboxes", "maxIdentities", "defaultFolders",
+    ]))])
+    let jmap_get = solace.jmap.object([("ids", solace.jmap.texts(["singleton"])), ("properties", solace.jmap.texts([
+        "maxUploadSize", "getMaxResults", "queryMaxResults", "maxMethodCalls", "maxConcurrentUploads", "maxRequestSize", "uploadTtl",
+    ]))])
+    let answer = a.request(REGISTRY, [solace.jmap.call("x:Email/get", get, "email-limits"), solace.jmap.call("x:Jmap/get", jmap_get, "jmap-limits")])?
+    read_limits(solace.jmap.pointer(result_of(answer, "x:Email/get")?, "/list/0"), solace.jmap.pointer(result_of(answer, "x:Jmap/get")?, "/list/0"))
+}
+
+/// Each limit by its own setting; one Stalwart does not report stays unset.
+pub fn read_limits(email: std.json.Value, jmap: std.json.Value) -> solace.mail.MailServerLimits {
+    let folders = solace.jmap.pointer(email, "/defaultFolders")
+    solace.mail.MailServerLimits {
+        max_blob_upload_bytes: reported(size_bytes(solace.jmap.pointer(jmap, "/maxUploadSize"))),
+        max_attachment_size_bytes: contract.Nullable.of(size_bytes(solace.jmap.pointer(email, "/maxAttachmentSize"))),
+        max_message_size_bytes: contract.Nullable.of(size_bytes(solace.jmap.pointer(email, "/maxMessageSize"))),
+        max_mailbox_depth: reported(count(solace.jmap.pointer(email, "/maxMailboxDepth"))),
+        max_mailbox_name_length: reported(count(solace.jmap.pointer(email, "/maxMailboxNameLength"))),
+        max_mailboxes: reported(count(solace.jmap.pointer(email, "/maxMailboxes"))),
+        max_identities: reported(count(solace.jmap.pointer(email, "/maxIdentities"))),
+        default_folders: if folders.is_null() { .None } else { reported(.Some(default_folders(folders))) },
+        get_max_results: reported(count(solace.jmap.pointer(jmap, "/getMaxResults"))),
+        query_max_results: reported(count(solace.jmap.pointer(jmap, "/queryMaxResults"))),
+        max_method_calls: reported(count(solace.jmap.pointer(jmap, "/maxMethodCalls"))),
+        max_concurrent_uploads: reported(count(solace.jmap.pointer(jmap, "/maxConcurrentUploads"))),
+        max_request_size_bytes: reported(size_bytes(solace.jmap.pointer(jmap, "/maxRequestSize"))),
+        upload_ttl_ms: reported(duration_ms(solace.jmap.pointer(jmap, "/uploadTtl"))),
+    }
+}
+
+/// A reported limit; the published schema lets it be null, though an unset one is left out.
+priv fn reported<T>(move value: Option<T>) -> Option<contract.Nullable<T>> {
+    if value is .None { .None } else { .Some(contract.Nullable.of(value)) }
+}
+priv fn count(value: std.json.Value) -> Option<i32> {
+    let n = if value.as_str() is .Some(text) { std.num.parse_u64(solace.trim(text)) ?? { return .None } } else { value.as_u64() ?? { return .None } }
+    if n <= std.i32.MAX.to_u64() { .Some(n.to_i32()) } else { .None }
+}
+
+/// A positive whole number, or a decimal amount with one of `units`.
+priv fn amount(value: std.json.Value, units: [(str, f64)], bare: Option<f64>) -> Option<i64> {
+    if value.as_f64() is .Some(n) {
+        if n < 1.0 || n > 9e15 || std.f64.floor(n) != n { return .None }
+        return .Some(n.to_i64())
+    }
+    let text = solace.addresses.normalize(value.as_str() ?? { return .None })
+    let end: u64 = 0
+    while end < text.len() && (std.text.is_ascii_digit(text.byte(end)) || text.byte(end) == '.') { end += 1 }
+    let digits = text[0..end].clone()
+    if digits.is_empty() || digits.starts_with(".") || digits.ends_with(".") || solace.split(digits, '.').len() > 2 { return .None }
+    let unit = text[end..text.len()].clone()
+    let factor = if unit.is_empty() { bare } else { Option<f64>.None }
+    for (name, multiplier) in units { if name == unit { factor = .Some(multiplier) } }
+    let total = std.f64.floor(contract.parse_f64(digits) * (factor ?? { return .None }))
+    if total <= 0.0 || total > 9e15 { .None } else { .Some(total.to_i64()) }
+}
+/// `75mb`, `1.5GiB` or a number of bytes.
+pub fn size_bytes(value: std.json.Value) -> Option<i64> { amount(value, SIZE_UNITS, .Some(1.0)) }
+/// `1h`, `30m` or a number of milliseconds.
+pub fn duration_ms(value: std.json.Value) -> Option<i64> { amount(value, TIME_UNITS, .None) }
+
+/// Named folders by role, else the four built-in ones.
+pub fn default_folders(value: std.json.Value) -> Vec<solace.mail.MailDefaultFolder> {
+    let out: Vec<solace.mail.MailDefaultFolder> = []
+    for (role, folder) in solace.jmap.entries(value) {
+        let name = solace.trim(solace.text_at(folder, "/name") ?? "")
+        if name.is_empty() { continue }
+        out.push(solace.mail.MailDefaultFolder {
+            role: std.text.lower(role), name,
+            create: solace.jmap.pointer(folder, "/create").as_bool() != .Some(false),
+            subscribe: solace.jmap.pointer(folder, "/subscribe").as_bool() != .Some(false),
+        })
+    }
+    if out.is_empty() {
+        for name in ["Inbox", "Drafts", "Sent", "Trash"] {
+            out.push(solace.mail.MailDefaultFolder { role: std.text.lower(name), name: name.clone(), create: true, subscribe: true })
+        }
+    }
+    out
+}

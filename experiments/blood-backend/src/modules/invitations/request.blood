@@ -1,0 +1,72 @@
+/// The iTIP REQUEST new attendees are mailed, with the event as ICS.
+namespace solace.invitations
+
+const REQUEST_LABEL: str = "event invitation"
+
+/// `{frontend}/calendar?eventId=…`, or `None` when the frontend's URL is unusable.
+priv fn open_url(config: solace.Config, event_id: str) -> Option<str> {
+    let origin = solace.web.http_origin(config.frontend_url) ?? { return .None }
+    .Some("$origin/calendar?eventId=${solace.auth.encode_component(event_id)}")
+}
+
+/// The stored event with the invitation's plaintext and everyone who takes part.
+priv fn request_ics(invitation: solace.ics.Event, people: Vec<solace.events.Participant>, calendar_name: str) -> str needs { solace.subscriptions.Process } {
+    let event = invitation.clone()
+    event.participants = people.map { p =>
+        solace.ics.Participant {
+            email: p.email.clone(), display_name: .Some(p.display_name.clone()),
+            role: if p.role == "organizer" { .Organizer } else { .Attendee }, status: solace.ics.status_named(p.status) ?? .Pending,
+        }
+    }
+    solace.subscriptions.Process.write_invitation(
+        solace.ics.Calendar {
+            name: .Some(if calendar_name.is_empty() { "Solace" } else { calendar_name.clone() }),
+            timezone: .Some(solace.zones.resolve(invitation.timezone)), method: .Some("REQUEST"),
+        },
+        event,
+    )
+}
+
+/// Never mails a reserved system address.
+priv fn deliver(to: str, message: solace.email.Message) -> bool needs { solace.Settings, solace.System, std.Log } {
+    if solace.addresses.is_reserved(to, .None) {
+        std.Log.warn("Skipped event invitation to reserved system email", [.Str("recipient_ref", solace.log_ref(to))])
+        return false
+    }
+    solace.email.send(REQUEST_LABEL, to, message)
+}
+
+/// The event a new invitee is mailed: the stored row with the invitation's plaintext, which is sent along for this and never stored.
+pub fn invitation_event(row: solace.events.EventRow, content: Option<solace.schemas.InvitationContent>) -> Option<solace.ics.Event>
+    needs { native.Native } fails { solace.AppError } {
+    let .Some(plain) = content else { return .None }
+    try {
+        .Some(solace.ics.to_build_event(solace.ics.ExportEvent {
+            id: row.id.clone(), external_id: row.external_id.clone(), title: contract.js_trim(plain.title),
+            description: solace.events.trimmed(plain.description), location: solace.events.trimmed(plain.location), start: row.start.ms, end: row.end.ms,
+            all_day: row.all_day, timezone: .Some(row.timezone.clone()), recurrence: row.recurrence.clone(), created_at: row.created_at.ms,
+            updated_at: row.updated_at.ms,
+        })?)
+    } catch { solace.ics.InvalidUntil {} => fail solace.AppError.internal("a stored recurrence ends on no date") }
+}
+
+/// Mails every new invitee once their rows are committed: a warning for each who could not be reached. Without an invitation nobody is mailed.
+pub fn send_requests(event_id: str, synced: solace.events.Synced, calendar_name: str, invitation: Option<solace.ics.Event>)
+    -> Vec<solace.schemas.OperationWarning> needs { solace.subscriptions.Process, solace.Settings, solace.System, std.Log } {
+    let .Some(sent) = invitation else { return [] }
+    let .Some(owner) = synced.owner else { return [] }
+    if synced.new_invitees.is_empty() { return [] }
+    let ics = request_ics(sent, synced.resolved, calendar_name)
+    let url = open_url(solace.Settings.config(), event_id)
+    let warnings: Vec<solace.schemas.OperationWarning> = []
+    for p in synced.new_invitees {
+        let to = solace.ics.normalize_email(p.email)
+        let delivered = if url is .Some(link) {
+            let message = solace.email.event_invitation(p.display_name, owner.name, sent, link)
+            message.attachments = [calendar_file("invite.ics", "REQUEST", ics)]
+            deliver(to, message)
+        } else { false }
+        if !delivered { warnings.push(solace.email.delivery_warning(REQUEST_LABEL, p.email)) }
+    }
+    warnings
+}

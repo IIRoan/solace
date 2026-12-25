@@ -1,0 +1,27 @@
+namespace solace.profiles
+
+/// One opaque pixel.
+const PIXEL: str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+test "looked-up addresses are normalized, deduplicated and never the system's" {
+    let given: Vec<str> = [" A@Example.com ", "a@example.com", "MAILTO:b@example.com", "x", "root@example.com"]
+    assert std.text.join(lookup_emails(given), " ") == "a@example.com b@example.com"
+}
+
+test "the smallest covering variant is served" {
+    assert variant_size(1) == 32 && variant_size(33) == 64 && variant_size(512) == 512 && variant_size(4096) == 512
+}
+
+test "a picture becomes five WebP variants" {
+    let variants = provide { native.Library, native.Rust } { encode_variants(PIXEL)? }
+    assert variants.len() == 5
+    for i in 0..5 {
+        assert variants[i].size == solace.storage.VARIANT_SIZES[i]
+        assert std.text.from_utf8_lossy(variants[i].bytes[8..12]) == "WEBP"
+    }
+}
+
+test "anything but a square picture is refused on its field" {
+    let message = provide { native.Library, native.Rust } { try { let _ = encode_variants("aGVsbG8=")?; "" } catch { solace.AppError { message, .. } => message } }
+    assert message == INVALID_PICTURE
+}

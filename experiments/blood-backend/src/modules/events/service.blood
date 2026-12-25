@@ -1,0 +1,332 @@
+/// Event writes and single reads: create, update, delete and sealing.
+namespace solace.events
+
+const NOT_FOUND: str = "Event not found or access denied"
+pub const MODIFIED: str = "Event was modified by another process. Please refresh and try again."
+const CHANGED_ELSEWHERE: str = "The event changed on another device. Try again."
+const NO_CIPHERTEXT: str = "Event encryption requires an active encryption session."
+
+const SHAPE: str = "_0000-00-00T00:00:00"
+
+priv fn is_digit_at(s: str, at: u64) -> bool { std.text.is_ascii_digit(s.byte(at)) }
+
+/// Whether `_YYYY-MM-DDTHH:mm:ss` starts at `at`.
+priv fn occurrence_at(id: str, at: u64) -> bool {
+    if at + SHAPE.len() > id.len() { return false }
+    for i in 0..SHAPE.len() {
+        let fits = if SHAPE.byte(i) == '0' { is_digit_at(id, at + i) } else { id.byte(at + i) == SHAPE.byte(i) }
+        if !fits { return false }
+    }
+    true
+}
+
+/// The series behind a recurring instance id, `<seriesId>_<ISO instant>`; edits and deletes go to the series.
+pub fn series_id(id: str) -> str {
+    for i in 0..id.len() { if occurrence_at(id, i) { return id[0..std.text.find(id, "_") ?? i].clone() } }
+    id.clone()
+}
+
+pub fn is_blank(text: Option<str>) -> bool { contract.js_trim(text ?? "").is_empty() }
+
+/// Whether the caller is on the event as an attendee.
+priv fn is_attendee(user: str, people: Vec<ParticipantRow>) -> bool {
+    for p in people { if p.user_id == .Some(user.clone()) { return p.role == "attendee" } }
+    false
+}
+
+/// A mailed invitation's copy held by the caller as an attendee; deleting one declines or removes it instead of trashing it.
+pub fn is_attendee_invitation(user: str, event: EventRow, people: Vec<ParticipantRow>) -> bool { !is_blank(event.external_id) && is_attendee(user, people) }
+
+pub fn refuse_synced(event: EventRow, action: str) fails { solace.AppError } {
+    if event.is_synced { fail solace.AppError.validation("Cannot $action synced events. Synced events are read-only.") }
+}
+
+/// Feed events are read-only, and so is an attendee's copy of an invitation that still stands.
+pub fn check_editable(user: str, event: EventRow, people: Vec<ParticipantRow>) fails { solace.AppError } {
+    refuse_synced(event, "edit")?
+    if is_attendee(user, people) && !event.is_cancelled { fail solace.AppError.validation("Imported invitation events are read-only for attendees.") }
+}
+
+/// New content must be bound to its row id; unbound content stays only where it was, until its re-seal.
+pub fn require_bound_content(ciphertext: Option<str>, version: Option<i32>) fails { solace.AppError } {
+    if !is_blank(ciphertext) && (version ?? 1) < BOUND_CONTENT_VERSION { fail solace.AppError.conflict("Update the app to save this event.") }
+}
+
+/// Writable calendars hold only ciphertext, so staged or legacy plaintext cannot be written, moved or copied into one.
+pub fn refuse_plaintext(calendar: EventCalendar, ciphertext: Option<str>) fails { solace.AppError } {
+    if is_writable(calendar) && is_blank(ciphertext) { fail solace.AppError.field(NO_CIPHERTEXT, "encryptedContent") }
+}
+
+/// Any rule problem answers the same message.
+pub fn check_recurrence(rule: str) fails { solace.AppError } {
+    if !solace.recurrence.is_valid(rule) { fail solace.AppError.field("Invalid recurrence rule format", "recurrence") }
+}
+
+pub fn own_calendar(user: str, id: str) -> EventCalendar needs { sql.Db } fails { solace.AppError, sql.Error } {
+    find_calendar(user, id)? ?? { fail solace.AppError.field("Invalid calendar or calendar does not belong to user", "calendarId") }
+}
+pub fn check_writable(calendar: EventCalendar, message: str) fails { solace.AppError } {
+    if !is_writable(calendar) { fail solace.AppError.field(message, "calendarId") }
+}
+pub fn own_category(user: str, id: str) -> EventCategory needs { sql.Db } fails { solace.AppError, sql.Error } {
+    find_category(user, id)? ?? { fail solace.AppError.field("Invalid category or category does not belong to user", "categoryId") }
+}
+
+/// Refuses an event whose calendar or category was deleted while it was stored, in the words of one that was never there.
+pub fn refuse_gone(user: str, calendar: str, category: Option<str>) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let _ = own_calendar(user, calendar)?
+    if category is .Some(id) { let _ = own_category(user, id)? }
+}
+
+priv fn instant_of(text: str, field: str) -> solace.Instant fails { solace.AppError } {
+    solace.Instant.parse(text) ?? { fail solace.AppError.field("Invalid $field date format. Use ISO 8601 format", field) }
+}
+
+/// Text that is present and not empty.
+pub fn filled(text: Option<str>) -> Option<str> {
+    if text is .Some(value) { if !value.is_empty() { return .Some(value.clone()) } }
+    .None
+}
+
+priv fn reminder_warning(message: str) -> solace.schemas.OperationWarning {
+    solace.schemas.OperationWarning { code: "reminder_schedule_failed", message: message.clone(), target: .None }
+}
+
+priv fn warnings_or_none(move warnings: Vec<solace.schemas.OperationWarning>) -> Option<Vec<solace.schemas.OperationWarning>> {
+    if warnings.is_empty() { .None } else { .Some(warnings) }
+}
+
+/// Stores a new event's email reminder behind a savepoint, since a lost reminder must not cost the event.
+priv fn save_reminder(event: EventRow, minutes: i32) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { solace.AppError, sql.Error } {
+    sql.savepoint(|| {
+        solace.notifications.insert_reminder(event.id, "email", event.start, minutes, event.timezone, solace.notifications.Sealed {})?
+    })?
+}
+
+/// Fits a saved event's reminders to it, behind a savepoint for the same reason.
+priv fn move_reminders(event: EventRow, changed: bool, minutes: Option<i32>) needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { solace.AppError, sql.Error } {
+    sql.savepoint(|| { solace.notifications.reschedule(event.id, changed, minutes, event.start, event.timezone)? })?
+}
+
+priv fn create(user: solace.web.User, body: CreateEventRequest) -> Event
+    needs { sql.Db, solace.subscriptions.Process, native.Native, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    if body.start.is_empty() { fail solace.AppError.field("Start date is required", "start") }
+    if body.end.is_empty() { fail solace.AppError.field("End date is required", "end") }
+    let start = instant_of(body.start, "start")?
+    let end = instant_of(body.end, "end")?
+    if !start.is_before(end) { fail solace.AppError.field("End time must be after start time", "end") }
+    let recurrence = filled(body.recurrence)
+    if recurrence is .Some(rule) { check_recurrence(rule)? }
+    // Encrypted colour and category live only in the ciphertext.
+    let sealed = body.attributes_encrypted ?? false
+    let category: Option<EventCategory> = .None
+    if !sealed { if filled(body.category_id) is .Some(id) { category = .Some(own_category(user.id, id)?) } }
+    if body.calendar_id.is_empty() { fail solace.AppError.field("Calendar ID is required", "calendarId") }
+    let calendar = own_calendar(user.id, body.calendar_id)?
+    check_writable(calendar, "Cannot create events in a read-only calendar. This calendar is managed by a subscription or public feed.")?
+    let preferences = solace.notifications.preferences(user.id)?
+    refuse_plaintext(calendar, .Some(body.encrypted_content.clone()))?
+    require_bound_content(.Some(body.encrypted_content.clone()), body.encryption_key_version)?
+    let row = EventRow.new(body.id, user.id, calendar.id, start, end)
+    row.seal(body.encrypted_content, body.encryption_key_version)
+    row.timezone = solace.zones.resolve(.Some((body.timezone ?? preferences.timezone).clone()))
+    row.all_day = body.all_day ?? false
+    if !sealed { row.color = filled(body.color) }
+    if category is .Some(c) { row.category_id = .Some(c.id.clone()) }
+    if body.reminder is .Some(minutes) { row.reminder = minutes.value }
+    row.recurrence = recurrence
+    let uid: str = "${solace.uuid()}@solace-calendar.local"
+    row.external_id = .Some(uid.clone())
+    row.stalwart_uid = .Some(uid)
+    // One transaction, so a create that fails leaves no event for its retry under the same id to collide with.
+    let (stored, synced, invitation, reminded) = try { sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let stored = insert_event(row)?
+            let synced = sync_participants(stored.id, body.participants ?? [], .Some(user.clone()))?
+            let invitation = solace.invitations.invitation_event(stored, body.invitation_content)?
+            let minutes = stored.reminder ?? 0
+            let reminded = true
+            if minutes > 0 && preferences.reminds {
+                save_reminder(stored, minutes) ?? {
+                    std.Log.error("Failed to create notifications", [.Str("event_id", stored.id)])
+                    reminded = false
+                }
+            }
+            (stored, synced, invitation, reminded)
+        }
+    })? } catch { sql.Error.ForeignKeyViolation => { refuse_gone(user.id, row.calendar_id, row.category_id)?; fail sql.Error.ForeignKeyViolation }, e => fail e }
+    // Mail goes out only once the participant rows are committed.
+    let warnings = solace.invitations.send_requests(stored.id, synced, calendar.name, invitation)
+    if !reminded { warnings.push(reminder_warning("Your event was saved, but the email reminder could not be scheduled. Try again from event settings.")) }
+    let event = view_beside(stored, calendar, category)?
+    event.participants = .Some(synced.participants)
+    event.warnings = warnings_or_none(warnings)
+    event
+}
+
+/// An instance id falls back to its series.
+priv fn read(user: str, id: str) -> Event needs { sql.Db } fails { solace.AppError, sql.Error } {
+    if find_event(user, id)? is .Some(found) { return view_event(found)? }
+    let cut = std.text.find(id, "_") ?? { fail solace.AppError.validation(NOT_FOUND) }
+    view_event(find_event(user, id[0..cut])? ?? { fail solace.AppError.validation(NOT_FOUND) })?
+}
+
+priv fn update(user: solace.web.User, requested: str, body: UpdateEventRequest) -> Event
+    needs { sql.Db, solace.subscriptions.Process, native.Native, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    let id = series_id(requested)
+    let row = find_event(user.id, id)? ?? { fail solace.AppError.validation(NOT_FOUND) }
+    let people = participant_rows([id.clone()])?
+    check_editable(user.id, row, people)?
+    require_bound_content(body.encrypted_content, body.encryption_key_version)?
+    let (given_start, given_end) = (filled(body.start), filled(body.end))
+    if given_start is .Some(text) { row.start = instant_of(text, "start")? }
+    if given_end is .Some(text) { row.end = instant_of(text, "end")? }
+    if !row.start.is_before(row.end) { fail solace.AppError.field("End time must be after start time", "end") }
+    let calendar = if body.calendar_id is .Some(wanted) {
+        let target = own_calendar(user.id, wanted)?
+        check_writable(target, "Cannot move events to a read-only calendar.")?
+        target
+    } else { own_calendar(user.id, row.calendar_id)? }
+    // New ciphertext that carries colour and category replaces their plaintext copies.
+    let sealed = (body.attributes_encrypted ?? false) && !is_blank(body.encrypted_content)
+    let category: Option<EventCategory> = .None
+    if !sealed { if filled(body.category_id) is .Some(wanted) { category = .Some(own_category(user.id, wanted)?) } }
+    let preferences = solace.notifications.preferences(user.id)?
+    let ciphertext = if body.encrypted_content is .Some(_) { body.encrypted_content.clone() } else { row.encrypted_content.clone() }
+    refuse_plaintext(calendar, ciphertext)?
+    if !is_blank(ciphertext) { row.clear_plaintext() }
+    if body.encrypted_content is .Some(content) {
+        row.encrypted_content = .Some(content.clone())
+        row.blind_index_tokens = .None
+        row.encryption_key_version = body.encryption_key_version ?? BOUND_CONTENT_VERSION
+    }
+    row.all_day = body.all_day ?? row.all_day
+    if body.timezone is .Some(zone) { row.timezone = solace.zones.resolve(.Some(zone.clone())) }
+    if sealed {
+        row.color = .None
+        row.category_id = .None
+    } else {
+        if body.color is .Some(_) { row.color = filled(body.color) }
+        if body.category_id is .Some(_) { row.category_id = filled(body.category_id) }
+    }
+    row.calendar_id = calendar.id.clone()
+    if body.recurrence is .Some(rule) {
+        row.recurrence = filled(rule.value)
+        if row.recurrence is .Some(text) { check_recurrence(text)? }
+    }
+    if body.reminder is .Some(minutes) { row.reminder = minutes.value }
+    let reminder_given = body.reminder is .Some(_)
+    let reschedules = given_start is .Some(_) || given_end is .Some(_) || reminder_given
+    // One transaction, so the reminders and guests are always those of the event as it was last saved.
+    let (updated, invited, reminded) = try { sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let updated = update_event_row(row, row.updated_at)? ?? { fail solace.AppError.validation(MODIFIED) }
+            let invited: Option<(Synced, Option<solace.ics.Event>)> = .None
+            if body.participants is .Some(given) {
+                let synced = sync_participants(id, given, .Some(user.clone()))?
+                invited = .Some((synced, solace.invitations.invitation_event(updated, body.invitation_content)?))
+            }
+            let reminded = true
+            if reschedules {
+                let minutes: Option<i32> = if preferences.reminds && (updated.reminder ?? 0) > 0 { updated.reminder } else { .None }
+                move_reminders(updated, reminder_given, minutes) ?? {
+                    std.Log.error("Failed to update notifications", [.Str("event_id", id)])
+                    reminded = false
+                }
+            }
+            (updated, invited, reminded)
+        }
+    })? } catch { sql.Error.ForeignKeyViolation => { refuse_gone(user.id, row.calendar_id, row.category_id)?; fail sql.Error.ForeignKeyViolation }, e => fail e }
+    let warnings: Vec<solace.schemas.OperationWarning> = []
+    let shown = sorted_participants(people)
+    if invited is .Some((synced, invitation)) {
+        warnings = solace.invitations.send_requests(id, synced, calendar.name, invitation)
+        shown = synced.participants.clone()
+        sort_participants(mut shown)
+    }
+    if !reminded { warnings.push(reminder_warning("Your event was saved, but reminder settings could not be updated. Try again from event settings.")) }
+    let event = view_beside(updated, calendar, category)?
+    event.participants = .Some(shown)
+    event.warnings = warnings_or_none(warnings)
+    event
+}
+
+/// Deletes events with their reminders and reminder history, leaving nothing in the trash.
+pub fn erase_events(user: str, logs_of: Option<str>, ids: Vec<str>) -> i64 needs { sql.Db } fails { sql.Error } {
+    let _ = solace.notifications.delete_reminders(ids)?
+    delete_notification_logs(logs_of, ids)?
+    delete_events(user, ids)?
+}
+
+priv fn delete(user: solace.web.User, requested: str) -> EventDeleted
+    needs { sql.Db, solace.subscriptions.Process, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    let id = series_id(requested)
+    let row = find_event(user.id, id)? ?? { fail solace.AppError.validation(NOT_FOUND) }
+    refuse_synced(row, "delete")?
+    let invited = is_attendee_invitation(user.id, row, participant_rows([id.clone()])?)
+    if invited && !row.is_cancelled {
+        let _ = solace.invitations.respond(user, id, .Declined)?
+        let _ = erase_events(user.id, .Some(user.id.clone()), [id.clone()])?
+        return EventDeleted { success: true, message: "Invitation declined and removed from your calendar", deleted_event_id: id, trash_id: .None }
+    }
+    let entries: Vec<str> = sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            if invited {
+                let _ = erase_events(user.id, .Some(user.id.clone()), [id.clone()])?
+                []
+            } else { trash_events(user.id, [id.clone()])? }
+        }
+    })?
+    EventDeleted {
+        success: true,
+        message: if invited { "Cancelled event removed from your calendar" } else { "Event deleted successfully" },
+        deleted_event_id: id,
+        trash_id: entries.try_pop(),
+    }
+}
+
+/// Stores ciphertext for an imported invitation, or moves a sealed event's colour and category into new ciphertext over the one the client read.
+priv fn seal(user: str, id: str, body: SealEncryptionRequest) -> Event needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    if is_blank(.Some(body.encrypted_content.clone())) { fail solace.AppError.field("Encrypted content payload is required.", "encryptedContent") }
+    require_bound_content(.Some(body.encrypted_content.clone()), body.encryption_key_version)?
+    let row = find_event(user, id)? ?? { fail solace.AppError.validation(NOT_FOUND) }
+    if row.is_synced { fail solace.AppError.validation("Cannot seal encryption for synced subscription events.") }
+    let version = body.encryption_key_version ?? BOUND_CONTENT_VERSION
+    if row.encryption_state != "encrypted" {
+        let sealed = sql"""
+            UPDATE calendar_event SET title = '', description = NULL, location = NULL, encryption_state = 'encrypted', encrypted_content = ${body.encrypted_content},
+            blind_index_tokens = NULL, encryption_key_version = $version, updated_at = ${solace.now()}
+            WHERE id = $id AND encryption_state <> 'encrypted' RETURNING ${sql.frag(COLUMNS)}
+            """.returning_opt<EventRow>()?
+        return view_event(sealed ?? { fail solace.AppError.conflict(CHANGED_ELSEWHERE) })?
+    }
+    let expected = body.expected_encrypted_content ?? { return view_event(row)? }
+    let resealed = sql"""
+        UPDATE calendar_event SET encrypted_content = ${body.encrypted_content}, color = NULL, category_id = NULL, blind_index_tokens = NULL,
+        encryption_key_version = $version, updated_at = ${solace.now()}
+        WHERE id = $id AND user_id = $user AND encrypted_content = $expected RETURNING ${sql.frag(COLUMNS)}
+        """.returning_opt<EventRow>()?
+    view_event(resealed ?? { fail solace.AppError.conflict(CHANGED_ELSEWHERE) })?
+}
+
+pub layer Live: Events needs { sql.Db, solace.subscriptions.Process, native.Native, solace.Settings, std.Log, solace.System } {
+    fn search_events(user: solace.web.User, query: EventSearchQuery) -> EventSearchResults fails { solace.AppError, sql.Error } { search(user.id, query)? }
+    fn get_event_search_corpus(user: solace.web.User, query: EventSearchCorpusQuery) -> EventSearchCorpus fails { solace.AppError, sql.Error } { corpus(user.id, query)? }
+    fn list_trashed_events(user: solace.web.User) -> TrashedEventList fails { sql.Error } { trashed(user.id)? }
+    fn empty_event_trash(user: solace.web.User) -> solace.schemas.SuccessMessage fails { sql.Error } {
+        let _ = sql"DELETE FROM event_trash WHERE user_id = ${user.id}".exec()?
+        solace.schemas.SuccessMessage { success: true, message: "Trash emptied" }
+    }
+    fn restore_trashed_event(user: solace.web.User, path: solace.schemas.IdPath) -> Event fails { solace.AppError, sql.Error } { restore(user.id, path.id)? }
+    fn delete_trashed_event(user: solace.web.User, path: solace.schemas.IdPath) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error } { purge(user.id, path.id)? }
+    fn list_events(user: solace.web.User, query: EventListQuery) -> EventList fails { solace.AppError, sql.Error } {
+        solace.web.limit("event-list", user.id, 120)?
+        list_range(user.id, query)?
+    }
+    fn create_event(user: solace.web.User, body: CreateEventRequest) -> Event fails { solace.AppError, sql.Error } { create(user, body)? }
+    fn seal_event_encryption(user: solace.web.User, path: solace.schemas.IdPath, body: SealEncryptionRequest) -> Event fails { solace.AppError, sql.Error } { seal(user.id, path.id, body)? }
+    fn get_event(user: solace.web.User, path: solace.schemas.IdPath) -> Event fails { solace.AppError, sql.Error } { read(user.id, path.id)? }
+    fn update_event(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateEventRequest) -> Event fails { solace.AppError, sql.Error } { update(user, path.id, body)? }
+    fn delete_event(user: solace.web.User, path: solace.schemas.IdPath) -> EventDeleted fails { solace.AppError, sql.Error } { delete(user, path.id)? }
+    fn bulk_events(user: solace.web.User, body: BulkEventRequest) -> BulkEventResult fails { solace.AppError, sql.Error } { bulk(user, body)? }
+}

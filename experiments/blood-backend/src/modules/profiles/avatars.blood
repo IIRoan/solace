@@ -1,0 +1,121 @@
+/// Avatar changes: the reserved upload slot is committed before bucket writes, the replacement before the old picture
+/// is deleted, and at most two pictures exist per account.
+namespace solace.profiles
+
+const INVALID_PICTURE: str = "Profile picture must be a square JPEG, PNG or WebP image up to 512px."
+
+@derive(sql.Row)
+struct Slots { image: Option<str>, avatar_id: Option<str>, pending_avatar_id: Option<str> }
+
+/// Every avatar change, including its bucket writes and cleanup, holds this row lock.
+priv fn lock(user_id: str) -> Slots needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"UPDATE \"user\" SET updated_at = ${solace.now()} WHERE id = $user_id RETURNING image, avatar_id, pending_avatar_id".returning_one<Slots>()?
+}
+
+priv fn set_pending(user_id: str, avatar_id: Option<str>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE \"user\" SET pending_avatar_id = $avatar_id WHERE id = $user_id".exec()?
+}
+
+/// Deletes the reserved or retired picture's objects, then frees the slot.
+priv fn delete_pending(user_id: str, slots: Slots) needs { sql.Db, solace.Settings, solace.System } fails { solace.AppError, sql.Error } {
+    let .Some(pending) = slots.pending_avatar_id else { return }
+    solace.storage.delete(pending)?
+    set_pending(user_id, .None)?
+}
+
+/// Deletes a retired picture; a failure keeps the slot for the next change and never fails a committed one.
+priv fn clean_up(user_id: str, retired: str) needs { sql.Db, solace.Settings, std.Log, solace.System } {
+    try {
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                let slots = lock(user_id)?
+                // A newer change may already have used this slot.
+                if slots.pending_avatar_id == .Some(retired.clone()) { delete_pending(user_id, slots)? }
+            }
+        })?
+    } catch { _ => std.Log.warn("Profile picture cleanup deferred", []) }
+}
+
+priv fn little_endian(bytes: Vec<u8>, at: u64) -> u64 {
+    bytes[at].to_u64() | (bytes[at + 1].to_u64() << 8) | (bytes[at + 2].to_u64() << 16) | (bytes[at + 3].to_u64() << 24)
+}
+
+/// Every variant of the picture; the uploaded bytes themselves are never stored.
+pub fn encode_variants(image: str) -> Vec<solace.storage.Variant> needs { native.Native } fails { solace.AppError } {
+    let framed = try { native.Native.run("avatar.variants", image)? } catch {
+        native.Refused { reason } => fail if reason == "invalid" { solace.AppError.field(INVALID_PICTURE, "image") } else { solace.AppError.internal(reason) },
+    }
+    let out: Vec<solace.storage.Variant> = []
+    let at: u64 = 0
+    while at + 8 <= framed.len() {
+        let end = at + 8 + little_endian(framed, at + 4)
+        out.push(solace.storage.Variant { size: little_endian(framed, at).to_i32(), bytes: framed[at + 8..end].to_vec() })
+        at = end
+    }
+    out
+}
+
+/// Reserves the id, stores the variants and switches under the lock, then deletes the previous picture. Answers the new path.
+priv fn upload(user_id: str, image: str) -> str needs { sql.Db, native.Native, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    // Encoding comes first, so an unreadable image costs no write and the row lock never waits on it.
+    let variants = encode_variants(image)?
+    let avatar_id = std.enc.base64_str(solace.random_bytes(16), .UrlNoPad)
+    // The reservation commits before any bucket write, so even an interrupted upload stays discoverable.
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let slots = lock(user_id)?
+            delete_pending(user_id, slots)?
+            set_pending(user_id, .Some(avatar_id.clone()))?
+        }
+    })?
+    let retired = try { switch_to(user_id, avatar_id, move variants)? } catch {
+        solace.AppError { status, error, code, message, details, retry_after, anonymous, cause, raw } => {
+            clean_up(user_id, avatar_id)
+            fail solace.AppError { status, error, code, message, details, retry_after, anonymous, cause, raw }
+        },
+        e => { clean_up(user_id, avatar_id); fail e },
+    }
+    if retired is .Some(old) { clean_up(user_id, old) }
+    avatar_path(avatar_id)
+}
+
+/// Stores the reserved picture and attaches it; answers the one it replaces.
+priv fn switch_to(user_id: str, avatar_id: str, move variants: Vec<solace.storage.Variant>) -> Option<str>
+    needs { sql.Db, solace.Settings, solace.System } fails { solace.AppError, sql.Error } {
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let slots = lock(user_id)?
+            if slots.pending_avatar_id != .Some(avatar_id.clone()) { fail solace.AppError.conflict("Profile picture changed. Please try again.") }
+            solace.storage.store(avatar_id, move variants)?
+            let _ = sql"""
+                UPDATE "user" SET avatar_id = $avatar_id, image = ${avatar_path(avatar_id)}, pending_avatar_id = ${slots.avatar_id}, updated_at = ${solace.now()}
+                WHERE id = $user_id
+                """.exec()?
+            slots.avatar_id
+        }
+    })?
+}
+
+/// The picture is detached in the transaction and its objects deleted after the commit.
+priv fn remove(user_id: str) needs { sql.Db, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    let retired: Option<str> = sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let slots = lock(user_id)?
+            if slots.image is .None {
+                slots.pending_avatar_id
+            } else {
+                delete_pending(user_id, slots)?
+                let _ = sql"UPDATE \"user\" SET image = NULL, avatar_id = NULL, pending_avatar_id = ${slots.avatar_id} WHERE id = $user_id".exec()?
+                slots.avatar_id
+            }
+        }
+    })?
+    if retired is .Some(old) { clean_up(user_id, old) }
+}
+
+/// Every stored object of an account being deleted, inside the deletion's transaction.
+pub fn delete_pictures(user_id: str) needs { sql.Db, solace.Settings, solace.System } fails { solace.AppError, sql.Error } {
+    let slots = lock(user_id)?
+    delete_pending(user_id, slots)?
+    if slots.avatar_id is .Some(current) { solace.storage.delete(current)? }
+}

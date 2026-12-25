@@ -1,0 +1,52 @@
+/// `--test` and `--test-push`: one sample reminder to a chosen recipient, to check a deployment's keys.
+namespace solace.notifications.worker
+
+/// The sample event starts this long from now, lasts this long and is announced this long before.
+const SAMPLE_STARTS: i64 = 90
+const SAMPLE_LASTS: i64 = 45
+const SAMPLE_NOTICE: i64 = 30
+const TRIAL_NS: u64 = 30_000_000_000
+
+pub struct TrialFailed { pub reason: str }
+
+/// A lock-screen reminder to every registered device of the account at `recipient`.
+pub fn Worker.send_test_push(w: Worker, recipient: str)
+    needs { sql.Db, solace.System, solace.Memory, native.Native, Apple, std.Log } fails { TrialFailed, sql.Error } {
+    let until = std.sys.Clock.now() + TRIAL_NS
+    let .Some(key) = w.apple else { fail TrialFailed { reason: "push service not configured" } }
+    let user_id = sql"SELECT id FROM \"user\" WHERE lower(email) = lower($recipient)".scalar_opt<str>()? ?? { fail TrialFailed { reason: "no user found for that address" } }
+    let devices = push_devices(user_id)?
+    if devices.is_empty() {
+        let disabled = sql"SELECT COUNT(*) FROM push_device WHERE user_id = $user_id".scalar<i64>()?
+        let what = if disabled > 0 { "this account has $disabled disabled iOS device(s)" } else { "no registered iOS devices for this account" }
+        fail TrialFailed { reason: "$what; open Solace Calendar or Solace Mail while signed in" }
+    }
+    let alert = reminder_alert("manual-test", "", "", solace.now().seconds())
+    alert.collapse_id = "test:$user_id"
+    let sent: u64 = 0
+    let last_error = "APNs did not accept a test push"
+    for device in devices {
+        if std.sys.Clock.now() >= until { fail TrialFailed { reason: "the test push timed out" } }
+        try {
+            send_to_device(key, device, alert, until)?
+            sent += 1
+            std.Log.info("Test push accepted", [.Str("bundle", device.bundle_id)])
+        } catch { Refused { reason } => last_error = reason }
+    }
+    if sent == 0 { fail TrialFailed { reason: last_error } }
+    std.Log.info("Test push delivered", [.Uint("sent", sent)])
+}
+
+/// A sample reminder email; it needs no database.
+pub fn send_test_email(recipient: str) needs { solace.Settings, solace.System, std.Log } fails { TrialFailed } {
+    let .Some(mailer) = solace.Settings.config().mailer else { fail TrialFailed { reason: "email service not configured" } }
+    let start = solace.now().plus_minutes(SAMPLE_STARTS)
+    let event = solace.email.ReminderEvent { id: "manual-test-event", start, end: start.plus_minutes(SAMPLE_LASTS), all_day: false, timezone: "Europe/Amsterdam" }
+    let message = solace.email.event_reminder(event, SAMPLE_NOTICE, mailer.from)
+    // Untagged, so its arrival is pushed like any new mail.
+    message.message_id = .None
+    let id = try { solace.stalwart.submit(mailer, recipient, message)? } catch {
+        solace.stalwart.Failed { reason } => fail TrialFailed { reason: "failed to send test email with Stalwart: $reason" },
+    }
+    std.Log.info("Test email queued", [.Str("submission", id)])
+}

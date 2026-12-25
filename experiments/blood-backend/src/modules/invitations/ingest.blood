@@ -1,0 +1,88 @@
+/// Background mail sync: every ICS part of new mail becomes a staged copy, and no scheduling mail is sent.
+namespace solace.invitations
+
+const CALENDAR_TYPES: [str; 5] = ["text/calendar", "text/x-vcalendar", "application/ics", "application/ical", "application/x-ical"]
+
+/// A JMAP `Email` as mail sync fetches it.
+pub struct MailEmail {
+    pub id: str,
+    pub body_structure: Option<BodyPart> = .None,
+    /// Each decoded text part's id and text, in the order the server lists them.
+    pub body_values: Vec<(str, str)> = [],
+}
+pub struct BodyPart {
+    pub part_id: Option<str> = .None,
+    pub media_type: Option<str> = .None,
+    pub name: Option<str> = .None,
+    pub sub_parts: Vec<BodyPart> = [],
+}
+
+/// An absent or null member is empty; `None` for one that is not text.
+priv fn text_member(o: std.json.Value, name: str) -> Option<Option<str>> {
+    let found = o.get_view(name) ?? { return .Some(.None) }
+    if found.is_null() { .Some(.None) } else { .Some(.Some(found.as_str()?)) }
+}
+
+priv fn read_part(o: std.json.Value) -> Option<BodyPart> {
+    if !o.is_object() { return .None }
+    let part = BodyPart { part_id: text_member(o, "partId")?, media_type: text_member(o, "type")?, name: text_member(o, "name")? }
+    if o.get_view("subParts") is .Some(list) {
+        if !list.is_array() { return .None }
+        for item in solace.jmap.items(list) { part.sub_parts.push(read_part(item)?) }
+    }
+    .Some(part)
+}
+
+/// Reads one record of an `Email/get` answer; `None` for one of another shape, which mail sync leaves out.
+pub fn MailEmail.read(record: std.json.Value) -> Option<MailEmail> {
+    let id = record.get_view("id") ?? { return .None }
+    let email = MailEmail { id: id.as_str()? }
+    if record.get_view("bodyStructure") is .Some(structure) { if !structure.is_null() { email.body_structure = .Some(read_part(structure)?) } }
+    if record.get_view("bodyValues") is .Some(values) {
+        if !values.is_object() { return .None }
+        for (part, val) in solace.jmap.entries(values) { if solace.text_at(val, "/value") is .Some(text) { email.body_values.push((part.clone(), text)) } }
+    }
+    .Some(email)
+}
+
+priv fn is_calendar_part(part: BodyPart) -> bool {
+    let media = part.media_type ?? ""
+    let end = std.text.find(media, ";") ?? media.len()
+    let kind = own_form(media[0..end].clone())
+    for known in CALENDAR_TYPES { if kind == known { return true } }
+    let name = own_form(part.name ?? "")
+    name.ends_with(".ics") || name.ends_with(".ical")
+}
+priv fn collect_calendar_parts(part: BodyPart, mut ids: Vec<str>) {
+    if part.part_id is .Some(id) { if !id.is_empty() && is_calendar_part(part) && !ids.contains(id) { ids.push(id.clone()) } }
+    for sub in part.sub_parts { collect_calendar_parts(sub, mut ids) }
+}
+
+/// The calendar parts first, then any other text that holds a calendar, whole-number part ids before the rest.
+fn ics_payloads(email: MailEmail) -> Vec<str> {
+    let wanted: Vec<str> = []
+    if email.body_structure is .Some(part) { collect_calendar_parts(part, mut wanted) }
+    let numbered: Vec<(u32, str)> = []
+    let named: Vec<str> = []
+    for (id, _) in email.body_values {
+        if solace.ics.array_index(id) is .Some(n) { numbered.push((n, id.clone())) } else { named.push(id.clone()) }
+    }
+    numbered.sort_by_key({ entry => entry.0 })
+    for (_, id) in numbered { if !wanted.contains(id) { wanted.push(id.clone()) } }
+    for id in named { if !wanted.contains(id) { wanted.push(id.clone()) } }
+    let out: Vec<str> = []
+    for id in wanted {
+        let found = email.body_values.find { entry => entry.0 == id } ?? { continue }
+        let text = contract.js_trim(found.1)
+        if std.text.ascii_upper_str(text).contains("BEGIN:VCALENDAR") { out.push(text) }
+    }
+    out
+}
+
+/// Stages every invitation in these emails of `user_id`; what could not be read is in the summary's errors.
+pub fn ingest_from_emails(user_id: str, emails: Vec<MailEmail>) -> InvitationImportSummary
+    needs { sql.Db, solace.subscriptions.Process, std.Log, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let files: Vec<Source> = []
+    for email in emails { for ics in move ics_payloads(email) { files.push(Source { id: "Message ${email.id}", ics }) } }
+    import_files(user_id, emails.len(), files, Import { sealed: by_uid([]) })?
+}

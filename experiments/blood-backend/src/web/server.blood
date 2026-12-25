@@ -1,0 +1,137 @@
+/// Connects Blood's HTTP server to the route table.
+namespace solace.web
+
+/// The largest body a handler accepts.
+pub const BODY_LIMIT: u64 = 4_500_000
+/// The server cuts a body off here, with a plain 413 of its own.
+pub const HARD_BODY_LIMIT: u64 = 8_000_000
+
+/// `%2F` stays inside a parameter, such as the name of a download.
+const POLICY: http.RoutePolicy = http.RoutePolicy { encoding: .Encoded, body_plan: .Worker { max_bytes: .Some(HARD_BODY_LIMIT) } }
+
+/// The liveness probe is answered on the event loop, so busy workers never fail it.
+const PROBE: str = "/api/health"
+
+/// Longer than the mail server may take to begin its answer.
+const RELAY_SECONDS: i64 = 300
+
+/// Where a streamed answer's own headers wait for the upstream's head.
+priv fn relay_key(meta: http.RequestMeta) -> str { "relay:${meta.request_id}" }
+
+/// Registers every route with and without a trailing slash, answers what no route matches and writes the open streams.
+pub layer Site(routes: Vec<Route>, front: Front, streams: solace.mail.Streams): http.Exchange needs { solace.Memory, std.sys.Random, std.sys.Clock, std.Log } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        for i in 0..routes.len() {
+            let r = routes[i]
+            if r.path == PROBE { continue }
+            let method = method_of(r.method)
+            // Ids are unique per pattern: odd without and even with the trailing slash.
+            let id = (i * 2 + 1).to_u32()
+            b.add(method, r.path, id, POLICY)?
+            if !r.path.contains("*") { b.add(method, "${r.path}/", id + 1, POLICY)? }
+        }
+    }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let cx = Context.read(req, "")
+        let probed = (cx.path == PROBE || cx.path == "$PROBE/") && (cx.method == "GET" || cx.method == "HEAD")
+        if !probed && allowed_methods(routes, cx.path) is .Some(allow) { cx.answer_header("allow", allow) }
+        let answer = if cx.method == "OPTIONS" {
+            http.Response.empty(204)
+        } else if front.refuses(cx) {
+            failed(mut cx, solace.AppError.forbidden("Invalid origin"))
+        } else if probed {
+            json(200, solace.health.HealthStatus { status: "ok" })
+        } else {
+            solace.fallback(mut cx)
+        }
+        http.Outcome.Reply(front.finish(cx, answer))
+    }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { streams.take(meta.conn_id.raw(), mut out) }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { streams.leave(meta.conn_id.raw()) }
+    /// A streamed answer keeps only its type and caching, so no other upstream header reaches the client.
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        let .Some(own) = solace.Memory.recall(relay_key(meta)) else { return }
+        solace.Memory.forget(relay_key(meta))
+        let headers = http.ClientHeaders.new()
+        for name in ["content-type", "cache-control"] { if head.headers.get(name) is .Some(value) { headers.set(name, value) ?? () } }
+        for p in header_pairs(own) { headers.append(p.name, p.value) ?? () }
+        head.headers = headers
+    }
+}
+
+/// Whether a route pattern such as `/api/categories/{id}` covers a path.
+priv fn covers(pattern: str, path: str) -> bool {
+    let (left, right) = (solace.split(pattern, '/'), solace.split(path, '/'))
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() {
+        if left[i].starts_with("{") { if right[i].is_empty() { return false } } else if left[i] != right[i] { return false }
+    }
+    true
+}
+
+/// The methods of the most specific pattern that covers a path, for `Allow`.
+pub fn allowed_methods(routes: Vec<Route>, path: str) -> Option<str> {
+    let best: str = ""
+    for r in routes {
+        if covers(r.path, path) && (best.is_empty() || solace.split(r.path, '{').len() < solace.split(best, '{').len()) { best = r.path.clone() }
+    }
+    if best.is_empty() { return .None }
+    let out: str = ""
+    for method in ["GET", "POST", "PUT", "DELETE", "PATCH"] {
+        for r in routes {
+            if r.path != best || r.method != method { continue }
+            if !out.is_empty() { out.push(",") }
+            out.push(if method == "GET" { "GET,HEAD" } else { method })
+        }
+    }
+    .Some(out)
+}
+
+pub fn method_of(name: str) -> http.Method {
+    match name { "HEAD" => .Head, "POST" => .Post, "PUT" => .Put, "PATCH" => .Patch, "DELETE" => .Delete, _ => .Get }
+}
+
+/// Runs one matched request on a worker thread with its own pooled connection.
+pub layer Worker(routes: Vec<Route>, front: Front, pool: sql.pg.Pool, streams: solace.mail.Streams): http.WorkerHandler
+    needs { solace.Settings, solace.Memory, solace.auth.CookieJar, solace.auth.Hasher, native.Native, solace.subscriptions.Process, solace.mail.Process, std.tasks.Tasks, std.Log, solace.System } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let route = routes[(meta.route_id.to_u64() - 1) / 2]
+        let cx = Context.read(req, route.path)
+        let answer = if front.refuses(cx) {
+            failed(mut cx, solace.AppError.forbidden("Invalid origin"))
+        } else {
+            provide { sql.pg.Pooled(pool) } { answered(mut cx, route) }
+        }
+        let ready = front.finish(cx, answer)
+        if cx.relay is .Some(upstream) {
+            solace.Memory.remember(relay_key(meta), ready.headers, RELAY_SECONDS)
+            return http.Outcome.Pipe { upstream }
+        }
+        let .Some(listener) = cx.listener else { return http.Outcome.Reply(ready) }
+        if cx.method == "HEAD" { return http.Outcome.Reply(ready) }
+        streams.join(meta.conn_id.raw(), listener)
+        http.Outcome.Pull { head: head_of(ready) }
+    }
+}
+
+/// The status and headers of an answer whose body follows as a stream.
+priv fn head_of(reply: http.Response) -> http.ResponseHead {
+    let headers = http.ClientHeaders.new()
+    let _ = try headers.set("content-type", reply.content_type)
+    for p in header_pairs(reply.headers) { let _ = try headers.append(p.name, p.value) }
+    http.ResponseHead { status: reply.status, headers }
+}
+
+/// The guard, then the module's handler, with every failure as the error envelope.
+priv fn answered(mut cx: Context, route: Route) -> http.Response 
+    needs { sql.Db, solace.Settings, solace.Memory, solace.auth.CookieJar, solace.auth.Hasher, native.Native, solace.subscriptions.Process, solace.mail.Process, std.tasks.Tasks, std.Log, solace.System } {
+    try {
+        if cx.path.starts_with("/api/auth/") { solace.auth.prepare(mut cx)? }
+        if route.guarded { cx.user = .Some(solace.auth.require_user(mut cx)?) }
+        solace.dispatch(route.module, route.operation, mut cx)?
+    } catch {
+        solace.AppError { status, error, code, message, details, retry_after, anonymous, cause, raw } =>
+            failed(mut cx, solace.AppError { status, error, code, message, details, retry_after, anonymous, cause, raw }),
+        e => failed(mut cx, if solace.auth.is_wire_path(cx.path) { solace.auth.wire_failure(e) } else { solace.AppError.of_sql(e) }),
+    }
+}

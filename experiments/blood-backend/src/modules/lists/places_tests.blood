@@ -1,0 +1,61 @@
+namespace solace.lists
+
+test "only suggestions with a name and a place on earth are kept" {
+    let stops = std.text.join(["{\"displayLines\":[\"Stop $n\"],\"location\":{\"latitude\":1.0,\"longitude\":1.0}}" for n in 0..12], ",")
+    let odd = r#"{"displayLines":["Example Park","1 Example Lane, Example City"],"location":{"latitude":52.36,"longitude":4.88}},
+        {"displayLines":["Example Cafe"],"location":{"lat":-33.9,"lng":151.2}},{"displayLines":["Search Nearby"]},
+        {"displayLines":["Nowhere"],"location":{"latitude":91.0,"longitude":0.0}},{"displayLines":[" \n "],"location":{"latitude":1.0,"longitude":1.0}}"#
+    let found = places_in([read("{\"results\":[$odd,$stops]}")], .None)
+    assert found.len() == PLACES_MAX
+    assert found[0].name == "Example Park" && found[0].address.value == .Some("1 Example Lane, Example City")
+    assert found[0].locality.value is .None && found[0].distance_km.value is .None
+    assert found[0].latitude == 52.36 && found[0].longitude == 4.88
+    assert found[1].latitude == -33.9 && found[1].longitude == 151.2 && found[1].address.value is .None
+    assert found[2].name == "Stop 0"
+    assert places_in([read(r#"{"error":"nope"}"#)], .None).is_empty()
+}
+
+test "a place both answers list shows once with what either knows, measured from the city" {
+    let suggested = read(r#"{"results":[
+        {"displayLines":["Example Museum","1 Example Lane, Example City"],"location":{"latitude":52.0,"longitude":4.0},"structuredAddress":{"locality":"Example City"}},
+        {"displayLines":["Example Museum","1 Example Lane, Example City"],"location":{"latitude":52.0,"longitude":4.0}}]}"#)
+    let searched = read(r#"{"results":[
+        {"name":"example museum","formattedAddressLines":["1 Example Lane","Example City"],"coordinate":{"latitude":52.0004,"longitude":4.0004},"poiCategory":"Museum","structuredAddress":{"locality":"Elsewhere"}},
+        {"name":"Example Museum","formattedAddressLines":["9 Far Road","Other City"],"coordinate":{"latitude":53.0,"longitude":5.0},"poiCategory":"MovieTheater"},
+        {"name":"Example Station","coordinate":{"latitude":52.01,"longitude":4.01},"poiCategory":"EVCharger"},
+        {"name":"Example Square","formattedAddressLines":["Example City"]}]}"#)
+    let found = places_in([suggested, searched], .Some(City { name: "Example City", latitude: 52.0, longitude: 4.0 }))
+    assert found.len() == 3
+    assert found[0].locality.value == .Some("Example City") && found[0].category.value == .Some("Museum") && found[0].distance_km.value == .Some(0.0)
+    assert found[1].address.value == .Some("9 Far Road, Other City") && found[1].category.value == .Some("Movie theater")
+    assert found[1].distance_km.value == .Some(130.2)
+    assert found[2].address.value is .None && found[2].category.value == .Some("EV charger") && found[2].distance_km.value == .Some(1.3)
+}
+
+test "categories read as words" {
+    for pair in [("Museum", "Museum"), ("MovieTheater", "Movie theater"), ("NationalPark", "National park"), ("ATM", "ATM"), ("EVCharger", "EV charger"), ("RVPark", "RV park")] {
+        assert category_label(pair.0) == pair.1
+    }
+}
+
+priv fn near(zone: str) -> str {
+    let city = zone_city(zone) ?? { return "nowhere" }
+    "${city.name} ${std.text.fmt_f64_fixed(city.latitude, 4)} ${std.text.fmt_f64_fixed(city.longitude, 4)}"
+}
+
+test "a zone stands for its principal city" {
+    assert near("Europe/Amsterdam") == "Amsterdam 52.3667 4.9000"
+    assert near("america/new_york") == "New York 40.7142 -74.0064"
+    assert near("America/Sao_Paulo") == "Sao Paulo -23.5333 -46.6167"
+    assert near("America/Argentina/Buenos_Aires") == "Buenos Aires -34.6000 -58.4500"
+    assert near("UTC") == "nowhere" && near("Europe/Atlantis") == "nowhere"
+    let zones: u64 = 0
+    for line in solace.split(ZONES, '\n') {
+        let columns = solace.split(line, ' ')
+        if columns.len() != 2 { continue }
+        let city = zone_city(columns[1]) ?? continue
+        assert std.f64.abs(city.latitude) <= 90.0 && std.f64.abs(city.longitude) <= 180.0
+        zones += 1
+    }
+    assert zones == 418
+}

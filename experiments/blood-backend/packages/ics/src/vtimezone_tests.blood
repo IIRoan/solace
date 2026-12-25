@@ -1,0 +1,109 @@
+namespace solace.ics
+
+priv fn at(iso_text: str) -> i64 { (parse_date(iso_text) ?? 0) / 1000 }
+priv fn wall(text: str) -> i64 { if basic_date_time(text) is .Some(found) { found.at } else { 0 } }
+priv fn observance(daylight: bool, start: str, from: i64, to: i64, rule: str) -> Observance {
+    Observance { daylight, start: wall(start), from: from * 3600, to: to * 3600, has_rule: !rule.is_empty(), rule: yearly_rule(rule) }
+}
+
+test "European rules fold into two open-ended observances" {
+    provide { std.sys.SystemFs, SystemZones } {
+        assert changing_zone("europe/amsterdam") == .Some("Europe/Amsterdam")
+        assert vtimezone_lines("Europe/Amsterdam", at("2026-10-19T07:00:00Z") * 1000) == [
+            "BEGIN:VTIMEZONE",
+            "TZID:Europe/Amsterdam",
+            "BEGIN:DAYLIGHT",
+            "TZOFFSETFROM:+0200",
+            "TZOFFSETTO:+0200",
+            "TZNAME:CEST",
+            "DTSTART:20251018T090000",
+            "END:DAYLIGHT",
+            "BEGIN:STANDARD",
+            "TZOFFSETFROM:+0200",
+            "TZOFFSETTO:+0100",
+            "TZNAME:CET",
+            "DTSTART:20251026T030000",
+            "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU",
+            "END:STANDARD",
+            "BEGIN:DAYLIGHT",
+            "TZOFFSETFROM:+0100",
+            "TZOFFSETTO:+0200",
+            "TZNAME:CEST",
+            "DTSTART:20260329T020000",
+            "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",
+            "END:DAYLIGHT",
+            "END:VTIMEZONE",
+        ]
+    }
+}
+
+test "written components read back to the tz database" {
+    provide { std.sys.SystemFs, SystemZones } {
+        for zone in ["Europe/Amsterdam", "America/New_York", "Australia/Sydney", "Europe/Moscow"] {
+            let lines = vtimezone_lines(zone, at("2011-01-15T12:00:00Z") * 1000)
+            let files = read_file_zones(std.text.join(lines, "\n"), KEY)
+            assert files.len() == 1 && files[0].is_named(zone)
+            let probe = at("2011-01-01T00:00:00Z")
+            while probe < at("2040-01-01T00:00:00Z") {
+                let local = probe + Zone.Named(zone.clone()).offset(probe)
+                assert observed_instant(files[0].parts, local) == .Some(probe)
+                probe += (24 * 17 + 5) * 3600
+            }
+        }
+    }
+}
+
+test "BYMONTHDAY, RDATEs and eras resolve" {
+    // Fiji's tzurl.org rules: the Sunday among given month days, and RDATEs before them.
+    let earlier = observance(false, "19990228T030000", 13, 12, "")
+    earlier.dates = [wall("20130120T030000")]
+    let fiji: Vec<Observance> = [
+        observance(true, "20101024T020000", 12, 13, "FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=21,22,23,24,25,26,27;BYDAY=SU"),
+        observance(false, "20140119T020000", 13, 12, "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=18,19,20,21,22,23,24;BYDAY=SU"),
+        earlier,
+    ]
+    assert observed_instant(fiji, wall("20140829T100000")) == .Some(at("2014-08-28T22:00:00Z"))
+    assert observed_instant(fiji, wall("20131201T100000")) == .Some(at("2013-11-30T21:00:00Z"))
+    assert observed_instant(fiji, wall("20130301T100000")) == .Some(at("2013-02-28T22:00:00Z"))
+    // Exchange's multi-era custom zones: the 2007 rules end the 1671 ones.
+    let eras: Vec<Observance> = [
+        observance(false, "16711029T020000", -4, -5, "FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10"),
+        observance(true, "16710404T020000", -5, -4, "FREQ=YEARLY;BYDAY=1SU;BYMONTH=4"),
+        observance(false, "20071104T020000", -4, -5, "FREQ=YEARLY;BYDAY=1SU;BYMONTH=11"),
+        observance(true, "20070311T020000", -5, -4, "FREQ=YEARLY;BYDAY=2SU;BYMONTH=3"),
+    ]
+    assert observed_instant(eras, wall("20241101T090000")) == .Some(at("2024-11-01T13:00:00Z"))
+    assert observed_instant(eras, wall("20060415T090000")) == .Some(at("2006-04-15T13:00:00Z"))
+    // Two offsets in one year without any rule only sketch a pattern.
+    let bare: Vec<Observance> = [observance(false, "16711029T020000", -4, -5, ""), observance(true, "16710404T020000", -5, -4, "")]
+    assert observed_instant(bare, wall("20240715T090000")) is .None
+}
+
+test "skipped wall times keep the offset before the jump" {
+    let europe: Vec<Observance> = [
+        observance(false, "19701025T030000", 2, 1, "FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU"),
+        observance(true, "19700329T020000", 1, 2, "FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU"),
+    ]
+    let cases = [
+        ("20260329T013000", "2026-03-29T00:30:00Z"),
+        ("20260329T020000", "2026-03-29T01:00:00Z"),
+        ("20260329T023000", "2026-03-29T01:30:00Z"),
+        ("20260329T030000", "2026-03-29T01:00:00Z"),
+        ("20261025T023000", "2026-10-25T00:30:00Z"),
+        ("20261025T030000", "2026-10-25T02:00:00Z"),
+    ]
+    for (local, utc) in cases { assert observed_instant(europe, wall(local)) == .Some(at(utc)) }
+}
+
+test "malformed weekdays read as no rule" {
+    for day in ["☃", "1☃", "€", "-1ŞU", ""] { assert yearly_rule("FREQ=YEARLY;BYDAY=$day") is .None }
+}
+
+test "a zone that stopped changing ends its patterns" {
+    provide { std.sys.SystemFs, SystemZones } {
+        let lines = std.text.join(vtimezone_lines("Europe/Moscow", at("2012-06-01T00:00:00Z") * 1000), "\n")
+        assert std.text.contains(lines, "TZOFFSETTO:+0300")
+        assert !std.text.contains(lines, "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\n")
+        for steady in ["Asia/Tokyo", "UTC", "+01:00"] { assert changing_zone(steady) is .None }
+    }
+}

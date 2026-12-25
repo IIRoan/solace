@@ -1,0 +1,31 @@
+/// When a reminder fires, and its wall-clock time in the event's zone.
+namespace solace.notifications
+
+@derive(Eq, Show)
+pub struct Schedule {
+    pub at: solace.Instant,
+    /// `YYYY-MM-DDTHH:mm:ss` in `timezone`.
+    pub local: str,
+    pub timezone: str,
+}
+
+const MINUTE_MS: i64 = 60_000
+
+/// `minutes` before `start`, or the next minute when that has passed; `None` for an event that has started.
+fn due(start: solace.Instant, minutes: i64, now: solace.Instant) -> Option<solace.Instant> {
+    if !start.is_after(now) { return .None }
+    let lead = start.plus_minutes(-minutes).ms
+    let at = lead - solace.floor_mod(lead, MINUTE_MS)
+    // The database refuses a reminder that is not after its own creation.
+    if at > now.ms { return .Some(solace.Instant { ms: at }) }
+    .Some(solace.Instant { ms: now.ms - solace.floor_mod(now.ms, MINUTE_MS) + MINUTE_MS })
+}
+
+/// [[due]] with its local time in the event's zone.
+pub fn schedule(start: solace.Instant, minutes: i64, zone: str, now: solace.Instant) -> Option<Schedule> needs { std.sys.Fs } fails { solace.AppError } {
+    let at = due(start, minutes, now) ?? { return .None }
+    let timezone = solace.zones.resolve(.Some(zone.clone()))
+    let rules = solace.zones.load(timezone) ?? { fail solace.AppError.internal("a reminder in an unknown time zone") }
+    let wall = solace.Instant { ms: solace.recurrence.to_wall_clock(at.ms, .Some(rules)) }
+    .Some(Schedule { at, local: wall.iso()[0..19].clone(), timezone })
+}

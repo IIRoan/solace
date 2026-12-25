@@ -1,0 +1,76 @@
+/// The private avatar bucket, reached with presigned path-style S3 requests; it holds only re-encoded WebP variants.
+namespace solace.storage
+
+/// Square edge lengths stored for every picture; the largest is also the upload size.
+pub const VARIANT_SIZES: [i32; 5] = [32, 64, 128, 256, 512]
+const PRESIGNED_SECONDS: i64 = 60
+/// An account's row stays locked while its five objects are written, so each request gets only this long.
+const REQUEST_MS: u64 = 6_000
+
+/// One encoded variant, ready to store.
+pub struct Variant { pub size: i32, pub bytes: Vec<u8> }
+
+priv fn bucket() -> solace.Bucket needs { solace.Settings } fails { solace.AppError } {
+    solace.Settings.config().avatar_bucket ?? { fail solace.AppError.upstream(503, "Profile picture uploads are not available right now.") }
+}
+
+/// The URL with an AWS Signature Version 4 in its query, for a path that needs no escaping.
+pub fn presign(b: solace.Bucket, method: str, origin: str, path: str, at: solace.Instant, seconds: i64) -> str {
+    let host = origin[(std.text.find(origin, "://") ?? 0) + 3..origin.len()].clone()
+    let written = std.text.replace(std.text.replace(at.iso(), "-", ""), ":", "")
+    let day = written[0..8].clone()
+    let stamp = "${written[0..15]}Z"
+    let scope = "$day/${b.r#region}/s3/aws4_request"
+    let query = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=${solace.auth.encode_component("${b.access_key_id}/$scope")}&X-Amz-Date=$stamp&X-Amz-Expires=$seconds&X-Amz-SignedHeaders=host"
+    let request = "$method\n$path\n$query\nhost:$host\n\nhost\nUNSIGNED-PAYLOAD"
+    let text = "AWS4-HMAC-SHA256\n$stamp\n$scope\n${solace.sha256_hex(request)}"
+    let key = std.crypto.hmac_sha256("AWS4${b.secret_access_key}", day)
+    for part in [b.r#region.clone(), "s3", "aws4_request"] { key = std.crypto.hmac_sha256(key, part) }
+    "$origin$path?$query&X-Amz-Signature=${std.enc.hex_32(std.crypto.hmac_sha256(key, text))}"
+}
+
+/// Any status is an answer; a request that got none is a failure.
+priv fn request(method: http.Method, name: str, avatar_id: str, size: i32, body: http.ClientBody) -> http.ClientResponse
+    needs { solace.Settings, solace.System } fails { solace.AppError } {
+    let b = bucket()?
+    let origin = solace.web.http_origin(b.endpoint) ?? { fail solace.AppError.internal("the avatar bucket's endpoint is not a URL") }
+    let url = presign(b, name, origin, "/${b.name}/avatars/$avatar_id/$size.webp", solace.now(), PRESIGNED_SECONDS)
+    let timeout = http.ClientTimeout { connect_ms: REQUEST_MS, headers_ms: REQUEST_MS, total_ms: REQUEST_MS, idle_ms: REQUEST_MS }
+    let wanted = http.ClientRequest { method, url, body: body.clone(), timeout }
+    if name == "PUT" { wanted.headers.set("Content-Type", "image/webp") ?? () }
+    try { solace.fetch.internal(wanted)? } catch { e => fail solace.AppError.internal("avatar bucket $name failed: ${e.text()}") }
+}
+
+priv fn refused(name: str, status: u16) -> solace.AppError { solace.AppError.internal("avatar bucket $name answered $status") }
+
+/// Writes every variant; a failed write is reported once the others have been tried.
+pub fn store(avatar_id: str, move variants: Vec<Variant>) needs { solace.Settings, solace.System } fails { solace.AppError } {
+    let failure: Option<solace.AppError> = .None
+    for v in move variants {
+        try {
+            let answer = request(.Put, "PUT", avatar_id, v.size, .Bytes { data: v.bytes })?
+            if !answer.is_ok() { fail refused("PUT", answer.status) }
+        } catch { e => { failure = .Some(e) } }
+    }
+    if move failure is .Some(e) { fail e }
+}
+
+/// One variant's bytes, unless the bucket has no such object.
+pub fn read(avatar_id: str, size: i32) -> Option<Vec<u8>> needs { solace.Settings, solace.System } fails { solace.AppError } {
+    let answer = request(.Get, "GET", avatar_id, size, .Empty)?
+    if answer.status == 404 { return .None }
+    if !answer.is_ok() { fail refused("GET", answer.status) }
+    .Some(answer.body)
+}
+
+/// Deletes every variant; missing objects are fine.
+pub fn delete(avatar_id: str) needs { solace.Settings, solace.System } fails { solace.AppError } {
+    let failure: Option<solace.AppError> = .None
+    for size in VARIANT_SIZES {
+        try {
+            let answer = request(.Delete, "DELETE", avatar_id, size, .Empty)?
+            if !answer.is_ok() && answer.status != 404 { fail refused("DELETE", answer.status) }
+        } catch { e => { failure = .Some(e) } }
+    }
+    if move failure is .Some(e) { fail e }
+}

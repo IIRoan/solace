@@ -1,0 +1,72 @@
+/// Requests to the sites Lists reads. None of them is stored or logged.
+namespace solace.lists
+
+const PAGE_BYTES: u64 = 4_194_304
+const JSON_BYTES: u64 = 1_048_576
+const IMAGE_BYTES: u64 = 10_485_760
+/// Sharp on a high-density screen at the largest size an idea's picture is shown.
+const IMAGE_WIDTH: u32 = 720
+const IMAGE_HEIGHT: u32 = 1080
+/// A picture this long as a `data:` URL still fits in a sealed idea beside its notes.
+const IMAGE_BUDGET: u32 = 280_000
+
+pub fn unreadable() -> solace.AppError { solace.AppError.field("That page could not be read.", "url") }
+
+pub fn link_error(failure: solace.fetch.Failure) -> solace.AppError {
+    match failure {
+        .InvalidUrl | .UnsupportedScheme => solace.AppError.field("Paste a web link that starts with http or https.", "url"),
+        .PrivateNetworkHost => solace.AppError.field("Links to private networks are not allowed.", "url"),
+        .Timeout => solace.AppError.field("That page took too long to answer.", "url"),
+        .ResponseTooLarge => solace.AppError.field("That page is too large to read.", "url"),
+        .TooManyRedirects | .RedirectWithoutLocation | .RequestFailed => unreadable(),
+    }
+}
+
+/// A GET with the browser headers pages expect, beside `extra`.
+pub fn get(url: str, accept: str, max_bytes: u64, extra: [(str, str)]) -> Vec<u8> needs { solace.fetch.Outside } fails { solace.AppError } {
+    let request = http.ClientRequest.get(url)
+    for h in extra { request.headers.set(h.0, h.1) ?? () }
+    request.headers.set("user-agent", solace.fetch.BROWSER_USER_AGENT) ?? ()
+    request.headers.set("accept", accept) ?? ()
+    request.headers.set("accept-language", "en-US,en;q=0.9") ?? ()
+    let answer = try { solace.fetch.Outside.send(move request, solace.fetch.Limits { max_bytes })? } catch { failure => fail link_error(failure) }
+    if !answer.is_ok() { fail unreadable() }
+    answer.body
+}
+
+pub fn get_json(url: str, accept: str) -> Option<std.json.Value> needs { solace.fetch.Outside } {
+    let body = get(url, accept, JSON_BYTES, []) ?? { return .None }
+    (try std.json.Value.parse_bytes(body)).ok()
+}
+
+/// One call to a site's API, a POST when it has a body, following no redirects.
+pub fn call(url: str, headers: [(str, str)], body: Option<str>, max_bytes: u64) -> Option<http.ClientResponse> needs { solace.fetch.Outside } {
+    let request = http.ClientRequest.get(url)
+    if body is .Some(text) {
+        request.method = .Post
+        request.body = .Text { data: text.clone() }
+    }
+    for h in headers { request.headers.set(h.0, h.1) ?? { return .None } }
+    (try solace.fetch.Outside.send(move request, solace.fetch.Limits { max_bytes, max_redirects: 0 })).ok()
+}
+
+/// The JSON a site answered with, unless it refused.
+pub fn json_of(answer: http.ClientResponse) -> Option<std.json.Value> {
+    if !answer.is_ok() { return .None }
+    (try std.json.Value.parse_bytes(answer.body)).ok()
+}
+
+/// The image within `width`×`height` as a WebP `data:` URL, made smaller when it is too detailed for `budget`.
+pub fn shrink(image: [u8], width: u32, height: u32, budget: u32) -> Option<str> needs { native.Native } {
+    let input = std.bytes.Bytes.new()
+    for number in [width, height, budget] { input.push_u32_le(number) }
+    input.push_bytes(image)
+    let url = native.Native.run("picture.shrink", input.view_of()) ?? { return .None }
+    .Some(std.text.from_utf8_lossy(url))
+}
+
+/// An idea's picture or a search row's poster, so viewers never contact image hosts.
+pub fn picture(url: str, width: u32, height: u32) -> Option<str> needs { solace.fetch.Outside, native.Native } {
+    let image = get(url, "image/avif,image/webp,image/png,image/jpeg,image/*", IMAGE_BYTES, []) ?? { return .None }
+    shrink(image, width, height, IMAGE_BUDGET)
+}

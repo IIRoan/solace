@@ -1,0 +1,75 @@
+/// Passkeys through the whole API, as far as it goes without an authenticator; the ceremonies themselves run in the process tests.
+namespace solace.auth
+
+priv fn give_passkey(app: solace.web.App, who: solace.web.Client, id: str) needs { solace.System } fails { sql.Error } {
+    app.run(sql"""
+        INSERT INTO passkey (id, name, "publicKey", "userId", "credentialID", counter, "deviceType", "backedUp", transports, "createdAt")
+        VALUES ($id, 'Phone', 'key', ${who.id}, ${"credential-$id"}, 0, 'multiDevice', true, 'internal,hybrid', now())
+        """)?
+}
+priv fn stepped_up(app: solace.web.App, who: solace.web.Client) -> solace.web.Client needs { solace.System, native.Native, std.tasks.Tasks } {
+    let session = app.send(who, "GET", "/api/auth/get-session", "").at("/session/id")
+    who.with("${who.cookie}; ${solace.split(Cookies.new(app.config).step_up(who.id, session, solace.now().seconds()), ';')[0]}")
+}
+
+test "passkeys are offered, listed, renamed and removed by their owner" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob, id) = (app.account()?, app.account()?, solace.cuid())
+        let register = "/api/auth/passkey/generate-register-options"
+        let first = app.send(ada, "GET", register, "")
+        assert first.at("/rp/name") == "Solace" && first.at("/user/name") == ada.email && first.at("/excludeCredentials") == "[]" && !first.cookie().is_empty()
+        assert app.send(solace.web.guest(), "GET", register, "").status == 401
+        give_passkey(app, ada, id)?
+        // From now on every change needs the passkey itself.
+        assert app.send(ada, "GET", register, "").at("/code") == "PASSKEY_STEP_UP_REQUIRED" && app.send(ada, "POST", "/api/auth/passkey/delete-passkey", "{'id':'$id'}").at("/code") == "PASSKEY_STEP_UP_REQUIRED"
+        let verified = stepped_up(app, ada)
+        let next = app.send(verified, "GET", register, "")
+        assert next.at("/excludeCredentials/0/id") == "credential-$id" && next.at("/excludeCredentials/0/transports") == "[\"internal\",\"hybrid\"]" && next.at("/challenge") != first.at("/challenge")
+        assert app.send(ada, "GET", "/api/auth/passkey/list-user-passkeys", "").at("/0/id") == id && app.send(bob, "GET", "/api/auth/passkey/list-user-passkeys", "").text == "[]"
+        assert app.send(bob, "POST", "/api/auth/passkey/update-passkey", "{'id':'$id','name':'Mine'}").status == 401 && app.send(bob, "POST", "/api/auth/passkey/delete-passkey", "{'id':'$id'}").status == 401
+        assert app.send(verified, "POST", "/api/auth/passkey/update-passkey", "{'id':'$id','name':'Laptop'}").at("/passkey/name") == "Laptop"
+        assert app.send(verified, "POST", "/api/auth/passkey/delete-passkey", "{'id':'none'}").status == 404 && app.send(verified, "POST", "/api/auth/passkey/delete-passkey", "{'id':'$id'}").at("/status") == "true"
+        assert app.count(sql"SELECT 1 FROM passkey WHERE \"userId\" = ${ada.id}")? == 0
+    }
+}
+
+test "a challenge is used once and only for its own ceremony" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, id) = (app.account()?, solace.cuid())
+        give_passkey(app, ada, id)?
+        let guest = solace.web.guest()
+        let offered = app.send(guest, "GET", "/api/auth/passkey/generate-authenticate-options", "")
+        // Whoever is not signed in learns no credential, and gets a challenge in a cookie.
+        assert offered.status == 200 && offered.at("/allowCredentials") == "null" && !offered.cookie().is_empty()
+        let holder = guest.with(offered.cookie())
+        let (verify, answer) = ("/api/auth/passkey/verify-authentication", "{'response':{'id':'credential-$id','response':{}}}")
+        assert app.send(guest, "POST", verify, answer).status == 400
+        let wrong = app.send(holder, "POST", verify, answer)
+        assert wrong.at("/code") == "AUTHENTICATION_FAILED" && wrong.cookie().is_empty()
+        assert app.send(holder, "POST", verify, answer).at("/code") != "AUTHENTICATION_FAILED"
+        // A challenge to sign in registers nothing.
+        let other = app.account()?
+        let sign_in = app.send(other, "GET", "/api/auth/passkey/generate-authenticate-options", "")
+        let mixed = app.send(other.with("${other.cookie}; ${sign_in.cookie()}"), "POST", "/api/auth/passkey/verify-registration", "{'response':{}}")
+        assert mixed.status == 400 && app.count(sql"SELECT 1 FROM passkey WHERE \"userId\" = ${other.id}")? == 0
+    }
+}
+
+test "a session is freshened for passkey setup, and a step-up is not handed out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let fresh = app.send(ada, "POST", "/api/auth/passkey-bridge/freshen-session", "{}")
+        assert fresh.at("/ok") == "true" && app.send(ada.with(fresh.cookie()), "GET", "/api/auth/get-session", "").at("/user/id") == ada.id
+        assert app.send(ada, "POST", "/api/auth/passkey-bridge/complete-step-up", "{}").at("/code") == "PASSKEY_STEP_UP_REQUIRED"
+        let session = app.send(ada, "GET", "/api/auth/get-session", "").at("/session/id")
+        app.run(sql"INSERT INTO verification (id, identifier, value, expires_at, created_at, updated_at) VALUES (${solace.cuid()}, ${bridge_step_up(session)}, ${ada.id}, now() + interval '1 minute', now(), now())")?
+        let taken = std.tasks.for_n_bounded<u16>(6, 6, |_i| app.send(ada, "POST", "/api/auth/passkey-bridge/complete-step-up", "{}").status)
+        assert taken.count { s => s == 200 } == 1 && taken.count { s => s != 200 && s != 403 } == 0
+    }
+}

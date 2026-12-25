@@ -1,0 +1,119 @@
+/// Stalwart's registry: mailbox lifecycle runs as the provisioner, a mailbox's keys and settings with its owner's bearer.
+namespace solace.stalwart
+
+/// The registry capabilities; mail capabilities are never requested with the provisioning token.
+const REGISTRY: [str; 2] = ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"]
+
+pub enum AdminError {
+    Unreachable, NotJson, Status { code: u16 }, LoginRejected, OwnerAuthRefused, PolicyDrift, ExpiredKey,
+    MissingMethod { name: str }, Failed { message: str },
+}
+
+pub fn AdminError.text(e: AdminError) -> str {
+    match e {
+        .Unreachable => "Stalwart request failed.",
+        .NotJson => "Stalwart returned a response that is not JSON.",
+        .Status { code } => "Stalwart admin JMAP request failed with status $code.",
+        .LoginRejected => "Stalwart rejected mailbox authentication.",
+        .OwnerAuthRefused => "Stalwart refused owner authorization.",
+        .PolicyDrift => "Stalwart mailbox metadata differs from the committed policy.",
+        .ExpiredKey => "Stalwart committed public key has expired.",
+        .MissingMethod { name } => "Stalwart JMAP response did not include $name.",
+        .Failed { message } => message.clone(),
+    }
+}
+priv fn failed(message: str) -> AdminError { .Failed { message: message.clone() } }
+
+/// Calls made with one bearer.
+pub struct Admin { priv token: str }
+
+pub fn Admin.provisioner(config: solace.Config) -> Admin { Admin { token: solace.trim(config.provision_token) } }
+pub fn Admin.owner(token: str) -> Admin { Admin { token: token.clone() } }
+
+pub fn base_url(config: solace.Config) -> str {
+    let end = config.stalwart_base_url.len()
+    while end > 0 && config.stalwart_base_url.byte(end - 1) == '/' { end -= 1 }
+    config.stalwart_base_url[0..end].clone()
+}
+
+priv fn post(move request: http.ClientRequest) -> http.ClientResponse needs { solace.Settings, solace.System } fails { AdminError } {
+    send(move request) ?? { fail AdminError.Unreachable }
+}
+
+/// One JMAP request; the answer is the parsed envelope.
+pub fn Admin.request(a: Admin, using: [str], move calls: Vec<std.json.Value>) -> std.json.Value needs { solace.Settings, solace.System } fails { AdminError } {
+    let url = "${base_url(solace.Settings.config())}/jmap/"
+    let request = http.ClientRequest.post(url).with_json_body(solace.jmap.request(using, move calls)).with_bearer(a.token) ?? { fail AdminError.Unreachable }
+    let answer = send_in(.Provisioner, move request) ?? { fail AdminError.Unreachable }
+    if !answer.is_ok() { fail AdminError.Status { code: answer.status } }
+    envelope(std.json.Value.parse(std.bytes.to_str(answer.body) ?? "") ?? { fail AdminError.NotJson })
+}
+
+/// One registry call and its result's arguments.
+pub fn Admin.call(a: Admin, method: str, arguments: std.json.Value) -> std.json.Value needs { solace.Settings, solace.System } fails { AdminError } {
+    let answer = a.request(REGISTRY, [solace.jmap.call(method, arguments, "c1")])?
+    result_of(answer, method)?
+}
+
+priv fn result_of(answer: std.json.Value, method: str) -> std.json.Value fails { AdminError } {
+    solace.jmap.result(answer, method) ?? { fail AdminError.MissingMethod { name: method.clone() } }
+}
+
+/// The `list` of a `/get`.
+pub fn Admin.get(a: Admin, method: str, arguments: std.json.Value) -> Vec<std.json.Value> needs { solace.Settings, solace.System } fails { AdminError } {
+    solace.jmap.items(solace.jmap.pointer(a.call(method, arguments)?, "/list"))
+}
+
+/// Only the known fields, and an empty envelope when any of them has the wrong shape.
+pub fn envelope(value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for key in ["methodResponses", "primaryAccounts", "accounts", "eventSourceUrl", "uploadUrl"] {
+        let .Some(field) = value.get_view(key) else { continue }
+        let valid = match key {
+            "methodResponses" => field.is_array() && all_responses(field),
+            "primaryAccounts" => field.is_object() && all_texts(field),
+            "accounts" => field.is_object(),
+            _ => field.is_str(),
+        }
+        if !valid { return solace.jmap.object([]) }
+        out.push(key, field)
+    }
+    out.finish()
+}
+priv fn all_responses(list: std.json.Value) -> bool {
+    for response in solace.jmap.items(list) {
+        if response.len() != 3 || !solace.jmap.pointer(response, "/0").is_str() || !solace.jmap.pointer(response, "/1").is_object() || !solace.jmap.pointer(response, "/2").is_str() { return false }
+    }
+    true
+}
+priv fn all_texts(object: std.json.Value) -> bool {
+    for (_, value) in solace.jmap.entries(object) { if !value.is_str() { return false } }
+    true
+}
+
+/// JavaScript truthiness for the error objects of a `/set` answer.
+priv fn truthy(value: std.json.Value) -> bool {
+    match value { .Null => false, .Bool { value: b } => b, .Str { value: s } => !s.is_empty(), .Number { .. } => value.as_f64() != .Some(0.0), _ => true }
+}
+
+/// The description of a `/set` error, unless it is empty.
+priv fn description_of(error: std.json.Value) -> Option<str> {
+    let text = solace.text_at(error, "/description") ?? ""
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+/// The member of `object` called `id`, which may hold any characters.
+priv fn member(object: std.json.Value, id: str) -> std.json.Value { object.get(id) ?? .Null }
+
+/// `notUpdated[id]` fails with its description, and an `updated` without the id is unacknowledged.
+priv fn acknowledged(result: std.json.Value, id: str, refused: str, unacknowledged: str) fails { AdminError } {
+    let error = member(solace.jmap.pointer(result, "/notUpdated"), id)
+    if truthy(error) { fail failed(description_of(error) ?? refused.clone()) }
+    if solace.jmap.pointer(result, "/updated").get_view(id) is .None { fail failed(unacknowledged) }
+}
+
+/// `{"update": {id: patch}}`, scoped to `account` when one is given.
+priv fn update(account: Option<str>, id: str, patch: std.json.Value) -> std.json.Value {
+    let change = ("update", solace.jmap.object([(id.clone(), patch.clone())]))
+    if account is .Some(a) { solace.jmap.object([("accountId", solace.jmap.text(a)), change]) } else { solace.jmap.object([change]) }
+}

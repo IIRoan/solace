@@ -1,0 +1,7 @@
+/// Transactions whose reads all see the same data.
+namespace solace
+
+/// The first statement inside `sql.tx`: one read-only snapshot for everything after it.
+pub fn read_snapshot() needs { sql.Db } fails { sql.Error } {
+    let _ = sql"SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY".exec()?
+}

@@ -1,0 +1,226 @@
+/// UTC instants as `TIMESTAMP(3)` columns store them and `toISOString()` writes them.
+namespace solace
+
+pub const DEFAULT_TIMEZONE: str = "Europe/Amsterdam"
+const DAY_MS: i64 = 86_400_000
+
+/// Epoch milliseconds.
+@derive(Copy, Eq, Show)
+pub struct Instant { pub ms: i64 }
+
+pub fn now() -> Instant needs { std.sys.Clock } { Instant { ms: std.time.wall_ns() / 1_000_000 } }
+
+pub fn Instant.plus_seconds(t: Instant, n: i64) -> Instant { Instant { ms: t.ms + n * 1000 } }
+pub fn Instant.plus_minutes(t: Instant, n: i64) -> Instant { t.plus_seconds(n * 60) }
+pub fn Instant.plus_days(t: Instant, n: i64) -> Instant { Instant { ms: t.ms + n * DAY_MS } }
+pub fn Instant.seconds(t: Instant) -> i64 { floor_div(t.ms, 1000) }
+pub fn Instant.is_before(t: Instant, other: Instant) -> bool { t.ms < other.ms }
+pub fn Instant.is_after(t: Instant, other: Instant) -> bool { t.ms > other.ms }
+
+pub fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b != 0 && ((a < 0) != (b < 0)) { q - 1 } else { q }
+}
+pub fn floor_mod(a: i64, b: i64) -> i64 { a - floor_div(a, b) * b }
+
+/// Decimal digits with leading zeros.
+pub fn push_padded(mut s: str, n: i64, width: u64) {
+    let digits: str = "$n"
+    for _ in digits.len()..std.num.max(width, digits.len()) { s.push("0") }
+    s.push(digits)
+}
+
+priv fn write_date_time(year: i64, t: Instant, separator: str) -> str {
+    let rest = floor_mod(t.ms, DAY_MS)
+    let d = t.date()
+    let out: str = if year < 0 { "-" } else { "" }
+    push_padded(mut out, if year < 0 { -year } else { year }, 4)
+    out.push("-")
+    push_padded(mut out, d.month.to_i64(), 2)
+    out.push("-")
+    push_padded(mut out, d.day.to_i64(), 2)
+    out.push(separator)
+    push_padded(mut out, rest / 3_600_000, 2)
+    out.push(":")
+    push_padded(mut out, rest / 60_000 % 60, 2)
+    out.push(":")
+    push_padded(mut out, rest / 1000 % 60, 2)
+    out.push(".")
+    push_padded(mut out, rest % 1000, 3)
+    out
+}
+
+/// `2026-10-14T16:29:30.535Z`.
+pub fn Instant.iso(t: Instant) -> str { "${write_date_time(t.date().year.to_i64(), t, "T")}Z" }
+
+/// PostgreSQL has no year zero: the years before 1 are written as 1 BC, 2 BC and so on.
+priv fn Instant.sql_text(t: Instant) -> str {
+    let year = t.date().year.to_i64()
+    if year > 0 { write_date_time(year, t, " ") } else { "${write_date_time(1 - year, t, " ")} BC" }
+}
+
+/// The civil date in UTC.
+pub fn Instant.date(t: Instant) -> std.time.Date { std.time.civil_from_days(floor_div(t.ms, DAY_MS)) }
+
+pub fn Instant.of_date(d: std.time.Date) -> Instant { Instant { ms: std.time.days_from_civil(d) * DAY_MS } }
+
+/// The forms the reference reads: ISO 8601, where a missing time is midnight and a missing offset is UTC, and mail dates.
+pub fn Instant.parse(input: str) -> Option<Instant> {
+    let text = trim(input)
+    // Slicing inside a character ends the process, and no date has any but ASCII.
+    if !std.text.is_ascii(text) { return .None }
+    if ISO_DATE is .Some(iso) && iso.captures(text) is .Some(found) { return of_iso(found, text) }
+    if MAIL_DATE is .Some(mail) && mail.captures(text) is .Some(found) { return of_mail(found, text) }
+    .None
+}
+
+/// Date, time and offset in the extended or the basic format, then RFC 9557 annotations, which change nothing.
+const ISO_DATE: Option<regex.Matcher> = (try regex.Matcher.compile(r"^(\d{4}|[+-]\d{6})(-?)(\d\d)(-?)(\d\d)(?:[ Tt](\d\d)(?:(:?)(\d\d)(?:(:?)(\d\d)(?:\.(\d+)|,(\d{1,9}))?)?)?(?:([Zz])|([+-]\d\d(?:(?::\d\d){0,2}|(?:\d\d){1,2})))?)?(?:\[!?(?:[+-](?:[01]\d|2[0-5])(?::?[0-5]\d)?|[_.A-Za-z][_.+0-9A-Za-z-]*(?:/[_.A-Za-z][_.+0-9A-Za-z-]*)*)\])?(?:\[[a-z_][a-z0-9_-]*=[0-9A-Za-z]+(?:-[0-9A-Za-z]+)*\])*$", regex.CompileOptions {})).ok()
+/// RFC 2822 with its obsolete zones and one comment after it.
+const MAIL_DATE: Option<regex.Matcher> = (try regex.Matcher.compile(r"(?i)^(?:(sun|mon|tue|wed|thu|fri|sat)\s*,\s*)?(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+(\d{2,4})\s+(\d\d)\s*:\s*(\d\d)(?:\s*:\s*(\d\d))?\s+(?:([+-]\d{4})\s*|(ut|[a-ik-z]|[a-z]{3,5})(?:\s+|$))(?:\((?:[^()\\]|\\.)*\)\s*)?$", regex.CompileOptions {})).ok()
+const MONTHS: [str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+const WEEKDAYS: [str; 7] = ["thu", "fri", "sat", "sun", "mon", "tue", "wed"]
+
+priv fn of_iso(found: regex.Captures, text: str) -> Option<Instant> {
+    let year = found.text(text, 1) ?? ""
+    if year == "-000000" || found.text(text, 2) != found.text(text, 4) { return .None }
+    if found.text(text, 9) is .Some(separator) && found.text(text, 7) != .Some(separator) { return .None }
+    let ms = clock(number(year), part(found, text, 3), part(found, text, 5), part(found, text, 6), part(found, text, 8), part(found, text, 10)) ?? { return .None }
+    ms += number("${found.text(text, 11) ?? found.text(text, 12) ?? ""}000"[0..3])
+    // The reference cuts what is finer than a millisecond towards 1970.
+    if ms < 0 && found.text(text, 12) is .Some(finer) && finer.len() > 3 && number(finer[3..finer.len()]) > 0 { ms += 1 }
+    let .Some(offset) = found.text(text, 14) else { return within(ms) }
+    let seconds = offset_seconds(offset) ?? { return .None }
+    // What its offset puts out of reach, the reference reads again without the offset.
+    match within(ms - seconds * 1000) { .Some(at) => .Some(at), .None => within(ms) }
+}
+
+priv fn of_mail(found: regex.Captures, text: str) -> Option<Instant> {
+    let digits = found.text(text, 4) ?? ""
+    let year = number(digits) + (if digits.len() == 4 { 0 } else if digits.len() == 2 && number(digits) < 50 { 2000 } else { 1900 })
+    let month = position(MONTHS, found.text(text, 3) ?? "") + 1
+    let ms = clock(year, month, part(found, text, 2), part(found, text, 5), part(found, text, 6), part(found, text, 7)) ?? { return .None }
+    if found.text(text, 1) is .Some(name) && position(WEEKDAYS, name) != floor_mod(floor_div(ms, DAY_MS), 7) { return .None }
+    let seconds = if found.text(text, 8) is .Some(offset) { offset_seconds(offset) ?? { return .None } } else {
+        match std.text.ascii_lower_str(found.text(text, 9) ?? "") { "edt" => -4, "est" => -5, "cdt" => -5, "cst" => -6, "mdt" => -6, "mst" => -7, "pdt" => -7, "pst" => -8, _ => 0 } * 3600
+    }
+    within(ms - seconds * 1000)
+}
+
+/// Milliseconds of a civil time; a leap second is the one before it.
+priv fn clock(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> Option<i64> {
+    if hour > 23 || minute > 59 || second > 60 { return .None }
+    let shown: str = ""
+    push_padded(mut shown, std.num.max(year, -year), 4)
+    for n in [month, day] { shown.push("-"); push_padded(mut shown, n, 2) }
+    let date = std.time.parse_date(shown) ?? { return .None }
+    date.year = year.to_i32()
+    .Some(std.time.days_from_civil(date) * DAY_MS + (hour * 3600 + minute * 60 + std.num.min(second, 59)) * 1000)
+}
+
+/// `±HH`, `±HHMM`, `±HH:MM` or either with seconds; the caller checked the form.
+priv fn offset_seconds(s: str) -> Option<i64> {
+    let digits = std.text.replace(s, ":", "")[1..].clone()
+    let (hour, minute, second) = (number(digits[0..2]), if digits.len() > 2 { number(digits[2..4]) } else { 0 }, if digits.len() > 4 { number(digits[4..6]) } else { 0 })
+    if hour > 25 || minute > 59 || second > 59 { return .None }
+    .Some((hour * 3600 + minute * 60 + second) * (if s.byte(0) == '-' { -1 } else { 1 }))
+}
+
+/// What the reference's date library holds: 26 hours short of each end, so that any time zone's date still fits.
+priv fn within(ms: i64) -> Option<Instant> { if ms < -377_705_023_201_000 || ms > 253_402_207_200_999 { .None } else { .Some(Instant { ms }) } }
+
+priv fn part(found: regex.Captures, text: str, i: u64) -> i64 { number(found.text(text, i) ?? "0") }
+priv fn number(digits: str) -> i64 { std.num.parse_i64(digits) ?? 0 }
+priv fn position(names: [str], name: str) -> i64 {
+    for i in 0..names.len { if std.text.ascii_lower_str(name) == names[i] { return i.to_i64() } }
+    -1
+}
+
+priv fn digits(s: str, at: u64, n: u64) -> Option<i64> {
+    if at + n > s.len() { return .None }
+    let value: i64 = 0
+    for i in at..at + n {
+        if !std.text.is_ascii_digit(s.byte(i)) { return .None }
+        value = value * 10 + (s.byte(i) - '0').to_i64()
+    }
+    .Some(value)
+}
+
+/// `±HH`, `±HHMM` or `±HH:MM` in minutes.
+pub fn offset_minutes(s: str) -> Option<i64> {
+    if s.len() < 3 || (s.byte(0) != '+' && s.byte(0) != '-') { return .None }
+    let sign: i64 = if s.byte(0) == '-' { -1 } else { 1 }
+    let hours = digits(s, 1, 2) ?? { return .None }
+    let minutes: i64 = 0
+    if s.len() == 5 {
+        minutes = digits(s, 3, 2) ?? { return .None }
+    } else if s.len() == 6 && s.byte(3) == ':' {
+        minutes = digits(s, 4, 2) ?? { return .None }
+    } else if s.len() != 3 {
+        return .None
+    }
+    if hours > 23 || minutes > 59 { return .None }
+    .Some(sign * (hours * 60 + minutes))
+}
+
+/// Reads `sql_text` of a year before 1.
+priv fn before_christ(s: str) -> Option<Instant> {
+    if !s.ends_with(" BC") || s.len() < 13 { return .None }
+    let year = digits(s, 0, 4) ?? { return .None }
+    let out: str = "-00"
+    push_padded(mut out, year - 1, 4)
+    out.push(s[4..s.len() - 3])
+    if year == 1 { Instant.parse(out[3..out.len()]) } else { Instant.parse(out) }
+}
+
+/// `2026-10-14 16:29:30.535` as PostgreSQL writes it, by position; a listing reads several per row.
+priv fn stored(s: str) -> Option<Instant> {
+    let seconds: i64 = 0
+    for at in [11u64, 14, 17] { seconds = seconds * 60 + (digits(s, at, 2) ?? { return .None }) }
+    if s.byte(10) != ' ' || s.len() > 23 || (s.len() > 19 && s.byte(19) != '.') { return .None }
+    let ms: i64 = if s.len() > 19 { digits("${s}00", 20, 3) ?? { return .None } } else { 0 }
+    let date = std.time.parse_date(s[0..10]) ?? { return .None }
+    .Some(Instant { ms: std.time.days_from_civil(date) * DAY_MS + seconds * 1000 + ms })
+}
+
+impl sql.FromVal for Instant {
+    fn from_val(v: sql.Val) -> Instant fails { sql.Error } {
+        let .Text(s) = v else { fail sql.Error.Decode }
+        if stored(s) is .Some(t) { return t }
+        let .Some(t) = Instant.parse(s) else { return before_christ(s) ?? { fail sql.Error.Decode } }
+        t
+    }
+}
+impl sql.ToVal for Instant {
+    fn to_val(v: Instant) -> sql.Val fails { sql.Error } { .Text(v.sql_text()) }
+}
+impl sql.Param for Instant {
+    fn write_sql(x: Instant, mut b: sql.QueryBuilder) { b.push_to_val(x) }
+}
+
+/// Serialized as the scalar component `Timestamp`.
+impl contract.Dto for Instant {
+    fn shape(mut doc: contract.Doc) -> std.json.Value { doc.define("Timestamp", contract.scalar_component("Timestamp")) }
+    fn rule() -> contract.Rule { contract.text().datetime() }
+    fn read(v: Option<view std.json.Value>) -> Instant fails { contract.Mismatch } {
+        let .Some(.Str { value }) = v else { fail contract.Mismatch {} }
+        let .Some(t) = Instant.parse(value) else { fail contract.Mismatch {} }
+        t
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) { std.json.push_str(mut out, x.iso()) }
+}
+
+/// An instant as a request names it, read when it is stored: the schema takes a few hours more than [[Instant.parse]].
+pub struct GivenInstant { text: str }
+pub fn GivenInstant.instant(g: GivenInstant) -> Instant fails { AppError } {
+    Instant.parse(g.text) ?? { fail AppError.validation("Invalid datetime") }
+}
+impl contract.Dto for GivenInstant {
+    fn shape(mut doc: contract.Doc) -> std.json.Value { contract.Dto<Instant>.shape(mut doc) }
+    fn rule() -> contract.Rule { contract.Dto<Instant>.rule() }
+    fn read(v: Option<view std.json.Value>) -> GivenInstant fails { contract.Mismatch } {
+        let .Some(.Str { value }) = v else { fail contract.Mismatch {} }
+        GivenInstant { text: value.clone() }
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) { std.json.push_str(mut out, x.text) }
+}

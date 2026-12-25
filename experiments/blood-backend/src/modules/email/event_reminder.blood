@@ -1,0 +1,75 @@
+/// The reminder mail, generic by design: when the event is and how soon, never its title, location or description.
+namespace solace.email
+
+/// Tags the Message-ID, so the Stalwart webhook does not also push the reminder as new mail.
+const REMINDER_ID_PREFIX: str = "solace-reminder."
+const REMINDER_TITLE: str = "Event reminder"
+
+pub struct ReminderEvent { pub id: str, pub start: solace.Instant, pub end: solace.Instant, pub all_day: bool, pub timezone: str }
+
+/// The values both parts of the mail show.
+struct ReminderDetails { event_id: str, lead: str, date: str, time: str, duration: str, summary: str, site: str }
+
+pub fn event_reminder(event: ReminderEvent, minutes_before: i64, from: str) -> Message needs { solace.Settings, std.sys.Fs, std.sys.Random } {
+    let details = reminder_details(event, minutes_before, solace.Settings.config().frontend_url)
+    let domain = solace.trim(from[(std.text.rfind(from, "@") ?? { from.len() - 1 }) + 1..from.len()])
+    let id = "${REMINDER_ID_PREFIX}${std.text.to_hex(solace.random_bytes(16))}@$domain"
+    // The subject stays readable in the mailbox, so it names nothing.
+    Message { subject: REMINDER_TITLE, text: details.text(), html: details.html(), message_id: .Some(id) }
+}
+
+priv fn reminder_details(event: ReminderEvent, minutes_before: i64, frontend_url: str) -> ReminderDetails needs { std.sys.Fs } {
+    let zone = solace.zones.load(event.timezone)
+    let (start, end) = (wall(event.start.ms, zone, event.timezone), wall(event.end.ms, zone, event.timezone))
+    let date = "${std.time.weekday_long(std.time.weekday(start.date))}, ${std.time.month_short(start.date.month)} ${start.date.day.to_i64()}"
+    ReminderDetails {
+        event_id: event.id.clone(), lead: lead_text(minutes_before), duration: duration_text(event),
+        time: if event.all_day { "All day" } else if event.end.is_after(event.start) { "${start.clock} – ${end.clock}" } else { start.clock.clone() },
+        summary: if event.all_day {
+            "You have an all-day event on $date. Open Solace to view the details."
+        } else {
+            "You have an event at ${start.clock}. Open Solace to view the details."
+        },
+        date, site: without_slash(frontend_url),
+    }
+}
+
+/// "Your event starts in 1h 5m" and its shorter forms.
+priv fn lead_text(minutes: i64) -> str {
+    let (hours, rest) = (minutes / 60, minutes % 60)
+    if minutes <= 0 { return "Your event is starting now" }
+    if hours == 0 { return if rest == 1 { "Your event starts in 1 minute" } else { "Your event starts in $rest minutes" } }
+    if rest == 0 { return if hours == 1 { "Your event starts in 1 hour" } else { "Your event starts in $hours hours" } }
+    "Your event starts in ${hours}h ${rest}m"
+}
+
+priv fn duration_text(event: ReminderEvent) -> str {
+    let minutes = (event.end.seconds() - event.start.seconds()) / 60
+    if event.all_day || minutes <= 0 { return "" }
+    let (hours, rest) = (minutes / 60, minutes % 60)
+    if hours == 0 { return "${rest}m" }
+    if rest == 0 { "${hours}h" } else { "${hours}h ${rest}m" }
+}
+
+fn ReminderDetails.event_url(d: ReminderDetails) -> str {
+    let url = "${d.site}/calendar?eventId="
+    std.enc.push_percent(mut url, d.event_id, .Form)
+    url
+}
+
+fn ReminderDetails.html(d: ReminderDetails) -> str {
+    layout(EVENT_REMINDER, REMINDER_TITLE, d.summary, [
+        ("LEAD", escape_html(d.lead)), ("DATE", escape_html(d.date)), ("TIME", escape_html(d.time)), ("SUMMARY", escape_html(d.summary)),
+        ("DURATION", if d.duration.is_empty() { "" } else { " &middot; ${escape_html(d.duration)}" }), ("EVENT_URL", escape_html(d.event_url())),
+        ("SETTINGS_URL", escape_html("${d.site}/settings")), ("PRIVACY_URL", escape_html("${d.site}/privacy")),
+    ])
+}
+
+fn ReminderDetails.text(d: ReminderDetails) -> str {
+    let text = "${d.lead}\n\n${d.summary}\n\nDetails:\nDate: ${d.date}\nTime: ${d.time}\n"
+    if !d.duration.is_empty() { text.push("Duration: ${d.duration}\n") }
+    if !d.event_id.is_empty() { text.push("Event ID: ${d.event_id}\n") }
+    text.push("Open event: ${d.event_url()}\n\nThis reminder was sent because email notifications are enabled for your account.\n")
+    text.push("Settings: ${d.site}/settings\nPrivacy: ${d.site}/privacy\nCalendar: ${d.site}/calendar\n")
+    text
+}

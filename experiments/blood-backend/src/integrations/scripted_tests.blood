@@ -1,0 +1,30 @@
+/// The outside world as a script, so no test contacts a real site.
+namespace solace.fetch
+
+const PNG: str = "89504e470d0a1a0a0000000d494844520000000400000004080200000026930929000000104944415478da63687050802306e2380072430e0144835a320000000049454e44ae426082"
+
+/// What answers a request whose URL, authorization and body hold both texts; `#` in the body counts such requests.
+pub struct Answer { pub on: str, pub with: str = "", pub status: u16 = 200, pub body: str }
+
+pub layer Scripted(answers: Vec<Answer>, seen: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Outside {
+    fn send(move request: http.ClientRequest, _limits: Limits) -> http.ClientResponse fails { Failure } {
+        let sent = match request.body { .Text { data } => data.clone(), _ => "" }
+        let line = "${request.url} ${request.headers.get("authorization") ?? ""} $sent"
+        std.sync.Shared.with_mutex(seen, { mut lines => lines.push(line.clone()) })
+        for answer in answers {
+            if !line.contains(answer.on) || !line.contains(answer.with) { continue }
+            let body = if answer.body == "PNG" { std.text.from_hex(PNG) ?? [] } else {
+                bytes(std.text.replace(answer.body, "#", "${times(seen, answer.on)}"))
+            }
+            return http.ClientResponse { status: answer.status, body }
+        }
+        fail Failure.RequestFailed
+    }
+}
+
+priv fn bytes(text: [u8]) -> Vec<u8> { text.to_vec() }
+
+/// How many requests so far hold `text`.
+pub fn times(seen: std.sync.Shared<std.sync.Mutex<Vec<str>>>, text: str) -> u64 {
+    std.sync.Shared.with_mutex(seen, { mut lines => { let n: u64 = 0; for line in lines { if line.contains(text) { n += 1 } }; n } })
+}

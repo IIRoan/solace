@@ -1,0 +1,206 @@
+/// What a page says about itself in its metadata, its JSON-LD and, on MyAnimeList, its markup.
+namespace solace.lists
+
+const INGREDIENT_MAX: u64 = 200
+const INGREDIENTS_MAX: u64 = 40
+const STEP_MAX: u64 = 1000
+const STEPS_MAX: u64 = 40
+
+const META_TAG: Option<regex.Matcher> = (try regex.Matcher.compile(r"(?i)<meta\s[^>]*>", SEARCH)).ok()
+const ATTRIBUTE: Option<regex.Matcher> = (try regex.Matcher.compile(r#"([a-zA-Z_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#, SEARCH)).ok()
+const TITLE_TAG: Option<regex.Matcher> = (try regex.Matcher.compile(r"(?is)<title[^>]*>(.*?)</title>", SEARCH)).ok()
+const JSON_LD: Option<regex.Matcher> = (try regex.Matcher.compile(r#"(?is)<script[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>"#, SEARCH)).ok()
+const MAL_SCORE: Option<regex.Matcher> = (try regex.Matcher.compile(r#"itemprop="ratingValue"[^>]*>\s*([0-9]+(?:\.[0-9]+)?)\s*<"#, SEARCH)).ok()
+const MAL_EPISODES: Option<regex.Matcher> = (try regex.Matcher.compile(r#"<span class="dark_text">Episodes:</span>\s*([0-9]+)"#, SEARCH)).ok()
+const MAL_TYPE: Option<regex.Matcher> = (try regex.Matcher.compile(r#"<span class="dark_text">Type:</span>\s*(?:<a[^>]*>)?\s*([A-Za-z ]+?)\s*<"#, SEARCH)).ok()
+const MAL_AIRED: Option<regex.Matcher> = (try regex.Matcher.compile(r#"<span class="dark_text">(?:Aired|Published):</span>[^<]*?([0-9]{4})"#, SEARCH)).ok()
+const MAL_ENGLISH: Option<regex.Matcher> = (try regex.Matcher.compile(r#"<span class="dark_text">English:</span>\s*([^<]+?)\s*<"#, SEARCH)).ok()
+const ISO_DURATION: Option<regex.Matcher> = (try regex.Matcher.compile(r"^P(?:([0-9]+)D)?(?:T(?:([0-9]+)H)?(?:([0-9]+)M)?(?:[0-9.]+S)?)?$", SEARCH)).ok()
+
+const GAME_HOSTS: [str; 9] = ["store.steampowered.com", "steamcommunity.com", "nintendo.com", "playstation.com", "store.playstation.com", "xbox.com", "itch.io", "gog.com", "store.epicgames.com"]
+const PLACE_HOSTS: [str; 6] = ["maps.apple.com", "maps.google.com", "openstreetmap.org", "tripadvisor.com", "yelp.com", "eventbrite.com"]
+const PLACE_TYPES: [str; 8] = ["Event", "Restaurant", "FoodEstablishment", "LocalBusiness", "TouristAttraction", "Museum", "Park", "Place"]
+
+/// A preview still without its picture, and where that is.
+pub struct Reading { pub preview: ListLinkPreview, pub image_url: Option<str> }
+
+pub fn site_of(url: std.url.Url) -> str {
+    let host = std.text.ascii_lower_str(url.host)
+    while host.starts_with("www.") { host = host[4..host.len()].clone() }
+    host
+}
+
+/// `property` or `name` to `content` for every `<meta>` tag; the first of each wins.
+priv fn meta_tags(html: str) -> Map<str, str> {
+    let tags: Map<str, str> = Map.new()
+    let .Some(tag) = META_TAG else { return tags }
+    let .Some(attribute) = ATTRIBUTE else { return tags }
+    let metas = regex.find_all(tag, html)
+    for i in 0..metas.len() {
+        let span = metas[i]
+        let markup = html[span.lo..span.hi]
+        let key: Option<str> = .None
+        let content: Option<str> = .None
+        for found in attribute.captures_all(markup) {
+            let name = std.text.ascii_lower_str(found.text(markup, 1) ?? "")
+            let value = found.text(markup, 2) ?? found.text(markup, 3) ?? ""
+            if name == "property" || name == "name" { key = .Some(std.text.ascii_lower_str(value)) }
+            if name == "content" { content = .Some(decode_entities(value)) }
+        }
+        if key is .Some(k) && content is .Some(c) && !tags.contains(k) { tags.insert(k.clone(), c.clone()) }
+    }
+    tags
+}
+
+priv fn first_of(tags: Map<str, str>, keys: [str]) -> Option<str> {
+    for key in keys { if (try tags.get(key)).ok() is .Some(found) { return .Some(found.clone()) } }
+    .None
+}
+
+priv fn json_ld(html: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let .Some(script) = JSON_LD else { return out }
+    for found in script.captures_all(html) {
+        if (try std.json.Value.parse(solace.trim(found.text(html, 1) ?? ""))).ok() is .Some(document) { out.push(document.clone()) }
+    }
+    out
+}
+
+/// `@type` is one name or a list of them.
+priv fn has_type(value: std.json.Value, types: [str]) -> bool {
+    for wanted in types {
+        if solace.text_at(value, "/@type") == .Some(wanted.clone()) { return true }
+        for kind in solace.list_at(value, "/@type") { if kind.as_str() == .Some(wanted.clone()) { return true } }
+    }
+    false
+}
+
+/// The first object in a JSON-LD document, `@graph` included, whose `@type` is one of `types`.
+priv fn find_typed(value: std.json.Value, types: [str]) -> Option<std.json.Value> {
+    if value is .List { items } {
+        for i in 0..items.len() { if find_typed(items.get(i), types) is .Some(found) { return .Some(found) } }
+        return .None
+    }
+    if has_type(value, types) { return .Some(value.clone()) }
+    let .Some(graph) = solace.pointer(value, "/@graph") else { return .None }
+    find_typed(graph, types)
+}
+
+priv fn any_typed(documents: Vec<std.json.Value>, types: [str]) -> bool {
+    for document in documents { if find_typed(document, types) is .Some(_) { return true } }
+    false
+}
+
+priv fn on_site(host: str, sites: [str]) -> bool {
+    for site in sites { if host == site || host.ends_with(".$site") { return true } }
+    false
+}
+
+priv fn infer_kind(host: str, og_type: str, has_recipe: bool, documents: Vec<std.json.Value>) -> Option<ListKind> {
+    if has_recipe { return .Some(.Cook) }
+    if og_type.starts_with("video.") || any_typed(documents, ["Movie", "TVSeries", "TVSeason"]) { return .Some(.Watch) }
+    if on_site(host, GAME_HOSTS) || og_type == "game" || any_typed(documents, ["VideoGame"]) { return .Some(.Play) }
+    if on_site(host, PLACE_HOSTS) || (host.starts_with("google.") && og_type.contains("map")) || any_typed(documents, PLACE_TYPES) { return .Some(.Date) }
+    .None
+}
+
+/// `recipeInstructions` as plain steps: text, `HowToStep`s, or `HowToSection`s of them.
+priv fn add_steps(value: std.json.Value, mut steps: Vec<str>) {
+    if value is .Str { value: text } {
+        for line in solace.split(text, '\n') {
+            if steps.len() >= STEPS_MAX { return }
+            if cleaned(.Some(decode_entities(line)), STEP_MAX) is .Some(step) { steps.push(step) }
+        }
+        return
+    }
+    if value is .List { items } {
+        for i in 0..items.len() { add_steps(items.get(i), mut steps) }
+        return
+    }
+    for key in ["itemListElement", "text", "name"] {
+        if value.get_view(key) is .Some(inner) { return add_steps(inner, mut steps) }
+    }
+}
+
+priv fn image_of(value: std.json.Value) -> Option<str> {
+    if value is .List { items } {
+        for i in 0..items.len() { if image_of(items.get(i)) is .Some(url) { return .Some(url) } }
+        return .None
+    }
+    if value.get_view("url") is .Some(inner) { return image_of(inner) }
+    value.as_str()
+}
+
+priv fn servings_of(value: std.json.Value) -> Option<str> {
+    match value {
+        .Number { value: number } => .Some(number.text.clone()),
+        .List { items } => {
+            for i in 0..items.len() { if servings_of(items.get(items.len() - 1 - i)) is .Some(found) { return .Some(found) } }
+            .None
+        },
+        _ => cleaned(value.as_str(), 40),
+    }
+}
+
+/// `PT1H20M` as 80 minutes.
+pub fn iso_minutes(duration: str) -> Option<i32> {
+    let text = solace.trim(duration)
+    let .Some(m) = ISO_DURATION else { return .None }
+    let .Some(found) = m.captures(text) else { return .None }
+    let minutes: i64 = 0
+    let lengths: [i64; 3] = [1440, 60, 1]
+    for i in 0..3 { minutes += (std.num.parse_i32(found.text(text, i + 1) ?? "0") ?? 0).to_i64() * lengths[i] }
+    if minutes > 0 && minutes <= std.i32.MAX.to_i64() { .Some(minutes.to_i32()) } else { .None }
+}
+
+/// The page's metadata, and the image to show for it.
+pub fn read_page(url: std.url.Url, html: str) -> Reading {
+    let meta = meta_tags(html)
+    let documents = json_ld(html)
+    let recipe: std.json.Value = .Null
+    for document in documents { if recipe is .Null && find_typed(document, ["Recipe"]) is .Some(found) { recipe = found } }
+    let host = site_of(url)
+    let is_mal = host == "myanimelist.net"
+    let named = solace.text_at(recipe, "/name") ?? first_of(meta, ["og:title", "twitter:title"]) ?? decode_entities(captured(TITLE_TAG, html) ?? "")
+    let og_type = std.text.ascii_lower_str(first_of(meta, ["og:type"]) ?? "")
+    let kind: Option<ListKind> = if !is_mal {
+        infer_kind(host, og_type, recipe is .Object { .. }, documents)
+    } else if url.path.starts_with("/anime/") { .Some(.Watch) } else { .None }
+    let pictured: Option<str> = if recipe.get_view("image") is .Some(image) { image_of(image) } else { .None }
+    let image = either(pictured, first_of(meta, ["og:image:secure_url", "og:image", "twitter:image", "twitter:image:src"]))
+    let image_url: Option<str> = if image is .Some(link) && (try url.resolve(link)).ok() is .Some(whole) { .Some(whole.href()) } else { .None }
+    let ingredients: Vec<str> = []
+    for line in solace.list_at(recipe, "/recipeIngredient") {
+        if ingredients.len() < INGREDIENTS_MAX && cleaned(.Some(decode_entities(line.as_str() ?? "")), INGREDIENT_MAX) is .Some(kept) { ingredients.push(kept) }
+    }
+    let steps: Vec<str> = []
+    if recipe.get_view("recipeInstructions") is .Some(instructions) { add_steps(instructions, mut steps) }
+    let duration = solace.text_at(recipe, "/totalTime") ?? solace.text_at(recipe, "/cookTime") ?? solace.text_at(recipe, "/prepTime") ?? ""
+    let servings: Option<str> = if recipe.get_view("recipeYield") is .Some(amount) { servings_of(amount) } else { .None }
+    let preview = ListLinkPreview {
+        url: url.href(),
+        source: if is_mal { .Myanimelist } else { .Web },
+        kind: contract.Nullable.of(kind),
+        title: cleaned(.Some(named), TITLE_MAX) ?? host.clone(),
+        description: contract.Nullable.of(cleaned(first_of(meta, ["og:description", "description", "twitter:description"]), DESCRIPTION_MAX)),
+        site_name: contract.Nullable.of(either(cleaned(first_of(meta, ["og:site_name"]), 80), cleaned(.Some(host), TITLE_MAX))),
+        runtime_minutes: contract.Nullable.of(iso_minutes(duration)),
+        ingredients, servings: contract.Nullable.of(servings), steps,
+    }
+    if is_mal { add_mal_details(mut preview, html) }
+    Reading { preview, image_url }
+}
+
+priv fn whole(digits: Option<str>) -> Option<i32> { (try std.num.parse_i32(digits ?? "")).ok() }
+
+/// MyAnimeList has no structured data for these, so they are read from its markup.
+priv fn add_mal_details(mut preview: ListLinkPreview, html: str) {
+    let english = cleaned(.Some(decode_entities(captured(MAL_ENGLISH, html) ?? "")), TITLE_MAX)
+    if english == .Some(preview.title.clone()) { english = .None }
+    preview.score = contract.Nullable.of(captured(MAL_SCORE, html).and_then({ move text => (try std.num.parse_f64(text)).ok() }))
+    preview.episodes = contract.Nullable.of(whole(captured(MAL_EPISODES, html)))
+    preview.year = contract.Nullable.of(whole(captured(MAL_AIRED, html)))
+    preview.media_type = contract.Nullable.of(cleaned(captured(MAL_TYPE, html), 40))
+    preview.english_title = contract.Nullable.of(english)
+    preview.site_name = contract.Nullable.of(.Some("MyAnimeList"))
+}

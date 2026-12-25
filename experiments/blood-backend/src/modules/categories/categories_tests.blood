@@ -1,0 +1,71 @@
+/// Categories through the whole API: counts, partial updates, and events that take one while it goes.
+namespace solace.categories
+
+priv fn made(app: solace.web.App, who: solace.web.Client, name: str) -> str needs { solace.System, native.Native, std.tasks.Tasks } {
+    app.send(who, "POST", "/api/categories", "{'encryptedName':'$name','color':'blue'}").at("/id")
+}
+priv fn calendar_of(app: solace.web.App, who: solace.web.Client) -> str needs { solace.System, native.Native, std.tasks.Tasks } {
+    app.send(who, "POST", "/api/calendars", "{'encryptedName':'c','color':'blue'}").at("/id")
+}
+priv fn new_event(id: str, calendar: str, category: str) -> str {
+    let when = "'start':'2026-06-01T09:00:00.000Z','end':'2026-06-01T10:00:00.000Z'"
+    "{'id':'$id','calendarId':'$calendar','categoryId':'$category',$when,'encryptedContent':'sealed','encryptionKeyVersion':2}"
+}
+
+test "the list counts the events of each category" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        let (used, idle) = (made(app, ada, "used"), made(app, ada, "idle"))
+        let calendar = calendar_of(app, ada)
+        for _ in 0..3 { assert app.send(ada, "POST", "/api/events", new_event(solace.web.proposed_id(), calendar, used)).status == 200 }
+        let listed = app.send(ada, "GET", "/api/categories", "")
+        let first: i64 = if listed.at("/categories/0/id") == used { 0 } else { 1 }
+        assert listed.at("/categories/$first/usageCount") == "3" && listed.at("/categories/${1 - first}/usageCount") == "0"
+        assert listed.at("/categories/${1 - first}/id") == idle && listed.at("/categories/2") == "null"
+        app.run(sql"UPDATE event_category SET is_active = false WHERE id = $used")?
+        assert app.send(ada, "GET", "/api/categories", "").at("/categories/0/id") == idle
+        assert app.send(bob, "GET", "/api/categories", "").text == "{\"categories\":[]}"
+    }
+}
+
+test "an update changes only what it names" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        let at = "/api/categories/${made(app, ada, "old")}"
+        let coloured = app.send(ada, "PUT", at, "{'color':'#A1b2C3'}")
+        assert coloured.at("/color") == "#A1b2C3" && coloured.at("/encryptedName") == "old" && coloured.at("/encryptionKeyVersion") == "1"
+        let renamed = app.send(ada, "PUT", at, "{'encryptedName':'new','encryptionKeyVersion':4}")
+        assert renamed.at("/color") == "#A1b2C3" && renamed.at("/encryptedName") == "new" && renamed.at("/encryptionKeyVersion") == "4" && renamed.at("/encryptionState") == "encrypted"
+        for body in ["{'color':'#12345'}", "{'color':''}", "{'encryptedName':'\\u00a0'}", "{'name':'readable'}", "[]", "{", "null"] {
+            assert app.send(ada, "PUT", at, body).status == 400
+        }
+        for method in ["PUT", "DELETE"] {
+            let refused = app.send(bob, method, at, "{}")
+            assert refused.status == 400 && refused.at("/message") == "Category not found or access denied"
+        }
+    }
+}
+
+test "a category deleted while events take it leaves none behind" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let calendar = calendar_of(app, ada)
+        for _ in 0..4 {
+            let id = made(app, ada, "doomed")
+            let statuses = std.tasks.for_n_bounded<u16>(8, 8, |i| {
+                if i == 3 { app.send(ada, "DELETE", "/api/categories/$id", "").status } else { app.send(ada, "POST", "/api/events", new_event(solace.web.proposed_id(), calendar, id)).status }
+            })
+            // An event that came too late hears that the category is gone, never a server error.
+            assert statuses.filter({ s => s != 200 && s != 400 }).is_empty() && statuses[3] == 200
+            assert app.count(sql"SELECT 1 FROM calendar_event WHERE category_id = $id UNION ALL SELECT 1 FROM event_category WHERE id = $id")? == 0
+        }
+        let late = app.send(ada, "POST", "/api/events", new_event(solace.web.proposed_id(), calendar, "nowhere"))
+        assert late.status == 400 && late.at("/message") == "Invalid category or category does not belong to user"
+    }
+}

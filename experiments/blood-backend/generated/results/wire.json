@@ -1,0 +1,790 @@
+{
+ "date": "2026-12-24T22:31:29.493Z",
+ "cases": 87,
+ "bothAliveAfterwards": true,
+ "rows": [
+  {
+   "group": "where a request ends",
+   "name": "Content-Length and Transfer-Encoding together",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Transfer-Encoding before Content-Length",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "two different Content-Lengths",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "the same Content-Length twice",
+   "wanted": "either",
+   "rust": "400, 200, closed",
+   "blood": "400, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Content-Length as a list",
+   "wanted": "either",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Content-Length: +2",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Content-Length: -1",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Content-Length: 0x2",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Content-Length: 2 with a trailing word",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Content-Length beyond 64 bits",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "an empty Content-Length",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "a space before the colon",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Transfer-Encoding: xchunked",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Transfer-Encoding: chunked, identity",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Transfer-Encoding: gzip, chunked",
+   "wanted": "either",
+   "rust": "400, 200, closed",
+   "blood": "501, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "Transfer-Encoding in two lines",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "a tab before chunked",
+   "wanted": "either",
+   "rust": "400, 200, closed",
+   "blood": "400, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "a vertical tab before chunked",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "ChUnKeD",
+   "wanted": "two",
+   "rust": "400, 200, closed",
+   "blood": "400, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "chunked in HTTP/1.0",
+   "wanted": "either",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "where a request ends",
+   "name": "a body with GET",
+   "wanted": "two",
+   "rust": "200, 200, closed",
+   "blood": "200, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "well-formed",
+   "wanted": "two",
+   "rust": "400, 200, closed",
+   "blood": "400, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "with an extension",
+   "wanted": "two",
+   "rust": "400, 200, closed",
+   "blood": "400, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "with a line feed in the extension",
+   "wanted": "refuse",
+   "rust": "413, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "with a trailer",
+   "wanted": "two",
+   "rust": "400, 200, closed",
+   "blood": "400, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "size 0x2",
+   "wanted": "refuse",
+   "rust": "413, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "size with a sign",
+   "wanted": "refuse",
+   "rust": "413, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "size beyond 64 bits",
+   "wanted": "refuse",
+   "rust": "413, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "an empty size",
+   "wanted": "refuse",
+   "rust": "413, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "only line feeds",
+   "wanted": "refuse",
+   "rust": "413, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "data longer than its size",
+   "wanted": "refuse",
+   "rust": "413, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "chunks",
+   "name": "a space after the size",
+   "wanted": "either",
+   "rust": "400, 200, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "only line feeds",
+   "wanted": "either",
+   "rust": "200",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "a lone carriage return",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "a NUL in a value",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "a folded line",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "a space first",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "no colon",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "an empty name",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "a name with a bracket",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "bytes above ASCII in a value",
+   "wanted": "one",
+   "rust": "200",
+   "blood": "200",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "no Host",
+   "wanted": "refuse",
+   "rust": "200",
+   "blood": "400, closed",
+   "rustFits": false,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "two Hosts",
+   "wanted": "refuse",
+   "rust": "200",
+   "blood": "400, closed",
+   "rustFits": false,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "a Host with a path",
+   "wanted": "refuse",
+   "rust": "200",
+   "blood": "400, closed",
+   "rustFits": false,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "99 headers",
+   "wanted": "one",
+   "rust": "200",
+   "blood": "431, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "300 headers",
+   "wanted": "either",
+   "rust": "431, closed",
+   "blood": "431, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "a header of 7 KB",
+   "wanted": "one",
+   "rust": "200",
+   "blood": "200",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "a header of 100 KB",
+   "wanted": "either",
+   "rust": "200",
+   "blood": "431, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "header lines",
+   "name": "headers of 2 MB",
+   "wanted": "refuse",
+   "rust": "431, closed",
+   "blood": "431, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a blank line first",
+   "wanted": "one",
+   "rust": "200",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "HTTP/1.0",
+   "wanted": "one",
+   "rust": "200, closed",
+   "blood": "200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "HTTP/1.2",
+   "wanted": "either",
+   "rust": "400, closed",
+   "blood": "200",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "HTTP/2.0 in text",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "505, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "HTTP/0.9",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "silence",
+   "rustFits": true,
+   "bloodFits": false
+  },
+  {
+   "group": "request lines",
+   "name": "no version",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "two spaces",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a tab for a space",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a lower-case method",
+   "wanted": "either",
+   "rust": "404",
+   "blood": "501, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "an unknown method",
+   "wanted": "either",
+   "rust": "404",
+   "blood": "501, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a method with a bracket",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a method of 1,000 letters",
+   "wanted": "either",
+   "rust": "404",
+   "blood": "501, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a whole address",
+   "wanted": "one",
+   "rust": "200",
+   "blood": "200",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a whole address elsewhere",
+   "wanted": "either",
+   "rust": "200",
+   "blood": "200",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "an asterisk",
+   "wanted": "either",
+   "rust": "204",
+   "blood": "204",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "CONNECT",
+   "wanted": "either",
+   "rust": "404",
+   "blood": "501, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "TRACE",
+   "wanted": "either",
+   "rust": "404",
+   "blood": "404",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a path without a slash",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a fragment",
+   "wanted": "either",
+   "rust": "200",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "bytes above ASCII in the path",
+   "wanted": "either",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a NUL in the path",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "dots",
+   "wanted": "either",
+   "rust": "404",
+   "blood": "404",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "encoded dots",
+   "wanted": "either",
+   "rust": "404",
+   "blood": "404",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "two slashes",
+   "wanted": "either",
+   "rust": "404",
+   "blood": "404",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "a broken escape",
+   "wanted": "either",
+   "rust": "404",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "an address of 60 KB",
+   "wanted": "either",
+   "rust": "200",
+   "blood": "414, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "request lines",
+   "name": "an address of 2 MB",
+   "wanted": "refuse",
+   "rust": "431, closed",
+   "blood": "414, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "three requests in one packet",
+   "wanted": "either",
+   "rust": "200, 200, 200, closed",
+   "blood": "200, 200, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "HEAD, then GET",
+   "wanted": "two",
+   "rust": "200, 200, closed",
+   "blood": "200, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "Expect: 100-continue",
+   "wanted": "either",
+   "rust": "100, 400, 200, closed",
+   "blood": "400, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "Expect: 100-continue, holding the body back",
+   "wanted": "two",
+   "rust": "100, 400, 200, closed",
+   "blood": "100, 400, 200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "an unknown expectation",
+   "wanted": "either",
+   "rust": "400, 200, closed",
+   "blood": "417, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "Upgrade: h2c",
+   "wanted": "one",
+   "rust": "200",
+   "blood": "200",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "Upgrade: websocket",
+   "wanted": "one",
+   "rust": "200",
+   "blood": "200",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "the HTTP/2 preface",
+   "wanted": "either",
+   "rust": "silence",
+   "blood": "501, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "a TLS greeting",
+   "wanted": "refuse",
+   "rust": "400, closed",
+   "blood": "400, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "Connection: close",
+   "wanted": "one",
+   "rust": "200, closed",
+   "blood": "200, closed",
+   "rustFits": true,
+   "bloodFits": true
+  },
+  {
+   "group": "connections",
+   "name": "a body that never comes",
+   "wanted": "either",
+   "rust": "silence",
+   "blood": "silence",
+   "rustFits": true,
+   "bloodFits": true
+  }
+ ]
+}

@@ -1,0 +1,67 @@
+/// `/api/account`: the public sign-up helpers, the session's auth status, and deleting the account.
+namespace solace.account
+
+@derive(contract.Dto)
+pub struct SignupConfig { pub default_email_domain: str }
+
+@derive(contract.Dto, Copy, Eq)
+@contract.Dto(case: "snake")
+pub enum EmailAvailabilityCode { Available, InvalidEmail, AlreadyInUse, Reserved }
+
+@derive(contract.Dto)
+pub struct EmailAvailability {
+    pub email: str,
+    pub local_part: contract.Nullable<str>,
+    pub domain: str,
+    pub normalized_email: str,
+    pub available: bool,
+    pub code: EmailAvailabilityCode,
+    pub message: str,
+}
+
+@derive(contract.Dto, Copy)
+pub struct AuthStatus { pub authenticated: bool, pub has_passkeys: bool, pub requires_passkey_step_up: bool }
+
+@derive(contract.Dto)
+pub struct DeleteAccountResponse { pub success: bool, pub message: str, @contract.Dto(alias: "UserId") pub deleted_user_id: str }
+
+priv fn address() -> contract.Rule { contract.text().at_least(1).at_most(320) }
+priv fn token() -> contract.Rule { contract.text().at_least(1).at_most(500) }
+priv fn chosen_address() -> contract.Rule { solace.invites.open_address("Cannot claim a reserved system email address.") }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct EmailAvailabilityQuery { @contract.Dto(rule: solace.account.address) pub email: str }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct InviteTokenQuery { @contract.Dto(rule: solace.account.token) pub token: str }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ClaimInviteRequest {
+    @contract.Dto(rule: solace.account.token) pub token: str,
+    @contract.Dto(rule: solace.account.chosen_address) pub chosen_email: str,
+}
+
+@derive(solace.web.Api)
+pub service Account {
+    /// The Solace domain new accounts choose their address in.
+    @solace.web.get(path: "/api/account/signup-config", id: "getSignupConfig")
+    fn signup_config() -> SignupConfig
+    /// Normalizes the chosen handle or address to the Solace domain and says whether it can be used.
+    @solace.web.get(path: "/api/account/email-availability", id: "getEmailAvailability")
+    fn email_availability(query: EmailAvailabilityQuery, mut cx: solace.web.Context) -> EmailAvailability fails { solace.AppError, sql.Error }
+    /// Whether the caller is signed in and still owes a passkey step-up; never cached.
+    @solace.web.get(path: "/api/account/auth-status", id: "getAuthStatus")
+    fn auth_status(mut cx: solace.web.Context) -> AuthStatus fails { sql.Error }
+    /// Checks an invite token before sign-up; 30 requests a minute per client.
+    @solace.web.get(path: "/api/account/invite/validate")
+    fn validate_invite(query: InviteTokenQuery, mut cx: solace.web.Context) -> solace.invites.InviteValidation fails { solace.AppError, sql.Error }
+    /// Links an invite to the chosen Solace address; sign-up must follow within 15 minutes.
+    @solace.web.post(path: "/api/account/invite/claim")
+    fn claim_invite(body: ClaimInviteRequest, mut cx: solace.web.Context) -> solace.invites.InviteClaimResult fails { solace.AppError, sql.Error }
+    /// Deletes the caller's account with its Stalwart mailbox and stored avatar; any body or query is ignored.
+    @solace.web.delete(path: "/api/account")
+    fn delete_account(user: solace.web.User) -> DeleteAccountResponse fails { solace.AppError, sql.Error }
+}

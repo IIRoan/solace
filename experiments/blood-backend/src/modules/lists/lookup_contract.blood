@@ -1,0 +1,186 @@
+/// `/api/lists` lookups for an idea: title and place search, previews of pasted links and where a title streams.
+namespace solace.lists
+
+const IMDB_ID: str = "^tt[0-9]{5,10}$$"
+const COUNTRY: str = "^[A-Z]{2}$$"
+
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    !s.is_empty()
+}
+pub fn is_imdb_id(s: str) -> bool { s.starts_with("tt") && s.len() >= 7 && s.len() <= 12 && all_digits(s[2..s.len()]) }
+priv fn is_country(s: str) -> bool { s.len() == 2 && std.text.is_ascii_upper(s.byte(0)) && std.text.is_ascii_upper(s.byte(1)) }
+
+priv fn link() -> contract.Rule { contract.text().at_least(1).at_most(2048) }
+priv fn typed_words() -> contract.Rule { contract.text().trim().at_least(2).at_most(100) }
+priv fn latitude() -> contract.Rule { contract.number().gte(-90.0).lte(90.0) }
+priv fn longitude() -> contract.Rule { contract.number().gte(-180.0).lte(180.0) }
+priv fn imdb_id() -> contract.Rule { contract.text().matches(IMDB_ID, is_imdb_id) }
+priv fn country() -> contract.Rule { contract.text().matches(COUNTRY, is_country) }
+priv fn watched_title() -> contract.Rule { contract.text().at_least(1).at_most(300) }
+priv fn release_year() -> contract.Rule { contract.integer().gte(1870.0).lte(3000.0) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ListLinkPreviewRequest { @contract.Dto(rule: solace.lists.link) pub url: str }
+
+@derive(contract.Dto, Copy, Eq, Show)
+pub enum ListLinkSource { Myanimelist, Imdb, Igdb, Web }
+
+@derive(contract.Dto, Copy, Eq, Show)
+pub enum ListKind { Date, Watch, Play, Cook }
+
+/// A page about the same title, such as an anime's MyAnimeList entry found for its IMDb link.
+@derive(contract.Dto, Eq, Show)
+pub struct ListRelatedLink { pub label: str, pub url: str }
+
+/// What a pasted link says about itself; nothing of it is stored or logged on the server.
+@derive(contract.Dto)
+pub struct ListLinkPreview {
+    /// The page the link ended at.
+    pub url: str,
+    pub source: ListLinkSource,
+    /// The kind of idea the page looks like, when it says.
+    pub kind: contract.Nullable<ListKind>,
+    pub title: str,
+    pub description: contract.Nullable<str> = contract.Nullable { value: .None },
+    pub site_name: contract.Nullable<str> = contract.Nullable { value: .None },
+    /// The page's own rating, such as 8.6 out of 10.
+    pub score: contract.Nullable<f64> = contract.Nullable { value: .None },
+    pub year: contract.Nullable<i32> = contract.Nullable { value: .None },
+    /// Such as "TV series" or "Movie".
+    pub media_type: contract.Nullable<str> = contract.Nullable { value: .None },
+    pub episodes: contract.Nullable<i32> = contract.Nullable { value: .None },
+    pub runtime_minutes: contract.Nullable<i32> = contract.Nullable { value: .None },
+    /// A recipe's ingredient lines.
+    pub ingredients: Vec<str> = [],
+    pub servings: contract.Nullable<str> = contract.Nullable { value: .None },
+    /// The page's image re-encoded as a small WebP `data:` URL, so viewers never contact the image host.
+    pub image: contract.Nullable<str> = contract.Nullable { value: .None },
+    /// The title's IMDb id, which `where-to-watch` looks up.
+    pub imdb_id: contract.Nullable<str> = contract.Nullable { value: .None },
+    /// The English title, when the page's own title is romanised Japanese, such as on MyAnimeList.
+    pub english_title: contract.Nullable<str> = contract.Nullable { value: .None },
+    /// True for anime, which opens the anime site from Lists settings when no service carries it.
+    pub anime: bool = false,
+    /// Pages about the same title, such as the MyAnimeList entry of an anime pasted from IMDb.
+    pub related: Vec<ListRelatedLink> = [],
+    /// A recipe's steps.
+    pub steps: Vec<str> = [],
+}
+
+/// The site one search asks, so each site's titles show as soon as it answers.
+@derive(contract.Dto, Copy, Eq)
+pub enum ListSearchSource { Imdb, Myanimelist, Steam, Igdb }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ListSearchRequest { @contract.Dto(rule: solace.lists.typed_words) pub query: str, pub source: ListSearchSource }
+
+/// A title the search found; adding it reads `url` like a pasted link.
+@derive(contract.Dto)
+pub struct ListSearchResult {
+    pub kind: ListKind,
+    pub title: str,
+    pub url: str,
+    /// Where it was found: IMDb, MyAnimeList, Steam or IGDB.
+    pub site: str,
+    pub media_type: contract.Nullable<str>,
+    pub year: contract.Nullable<i32> = contract.Nullable { value: .None },
+    pub score: contract.Nullable<f64> = contract.Nullable { value: .None },
+    /// A small WebP `data:` URL, so viewers never contact image hosts.
+    pub image: contract.Nullable<str> = contract.Nullable { value: .None },
+}
+
+/// Titles matching a typed search; neither the query nor the results are stored or logged.
+@derive(contract.Dto)
+pub struct ListSearchResults { pub results: Vec<ListSearchResult> }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ListPlaceSearchRequest { @contract.Dto(rule: solace.lists.typed_words) pub query: str }
+
+/// A place Apple Maps suggests for what is typed.
+@derive(contract.Dto)
+pub struct ListPlaceResult {
+    pub name: str,
+    /// Its address on one line, such as "Nara Park, Nara, Japan".
+    pub address: contract.Nullable<str>,
+    /// The town or city it is in, such as "Nara".
+    pub locality: contract.Nullable<str>,
+    /// Apple's kind of place, such as "Museum" or "Movie theater".
+    pub category: contract.Nullable<str>,
+    /// Kilometres from the search's `near` city, to a tenth.
+    pub distance_km: contract.Nullable<f64>,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+/// Places matching a typed search; neither the query nor the places are stored or logged.
+@derive(contract.Dto)
+pub struct ListPlaceSearchResults {
+    pub results: Vec<ListPlaceResult>,
+    /// The principal city of the account's time zone, which places were ranked near and are measured from, such as "Amsterdam".
+    pub near: contract.Nullable<str>,
+}
+
+/// The map style matching the app's appearance.
+@derive(contract.Dto, Copy, Eq)
+pub enum ListMapColorScheme { Light, Dark }
+
+@derive(contract.Dto, Copy)
+@contract.Dto(strict: true)
+pub struct ListPlaceMapRequest {
+    @contract.Dto(rule: solace.lists.latitude) pub latitude: f64,
+    @contract.Dto(rule: solace.lists.longitude) pub longitude: f64,
+    pub color_scheme: ListMapColorScheme,
+}
+
+/// Apple's map around a place; neither the place nor the map is stored or logged.
+@derive(contract.Dto)
+pub struct ListPlaceMap {
+    /// A 5:3 WebP `data:` URL with the place at its centre, so devices never contact Apple.
+    pub image: str,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ListWhereToWatchRequest {
+    /// Picks the title among the search results when known; otherwise the year does.
+    @contract.Dto(rule: solace.lists.imdb_id) pub imdb_id: Option<str>,
+    @contract.Dto(rule: solace.lists.watched_title) pub title: str,
+    @contract.Dto(rule: solace.lists.release_year) pub year: Option<i32>,
+    /// ISO 3166-1 alpha-2, such as `NL`.
+    @contract.Dto(rule: solace.lists.country) pub country: str,
+}
+
+/// The streaming services Lists checks, in the order clients offer them.
+@derive(contract.Dto, Copy, Eq, Show)
+@contract.Dto(case: "camel")
+pub enum ListStreamingService { Netflix, PrimeVideo, Crunchyroll }
+
+/// Where a title streams in one country; nothing of the request is stored or logged.
+@derive(contract.Dto)
+pub struct ListWhereToWatch {
+    /// The checked services that include it in their subscription there; empty when none do.
+    pub services: Vec<ListStreamingService>,
+}
+
+@derive(solace.web.Api)
+pub service ListLookups {
+    /// Reads a pasted link for its title, score, ingredients and picture; the link is neither stored nor logged.
+    @solace.web.post(path: "/api/lists/link-preview", id: "previewListLink")
+    fn preview(user: solace.web.User, body: ListLinkPreviewRequest) -> ListLinkPreview fails { solace.AppError, sql.Error }
+    /// Titles matching a typed search from one site (films, series and anime from IMDb or MyAnimeList, games from Steam or IGDB); nothing is stored or logged.
+    @solace.web.post(path: "/api/lists/search", id: "searchListTitles")
+    fn search(user: solace.web.User, body: ListSearchRequest) -> ListSearchResults fails { solace.AppError, sql.Error }
+    /// Places Apple Maps suggests for a typed place, for an idea's places and a date's where; nothing is stored or logged.
+    @solace.web.post(path: "/api/lists/places", id: "searchListPlaces")
+    fn places(user: solace.web.User, body: ListPlaceSearchRequest) -> ListPlaceSearchResults fails { solace.AppError, sql.Error }
+    /// Apple's map around a place the search found, shown beside the results; nothing is stored or logged.
+    @solace.web.post(path: "/api/lists/places/map", id: "getListPlaceMap")
+    fn place_map(user: solace.web.User, body: ListPlaceMapRequest) -> ListPlaceMap fails { solace.AppError, sql.Error }
+    /// Which of Netflix, Prime Video and Crunchyroll stream a title in the caller's country (JustWatch); nothing is stored or logged.
+    @solace.web.post(path: "/api/lists/where-to-watch", id: "listWhereToWatch")
+    fn where_to_watch(user: solace.web.User, body: ListWhereToWatchRequest) -> ListWhereToWatch fails { solace.AppError, sql.Error }
+}

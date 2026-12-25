@@ -1,0 +1,35 @@
+namespace solace.notifications
+
+priv fn at(text: str) -> solace.Instant { solace.Instant.parse(text) ?? solace.Instant { ms: 0 } }
+
+test "a reminder fires its lead before the start, on the whole minute" {
+    let now = at("2026-02-01T00:00:00Z")
+    assert(due(at("2026-03-01T10:15:42.123Z"), 15, now) == .Some(at("2026-03-01T10:00:00Z")))
+    assert(due(at("2026-03-01T10:15:42.123Z"), 0, now) == .Some(at("2026-03-01T10:15:00Z")))
+}
+
+test "an overdue lead fires on the next minute, and a started event has no reminder" {
+    for now in [at("2026-01-15T09:30:42Z"), at("2026-01-15T09:30:00Z")] {
+        assert(due(at("2026-01-15T09:40:00Z"), 30, now) == .Some(at("2026-01-15T09:31:00Z")))
+    }
+    let now = at("2026-01-15T09:30:42Z")
+    assert(due(now, 5, now) == .None)
+    assert(due(now.plus_minutes(-1), 5, now) == .None)
+}
+
+/// `zone` and the local time a reminder gets in `asked`.
+priv fn local(start: str, minutes: i64, asked: str) -> str needs { std.sys.Fs } fails { solace.AppError } {
+    if schedule(at(start), minutes, asked, at("2026-01-01T00:00:00Z"))? is .Some(s) { "${s.timezone} ${s.local}" } else { "none" }
+}
+
+test "the local time follows the zone and its summer time" {
+    provide { std.sys.SystemFs } {
+        assert(local("2026-01-15T09:35:07Z", 30, "Europe/Amsterdam")? == "Europe/Amsterdam 2026-01-15T10:05:00")
+        assert(local("2026-07-15T09:30:00Z", 0, "  ")? == "Europe/Amsterdam 2026-07-15T11:30:00")
+        assert(local("2026-01-15T09:30:00Z", 0, "+05:30")? == "+05:30 2026-01-15T15:00:00")
+        // The clocks go forward at 01:00 UTC on 29 March.
+        assert(local("2026-03-29T01:15:00Z", 30, "Europe/Amsterdam")? == "Europe/Amsterdam 2026-03-29T01:45:00")
+        assert(local("2026-03-29T01:15:00Z", 0, "Europe/Amsterdam")? == "Europe/Amsterdam 2026-03-29T03:15:00")
+        assert(local("2025-12-31T00:00:00Z", 0, "UTC")? == "none")
+    }
+}

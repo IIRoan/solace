@@ -1,0 +1,9 @@
+/// Established Rust libraries behind a two-function C interface; see `rust/`.
+Package {
+    name: "native"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["solace_native_call", "solace_native_take"]
+        common: Link { libs: ["solace_native", "gcc_s", "m"], lib_dirs: ["lib"] }
+    }
+}

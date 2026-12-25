@@ -1,0 +1,106 @@
+namespace solace.mail
+
+priv fn test_box(name: str) -> Owned { Owned { entry_id: "entry-$name", user_id: "user-$name", email: "$name@solace.test", account_id: "account-$name" } }
+priv fn listening(name: str) -> Listener { Listener { box: .Some(test_box(name)), backlog: std.bytes.Bytes.new(), sent: 0, joined_at: 0, beat_at: HEARTBEAT_MS, claimed: false } }
+priv fn at(ms: i64) -> solace.Instant { solace.Instant { ms } }
+priv fn told(types: Vec<str>, ms: i64, sync: Option<MailSyncResult>) -> Change { Change { types: types.clone(), at: at(ms), sync: sync.clone(), live: false } }
+
+/// What a client reads now, and whether the stream goes on.
+priv fn read(mut h: Hub, id: u64) -> (str, bool) {
+    let out = std.bytes.Bytes.new()
+    let step = h.take(id, mut out)
+    (std.bytes.Bytes.into_str_lossy(move out), !(step is .Done))
+}
+
+priv fn deltas(old: str, new: str, created: Vec<str>, records: Vec<(str, str)>) -> MailSyncCollection {
+    let rows: Vec<std.json.Value> = []
+    for (id, subject) in records { rows.push(solace.jmap.object([("id", solace.jmap.text(id)), ("subject", solace.jmap.text(subject))])) }
+    MailSyncCollection { old_state: contract.Nullable.of(.Some(old.clone())), new_state: new.clone(), created: created.clone(), updated: [], destroyed: [], records: rows }
+}
+priv fn synced(old: str, new: str, created: Vec<str>, records: Vec<(str, str)>) -> MailSyncResult {
+    let filed = imported_nothing(created.len())
+    filed.errors = ["one"]
+    MailSyncResult {
+        account_id: "account-ada", initialized: false, changed_types: ["Email", "Thread"], email: deltas(old, new, created, records),
+        mailbox: deltas("m", "m", [], []), thread: deltas("t", "t", [], []), calendar_import: filed,
+    }
+}
+
+test "a burst becomes one change with every id once, the newest record and the newest states" {
+    let first = told(["Email"], 5, .Some(synced("1", "2", ["a", "b"], [("a", "old"), ("b", "kept")])))
+    let both_told = first.followed_by(told(["Mailbox", "Email"], 3, .Some(synced("2", "3", ["b", "c"], [("a", "new"), ("c", "added")]))))
+    assert both_told.types == ["Email", "Mailbox"] && both_told.at.ms == 5
+    let sync = both_told.sync ?? { return assert false }
+    assert sync.email.old_state.value == .Some("2") && sync.email.new_state == "3" && sync.email.created == ["a", "b", "c"]
+    let subjects: Vec<str> = []
+    for record in sync.email.records { subjects.push(solace.text_at(record, "/subject") ?? "") }
+    assert subjects == ["new", "kept", "added"]
+    assert sync.calendar_import.messages_scanned == 4 && sync.calendar_import.errors == ["one"]
+}
+
+test "a change without deltas keeps the ones already waiting" {
+    let waiting = told(["Email"], 1, .Some(synced("1", "2", ["a"], [])))
+    let live = Change { types: ["Thread"], at: at(9), sync: .None, live: true }
+    let merged_change = waiting.followed_by(live)
+    assert merged_change.live && merged_change.at.ms == 9 && merged_change.sync is .Some(_) && merged_change.types == ["Email", "Thread"]
+}
+
+test "an event reaches every stream of its mailbox and no other" {
+    let h = Hub.new()
+    h.listeners.insert(1, listening("ada"))
+    h.listeners.insert(2, listening("ada"))
+    h.listeners.insert(3, listening("bo"))
+    h.listeners.insert(4, Listener { box: .None, ..listening("ada") })
+    assert h.tell("account-ada", "event\n\n") && !h.tell("account-cy", "event\n\n")
+    assert read(mut h, 1) == ("event\n\n", true) && read(mut h, 2) == ("event\n\n", true)
+    assert read(mut h, 1) == ("", true) && read(mut h, 3) == ("", true) && read(mut h, 4) == ("", true)
+}
+
+test "a long backlog is sent in pieces, and a client that stops reading is let go" {
+    let h = Hub.new()
+    h.listeners.insert(1, listening("ada"))
+    let frame = std.text.repeat("x", PIECE + 5)
+    let _ = h.tell("account-ada", frame)
+    let (first, _) = read(mut h, 1)
+    let (second, _) = read(mut h, 1)
+    assert first.len() == PIECE && second.len() == 5
+    let _ = h.tell("account-ada", std.text.repeat("x", MAX_BACKLOG + 1))
+    assert !h.tell("account-ada", "late") && read(mut h, 1) == ("", false)
+}
+
+test "a mailbox is watched until its last listener leaves" {
+    let h = Hub.new()
+    h.listeners.insert(1, listening("ada"))
+    h.listeners.insert(2, listening("ada"))
+    assert h.watched().len() == 1
+    let _ = h.listeners.remove(1)
+    assert h.watched().contains("account-ada") && read(mut h, 1) == ("", false)
+    let _ = h.listeners.remove(2)
+    assert h.watched().is_empty() && h.next_at() == std.i64.MAX
+}
+
+test "heartbeats keep a read stream open, and one nobody reads is swept" {
+    let h = Hub.new()
+    h.listeners.insert(1, listening("ada"))
+    h.listeners.insert(2, listening("bo"))
+    let _ = read(mut h, 1)
+    assert !h.beat(HEARTBEAT_MS - 1) && h.beat(HEARTBEAT_MS) && read(mut h, 1) == (HEARTBEAT, true)
+    let _ = h.beat(UNCLAIMED_MS)
+    assert h.listeners.contains(1) && !h.listeners.contains(2)
+}
+
+test "a burst is told once, and what changes during a flush gets one of its own" {
+    let h = Hub.new()
+    h.note("account-ada", told(["Email"], 1, .None), 0)
+    h.note("account-ada", told(["Mailbox"], 2, .None), 100)
+    assert h.next_at() == THROTTLE_MS && h.due(THROTTLE_MS - 1).is_empty() && h.due(THROTTLE_MS) == ["account-ada"]
+    let first = h.pending.remove("account-ada") ?? { return assert false }
+    assert first.types == ["Email", "Mailbox"]
+    h.note("account-ada", told(["Thread"], 3, .None), THROTTLE_MS + 1)
+    assert h.due(std.i64.MAX).is_empty()
+    h.settle("account-ada", 1_000)
+    assert h.due(1_000 + THROTTLE_MS) == ["account-ada"]
+    let _ = h.pending.remove("account-ada")
+    h.settle("account-ada", 3_000)
+    assert h.next_at() == std.i64.MAX
+}

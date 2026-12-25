@@ -1,0 +1,95 @@
+/// What the passes of one process share: the APNs key and the counters `/status` reports.
+namespace solace.notifications.worker
+
+const KEPT_ERRORS: u64 = 50
+
+priv struct Fault { reason: str, at: solace.Instant }
+priv struct Counters {
+    running: bool = true,
+    processed: u64 = 0,
+    failed: u64 = 0,
+    last_pass: Option<solace.Instant> = .None,
+    errors: Vec<Fault> = [],
+}
+
+pub struct Worker { priv apple: Option<AppleKey>, priv counters: std.sync.Shared<std.sync.Mutex<Counters>> }
+
+/// Whoever makes the worker releases it.
+fn Worker.new(apple: Option<AppleKey>) -> Worker { Worker { apple: apple.clone(), counters: std.sync.Shared.new_mutex(Counters {}) } }
+fn Worker.release(move w: Worker) {
+    let Worker { counters, .. } = move w
+    std.sync.Shared.release_mutex(move counters)
+}
+
+/// The worker this process's settings allow; what is missing only turns that channel off.
+fn configured() -> Worker needs { std.sys.Env, std.sys.Fs, solace.Settings, native.Native, std.Log } {
+    if solace.Settings.config().mailer is .Some(_) {
+        std.Log.info("Stalwart JMAP mailer initialized", [])
+    } else {
+        std.Log.warn("Stalwart JMAP mailer is not fully configured; email sending is disabled", [])
+    }
+    let key = try { apple_key()? } catch {
+        Incomplete { missing } => {
+            let names = std.text.join(missing, ", ")
+            std.Log.warn("APNs is not fully configured; push sending is disabled", [.Str("missing", names)])
+            return Worker.new(.None)
+        },
+    }
+    if solace.lists.signed(key.pem, "") is .None {
+        let reason = ApnsError.Key.text()
+        std.Log.warn("APNs client could not start; push sending is disabled", [.Str("error", reason)])
+        return Worker.new(.None)
+    }
+    std.Log.info("APNs client initialized", [])
+    Worker.new(.Some(key))
+}
+
+fn Worker.stop(w: Worker) { std.sync.Shared.with_mutex(w.counters, { mut c => c.running = false }) }
+
+fn Worker.pass_started(w: Worker) needs { std.sys.Clock } {
+    let at = solace.now()
+    std.sync.Shared.with_mutex(w.counters, { mut c => c.last_pass = .Some(at) })
+}
+fn Worker.count_sent(w: Worker) { std.sync.Shared.with_mutex(w.counters, { mut c => c.processed += 1 }) }
+fn Worker.count_failed(w: Worker, reason: str) needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(w.counters, { mut c => c.failed += 1 })
+    w.keep_error(reason)
+}
+/// Keeps the newest errors for `/status`.
+fn Worker.keep_error(w: Worker, reason: str) needs { std.sys.Clock } {
+    let fault = Fault { reason: solace.redact_pii(reason), at: solace.now() }
+    std.sync.Shared.with_mutex(w.counters, { mut c => {
+        c.errors.push(fault.clone())
+        if c.errors.len() > KEPT_ERRORS { let _ = try c.errors.remove(0) }
+    } })
+}
+
+/// `/health`: 200, or 503 once the process is stopping.
+fn Worker.health(w: Worker) -> (u16, std.json.Value) needs { solace.Settings, std.sys.Clock } {
+    let running = std.sync.Shared.with_mutex(w.counters, { mut c => c.running })
+    (if running { 200 } else { 503 }, solace.jmap.object([
+        ("status", solace.jmap.text(if running { "healthy" } else { "stopped" })), ("timestamp", solace.jmap.text(solace.now().iso())),
+        ("service", solace.jmap.text("notifications")), ("push", solace.jmap.flag(w.apple is .Some(_))),
+        ("email", solace.jmap.flag(solace.Settings.config().mailer is .Some(_))),
+    ]))
+}
+
+/// `/status`: what waits, what went out and the latest errors.
+fn Worker.report(w: Worker) -> std.json.Value needs { sql.Db, std.Log } {
+    let pending = try { sql"SELECT COUNT(*) FROM notification_job WHERE status = 'pending'".scalar<i64>()? } catch {
+        e => { let reason = failed_query(e); std.Log.warn("Failed to count pending notifications", [.Str("error", reason)]); 0 },
+    }
+    std.sync.Shared.with_mutex(w.counters, { mut c => {
+        let errors: Vec<std.json.Value> = []
+        for fault in c.errors { errors.push(solace.jmap.object([("error", solace.jmap.text(fault.reason)), ("timestamp", solace.jmap.text(fault.at.iso()))])) }
+        let fields: Vec<(str, std.json.Value)> = [
+            ("isRunning", solace.jmap.flag(c.running)), ("pendingNotifications", std.json.Value.from_i64(pending)),
+            ("processedCount", std.json.Value.from_u64(c.processed)), ("failedCount", std.json.Value.from_u64(c.failed)), ("errors", contract.json_list(move errors)),
+        ]
+        if c.last_pass is .Some(at) { fields.push(("lastProcessedAt", solace.jmap.text(at.iso()))) }
+        solace.jmap.object(fields)
+    } })
+}
+
+/// A database failure by category; its text may quote a row.
+fn failed_query(e: sql.Error) -> str { "database error: $e" }

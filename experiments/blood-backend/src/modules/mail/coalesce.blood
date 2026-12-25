@@ -1,0 +1,54 @@
+/// Folding the changes of a burst into one, so that listeners hear of it once and miss nothing.
+namespace solace.mail
+
+/// What happened to a mailbox and is still to be told; `live` when it came without its synced deltas.
+pub struct Change { pub types: Vec<str>, pub at: solace.Instant, pub sync: Option<MailSyncResult>, pub live: bool }
+
+pub fn Change.followed_by(earlier: Change, later: Change) -> Change {
+    Change {
+        types: both(earlier.types, later.types), at: if later.at.is_after(earlier.at) { later.at } else { earlier.at },
+        sync: coalesce(earlier.sync, later.sync), live: earlier.live || later.live,
+    }
+}
+
+/// Folds a sync result into the one still waiting to be sent, keeping the newer states.
+priv fn coalesce(pending: Option<MailSyncResult>, next: Option<MailSyncResult>) -> Option<MailSyncResult> {
+    let .Some(later) = next else { return pending.clone() }
+    let .Some(earlier) = pending else { return next.clone() }
+    .Some(MailSyncResult {
+        account_id: later.account_id.clone(), initialized: later.initialized, changed_types: both(earlier.changed_types, later.changed_types),
+        email: merged(earlier.email, later.email), mailbox: merged(earlier.mailbox, later.mailbox), thread: merged(earlier.thread, later.thread),
+        calendar_import: added(earlier.calendar_import, later.calendar_import),
+    })
+}
+
+priv fn added(a: MailCalendarImportSummary, b: MailCalendarImportSummary) -> MailCalendarImportSummary {
+    MailCalendarImportSummary {
+        messages_scanned: a.messages_scanned + b.messages_scanned, ics_parts_found: a.ics_parts_found + b.ics_parts_found,
+        events_created: a.events_created + b.events_created, events_updated: a.events_updated + b.events_updated,
+        events_deleted: a.events_deleted + b.events_deleted, errors: both(a.errors, b.errors),
+    }
+}
+
+priv fn merged(earlier: MailSyncCollection, later: MailSyncCollection) -> MailSyncCollection {
+    MailSyncCollection {
+        old_state: later.old_state.clone(), new_state: later.new_state.clone(), created: both(earlier.created, later.created),
+        updated: both(earlier.updated, later.updated), destroyed: both(earlier.destroyed, later.destroyed), records: latest(earlier.records, later.records),
+    }
+}
+
+/// Every record once, a later one in the place of an earlier one with its id.
+priv fn latest(earlier: Vec<std.json.Value>, later: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    let places = Map.new<str, u64>()
+    let out: Vec<std.json.Value> = []
+    let all = earlier.clone()
+    all.append_cloned(later)
+    for record in all {
+        let id = solace.jmap.pointer(record, "/id").encode()
+        if places.lookup(id) is .Some(at) { out[at] = record.clone() } else {
+            places.insert(id, out.len())
+            out.push(record.clone())
+        }
+    }
+    out
+}

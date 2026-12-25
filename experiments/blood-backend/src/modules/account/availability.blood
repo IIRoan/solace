@@ -1,0 +1,49 @@
+/// Whether a handle or address can become a Solace account.
+namespace solace.account
+
+/// What the input means as an address, and why it cannot be used, if so.
+priv struct Desired { local_part: Option<str>, email: str, problem: Option<str> }
+
+priv fn unusable(move local_part: Option<str>, email: str, problem: str) -> Desired { Desired { local_part, email: email.clone(), problem: .Some(problem.clone()) } }
+
+/// A handle or a full address on the Solace domain, valid and not reserved.
+priv fn desired(value: str, domain: str) -> Desired {
+    let given = solace.addresses.normalize(value)
+    let characters = "Use only lowercase letters, numbers, dots, underscores, and hyphens in your Solace email."
+    let reserved = "That email address is reserved."
+    if given.is_empty() { return unusable(.None, given, "Choose your @$domain email address.") }
+    if !given.contains("@") {
+        let email = "$given@$domain"
+        if is_taken_by_system(email, given, domain) { return unusable(.Some(given), email, reserved) }
+        if !solace.addresses.is_local_part(given) { return unusable(.Some(given.clone()), given, characters) }
+        return Desired { local_part: .Some(given), email, problem: .None }
+    }
+    if !contract.is_email(given) { return unusable(.None, given, "Enter a valid @$domain email address.") }
+    let at = std.text.rfind(given, "@") ?? 0
+    let local = given[0..at].clone()
+    if given[at + 1..given.len()] != domain { return unusable(.Some(local), given, "Use your @$domain email address for Solace sign-up.") }
+    if !solace.addresses.is_local_part(local) { return unusable(.Some(local), given, characters) }
+    if is_taken_by_system(given, local, domain) { return unusable(.Some(local), given, reserved) }
+    Desired { local_part: .Some(local), email: given, problem: .None }
+}
+
+priv fn is_taken_by_system(email: str, local: str, domain: str) -> bool {
+    solace.addresses.is_reserved(email, .Some(domain.clone())) || solace.addresses.is_reserved_local(local)
+}
+
+pub fn availability(email: str, domain: str) -> EmailAvailability needs { sql.Db } fails { sql.Error } {
+    let wanted = desired(email, domain)
+    let (code, message): (EmailAvailabilityCode, str) = if wanted.problem is .Some(problem) {
+        (if problem.contains("reserved") { .Reserved } else { .InvalidEmail }, problem.clone())
+    } else if sql"""
+        SELECT EXISTS(SELECT 1 FROM "user" WHERE email = ${wanted.email}) OR EXISTS(SELECT 1 FROM mail_directory_entry WHERE email = ${wanted.email})
+        """.scalar<bool>()? {
+        (.AlreadyInUse, "That email address is already in use.")
+    } else {
+        (.Available, "That email address is available.")
+    }
+    EmailAvailability {
+        email: email.clone(), local_part: contract.Nullable.of(wanted.local_part), domain: domain.clone(), normalized_email: wanted.email,
+        available: code == EmailAvailabilityCode.Available, code, message,
+    }
+}

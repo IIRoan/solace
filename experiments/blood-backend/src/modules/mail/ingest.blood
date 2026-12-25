@@ -1,0 +1,32 @@
+/// The seam between synced mail and invitation auto-filing, which `solace.invitations` owns.
+namespace solace.mail
+
+/// Files the invitations in these JMAP `Email` records into the user's calendars; a record of another shape is left out.
+priv fn ingest_from_emails(user_id: str, emails: Vec<std.json.Value>) -> MailCalendarImportSummary
+    needs { sql.Db, solace.subscriptions.Process, std.Log, solace.System } fails { sql.Error } {
+    let readable: Vec<solace.invitations.MailEmail> = []
+    for email in emails { if solace.invitations.MailEmail.read(email) is .Some(e) { readable.push(e) } }
+    let filed = solace.invitations.ingest_from_emails(user_id, readable)?
+    MailCalendarImportSummary {
+        messages_scanned: filed.messages_scanned.to_i32(), ics_parts_found: filed.ics_parts_found.to_i32(),
+        events_created: filed.events_created.to_i32(), events_updated: filed.events_updated.to_i32(),
+        events_deleted: filed.events_deleted.to_i32(), errors: filed.errors,
+    }
+}
+
+priv fn imported_nothing(scanned: u64) -> MailCalendarImportSummary {
+    MailCalendarImportSummary { messages_scanned: scanned.to_i32(), ics_parts_found: 0, events_created: 0, events_updated: 0, events_deleted: 0, errors: [] }
+}
+
+/// A failed import is reported in the summary, never as a failed sync.
+priv fn ingest(user_id: str, emails: Vec<std.json.Value>) -> MailCalendarImportSummary
+    needs { sql.Db, solace.subscriptions.Process, solace.System, std.Log } {
+    let failure = try { return ingest_from_emails(user_id, emails)? } catch {
+        e => solace.AppError.of_sql(e),
+    }
+    let reason = failure.reason()
+    std.Log.error("Mail calendar import failed", [.Str("reason", reason)])
+    let summary = imported_nothing(emails.len())
+    summary.errors = [failure.message.clone()]
+    summary
+}

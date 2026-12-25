@@ -1,0 +1,165 @@
+/// Time zones as `Intl` accepts them, answered from the system tz database.
+namespace solace.ics
+
+const ZONEINFO: str = time.DEFAULT_ZONEINFO_DIR
+/// Changes are looked up through this instant, 2100-01-01.
+pub const HORIZON: i64 = 4_102_444_800
+/// 1900-01-01.
+const FIRST_CHANGE: i64 = -2_208_988_800
+/// Shorter than any two successive changes since 1970, so stepping by it misses none.
+const CHANGE_STEP: i64 = 6 * DAY_SECS
+
+/// A change of offset, daylight flag or abbreviation at `at` (Unix seconds).
+pub struct Change { pub at: i64, pub info: time.ZoneInfo }
+
+/// The tz database, each zone read once per provider.
+pub shareable service Zones {
+    /// The database's spelling of a zone name in any case.
+    fn canonical(name: str) -> Option<str>
+    fn offset_at(name: str, at: i64) -> Option<time.ZoneInfo>
+    fn resolve_local(name: str, wall: i64) -> Option<time.LocalResolve>
+    /// The changes since 1900 that lie after `from` and before [[HORIZON]].
+    fn changes(name: str, from: i64) -> Vec<Change>
+}
+
+pub layer SystemZones: Zones needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Map<str, str> = zone_names()?
+    let loaded: std.sync.Shared<std.sync.Mutex<Map<str, time.TimeZone>>> = std.sync.Shared.new_mutex<Map<str, time.TimeZone>>(Map.new())
+    let scanned: std.sync.Shared<std.sync.Mutex<Map<str, Vec<Change>>>> = std.sync.Shared.new_mutex<Map<str, Vec<Change>>>(Map.new())
+
+    fn canonical(name: str) -> Option<str> { names.get_cloned(std.text.ascii_lower_str(name)) }
+    fn offset_at(name: str, at: i64) -> Option<time.ZoneInfo> {
+        let file = names.get_cloned(std.text.ascii_lower_str(name)) ?? { return .None }
+        loaded.with_mutex(|mut zones: Map<str, time.TimeZone>| -> Option<time.ZoneInfo> {
+            if load_zone(mut zones, file) is .Some(tz) { .Some(tz.offset_at(at)) } else { .None }
+        })
+    }
+    fn resolve_local(name: str, wall: i64) -> Option<time.LocalResolve> {
+        let file = names.get_cloned(std.text.ascii_lower_str(name)) ?? { return .None }
+        loaded.with_mutex(|mut zones: Map<str, time.TimeZone>| -> Option<time.LocalResolve> {
+            if load_zone(mut zones, file) is .Some(tz) { .Some(tz.resolve_local(wall)) } else { .None }
+        })
+    }
+    fn changes(name: str, from: i64) -> Vec<Change> {
+        let file = names.get_cloned(std.text.ascii_lower_str(name)) ?? { return [] }
+        scanned.with_mutex(|mut known: Map<str, Vec<Change>>| -> Vec<Change> {
+            if !known.contains(file) {
+                known.insert(file.clone(), loaded.with_mutex(|mut zones: Map<str, time.TimeZone>| -> Vec<Change> {
+                    if load_zone(mut zones, file) is .Some(tz) { find_changes(tz) } else { [] }
+                }))
+            }
+            if known.get_view(file) is .Some(changes) { [change.clone() for change in changes.view_of() if change.at > from] } else { [] }
+        })
+    }
+}
+
+/// The zone in a file [[zone_names]] listed; following a distribution's alias links is safe there.
+priv fn load_zone(mut loaded: Map<str, time.TimeZone>, file: str) -> Option<view time.TimeZone> needs { std.sys.Fs } {
+    if !loaded.contains(file) {
+        let bytes = std.sys.Fs.read_regular_bounded("$ZONEINFO/$file", time.MAX_TZIF_BYTES) ?? { return .None }
+        loaded.insert(file.clone(), time.TimeZone.parse(bytes.view_of()) ?? { return .None })
+    }
+    loaded.get_view(file)
+}
+
+/// Every zone file by its lowercase name.
+priv fn zone_names() -> Map<str, str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Map<str, str> = Map.new()
+    let folders: Vec<str> = [""]
+    while folders.try_pop() is .Some(folder) {
+        for entry in std.sys.Fs.list("$ZONEINFO/$folder")? {
+            let path: str = if folder.is_empty() { entry.name.clone() } else { "$folder/${entry.name}" }
+            if entry.kind is .Dir {
+                if path != "posix" && path != "right" { folders.push(path) }
+            } else if is_zone_file(path) {
+                names.insert(std.text.ascii_lower_str(path), path)
+            }
+        }
+    }
+    names
+}
+
+/// The folder also holds tables, notes and the host's own zone.
+priv fn is_zone_file(path: str) -> bool {
+    !std.text.contains(path, ".") && path != "leapseconds" && path != "posixrules" && path != "localtime" && path != "+VERSION" && path != "SECURITY"
+}
+
+priv fn find_changes(tz: time.TimeZone) -> Vec<Change> {
+    let found: Vec<Change> = []
+    let at = FIRST_CHANGE
+    let current = tz.offset_at(at)
+    while at < HORIZON {
+        let next = std.num.min(at + CHANGE_STEP, HORIZON)
+        let after = tz.offset_at(next)
+        if after != current {
+            let (low, high) = (at, next)
+            while low + 1 < high {
+                let middle = low + (high - low) / 2
+                if tz.offset_at(middle) == current { low = middle } else { high = middle }
+            }
+            if high < HORIZON { found.push(Change { at: high, info: after.clone() }) }
+            current = after
+        }
+        at = next
+    }
+    found
+}
+
+/// The canonical name of a zone that has changed offset since 1970.
+fn changing_zone(name: str) -> Option<str> needs { Zones } {
+    let known = Zones.canonical(name) ?? { return .None }
+    if Zones.changes(known, 0).is_empty() { .None } else { .Some(known) }
+}
+
+/// A zone `Intl` accepts: a database name in its own spelling, or a fixed `±HH[:MM]` offset in minutes.
+@derive(Eq, Show)
+pub enum Zone { Named(str), Fixed(i64) }
+
+pub fn find_zone(name: str) -> Option<Zone> needs { Zones } {
+    if name.starts_with("+") || name.starts_with("-") {
+        return if intl_offset(name) is .Some(minutes) { .Some(.Fixed(minutes)) } else { .None }
+    }
+    if Zones.canonical(name) is .Some(known) { .Some(.Named(known)) } else { .None }
+}
+
+/// `±HH`, `±HHMM` or `±HH:MM`.
+priv fn intl_offset(text: str) -> Option<i64> {
+    let hours = digits(text, 1, 2) ?? { return .None }
+    let minutes: i64 = 0
+    if text.len() != 3 {
+        let at: u64 = if text.len() == 6 && text.byte(3) == ':' { 4 } else { 3 }
+        if text.len() != at + 2 { return .None }
+        minutes = digits(text, at, 2) ?? { return .None }
+    }
+    if hours > 23 || minutes > 59 { return .None }
+    .Some(if text.byte(0) == '-' { -(hours * 60 + minutes) } else { hours * 60 + minutes })
+}
+
+/// Seconds east of UTC at `at` (Unix seconds).
+pub fn Zone.offset(z: Zone, at: i64) -> i64 needs { Zones } {
+    match z {
+        .Fixed(minutes) => minutes * 60,
+        .Named(name) => if Zones.offset_at(name, at) is .Some(info) { info.offset_secs.to_i64() } else { 0 },
+    }
+}
+
+/// The instant (Unix seconds) of a wall time; a skipped one keeps the offset before the jump.
+pub fn Zone.instant(z: Zone, wall: i64, later: bool) -> i64 needs { Zones } {
+    let name: str = match z { .Fixed(minutes) => return wall - minutes * 60, .Named(name) => name.clone() }
+    let offset = match Zones.resolve_local(name, wall) {
+        .Some(.Unique(info)) => info.offset_secs,
+        .Some(.Ambiguous { earlier, later: second }) => if later { second.offset_secs } else { earlier.offset_secs },
+        .Some(.Gap { before, .. }) => before.offset_secs,
+        .None => 0,
+    }
+    wall - offset.to_i64()
+}
+
+/// Temporal's `timeZoneId`: a name in its own spelling, an offset as `±HH:MM`.
+pub fn Zone.id(z: Zone) -> str { match z { .Named(name) => name.clone(), .Fixed(minutes) => if minutes == 0 { "UTC" } else { offset_text(minutes) } } }
+
+/// `±HH:MM`.
+pub fn offset_text(minutes: i64) -> str {
+    let size = std.i64.abs(minutes)
+    "${if minutes < 0 { "-" } else { "+" }}${pad(size / 60, 2)}:${pad(size % 60, 2)}"
+}

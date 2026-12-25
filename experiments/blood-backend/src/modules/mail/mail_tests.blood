@@ -1,0 +1,109 @@
+namespace solace.mail
+
+const NOW: i64 = 1_800_000_000_000
+
+priv fn params() -> MailVaultKdfParams { MailVaultKdfParams { salt_b64: " c2FsdA== ", memory_kib: 65536, iterations: 3, parallelism: 1 } }
+priv fn vault(version: i32) -> Vault {
+    Vault {
+        vault_version: version, encrypted_vault_b64: "stored", kdf: "argon2id", kdf_salt_b64: "c2FsdA==", kdf_memory_kib: 65536,
+        kdf_iterations: 3, kdf_parallelism: 1, wrapped_secret: "sealed", wrap_algorithm: .Some(WRAP_ALGORITHM),
+    }
+}
+priv fn refusal(result: Result<(), solace.AppError>) -> str { match result { .Ok(_) => "", .Err(e) => e.message.clone() } }
+
+priv fn refused(kdf: str, salt: str, algorithm: Option<str>) -> bool {
+    let given = params()
+    given.salt_b64 = salt.clone()
+    !(try stored_vault(3, "vault", kdf, given, "sealed", algorithm)).is_ok()
+}
+
+test "a vault is stored trimmed, with Argon2id and sealed to the upgraded account key" {
+    let stored = stored_vault(3, "vault", " Argon2id ", params(), "sealed", .Some(WRAP_ALGORITHM))?
+    assert stored.kdf == "argon2id" && stored.kdf_salt_b64 == "c2FsdA==" && stored.kdf_memory_kib == 65536
+    assert refused("pbkdf2", "c2FsdA==", .Some(WRAP_ALGORITHM)) && refused("argon2id", "  ", .Some(WRAP_ALGORITHM)) && refused("argon2id", "c2FsdA==", .None)
+}
+
+test "an upgraded vault is replaced only by a client that read it, and never by an older one" {
+    assert (try check_vault_replacement(.None, 3, .None)).is_ok()
+    assert (try check_vault_replacement(.Some(vault(1)), 3, .None)).is_ok()
+    assert (try check_vault_replacement(.Some(vault(3)), 3, .Some(" stored "))).is_ok()
+    assert refusal(try check_vault_replacement(.Some(vault(3)), 3, .Some("other"))).contains("changed on another device")
+    assert refusal(try check_vault_replacement(.None, 3, .Some("stored"))).contains("changed on another device")
+    assert refusal(try check_vault_replacement(.Some(vault(2)), 3, .None)).contains("upgraded by a newer version")
+    assert refusal(try check_vault_replacement(.Some(vault(3)), 2, .Some("stored"))).contains("upgraded by a newer version")
+}
+
+test "trust records are kept or added, never rewritten or repeated" {
+    let stored = Map.new<str, i64>()
+    stored.insert("kept", 10)
+    let keep = MailTrustRecordWrite { record_id: "kept", encrypted_record: .None }
+    let add = MailTrustRecordWrite { record_id: "new", encrypted_record: .Some("x") }
+    assert (try check_records(stored, [keep.clone(), add.clone()])).is_ok()
+    assert refusal(try check_records(stored, [keep.clone(), keep.clone()])).contains("Duplicate")
+    assert refusal(try check_records(stored, [MailTrustRecordWrite { record_id: "kept", encrypted_record: .Some("x") }])).contains("changed")
+    assert refusal(try check_records(stored, [MailTrustRecordWrite { record_id: "new", encrypted_record: .None }])).contains("changed")
+    stored.insert("kept", 16_777_216)
+    assert (try check_records(stored, [keep.clone()])).is_ok()
+    assert refusal(try check_records(stored, [keep, add])).contains("storage limit")
+}
+
+test "mailbox names and fingerprints follow the directory's form" {
+    assert is_mailbox_name("a") && is_mailbox_name("a.b_c-9") && is_mailbox_name(std.text.repeat("a", 64))
+    assert !is_mailbox_name("") && !is_mailbox_name(".a") && !is_mailbox_name("a-") && !is_mailbox_name("A") && !is_mailbox_name("a+b") && !is_mailbox_name(std.text.repeat("a", 65))
+    assert normalize_fingerprint(" ab cd\u{a0}\u{feff}ef\n") == "ABCDEF"
+}
+
+test "provisioning failures are classified by their text" {
+    assert provisioning_error("Account ALREADY EXISTS").status == 409
+    assert provisioning_error("Stalwart domain 'x' was not found.").message == "The configured mail domain was not found on the mail server."
+    assert provisioning_error("Stalwart account creation failed.").message == "Stalwart account creation failed."
+    assert provisioning_error("odd").message == "Mailbox provisioning failed: odd"
+    assert provisioning_error(" ").status == 503
+}
+
+test "pending, stale, failed and future stamps never report healthy" {
+    let cycle = Cycle {}
+    let whole = Report { cycle_complete: true }
+    assert cycle.is_due(NOW) && !cycle.health(NOW).policy && !cycle.health(NOW).expiry
+    cycle.advance(whole, NOW, NOW)
+    assert !cycle.is_due(NOW + PASS_INTERVAL_MS - 1) && cycle.is_due(NOW + PASS_INTERVAL_MS)
+    assert cycle.health(NOW).policy && cycle.health(NOW).expiry
+    assert !cycle.health(NOW + PASS_MAX_AGE_MS + 1).policy && !cycle.health(NOW - 1).policy
+    let old = cycle.clone()
+    old.last_pass_at = .Some(NOW + CYCLE_MAX_AGE_MS + 1)
+    assert !old.health(NOW + CYCLE_MAX_AGE_MS + 1).policy
+    cycle.failed(mut Report {}, NOW)
+    assert !cycle.health(NOW).policy && !cycle.health(NOW).expiry
+}
+
+test "warnings and drift stay latched until a complete clean cycle" {
+    let cycle = Cycle {}
+    let whole = Report { cycle_complete: true }
+    cycle.advance(whole, NOW, NOW)
+    cycle.advance(Report { near_expiry: 1, next_cursor: .Some("opaque-100") }, NOW + 1, NOW + 1)
+    assert cycle.health(NOW + 1) == MonitorHealth { policy: true, expiry: false }
+    cycle.advance(Report { drifted: 1, incomplete: true, next_cursor: cycle.directory_cursor.clone() }, NOW + 2, NOW + 2)
+    assert cycle.directory_cursor == .Some("opaque-100") && cycle.drift && cycle.near_expiry
+    cycle.advance(whole, NOW + 3, NOW + 3)
+    assert cycle.health(NOW + 3) == MonitorHealth { policy: false, expiry: false }
+    cycle.advance(Report { next_cursor: .Some("opaque-100") }, NOW + 4, NOW + 4)
+    assert cycle.health(NOW + 4) == MonitorHealth { policy: false, expiry: false }
+    cycle.advance(whole, NOW + 5, NOW + 5)
+    assert cycle.health(NOW + 5) == MonitorHealth { policy: true, expiry: true } && cycle.directory_cursor is .None
+}
+
+priv fn account(marker: str, created: str, denied: bool) -> std.json.Value {
+    let permissions = solace.jmap.object([("@type", solace.jmap.text("Merge")), ("disabledPermissions", solace.jmap.object([("emailReceive", solace.jmap.flag(denied))]))])
+    solace.jmap.object([("description", solace.jmap.text(marker)), ("createdAt", solace.jmap.text(created)), ("permissions", permissions)])
+}
+test "only our old denied stages are cleaned, and unattributable accounts of ours are orphans" {
+    let cutoff = (solace.Instant.parse("2026-11-10T00:00:00Z") ?? solace.Instant { ms: 0 }).ms
+    let (stage, active) = ("${solace.stalwart.STAGED}user1", "${solace.stalwart.ACTIVATED}user1")
+    let (old, young) = ("2026-11-09T00:00:00Z", "2026-11-11T00:00:00Z")
+    assert is_old_stage(account(stage, old, true), cutoff)
+    assert !is_old_stage(account(stage, young, true), cutoff) && !is_old_stage(account(stage, old, false), cutoff) && !is_old_stage(account(active, old, true), cutoff)
+    assert !is_old_stage(account("someone else", old, true), cutoff) && !is_old_stage(account("${solace.stalwart.STAGED}bad owner", old, true), cutoff)
+    assert !is_old_stage(account(stage, "never", true), cutoff) && may_be_orphan(account(stage, "never", true), cutoff)
+    assert may_be_orphan(account(active, young, false), cutoff) && may_be_orphan(account(stage, old, true), cutoff) && may_be_orphan(account(stage, young, false), cutoff)
+    assert !may_be_orphan(account(stage, young, true), cutoff) && !may_be_orphan(account("someone else", old, true), cutoff)
+}

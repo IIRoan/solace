@@ -1,0 +1,270 @@
+{
+ "date": "2026-12-24T17:00:49.994Z",
+ "profile": "2x1g",
+ "limits": {
+  "cpus": 2,
+  "memory": "1G"
+ },
+ "serverCores": "0-1",
+ "loadCores": "11-21",
+ "seconds": 1,
+ "runs": 1,
+ "loadBefore": 14.19,
+ "machine": {
+  "cpu": "Intel(R) Core(TM) Ultra 7 165H",
+  "cores": 22,
+  "memoryGb": 31,
+  "kernel": "7.3.10-300.fc45.x86_64",
+  "postgres": "postgres (PostgreSQL) 18.7 (Debian 18.7-1.pgdg13+5)"
+ },
+ "backends": [
+  {
+   "backend": "rust",
+   "binaryMb": 52.7,
+   "coldStartWithMigrationsMs": 231,
+   "startMs": 56,
+   "idleMb": 28.4,
+   "afterLoadMb": 30.1,
+   "peakCgroupMb": 46.9,
+   "exitCode": 0,
+   "results": [
+    {
+     "name": "health",
+     "connections": 32,
+     "rps": 29795,
+     "averageMs": 1.06,
+     "p50": 1.07,
+     "p95": 1.66,
+     "p99": 1.92,
+     "errors": 0,
+     "spreadPercent": 0,
+     "cpuMsPerRequest": 0.061,
+     "memoryMb": 30.1
+    }
+   ],
+   "sustained": [
+    {
+     "second": 5,
+     "memoryMb": 35.6
+    },
+    {
+     "second": 10,
+     "memoryMb": 36.3
+    },
+    {
+     "second": 15,
+     "memoryMb": 32.2
+    },
+    {
+     "second": 20,
+     "memoryMb": 32.8
+    },
+    {
+     "second": 25,
+     "memoryMb": 32.3
+    },
+    {
+     "second": 30,
+     "memoryMb": 42.2
+    },
+    {
+     "second": 35,
+     "memoryMb": 57.4
+    },
+    {
+     "second": 40,
+     "memoryMb": 43.1
+    },
+    {
+     "second": 45,
+     "memoryMb": 37.4
+    },
+    {
+     "second": 50,
+     "memoryMb": 37.8
+    },
+    {
+     "second": 55,
+     "memoryMb": 33.8
+    },
+    {
+     "second": 60,
+     "memoryMb": 33.8
+    },
+    {
+     "second": 65,
+     "memoryMb": 42.1
+    },
+    {
+     "second": 70,
+     "memoryMb": 55.6
+    },
+    {
+     "second": 75,
+     "memoryMb": 40.5
+    },
+    {
+     "second": 80,
+     "memoryMb": 40.3
+    },
+    {
+     "second": 85,
+     "memoryMb": 37.3
+    },
+    {
+     "second": 90,
+     "memoryMb": 36.7
+    },
+    {
+     "second": 95,
+     "memoryMb": 34.8
+    },
+    {
+     "second": 100,
+     "memoryMb": 41.7
+    },
+    {
+     "second": 105,
+     "memoryMb": 61.1
+    },
+    {
+     "second": 110,
+     "memoryMb": 40.1
+    },
+    {
+     "second": 115,
+     "memoryMb": 40.3
+    },
+    {
+     "second": 120,
+     "memoryMb": 34.1
+    }
+   ],
+   "sustainedErrors": 3
+  },
+  {
+   "backend": "blood-release",
+   "binaryMb": 24.3,
+   "coldStartWithMigrationsMs": 182,
+   "startMs": 26,
+   "idleMb": 13.3,
+   "afterLoadMb": 13.7,
+   "peakCgroupMb": 90.2,
+   "exitCode": 0,
+   "results": [
+    {
+     "name": "health",
+     "connections": 32,
+     "rps": 34752,
+     "averageMs": 0.91,
+     "p50": 0.85,
+     "p95": 1.37,
+     "p99": 1.95,
+     "errors": 0,
+     "spreadPercent": 0,
+     "cpuMsPerRequest": 0.023,
+     "memoryMb": 13.7
+    }
+   ],
+   "sustained": [
+    {
+     "second": 5,
+     "memoryMb": 21.6
+    },
+    {
+     "second": 10,
+     "memoryMb": 23
+    },
+    {
+     "second": 15,
+     "memoryMb": 23.5
+    },
+    {
+     "second": 20,
+     "memoryMb": 24.2
+    },
+    {
+     "second": 25,
+     "memoryMb": 24.8
+    },
+    {
+     "second": 30,
+     "memoryMb": 54.6
+    },
+    {
+     "second": 35,
+     "memoryMb": 66.3
+    },
+    {
+     "second": 40,
+     "memoryMb": 55.6
+    },
+    {
+     "second": 45,
+     "memoryMb": 55.6
+    },
+    {
+     "second": 50,
+     "memoryMb": 55.6
+    },
+    {
+     "second": 55,
+     "memoryMb": 55.6
+    },
+    {
+     "second": 60,
+     "memoryMb": 55.6
+    },
+    {
+     "second": 65,
+     "memoryMb": 64.1
+    },
+    {
+     "second": 70,
+     "memoryMb": 70
+    },
+    {
+     "second": 75,
+     "memoryMb": 59.7
+    },
+    {
+     "second": 80,
+     "memoryMb": 58.8
+    },
+    {
+     "second": 85,
+     "memoryMb": 58.8
+    },
+    {
+     "second": 90,
+     "memoryMb": 58.8
+    },
+    {
+     "second": 95,
+     "memoryMb": 58.8
+    },
+    {
+     "second": 100,
+     "memoryMb": 60.8
+    },
+    {
+     "second": 105,
+     "memoryMb": 79.9
+    },
+    {
+     "second": 110,
+     "memoryMb": 60.9
+    },
+    {
+     "second": 115,
+     "memoryMb": 60.9
+    },
+    {
+     "second": 120,
+     "memoryMb": 60.9
+    }
+   ],
+   "sustainedErrors": 0
+  }
+ ]
+}

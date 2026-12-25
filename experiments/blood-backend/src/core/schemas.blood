@@ -1,0 +1,137 @@
+/// Request rules shared by several modules.
+namespace solace.schemas
+
+pub const CALENDAR_COLORS: [str; 12] = ["blue", "orange", "violet", "rose", "emerald", "red", "cyan", "lime", "amber", "indigo", "pink", "teal"]
+
+const PARTICIPANT_EMAIL: str = "^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$$"
+const CLIENT_ID: str = "^[0-9a-f]{32}$$"
+
+/// A named colour or `#rgb`/`#rrggbb`.
+pub fn is_color(s: str) -> bool {
+    for name in CALENDAR_COLORS { if name == s { return true } }
+    if !s.starts_with("#") || (s.len() != 4 && s.len() != 7) { return false }
+    for i in 1..s.len() { if !std.text.is_ascii_hexdigit(s.byte(i)) { return false } }
+    true
+}
+pub fn color_message() -> str {
+    "Color must be one of: ${joined(CALENDAR_COLORS)} or a valid hex color (e.g., #FF0000)"
+}
+
+priv fn joined(names: [str]) -> str {
+    let out: str = ""
+    for i in 0..names.len() {
+        if i > 0 { out.push(", ") }
+        out.push(names[i])
+    }
+    out
+}
+
+/// Applies a text predicate to a JSON value.
+priv fn text_of(v: std.json.Value) -> str { v.as_str() ?? "" }
+priv fn color_holds(v: std.json.Value) -> bool { is_color(text_of(v)) }
+pub fn color() -> contract.Rule { contract.text().refine(color_holds, color_message(), []) }
+
+/// A calendar, category or feed name, sealed or not: 100 characters seal to about 250, and this fits about 2,900.
+pub fn entity_name() -> contract.Rule { contract.text().at_most(4096) }
+/// An encryption key version.
+pub fn key_version() -> contract.Rule { contract.integer().gte(1.0).lte(contract.I32_MAX) }
+/// Sealed event content; this fits a 12,000-character description in any script.
+pub fn event_content() -> contract.Rule { contract.text().at_most(65536) }
+/// Minutes before an event, up to thirty days.
+pub fn reminder() -> contract.Rule { contract.integer().gte(0.0).lte(43200.0).or(contract.Rule.Null) }
+
+priv fn empty_as_absent(move v: std.json.Value) -> Option<std.json.Value> {
+    if v is .Null || v is .Str { value: "" } { return .None }
+    .Some(v)
+}
+/// An optional integer from the query string; an empty one counts as absent.
+pub fn optional_query_int(least: f64, most: f64) -> contract.Rule {
+    contract.coerced_number().int().gte(least).lte(most).optional().preprocess(empty_as_absent)
+}
+priv fn timezone_holds(v: std.json.Value) -> bool { solace.zones.is_valid(text_of(v)) }
+/// An IANA zone name or a UTC offset.
+pub fn timezone() -> contract.Rule { contract.text().refine(timezone_holds, "Invalid timezone identifier", []) }
+
+pub fn is_client_id(s: str) -> bool {
+    if s.len() != 32 { return false }
+    for i in 0..32 { if !(s.byte(i) >= '0' && s.byte(i) <= '9') && !(s.byte(i) >= 'a' && s.byte(i) <= 'f') { return false } }
+    true
+}
+/// A row id the client proposes, which cannot collide with cuids or occurrence ids.
+pub fn client_id() -> contract.Rule { contract.text().matches(CLIENT_ID, is_client_id) }
+
+priv fn flag_of(move v: std.json.Value) -> Option<std.json.Value> {
+    match text_of(v) {
+        "true" => .Some(.Bool { value: true }),
+        "false" => .Some(.Bool { value: false }),
+        _ => empty_as_absent(move v),
+    }
+}
+/// `true` or `false` in a query string; an empty one is absent.
+pub fn query_flag() -> contract.Rule { contract.boolean().optional().preprocess(flag_of) }
+
+/// Text ending in a dot and two or more letters, after one `@`, in the characters the pattern allows.
+priv fn is_participant_email(s: str) -> bool {
+    let at = std.text.find(s, "@") ?? 0
+    let dot = std.text.rfind(s, ".") ?? 0
+    if at == 0 || dot < at + 2 || s.len() - dot < 3 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let letter = std.text.is_ascii_alpha(b)
+        let shared = letter || std.text.is_ascii_digit(b) || b == '.' || b == '-'
+        let fits = if i == at { true } else if i > dot { letter } else if i > at { shared } else { shared || b == '_' || b == '%' || b == '+' }
+        if !fits { return false }
+    }
+    true
+}
+priv fn may_be_invited(v: std.json.Value) -> bool { !solace.addresses.is_reserved(text_of(v), .None) }
+priv fn participant_email() -> contract.Rule {
+    contract.text().at_least(3).at_most(320).matches(PARTICIPANT_EMAIL, is_participant_email)
+        .refine(may_be_invited, "Cannot invite system or administrative email addresses", [])
+}
+priv fn at_most_120() -> contract.Rule { contract.text().at_most(120) }
+priv fn role() -> contract.Rule { contract.one_of(["organizer", "attendee"]) }
+priv fn status() -> contract.Rule { contract.one_of(["pending", "accepted", "declined", "tentative"]) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ParticipantInput {
+    @contract.Dto(rule: participant_email) pub email: str,
+    @contract.Dto(rule: at_most_120) pub display_name: Option<str>,
+    @contract.Dto(rule: role) pub role: Option<str>,
+    @contract.Dto(rule: status) pub status: Option<str>,
+}
+/// Each participant is a row, a copy in every listed instance and possibly an invitation mail.
+pub fn participants() -> contract.Rule { contract.list(ParticipantInput.rule()).at_most(200) }
+
+priv fn invitation_title() -> contract.Rule { contract.text().at_least(1).at_most(255) }
+priv fn at_most_1000() -> contract.Rule { contract.text().at_most(1000) }
+priv fn at_most_255() -> contract.Rule { contract.text().at_most(255) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct InvitationContent {
+    @contract.Dto(rule: invitation_title) pub title: str,
+    @contract.Dto(rule: at_most_1000) pub description: Option<str>,
+    @contract.Dto(rule: at_most_255) pub location: Option<str>,
+}
+
+/// The transient invitation copy only travels with new ciphertext and participants to mail it to.
+pub fn invitation_needs_ciphertext(v: std.json.Value, mut c: contract.Issues) -> () {
+    if v.get_view("invitationContent") is .None { return }
+    let sealed = if v.get_view("encryptedContent") is .Some(text) { !contract.js_trim(text_of(text)).is_empty() } else { false }
+    let invited = if v.get_view("participants") is .Some(.List { items }) { items.len() > 0 } else { false }
+    if !sealed || !invited { c.add("Invitation content is only accepted with encrypted content and participants.", ["invitationContent"]) }
+}
+
+/// The one path parameter most routes have.
+@derive(contract.Dto)
+pub struct IdPath { pub id: str }
+
+/// `{ success, message }`, the answer of most deletes and resets.
+@derive(contract.Dto)
+pub struct SuccessMessage { pub success: bool, pub message: str }
+
+/// A non-fatal problem attached to a successful mutation, such as an invite mail that could not be delivered.
+@derive(contract.Dto)
+pub struct OperationWarning { pub code: str, pub message: str, pub target: Option<str> }

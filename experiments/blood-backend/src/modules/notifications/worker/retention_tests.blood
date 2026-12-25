@@ -1,0 +1,109 @@
+/// Which rows the hourly cleanup deletes, and when.
+namespace solace.notifications.worker
+
+test "windows match the README" {
+    let windows: Vec<(str, i64)> = []
+    for rule in RULES { windows.push((rule.name.clone(), rule.days)) }
+    assert windows == [
+        ("session", 1), ("verification", 1), ("invite_expired", 30), ("invite_revoked", 30), ("invite_abandoned_claim", 30), ("notification_job_sent", 7),
+        ("notification_job_dead", 30), ("notification_log", 30), ("list_share_invite", 0), ("push_device", 180), ("event_trash", 30),
+    ]
+}
+
+test "every rule runs, and pending jobs are never selected" {
+    let never = std.tasks.CancelSource.new()
+    defer never.close()
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_user()?
+            for (id, status, days) in [("sent-old", "sent", 8i32), ("sent-new", "sent", 6), ("dead-old", "skipped", 31), ("dead-new", "skipped", 29), ("waiting", "pending", 400)] {
+                let _ = sql"""
+                    INSERT INTO notification_job (id, user_id, kind, channel, payload, status, updated_at)
+                    VALUES ($id, 'u1', 'new_mail', 'push', '{}', $status, timezone('UTC', NOW()) - make_interval(days => $days::int4))
+                    """.exec()?
+            }
+            let cleaned = clean(RULES, solace.now(), Limits { until: std.u64.MAX }, never.token())
+            assert cleaned.errors.is_empty() && !cleaned.cut_short
+            assert cleaned.deleted.len() == RULES.len()
+            assert cleaned.deleted.contains(("notification_job_sent", 1)) && cleaned.deleted.contains(("notification_job_dead", 1))
+            assert left("notification_job")? == "dead-new+sent-new+waiting"
+        }
+    }
+}
+
+priv fn left(table: str) -> str needs { sql.Db } fails { sql.Error } {
+    sql"SELECT COALESCE(string_agg(id, '+' ORDER BY id), '') FROM ${sql.ident(table)}".scalar<str>()?
+}
+priv fn rule_of(name: str) -> Vec<Rule> { RULES.to_vec().filter({ r => r.name == name }) }
+
+priv fn add_log(id: str, days: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        INSERT INTO notification_log (id, event_id, user_id, notification_type, minutes_before, sent_at, status, created_at)
+        VALUES ($id, 'e', 'u1', 'push', 5, NOW(), 'sent', timezone('UTC', NOW()) - make_interval(days => $days::int4))
+        """.exec()?
+}
+
+test "batches run until a short batch and stop at the bound, the deadline or a stop" {
+    let (never, now) = (std.tasks.CancelSource.new(), std.tasks.CancelSource.new())
+    defer never.close()
+    defer now.close()
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_user()?
+            for index in 0..5 { add_log("old$index", 40)? }
+            add_log("recent", 1)?
+            let logs = rule_of("notification_log")
+            now.cancel()
+            let stopped = clean(logs, solace.now(), Limits { until: std.u64.MAX }, now.token())
+            assert stopped.cut_short && stopped.deleted.is_empty()
+            assert clean(logs, solace.now(), Limits { until: 0 }, never.token()).cut_short
+            let bounded = clean(logs, solace.now(), Limits { batch: 2, batches: 2, until: std.u64.MAX }, never.token())
+            assert bounded.deleted == [("notification_log", 4)] && bounded.errors.is_empty()
+            assert clean(logs, solace.now(), Limits { batch: 2, batches: 10, until: std.u64.MAX }, never.token()).deleted == [("notification_log", 1)]
+            assert left("notification_log")? == "recent"
+        }
+    }
+}
+
+test "trashed events are purged after thirty days" {
+    let never = std.tasks.CancelSource.new()
+    defer never.close()
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_user()?
+            for (id, days) in [("expired", 31i32), ("restorable", 29)] {
+                let _ = sql"""
+                    INSERT INTO event_trash (id, user_id, event_id, calendar_id, rows, trashed_at)
+                    VALUES ($id, 'u1', 'e', 'c', '{}', timezone('UTC', NOW()) - make_interval(days => $days::int4))
+                    """.exec()?
+            }
+            let cleaned = clean(rule_of("event_trash"), solace.now(), Limits { until: std.u64.MAX }, never.token())
+            assert cleaned.deleted == [("event_trash", 1)] && cleaned.errors.is_empty()
+            assert left("event_trash")? == "restorable"
+        }
+    }
+}
+
+test "a failing rule does not stop the others" {
+    let never = std.tasks.CancelSource.new()
+    defer never.close()
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let scratch = new_scratch()?
+        defer drop_scratch(move scratch)
+        provide { sql.pg.Pooled(scratch.pool) } {
+            add_user()?
+            add_log("old", 40)?
+            let rules: Vec<Rule> = [Rule { name: "missing", days: 1, table: "no_such_table", aged: "id" }]
+            rules.push(rule_of("notification_log")[0].clone())
+            let cleaned = clean(rules, solace.now(), Limits { until: std.u64.MAX }, never.token())
+            assert cleaned.deleted == [("missing", 0), ("notification_log", 1)]
+            assert cleaned.errors.len() == 1 && cleaned.errors[0].starts_with("retention missing:")
+        }
+    }
+}

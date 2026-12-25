@@ -1,0 +1,40 @@
+/// OpenPGP mailbox keys, read by the native library because no Blood package parses them.
+namespace solace.openpgp
+
+/// What an armored block holds; every field is empty when it is no key.
+pub struct Key {
+    /// Of a public or private key block, in upper-case hex.
+    pub fingerprint: Option<str> = .None,
+    /// Of a public key block only.
+    pub public_fingerprint: Option<str> = .None,
+    /// 3 for ML-DSA-65+Ed25519 with ML-KEM-768+X25519, 2 for Ed25519 with it, else 0.
+    pub generation: i64 = 0,
+    pub created_at: Option<solace.Instant> = .None,
+}
+
+pub fn describe(armored: str) -> Key needs { native.Native } {
+    let answer = std.json.Value.parse_bytes(native.Native.run("openpgp.describe", armored) ?? { return Key {} }) ?? { return Key {} }
+    let seconds = solace.jmap.pointer(answer, "/createdAt").as_i64()
+    Key {
+        fingerprint: solace.text_at(answer, "/fingerprint"),
+        public_fingerprint: solace.text_at(answer, "/publicFingerprint"),
+        generation: solace.jmap.pointer(answer, "/generation").as_i64() ?? 0,
+        created_at: match seconds { .Some(s) => .Some(solace.Instant { ms: s * 1000 }), .None => .None },
+    }
+}
+
+/// Whether clients may send to `armored`: live, self-certified for `email`, with one live bound encryption subkey.
+pub fn is_usable(armored: str, email: str) -> bool needs { native.Native } {
+    holds("openpgp.usable", solace.jmap.object([("key", solace.jmap.text(armored)), ("email", solace.jmap.text(email))]))
+}
+
+/// The rotation proof: the live `current` key certified the user ID naming `email` that `next` certifies itself.
+pub fn certifies_rotation(next: str, current: str, email: str) -> bool needs { native.Native } {
+    holds("openpgp.certifies", solace.jmap.object([
+        ("next", solace.jmap.text(next)), ("current", solace.jmap.text(current)), ("email", solace.jmap.text(email)),
+    ]))
+}
+
+priv fn holds(operation: str, input: std.json.Value) -> bool needs { native.Native } {
+    std.text.from_utf8_lossy(native.Native.run(operation, input.encode()) ?? { return false }) == "true"
+}

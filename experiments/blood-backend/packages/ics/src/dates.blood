@@ -1,0 +1,156 @@
+/// The JavaScript `Date` rules node-ical relies on, with the host in UTC. Instants are epoch milliseconds, wall times seconds since a local 1970-01-01.
+namespace solace.ics
+
+pub const DAY_MS: i64 = 86_400_000
+const DAY_SECS: i64 = 86_400
+/// The instants the reference's calendar library represents: ±9999 years with room for any offset.
+const MIN_MS: i64 = -377_705_023_201_000
+const MAX_MS: i64 = 253_402_207_200_999
+
+pub fn div_floor(a: i64, b: i64) -> i64 { std.i64.div_floor(a, b) }
+pub fn mod_floor(a: i64, b: i64) -> i64 { a - div_floor(a, b) * b }
+
+/// The number in `count` ASCII digits at `from`.
+pub fn digits(s: str, from: u64, count: u64) -> Option<i64> {
+    if from + count > s.len() { return .None }
+    let n: i64 = 0
+    for i in from..from + count {
+        let b = s.byte(i)
+        if !std.text.is_ascii_digit(b) { return .None }
+        n = n * 10 + (b - '0').to_i64()
+    }
+    .Some(n)
+}
+
+/// `n` with at least `width` digits.
+pub fn pad(n: i64, width: u64) -> str {
+    let out: str = if n < 0 { "-" } else { "" }
+    let text: str = "${std.i64.abs(n)}"
+    std.text.push_pad_start(mut out, text, width, std.text.Char('0'))
+    out
+}
+
+pub fn clip(ms: i64) -> Option<i64> { if ms < MIN_MS || ms > MAX_MS { .None } else { .Some(ms) } }
+
+/// Days in a month; 0 outside the years ±9999.
+pub fn days_in_month(year: i64, month: i64) -> i64 {
+    if year < -9999 || year > 9999 || month < 1 || month > 12 { return 0 }
+    std.time.days_in_month(year.to_i32(), std.time.Month(month.to_u8())).to_i64()
+}
+
+/// Days since 1970-01-01 of a valid date.
+pub fn day_number(year: i64, month: i64, day: i64) -> Option<i64> {
+    if day < 1 || day > days_in_month(year, month) { return .None }
+    .Some(std.time.days_from_civil(std.time.Date { year: year.to_i32(), month: std.time.Month(month.to_u8()), day: std.time.Day(day.to_u8()) }))
+}
+
+/// `MakeDate(MakeDay(..), MakeTime(..))`: out-of-range fields roll over.
+pub fn make_date(year: i64, month_index: i64, day: i64, hour: i64, minute: i64, second: i64, millisecond: i64) -> Option<i64> {
+    let months = year * 12 + month_index
+    let first = day_number(div_floor(months, 12), mod_floor(months, 12) + 1, 1) ?? { return .None }
+    clip((first + day - 1) * DAY_MS + ((hour * 60 + minute) * 60 + second) * 1000 + millisecond)
+}
+
+/// `Date.UTC(...)`: the years 0-99 mean 1900-1999.
+pub fn date_utc(year: i64, month_index: i64, day: i64, hour: i64, minute: i64, second: i64) -> Option<i64> {
+    let full = if year >= 0 && year <= 99 { 1900 + year } else { year }
+    make_date(full, month_index, day, hour, minute, second, 0)
+}
+
+/// The UTC fields of a time value; `month` is 1-12.
+@derive(Copy, Eq, Show)
+pub struct Fields {
+    pub year: i64,
+    pub month: i64,
+    pub day: i64,
+    pub hour: i64,
+    pub minute: i64,
+    pub second: i64,
+    pub millisecond: i64,
+}
+
+pub fn fields(ms: i64) -> Fields {
+    let at = std.num.clamp(ms, MIN_MS, MAX_MS)
+    let date = std.time.civil_from_days(div_floor(at, DAY_MS))
+    let rest = mod_floor(at, DAY_MS)
+    Fields {
+        year: date.year.to_i64(),
+        month: date.month.to_i64(),
+        day: date.day.to_i64(),
+        hour: rest / 3_600_000,
+        minute: rest / 60_000 % 60,
+        second: rest / 1000 % 60,
+        millisecond: rest % 1000,
+    }
+}
+
+/// `YYYY-MM-DD`.
+pub fn iso_date(f: Fields) -> str { "${pad(f.year, 4)}-${pad(f.month, 2)}-${pad(f.day, 2)}" }
+
+/// `YYYYMMDD`.
+pub fn basic_date(day: i64) -> str {
+    let f = fields(day * DAY_MS)
+    "${pad(f.year, 4)}${pad(f.month, 2)}${pad(f.day, 2)}"
+}
+
+/// `YYYYMMDDTHHMMSS` of UTC or wall seconds.
+pub fn basic_stamp(at: i64) -> str {
+    let f = fields(at * 1000)
+    "${basic_date(div_floor(at, DAY_SECS))}T${pad(f.hour, 2)}${pad(f.minute, 2)}${pad(f.second, 2)}"
+}
+
+/// `toISOString()`.
+pub fn iso(ms: i64) -> str {
+    let f = fields(ms)
+    "${iso_date(f)}T${pad(f.hour, 2)}:${pad(f.minute, 2)}:${pad(f.second, 2)}.${pad(f.millisecond, 3)}Z"
+}
+
+/// `new Date(text)` for the ECMAScript date-time string format; other shapes are not dates.
+pub fn parse_date(text: str) -> Option<i64> {
+    let signed = text.starts_with("+") || text.starts_with("-")
+    let year = (if signed { digits(text, 1, 6) } else { digits(text, 0, 4) }) ?? { return .None }
+    if text.starts_with("-") { year = -year }
+    let at: u64 = if signed { 7 } else { 4 }
+    let (month, day, hour, minute, second, ms): (i64, i64, i64, i64, i64, i64) = (1, 1, 0, 0, 0, 0)
+    if is_at(text, at, '-') {
+        month = digits(text, at + 1, 2) ?? { return .None }
+        at += 3
+        if is_at(text, at, '-') {
+            day = digits(text, at + 1, 2) ?? { return .None }
+            at += 3
+        }
+    }
+    if at < text.len() {
+        if !is_at(text, at, 'T') || !is_at(text, at + 3, ':') { return .None }
+        hour = digits(text, at + 1, 2) ?? { return .None }
+        minute = digits(text, at + 4, 2) ?? { return .None }
+        at += 6
+        if is_at(text, at, ':') {
+            second = digits(text, at + 1, 2) ?? { return .None }
+            at += 3
+            if is_at(text, at, '.') {
+                let start = at + 1
+                at = std.text.skip_bytes(text, start, { b => std.text.is_ascii_digit(b) })
+                if at == start { return .None }
+                for i in start..start + 3 { ms = ms * 10 + if i < at { (text.byte(i) - '0').to_i64() } else { 0 } }
+            }
+        }
+    }
+    let offset = parse_suffix(text[at..text.len()]) ?? { return .None }
+    let midnight = hour == 24 && minute == 0 && second == 0 && ms == 0
+    if day < 1 || day > days_in_month(year, month) || (hour > 23 && !midnight) || minute > 59 || second > 59 { return .None }
+    let local = make_date(year, month - 1, day, hour, minute, second, ms) ?? { return .None }
+    clip(local - offset * 60_000)
+}
+
+priv fn is_at(s: str, at: u64, b: u8) -> bool { at < s.len() && s.byte(at) == b }
+
+/// The minutes in `±HH:MM`; `Z` or nothing is UTC.
+priv fn parse_suffix(zone: str) -> Option<i64> {
+    if zone.is_empty() || zone == "Z" { return .Some(0) }
+    if zone.len() != 6 || zone.byte(3) != ':' || (zone.byte(0) != '+' && zone.byte(0) != '-') { return .None }
+    let hours = digits(zone, 1, 2) ?? { return .None }
+    let minutes = digits(zone, 4, 2) ?? { return .None }
+    if hours > 23 || minutes > 59 { return .None }
+    .Some(if zone.byte(0) == '-' { -(hours * 60 + minutes) } else { hours * 60 + minutes })
+}

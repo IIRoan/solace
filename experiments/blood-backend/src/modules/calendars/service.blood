@@ -1,0 +1,183 @@
+/// Listing, the client-encrypted starting set, create and update with name and colour rules, and delete with its events.
+namespace solace.calendars
+
+const COLUMNS: str = "id, name, encrypted_name, blind_index_tokens, encryption_state, encryption_key_version, color, kind, is_public, is_visible, is_default, is_sync_only, stalwart_account_id, stalwart_calendar_id, stalwart_synced_at, user_id, created_at, updated_at"
+/// Not the hidden calendar mail invitations land in.
+const NOT_STAGING: str = "NOT (name = 'Invitations' AND NOT is_visible)"
+const NOT_FOUND: str = "Calendar not found or access denied"
+
+/// Whether this is the hidden calendar mail invitations land in.
+pub fn is_staging(kind: str, sync_only: bool, visible: bool, name: str) -> bool {
+    kind == "owned" && !sync_only && !visible && name == solace.STAGING_CALENDAR
+}
+priv fn staging(c: Calendar) -> bool { is_staging(c.kind, c.is_sync_only, c.is_visible, c.name) }
+
+priv fn find(user: str, id: str) -> Option<Calendar> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(COLUMNS)} FROM calendar WHERE id = $id AND user_id = $user".query_opt<Calendar>()?
+}
+
+priv fn owned_by(user: str) -> CalendarList needs { sql.Db } fails { sql.Error } {
+    CalendarList { calendars: sql"SELECT ${sql.frag(COLUMNS)} FROM calendar WHERE user_id = $user ORDER BY is_default DESC, name ASC".query_as<Calendar>()? }
+}
+
+/// The user's owned calendars, the staging calendar aside.
+priv fn count_editable(user: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM calendar WHERE user_id = $user AND kind = 'owned' AND ${sql.frag(NOT_STAGING)}".scalar<i64>()?
+}
+
+/// Holds the account's set of calendars for the transaction, so one default stays and the last calendar is never deleted twice over.
+pub fn lock_calendars(user: str) needs { sql.Db } fails { sql.Error } {
+    // Not `FOR UPDATE`: an event being added holds the key of its user and its calendar, and would wait for this and be waited for.
+    let _ = sql"SELECT 1 FROM \"user\" WHERE id = $user FOR NO KEY UPDATE".exec()?
+}
+
+/// Clears the default flag on the user's calendars other than `except`.
+priv fn clear_default(user: str, except: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"UPDATE calendar SET is_default = false, updated_at = ${solace.now()} WHERE user_id = $user AND is_default AND id <> $except".exec()?
+}
+
+/// What a new calendar must satisfy before anything is written.
+priv fn checked(body: CreateCalendarRequest) -> solace.SealedName fails { solace.AppError } {
+    let name = solace.SealedName.of("calendar", .Some(body.encrypted_name.clone()), body.encryption_key_version)?
+    solace.check_color(body.color)?
+    name ?? { fail solace.AppError.internal("a calendar without a name") }
+}
+
+priv fn insert(user: str, name: solace.SealedName, color: str, is_default: bool) -> Calendar needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let at = solace.now()
+    sql"""
+        INSERT INTO calendar (id, name, encrypted_name, encryption_state, encryption_key_version, color, kind, is_public, is_visible, is_default, user_id, created_at, updated_at)
+        VALUES (${solace.cuid()}, '', ${name.encrypted_name}, 'encrypted', ${name.key_version}, $color, 'owned', false, true, $is_default, $user, $at, $at)
+        RETURNING ${sql.frag(COLUMNS)}
+        """.returning_one<Calendar>()?
+}
+
+/// Deletes the calendar's events with their recurrence exceptions.
+priv fn delete_events(calendar: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM recurrence_exception WHERE parent_event_id IN (SELECT id FROM calendar_event WHERE calendar_id = $calendar)".exec()?
+    let _ = sql"DELETE FROM calendar_event WHERE calendar_id = $calendar".exec()?
+}
+
+/// Moves the calendar's events to `target`.
+priv fn move_events(calendar: str, target: Calendar) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"""
+        UPDATE calendar_event SET calendar_id = ${target.id}, stalwart_calendar_id = ${target.stalwart_calendar_id.value}, updated_at = ${solace.now()}
+        WHERE calendar_id = $calendar
+        """.exec()?
+}
+
+/// Makes the oldest regular calendar left the default.
+priv fn pass_default_on(user: str, from: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"""
+        UPDATE calendar SET is_default = true, updated_at = ${solace.now()} WHERE id = (
+        SELECT id FROM calendar WHERE user_id = $user AND id <> $from AND kind = 'owned' AND NOT is_sync_only AND ${sql.frag(NOT_STAGING)}
+        ORDER BY created_at LIMIT 1)
+        """.exec()?
+}
+
+/// Deletes an owned calendar with its events, or after moving them, and answers how many there were.
+priv fn remove(user: str, id: str, moves: bool, target: Option<str>) -> i64 needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    lock_calendars(user)?
+    let row = find(user, id)? ?? { fail solace.AppError.validation(NOT_FOUND) }
+    if row.kind != "owned" {
+        fail solace.AppError.validation("Only owned calendars can be deleted here. Manage subscribed or public calendars from subscriptions instead.")
+    }
+    if count_editable(user)? <= 1 {
+        fail solace.AppError.field("Cannot delete the last editable calendar. Create another calendar first.", "calendarId")
+    }
+    let events = sql"SELECT count(*) FROM calendar_event WHERE calendar_id = $id".scalar<i64>()?
+    if events > 0 && moves { move_events(id, move_target(user, id, target)?)? }
+    if events > 0 && !moves { delete_events(id)? }
+    if row.is_default { pass_default_on(user, id)? }
+    let _ = sql"DELETE FROM calendar WHERE id = $id".exec()?
+    events
+}
+
+/// The calendar the events of `from` may move to.
+priv fn move_target(user: str, from: str, wanted: Option<str>) -> Calendar needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let id = wanted ?? ""
+    if id.is_empty() { fail solace.AppError.field("Target calendar ID is required when moving events", "targetCalendarId") }
+    let target = find(user, id)? ?? { fail solace.AppError.field("Target calendar not found or access denied", "targetCalendarId") }
+    if staging(target) { fail solace.AppError.field("Target calendar not found or access denied", "targetCalendarId") }
+    if target.id == from { fail solace.AppError.field("Cannot move events to the same calendar being deleted", "targetCalendarId") }
+    target
+}
+
+pub layer Live: Calendars needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    fn list_calendars(user: solace.web.User) -> CalendarList fails { sql.Error } { owned_by(user.id)? }
+
+    fn create_calendar(user: solace.web.User, body: CreateCalendarRequest) -> Calendar fails { solace.AppError, sql.Error } {
+        let name = checked(body)?
+        let is_default = body.is_default ?? false
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                if is_default {
+                    lock_calendars(user.id)?
+                    clear_default(user.id, "")?
+                }
+                insert(user.id, name, body.color, is_default)?
+            }
+        })?
+    }
+
+    fn seed_default_calendars(user: solace.web.User, body: SeedDefaultCalendarsRequest) -> CalendarList fails { solace.AppError, sql.Error } {
+        let names: Vec<solace.SealedName> = []
+        for c in body.calendars { names.push(checked(c)?) }
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                lock_calendars(user.id)?
+                if count_editable(user.id)? == 0 {
+                    let has_default = false
+                    for i in 0..names.len() {
+                        let is_default = !has_default && (body.calendars[i].is_default ?? false)
+                        has_default = has_default || is_default
+                        let _ = insert(user.id, names[i], body.calendars[i].color, is_default)?
+                    }
+                }
+            }
+        })?
+        owned_by(user.id)?
+    }
+
+    fn update_calendar(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateCalendarRequest) -> Calendar fails { solace.AppError, sql.Error } {
+        let name = solace.SealedName.of("calendar", body.encrypted_name, body.encryption_key_version)?
+        let row = find(user.id, path.id)? ?? { fail solace.AppError.validation(NOT_FOUND) }
+        let visibility_only = body.is_visible is .Some(_) && name is .None && body.color is .None && body.is_default is .None
+        if row.kind != "owned" && !visibility_only {
+            fail solace.AppError.validation("Only owned calendars can be updated here. Manage subscribed or public calendars from subscriptions instead.")
+        }
+        let becomes_default = body.is_default ?? false
+        if becomes_default && staging(row) { fail solace.AppError.field("The invitations calendar cannot be the default calendar.", "isDefault") }
+        if body.color is .Some(color) { solace.check_color(color)? }
+        let sets = sql.set_all([
+            solace.SealedName.changes(name),
+            sql"color = COALESCE(${body.color}, color)",
+            sql"is_visible = COALESCE(${body.is_visible}, is_visible)",
+            sql"is_default = COALESCE(${body.is_default}, is_default)",
+            sql"updated_at = ${solace.now()}",
+        ])
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                if becomes_default {
+                    lock_calendars(user.id)?
+                    clear_default(user.id, row.id)?
+                }
+                sql"UPDATE calendar $sets WHERE id = ${row.id} RETURNING ${sql.frag(COLUMNS)}".returning_one<Calendar>()?
+            }
+        })?
+    }
+
+    fn delete_calendar(user: solace.web.User, path: solace.schemas.IdPath, query: DeleteCalendarQuery) -> CalendarDeleteResult fails { solace.AppError, sql.Error } {
+        let action = (contract.sent(query.action) ?? "delete_events").clone()
+        let moves = action == "move_events"
+        let events = sql.tx(|tx| { provide { sql.InTx(tx.id()) } { remove(user.id, path.id, moves, contract.sent(query.target_calendar_id))? } })?
+        let message: str = if moves {
+            "Calendar deleted successfully. $events events moved to target calendar."
+        } else if events > 0 {
+            "Calendar deleted successfully. $events events were also deleted."
+        } else {
+            "Calendar deleted successfully."
+        }
+        CalendarDeleteResult { success: true, message, deleted_calendar_id: path.id.clone(), events_affected: events, action }
+    }
+}

@@ -1,0 +1,90 @@
+/// Content lines: unfolding and `NAME;PARAM=value:value`.
+namespace solace.ics
+
+/// The next line from `at`, without its line break and one carriage return.
+fn next_line(content: str, mut at: u64) -> (u64, u64) {
+    let from = at
+    let to = std.text.find_byte_from(content, from, { b => b == '\n' }) ?? content.len()
+    at = to + 1
+    if to > from && content.byte(to - 1) == '\r' { to -= 1 }
+    (from, to)
+}
+
+priv fn is_continuation(content: str, at: u64) -> bool { at < content.len() && (content.byte(at) == ' ' || content.byte(at) == '\t') }
+
+/// The next unfolded line from `at`.
+fn next_content_line(content: str, mut at: u64) -> Option<str> {
+    if at >= content.len() { return .None }
+    let (from, to) = next_line(content, mut at)
+    let line: str = content[from..to].clone()
+    while is_continuation(content, at) {
+        let (start, end) = next_line(content, mut at)
+        line.push(content[start + 1..end])
+    }
+    .Some(line)
+}
+
+/// `params` are the raw `NAME=value` texts.
+struct ContentLine { name: str, params: Vec<str>, value: str }
+
+priv fn is_name_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '-' || b == '_' }
+
+/// The parts between single bytes, as JavaScript's `split` gives them.
+pub fn split(s: str, separator: u8) -> Vec<str> from {} {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while std.text.find_byte_from(s, from, { b => b == separator }) is .Some(at) {
+        out.push(s[from..at].clone())
+        from = at + 1
+    }
+    out.push(s[from..s.len()].clone())
+    out
+}
+
+/// `NAME(;NAME=("text"|text))*:value`; other lines are ignored.
+fn read_line(line: str) -> Option<ContentLine> {
+    let name_end = std.text.skip_bytes(line, 0, { b => is_name_byte(b) })
+    if name_end == 0 { return .None }
+    let at = name_end
+    while at < line.len() && line.byte(at) == ';' {
+        let equals = std.text.skip_bytes(line, at + 1, { b => is_name_byte(b) })
+        if equals == at + 1 || equals >= line.len() || line.byte(equals) != '=' { return .None }
+        let from = equals + 1
+        if from < line.len() && line.byte(from) == '"' {
+            at = (std.text.find_from(line, "\"", from + 1) ?? { return .None }) + 1
+        } else {
+            at = std.text.skip_bytes(line, from, { b => b != '"' && b != ':' && b != ';' })
+            if at == from { return .None }
+        }
+    }
+    if at >= line.len() || line.byte(at) != ':' { return .None }
+    let value = line[at + 1..line.len()]
+    if has_line_break(value) { return .None }
+    let params: Vec<str> = if at > name_end { split(line[name_end + 1..at], ';') } else { [] }
+    .Some(ContentLine { name: line[0..name_end].clone(), params, value: value.clone() })
+}
+
+/// RFC 5545 text unescaping, in node-ical's order.
+fn unescape(value: view str) -> str {
+    if !std.text.contains(value, "\\") { return strip_quotes(value) }
+    let owned: str = value.to_owned()
+    let commas = owned.replace("\\,", ",").replace("\\;", ";")
+    strip_quotes(commas.replace("\\n", "\n").replace("\\N", "\n").replace("\\\\", "\\"))
+}
+
+/// A parameter or SEQUENCE value: a flag, a number or text.
+fn read_value(value: view str) -> Val {
+    if value == "TRUE" { return .Flag(true) }
+    if value == "FALSE" { return .Flag(false) }
+    let n = contract.js_number(value)
+    if std.f64.is_nan(n) { .Text(strip_quotes(value)) } else { .Number(n) }
+}
+
+fn read_params(params: Vec<str>, key: std.crypto.SipKey) -> Obj {
+    let out = Obj.new(key)
+    for param in params {
+        let equals = std.text.find(param, "=") ?? { continue }
+        out.set(param[0..equals], read_value(param[equals + 1..param.len()]))
+    }
+    out
+}

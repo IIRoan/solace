@@ -1,0 +1,224 @@
+/// `/api/subscriptions`: external ICS feeds mirrored into read-only calendars, and ICS file imports.
+namespace solace.subscriptions
+
+/// A `calendar_subscription` row.
+@derive(sql.Row)
+pub struct Feed {
+    pub id: str,
+    pub name: str,
+    pub url: str,
+    pub encrypted_url: Option<str>,
+    pub is_active: bool,
+    pub sync_interval_minutes: i32,
+    pub last_sync_at: Option<solace.Instant>,
+    pub last_sync_status: str,
+    pub last_error_message: Option<str>,
+    pub etag: Option<str>,
+    pub last_modified: Option<str>,
+    pub user_id: str,
+    pub calendar_id: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+/// The full calendar row behind a subscription, as stored.
+@derive(contract.Dto, sql.Row)
+pub struct SubscribedCalendar {
+    @contract.Dto(alias: "CalendarId") pub id: str,
+    pub name: str,
+    pub encrypted_name: contract.Nullable<str>,
+    /// Raw stored JSON text, not a parsed list.
+    pub blind_index_tokens: contract.Nullable<str>,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub color: str,
+    pub kind: str,
+    pub is_public: bool,
+    pub is_visible: bool,
+    pub is_default: bool,
+    pub is_sync_only: bool,
+    pub stalwart_account_id: contract.Nullable<str>,
+    pub stalwart_calendar_id: contract.Nullable<str>,
+    pub stalwart_synced_at: contract.Nullable<solace.Instant>,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto, Copy)
+pub struct SyncLogCount { pub sync_logs: i64 }
+
+/// A feed subscription with its mirrored calendar; only the list carries `_count`.
+@derive(contract.Dto)
+pub struct CalendarSubscription {
+    @contract.Dto(alias: "SubscriptionId") pub id: str,
+    pub name: str,
+    /// An opaque revision of the two stored names, bound to this subscription and never persisted.
+    pub name_revision: str,
+    /// The feed URL, or `sealed:<id>` once `encryptedUrl` holds it.
+    pub url: str,
+    /// The feed URL sealed on the device; the server cannot open it.
+    pub encrypted_url: contract.Nullable<str>,
+    pub is_active: bool,
+    pub sync_interval_minutes: i32,
+    pub last_sync_at: contract.Nullable<solace.Instant>,
+    /// `pending`, `success` or `error`.
+    pub last_sync_status: str,
+    pub last_error_message: contract.Nullable<str>,
+    pub etag: contract.Nullable<str>,
+    pub last_modified: contract.Nullable<str>,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    @contract.Dto(alias: "CalendarId") pub calendar_id: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+    pub calendar: SubscribedCalendar,
+    @contract.Dto(name: "_count") pub count: Option<SyncLogCount>,
+}
+
+priv fn url() -> contract.Rule { contract.text().url() }
+priv fn sealed_url() -> contract.Rule { contract.text().at_least(1).at_most(4096) }
+priv fn interval_minutes() -> contract.Rule { contract.integer().gte(5.0).lte(1440.0) }
+
+/// New feeds keep their name and URL sealed; the readable URL is used only for the initial fetch.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct CreateSubscriptionRequest {
+    /// A client-proposed id (32 lowercase hex) that the sealed URL is bound to.
+    @contract.Dto(alias: "SubscriptionId", rule: solace.schemas.client_id) pub id: str,
+    /// The name sealed as a calendar name; stored on the mirrored calendar.
+    @contract.Dto(rule: solace.schemas.entity_name) pub encrypted_name: str,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: i32,
+    /// Probed and synced once, then stored only as `encryptedUrl` when that is sent.
+    @contract.Dto(rule: url) pub url: str,
+    @contract.Dto(rule: sealed_url) pub encrypted_url: str,
+    @contract.Dto(rule: solace.schemas.color) pub color: Option<str>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct UpdateSubscriptionRequest {
+    @contract.Dto(rule: solace.schemas.entity_name) pub encrypted_name: Option<str>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+    /// Background sealing may replace only the names read with this revision.
+    pub expected_name_revision: Option<str>,
+    /// Recolors the mirrored calendar.
+    @contract.Dto(rule: solace.schemas.color) pub color: Option<str>,
+    pub is_active: Option<bool>,
+    @contract.Dto(rule: interval_minutes) pub sync_interval_minutes: Option<i32>,
+    /// Replaces the readable URL with this sealed one.
+    @contract.Dto(rule: sealed_url) pub encrypted_url: Option<str>,
+}
+
+/// Body of `POST /api/subscriptions/:id/sync`; a sealed feed needs its URL, which is used once and never stored.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct SyncSubscriptionRequest { @contract.Dto(rule: url) pub url: Option<str> }
+
+/// Query of `DELETE /api/subscriptions/:id`; `true` also deletes the synced events and calendar.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct DeleteSubscriptionQuery { @contract.Dto(exact: solace.schemas.query_flag) pub delete_events: Option<contract.Nullable<bool>> }
+
+@derive(contract.Dto, Copy)
+pub struct DeleteSubscriptionResponse { pub success: bool }
+
+/// Answer of a manual sync; a failed fetch is an error envelope instead.
+@derive(contract.Dto)
+pub struct SubscriptionSyncResult {
+    pub status: str,
+    pub message: Option<str>,
+    pub events_added: Option<i64>,
+    pub events_updated: Option<i64>,
+    pub events_deleted: Option<i64>,
+    pub errors: Option<Vec<str>>,
+}
+
+priv fn external_id() -> contract.Rule { contract.text().at_least(1).at_most(128) }
+priv fn instant() -> contract.Rule { contract.text().datetime() }
+priv fn excluded_dates() -> contract.Rule { contract.list(instant()).at_most(1000) }
+priv fn some_content() -> contract.Rule { solace.schemas.event_content().at_least(1) }
+priv fn some_id() -> contract.Rule { contract.text().at_least(1) }
+priv fn some_events() -> contract.Rule { contract.list(EncryptedIcsEvent.rule()).at_least(1).at_most(100) }
+
+priv fn text_at(event: std.json.Value, key: str) -> str { (event.get(key) ?? .Null).as_str() ?? "" }
+
+/// An override names its series, times run forward, and a rule is the strict rule object.
+priv fn check_event(event: std.json.Value, mut c: contract.Issues) -> () {
+    if text_at(event, "seriesExternalId").is_empty() != text_at(event, "occurrenceDate").is_empty() {
+        c.add("An override requires a series and occurrence date", [])
+    }
+    let (start, end) = (solace.Instant.parse(text_at(event, "start")), solace.Instant.parse(text_at(event, "end")))
+    if start is .Some(from) && end is .Some(to) { if to.ms <= from.ms { c.add("End must follow start", []) } }
+    let rule = text_at(event, "recurrence")
+    if !rule.is_empty() && !is_rule_object(rule) { c.add("Invalid recurrence rule", []) }
+}
+priv fn is_rule_object(text: str) -> bool {
+    let value = std.json.Value.parse(text) ?? { return false }
+    let rule: Option<solace.recurring.RecurrenceRule> = try contract.validate<solace.recurring.RecurrenceRule>(.Some(value))
+    rule is .Some(_)
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true, refine: check_event)
+pub struct EncryptedIcsEvent {
+    /// A client-proposed row id that the event content is bound to.
+    @contract.Dto(alias: "EventId", rule: solace.schemas.client_id) pub id: str,
+    @contract.Dto(rule: external_id) pub external_id: str,
+    /// Set on an override, together with `occurrenceDate`.
+    @contract.Dto(rule: external_id) pub series_external_id: Option<str>,
+    pub occurrence_date: Option<solace.GivenInstant>,
+    @contract.Dto(rule: excluded_dates) pub excluded_dates: Option<Vec<solace.GivenInstant>>,
+    pub start: solace.GivenInstant,
+    pub end: solace.GivenInstant,
+    pub all_day: bool,
+    @contract.Dto(rule: solace.schemas.timezone) pub timezone: str,
+    /// A recurrence rule object as JSON text.
+    pub recurrence: Option<str>,
+    @contract.Dto(rule: some_content) pub encrypted_content: str,
+    pub blind_index_tokens: Option<Vec<str>>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+    @contract.Dto(rule: solace.schemas.participants) pub participants: Option<Vec<solace.schemas.ParticipantInput>>,
+}
+
+/// `POST /api/subscriptions/import-ics`: events the client parsed and encrypted.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct EncryptedIcsImportRequest {
+    @contract.Dto(alias: "CalendarId", rule: some_id) pub calendar_id: str,
+    pub skip_existing: Option<bool>,
+    @contract.Dto(rule: some_events) pub encrypted_events: Vec<EncryptedIcsEvent>,
+}
+
+@derive(contract.Dto)
+pub struct ImportIcsResponse {
+    pub success: bool,
+    pub events_created: i64,
+    pub events_total: i64,
+    /// Per-event problems; absent when there were none.
+    pub errors: Option<Vec<str>>,
+}
+
+@derive(solace.web.Api)
+pub service Subscriptions {
+    /// The caller's feeds, newest first, with their calendars and sync log counts.
+    @solace.web.get(path: "/api/subscriptions")
+    fn list_subscriptions(user: solace.web.User) -> Vec<CalendarSubscription> fails { sql.Error }
+    /// Subscribes to a feed that answers, in a new read-only calendar, and syncs it in the background.
+    @solace.web.post(path: "/api/subscriptions")
+    fn create_subscription(user: solace.web.User, body: CreateSubscriptionRequest) -> CalendarSubscription fails { solace.AppError, sql.Error }
+    /// Renames, recolors, pauses or re-times a feed; name and color also change its calendar.
+    @solace.web.put(path: "/api/subscriptions/{id}")
+    fn update_subscription(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateSubscriptionRequest) -> CalendarSubscription
+        fails { solace.AppError, sql.Error }
+    /// Deletes a feed; `deleteEvents=true` also deletes its events and calendar, otherwise both become the owner's.
+    @solace.web.delete(path: "/api/subscriptions/{id}")
+    fn delete_subscription(user: solace.web.User, path: solace.schemas.IdPath, query: DeleteSubscriptionQuery) -> DeleteSubscriptionResponse
+        fails { solace.AppError, sql.Error }
+    /// Syncs a feed now, paused or not; a sealed feed's URL comes in the body. A failed fetch is recorded and answered as an error.
+    @solace.web.post(path: "/api/subscriptions/{id}/sync")
+    fn sync_subscription(user: solace.web.User, path: solace.schemas.IdPath, body: Option<SyncSubscriptionRequest>) -> SubscriptionSyncResult
+        fails { solace.AppError, sql.Error }
+    /// Imports client-encrypted events into an owned calendar.
+    @solace.web.post(path: "/api/subscriptions/import-ics")
+    fn import_subscription_ics(user: solace.web.User, body: EncryptedIcsImportRequest) -> ImportIcsResponse fails { solace.AppError, sql.Error }
+}

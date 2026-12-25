@@ -1,0 +1,107 @@
+/// Hanging overrides under their series, so the list shows each occurrence once.
+namespace solace.subscriptions
+
+pub const EVENT_COLUMNS: str = "id, external_id, parent_event_id, title, description, start, \"end\", all_day, location, recurrence, timezone"
+
+/// What syncing a file compares of a `calendar_event` row.
+@derive(sql.Row)
+pub struct EventRow {
+    pub id: str,
+    pub external_id: Option<str>,
+    pub parent_event_id: Option<str>,
+    pub title: str,
+    pub description: Option<str>,
+    pub start: solace.Instant,
+    pub end: solace.Instant,
+    pub all_day: bool,
+    pub location: Option<str>,
+    pub recurrence: Option<str>,
+    pub timezone: str,
+}
+
+/// An occurrence a series leaves out, or the event that replaces it.
+@derive(Eq, sql.Row)
+pub struct Exception { pub parent_event_id: str, pub exception_date: solace.Instant, @sql.Row(column: "type") pub kind: str, pub modified_event_id: Option<str> }
+
+/// Rows by UID, as [[link_series]] takes them.
+pub fn rows_by_uid(move rows: Vec<EventRow>) -> std.SecureMap<str, EventRow> needs { std.sys.Random } {
+    let out: std.SecureMap<str, EventRow> = std.SecureMap.with_key(solace.ics.random_key())
+    for row in move rows { out.insert(row.external_id.clone() ?? "", row) }
+    out
+}
+
+/// The id of the series stored under `uid`.
+priv fn series_of(rows: std.SecureMap<str, EventRow>, uid: str) -> Option<str> {
+    let row = rows.get_view_str(uid) ?? { return .None }
+    if row.recurrence is .None { return .None }
+    .Some(row.id.clone())
+}
+
+/// One exception a date, the latest given one, oldest date first.
+priv fn by_date(move found: Vec<Exception>) -> Vec<Exception> {
+    let order = [(found[i].exception_date.ms, i) for i in 0..found.len()]
+    order.sort()
+    let out: Vec<Exception> = []
+    for i in 0..order.len() {
+        let is_last = i + 1 == order.len() || order[i + 1].0 != order[i].0
+        if is_last { out.push(found[order[i].1].clone()) }
+    }
+    out
+}
+
+/// Overrides among `rows` hang under their series, and a series' EXDATEs and overrides become its exceptions. A file without the series' master only adds its overrides.
+pub fn link_series(rows: std.SecureMap<str, EventRow>, events: Vec<solace.ics.ParsedEvent>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let masters: Map<str, u64> = Map.new()
+    let overrides: Map<str, Vec<Exception>> = Map.new()
+    for i in 0..events.len() {
+        if events[i].recurrence is .Some(_) { if series_of(rows, events[i].uid) is .Some(id) { masters.insert(id, i) } }
+        let .Some(at) = events[i].occurrence else { continue }
+        let row = rows.get_view_str(events[i].uid) ?? { continue }
+        let parent = series_of(rows, events[i].source_uid)
+        if row.parent_event_id != parent {
+            let _ = sql"UPDATE calendar_event SET parent_event_id = $parent, updated_at = ${solace.now()} WHERE id = ${row.id}".exec()?
+        }
+        let .Some(series) = parent else { continue }
+        let replaced = Exception { parent_event_id: series.clone(), exception_date: solace.Instant { ms: at }, kind: "modified", modified_event_id: .Some(row.id.clone()) }
+        let known = overrides.remove(series) ?? []
+        known.push(replaced)
+        overrides.insert(series, known)
+    }
+    let series = [row.id.clone() for row in rows.values_view() if row.recurrence is .Some(_)]
+    let stored = sql.load_many<Exception, str>("recurrence_exception", "parent_event_id", series, |e: Exception| e.parent_event_id.clone())?
+    for id in series {
+        let have = by_date(stored.get_cloned(id) ?? [])
+        let wanted: Vec<Exception> = []
+        let master = masters.get_cloned(id)
+        if master is .Some(i) {
+            for at in events[i].excluded_dates {
+                wanted.push(Exception { parent_event_id: id.clone(), exception_date: solace.Instant { ms: at }, kind: "deleted", modified_event_id: .None })
+            }
+        }
+        // A master is authoritative for EXDATEs; overrides from earlier files stay while their rows do.
+        for e in have { if master is .None || e.modified_event_id is .Some(_) { wanted.push(e.clone()) } }
+        wanted.append_move(overrides.remove(id) ?? [])
+        let next = by_date(wanted)
+        if next != have {
+            let _ = sql"DELETE FROM recurrence_exception WHERE parent_event_id = $id".exec()?
+            insert_exceptions(next)?
+        }
+    }
+}
+
+pub fn insert_exceptions(exceptions: Vec<Exception>) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let at = solace.now().iso()
+    let ids = [solace.cuid() for _ in exceptions]
+    let index: u64 = 0
+    let _ = sql.insert_many("recurrence_exception", ["id", "parent_event_id", "exception_date", "type", "modified_event_id", "created_at", "updated_at"], exceptions,
+        |e: Exception, mut out: Vec<sql.Val>| {
+            out.push(sql.text(ids[index]))
+            out.push(sql.text(e.parent_event_id))
+            out.push(sql.text(e.exception_date.iso()))
+            out.push(sql.text(e.kind))
+            out.push(optional_text(e.modified_event_id))
+            out.push(sql.text(at))
+            out.push(sql.text(at))
+            index += 1
+        })?
+}

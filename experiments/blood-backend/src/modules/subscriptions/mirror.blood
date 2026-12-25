@@ -1,0 +1,128 @@
+/// Making a feed's calendar match the feed.
+namespace solace.subscriptions
+
+const NEW_EVENT: [str; 16] = [
+    "id", "title", "description", "start", "end", "all_day", "location", "recurrence", "timezone", "is_synced", "external_id", "subscription_id",
+    "synced_at", "user_id", "calendar_id", "updated_at",
+]
+const DELETE_CHUNK: u64 = 10_000
+
+@derive(Copy)
+pub struct Counts { pub added: i32 = 0, pub updated: i32 = 0, pub deleted: i32 = 0 }
+
+struct NewEvent { id: str, index: u64 }
+
+@derive(sql.Row)
+struct StoredPerson { event_id: str, email: str, display_name: Option<str>, role: str, status: str }
+
+/// The feed's stored events by UID; one without a UID is found under the empty text.
+priv fn feed_events(feed: str) -> std.SecureMap<str, EventRow> needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    rows_by_uid(sql"SELECT ${sql.frag(EVENT_COLUMNS)} FROM calendar_event WHERE subscription_id = $feed AND is_synced".query_as<EventRow>()?)
+}
+
+priv fn differs(row: EventRow, parsed: solace.ics.ParsedEvent) -> bool {
+    let stored = solace.ics.StoredEvent {
+        title: row.title.clone(), description: row.description.clone(), start: row.start.ms, end: row.end.ms, all_day: row.all_day,
+        location: row.location.clone(), recurrence: row.recurrence.clone(), timezone: row.timezone.clone(),
+    }
+    solace.ics.is_modified(stored, parsed)
+}
+
+priv fn people_differ(stored: Option<view Vec<StoredPerson>>, parsed: solace.ics.ParsedEvent) -> bool {
+    let rows: Vec<solace.ics.StoredParticipant> = []
+    if stored is .Some(people) {
+        for p in people.view_of() {
+            rows.push(solace.ics.StoredParticipant { email: p.email.clone(), display_name: p.display_name.clone(), role: p.role.clone(), status: p.status.clone() })
+        }
+    }
+    solace.ics.participants_differ(rows, parsed.participants)
+}
+
+/// A parsed file's people as the participant sync takes them.
+pub fn participant_inputs(people: Vec<solace.ics.Participant>) -> Vec<solace.schemas.ParticipantInput> {
+    [solace.schemas.ParticipantInput { email: p.email.clone(), display_name: p.display_name.clone(), role: .Some(p.role.name()), status: .Some(p.status.name()) } for p in people]
+}
+
+pub fn stored_rule(parsed: solace.ics.ParsedEvent) -> Option<str> { if parsed.recurrence is .Some(rule) { rule.stored_json() } else { .None } }
+
+/// Stores new feed events with the column defaults of ordinary ones.
+priv fn insert_events(feed: Feed, events: Vec<solace.ics.ParsedEvent>, added: Vec<NewEvent>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = solace.now().iso()
+    let _ = sql.insert_many("calendar_event", NEW_EVENT, added, |row: NewEvent, mut out: Vec<sql.Val>| {
+        let e = events[row.index]
+        out.push(sql.text(row.id))
+        out.push(sql.text(e.title))
+        out.push(optional_text(e.description))
+        out.push(sql.text(solace.Instant { ms: e.start }.iso()))
+        out.push(sql.text(solace.Instant { ms: e.end }.iso()))
+        out.push(.Bool(e.all_day))
+        out.push(optional_text(e.location))
+        out.push(optional_text(stored_rule(e)))
+        out.push(sql.text(e.timezone))
+        out.push(.Bool(true))
+        out.push(sql.text(e.uid))
+        out.push(sql.text(feed.id))
+        out.push(sql.text(at))
+        out.push(sql.text(feed.user_id))
+        out.push(sql.text(feed.calendar_id))
+        out.push(sql.text(at))
+    })?
+}
+
+/// Applies the feed's current text, a removed description or location included.
+priv fn update_event(id: str, parsed: solace.ics.ParsedEvent) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = solace.now()
+    let _ = sql"""
+        UPDATE calendar_event SET title = ${parsed.title}, description = ${parsed.description}, start = ${solace.Instant { ms: parsed.start }},
+        "end" = ${solace.Instant { ms: parsed.end }}, all_day = ${parsed.all_day}, location = ${parsed.location}, recurrence = ${stored_rule(parsed)},
+        timezone = ${parsed.timezone}, synced_at = $at, updated_at = $at WHERE id = $id
+        """.exec()?
+}
+
+/// Deletes feed events with their recurrence exceptions, which no foreign key removes.
+fn delete_events(chosen: sql.Query) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM recurrence_exception WHERE parent_event_id IN (SELECT id FROM calendar_event WHERE $chosen)".exec()?
+    let _ = sql"DELETE FROM calendar_event WHERE $chosen".exec()?
+}
+
+/// Creates new feed events, updates changed ones, deletes those the feed dropped and links series to their overrides.
+fn reconcile(feed: Feed, events: Vec<solace.ics.ParsedEvent>) -> Counts needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let stored = feed_events(feed.id)?
+    let ids = [row.id.clone() for row in stored.values_view()]
+    let people = sql.load_many<StoredPerson, str>("event_participant", "event_id", ids, |p: StoredPerson| p.event_id.clone())?
+    let counts = Counts {}
+    let added: Vec<NewEvent> = []
+    let incoming: std.SecureMap<str, bool> = std.SecureMap.with_key(solace.ics.random_key())
+    for i in 0..events.len() {
+        incoming.insert(events[i].uid.clone(), true)
+        let .Some(row) = stored.get_view_str(events[i].uid) else {
+            added.push(NewEvent { id: solace.cuid(), index: i })
+            continue
+        }
+        let changed = differs(row, events[i])
+        let people_changed = people_differ(people.get_view(row.id), events[i])
+        if changed { update_event(row.id, events[i])? }
+        if people_changed { let _ = solace.events.sync_participants(row.id, participant_inputs(events[i].participants), .None)? }
+        if changed || people_changed { counts.updated += 1 }
+    }
+    insert_events(feed, events, added)?
+    for row in added {
+        let invited = participant_inputs(events[row.index].participants)
+        if !invited.is_empty() { let _ = solace.events.sync_participants(row.id, invited, .None)? }
+    }
+    counts.added = added.len().to_i32()
+    let dropped: Vec<str> = []
+    stored.for_each(|uid: str, row: EventRow| { if !incoming.contains_str(uid) { dropped.push(row.id.clone()) } })
+    counts.deleted = dropped.len().to_i32()
+    let from: u64 = 0
+    while from < dropped.len() {
+        let to = std.num.min(from + DELETE_CHUNK, dropped.len())
+        delete_events(sql.in_list(sql.frag("id"), dropped[from..to]))?
+        from = to
+    }
+    // The rows read above are still the feed's rows when this sync wrote none.
+    if counts.added + counts.updated + counts.deleted == 0 { link_series(stored, events)? } else { link_series(feed_events(feed.id)?, events)? }
+    counts
+}
+
+fn optional_text(value: Option<str>) -> sql.Val { if value is .Some(text) { sql.text(text) } else { .Null } }

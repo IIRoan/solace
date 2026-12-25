@@ -1,0 +1,28 @@
+/// Calendar, category and feed names, which the server stores only as client ciphertext.
+namespace solace
+
+/// What a create or update writes to the name columns.
+pub struct SealedName { pub encrypted_name: str, pub key_version: i32 }
+
+/// An omitted name is left alone; a given one must be non-blank ciphertext.
+pub fn SealedName.of(label: str, name: Option<str>, key_version: Option<i32>) -> Option<SealedName> fails { AppError } {
+    let .Some(encrypted_name) = name else { return .None }
+    if contract.js_trim(encrypted_name).is_empty() { fail AppError.field("Encrypted $label name cannot be empty", "encryptedName") }
+    .Some(SealedName { encrypted_name: encrypted_name.clone(), key_version: key_version ?? 1 })
+}
+
+/// What the name changes in an `UPDATE`: nothing when none was given, so a rename from another device stays.
+pub fn SealedName.changes(name: Option<SealedName>) -> sql.Query {
+    let .Some(sealed) = name else { return sql"" }
+    sql"""
+        name = '', encrypted_name = ${sealed.encrypted_name}, blind_index_tokens = NULL, encryption_state = 'encrypted',
+        encryption_key_version = ${sealed.key_version}
+        """
+}
+
+pub fn check_color(color: str) fails { AppError } {
+    if !schemas.is_color(color) { fail AppError.field(schemas.color_message(), "color") }
+}
+
+/// The hidden calendar mail invitations land in.
+pub const STAGING_CALENDAR: str = "Invitations"

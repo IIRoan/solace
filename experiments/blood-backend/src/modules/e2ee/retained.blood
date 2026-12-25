@@ -1,0 +1,111 @@
+/// Owner-scoped historical ciphertext: a bounded inventory and the identity-preserving compare-and-replace.
+namespace solace.e2ee
+
+const KINDS: [RetainedContentKind; 11] = [
+    .CalendarName, .CategoryName, .AppSettings, .MailSettings, .RecentContacts, .SubscriptionUrl,
+    .TrashEvent, .ReminderTitle, .ReminderLead, .TrashReminderTitle, .TrashReminderLead,
+]
+const UNMEASURED: [str; 8] = [
+    "mailMessages", "mailDrafts", "mailSent", "mailAttachments", "mailboxNames", "mailVaultHistory", "deviceRecoveryCopies", "infrastructureBackups",
+]
+const BATCH_ROWS: u64 = 32
+const BATCH_BYTES: u64 = 524_288
+const ENVELOPE_BYTES: u64 = 65536
+
+@derive(sql.Row)
+struct Retained { id: str, content: str, version: i32, event_id: Option<str> }
+
+priv fn counts_of(user: str, sources: Vec<Source>) -> Vec<RetainedContentCount> needs { sql.Db } fails { sql.Error } {
+    let parts: Vec<sql.Query> = []
+    let position: i64 = 0
+    for s in sources {
+        parts.push(count_query(position, s.label, sql"SELECT ${s.generation} AS generation FROM (${s.rows}) records"))
+        position += 1
+    }
+    for (label, rows) in inventory_only(user) {
+        parts.push(count_query(position, label, rows))
+        position += 1
+    }
+    sql"${sql.join_queries(parts, " UNION ALL ")} ORDER BY ordinal".query_as<RetainedContentCount>()?
+}
+
+/// OFFSET 0 keeps PostgreSQL from repeating the generation parser for each aggregate filter.
+priv fn count_query(position: i64, label: str, rows: sql.Query) -> sql.Query {
+    sql"""
+        SELECT $position::int8 AS ordinal, $label::text AS kind, count(*) AS total,
+        count(*) FILTER (WHERE generation = '1'::jsonb) AS generation_one,
+        count(*) FILTER (WHERE generation IS NULL OR generation NOT IN ('1'::jsonb, '2'::jsonb)) AS unclassified
+        FROM ($rows OFFSET 0) ciphertext
+        """
+}
+
+priv fn retained_inventory(user: str, query: RetainedContentQuery) -> RetainedContentInventory needs { sql.Db } fails { solace.AppError, sql.Error } {
+    if (query.after_kind is .Some(_)) != (query.after_id is .Some(_)) { fail solace.AppError.validation("Both cursor fields are required.") }
+    let first: u64 = 0
+    if query.after_kind is .Some(after) { for i in 0..KINDS.len() { if KINDS[i] == after { first = i } } }
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            solace.read_snapshot()?
+            let account_key_version = envelope_key_version(user)? ?? 1
+            let sources: Vec<Source> = []
+            for i in 0..KINDS.len() { sources.push(source_of(KINDS[i], user)) }
+            let counts = counts_of(user, sources)?
+            let batch: Vec<RetainedContent> = []
+            let bytes: u64 = 0
+            let more = false
+            for i in first..KINDS.len() {
+                let kind = KINDS[i]
+                if account_key_version < 2 || more || counts[i].total == 0 || (!is_reminder(kind) && counts[i].generation_one == 0) { continue }
+                let after: Option<str> = if query.after_kind == .Some(kind) { query.after_id.clone() } else { .None }
+                let candidate = if is_reminder(kind) {
+                    sql"octet_length(content) <= $ENVELOPE_BYTES AND event_id IS NOT NULL"
+                } else {
+                    sql"${sources[i].generation} = '1'::jsonb"
+                }
+                let rows = sql"""
+                    SELECT id, content, version, event_id FROM (${sources[i].rows}) records
+                    WHERE id IS NOT NULL AND $candidate AND ($after::text IS NULL OR id > $after::text) ORDER BY id LIMIT ${BATCH_ROWS + 1}
+                    """.query_as<Retained>()?
+                for row in move rows {
+                    if batch.len() == BATCH_ROWS || bytes + row.content.len() > BATCH_BYTES { more = true; break }
+                    bytes += row.content.len()
+                    batch.push(RetainedContent { kind, id: row.id, encrypted_content: row.content, encryption_key_version: row.version, event_id: row.event_id })
+                }
+            }
+            let next: Option<RetainedContentCursor> = .None
+            if more && !batch.is_empty() {
+                let last = batch.len() - 1
+                next = .Some(RetainedContentCursor { kind: batch[last].kind, id: batch[last].id.clone() })
+            }
+            let unmeasured: Vec<str> = []
+            for name in UNMEASURED { unmeasured.push(name.clone()) }
+            RetainedContentInventory { account_key_version, counts, batch, next_cursor: contract.Nullable.of(next), unmeasured }
+        }
+    })?
+}
+
+/// `v1.<12-byte iv>.<ciphertext>`, both base64url without padding.
+priv fn is_notification_wire(wire: str) -> bool {
+    let parts = solace.split(wire, '.')
+    if parts.len() != 3 || parts[0] != "v1" { return false }
+    let (iv, ciphertext) = (decoded_length(parts[1]), decoded_length(parts[2]))
+    iv == .Some(12) && (ciphertext ?? 0) >= 16
+}
+priv fn decoded_length(text: str) -> Option<u64> {
+    let bytes = std.enc.base64_decode_vec(text, .UrlNoPad) ?? { return .None }
+    .Some(bytes.len())
+}
+
+/// Replaces exactly the ciphertext the client read.
+priv fn reseal_retained(user: str, r: ResealRetainedContentRequest) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    if (envelope_key_version(user)? ?? 1) < 2 { fail solace.AppError.conflict("Migrate the account key before resealing content.") }
+    let sealed: Option<str> = match r.encrypted_content {
+        .Envelope { value } => if is_reminder(r.kind) { .None } else { .Some(contract.encode(value)) },
+        .Notification { value } => if is_reminder(r.kind) && is_notification_wire(value) { .Some(value.clone()) } else { .None },
+    }
+    let replacement = sealed ?? { fail solace.AppError.validation("Ciphertext format does not match the retained kind.") }
+    if replacement.len() > ENVELOPE_BYTES || r.expected_encrypted_content.len() > ENVELOPE_BYTES {
+        fail solace.AppError.validation("Ciphertext envelope exceeds its byte limit.")
+    }
+    if replace_retained(user, r, replacement)? == 0 { fail solace.AppError.conflict("Content changed or is no longer available.") }
+}

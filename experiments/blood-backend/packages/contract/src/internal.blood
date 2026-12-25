@@ -1,0 +1,41 @@
+/// What derived code calls.
+namespace contract
+
+pub fn contract.internal.object_rule(strict: bool) -> Rule { if strict { object().strict() } else { object() } }
+pub fn contract.internal.add_rule(move r: Rule, name: str, move rule: Rule) -> Rule { r.field(name, move rule) }
+pub fn contract.internal.refined(move r: Rule, check: fn(std.json.Value, mut Issues) -> ()) -> Rule { r.super_refine(check) }
+pub fn contract.internal.enum_rule(move options: Vec<str>) -> Rule { .OneOf { options } }
+
+/// The member `key` of the object `v`.
+pub fn contract.internal.member(v: Option<view std.json.Value>, key: str) -> Option<view std.json.Value> from { v } {
+    if v is .Some(object) { object.get_view(key) } else { .None }
+}
+
+pub fn contract.internal.open(mut out: std.bytes.Bytes) { out.push_str("{") }
+pub fn contract.internal.close(mut out: std.bytes.Bytes) { out.push_str("}") }
+
+/// Writes one member when it has a value, with a comma after an earlier one.
+pub fn contract.internal.put_member<T: Dto>(x: T, key: str, mut out: std.bytes.Bytes) {
+    if !T.is_present(x) { return }
+    let n = out.len()
+    if n > 0 && out.view_of()[n - 1] != '{' { out.push_str(",") }
+    out.push_str(key)
+    T.write(x, mut out)
+}
+
+pub fn contract.internal.put_text(s: str, mut out: std.bytes.Bytes) { std.json.push_str(mut out, s) }
+
+pub fn contract.internal.text_is(v: Option<view std.json.Value>, s: str) -> bool {
+    if v is .Some(.Str { value }) { value == s } else { false }
+}
+
+/// No variant matched, which the rule should have refused.
+pub fn contract.internal.no_match<T>() -> T fails { Mismatch } { fail Mismatch {} }
+
+pub fn contract.internal.union_rule() -> Rule { .Union { options: [] } }
+pub fn contract.internal.add_union(move r: Rule, move option: Rule) -> Rule { r.or(move option) }
+
+/// Whether `v` satisfies `T`'s rule, to pick the variant of an untagged union.
+pub fn contract.internal.fits<T: Dto>(v: Option<view std.json.Value>) -> bool {
+    try { let _ = T.rule().parse(v)?; true } catch { Issues { .. } => false }
+}

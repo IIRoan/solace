@@ -1,0 +1,266 @@
+{
+ "date": "2026-12-24T16:28:49.088Z",
+ "reached": 0,
+ "inner": [
+  {
+   "url": "http://127.0.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://localhost/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://localhost./",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://LOCALHOST/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://a.localhost/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://127.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://127.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://127.255.255.254/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://2130706433/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://0x7f000001/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://0x7f.0.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://0177.0.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://017700000001/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://0/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://0.0.0.0/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[::1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[::]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[0:0:0:0:0:0:0:1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[::ffff:127.0.0.1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[::ffff:7f00:1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[::127.0.0.1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[64:ff9b::7f00:1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[2002:7f00:1::]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[fe80::1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[fc00::1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[fd12:3456::1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[ff02::1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[2001:db8::1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://[100::1]/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://10.0.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://172.16.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://172.31.255.255/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://192.168.1.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://100.64.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://169.254.169.254/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://169.254.169.254./",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://192.0.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://192.0.2.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://198.18.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://198.51.100.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://203.0.113.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://224.0.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://240.0.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://255.255.255.255/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://１２７.0.0.1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://127。0。0。1/",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://user:secret@127.0.0.1/",
+   "rust": "400 Paste a web link that starts with http or https.",
+   "blood": "400 Paste a web link that starts with http or https."
+  },
+  {
+   "url": "http://example.com@127.0.0.1/",
+   "rust": "400 Paste a web link that starts with http or https.",
+   "blood": "400 Paste a web link that starts with http or https."
+  },
+  {
+   "url": "http://127.0.0.1/#.example.com",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  },
+  {
+   "url": "http://127.0.0.1/?.example.com",
+   "rust": "400 Links to private networks are not allowed.",
+   "blood": "400 Links to private networks are not allowed."
+  }
+ ],
+ "refusals": {
+  "rust": {
+   "knownMs": 69.3,
+   "unknownMs": 70.3
+  },
+  "blood": {
+   "knownMs": 104.3,
+   "unknownMs": 104.5
+  }
+ }
+}

@@ -1,0 +1,71 @@
+/// Preferences and the two opaque blobs through the whole API.
+namespace solace.settings
+
+test "settings change one by one and go back to their defaults" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let fresh = d.send("GET", "/api/settings", "")
+        assert fresh.status == 200 && fresh.at("/encryptedPreferences") == "null" && d.send("GET", "/api/settings", "").at("/id") == fresh.at("/id")
+        let changed = d.send("PUT", "/api/settings", "{'theme':'dark','timezone':'Europe/Amsterdam','workingDays':'[1,2]','defaultCalendarId':'${d.calendar}'}")
+        assert changed.at("/theme") == "dark" && changed.at("/workingDays") == "[1,2]" && changed.at("/weekStartDay") == fresh.at("/weekStartDay")
+        // Sealed preferences replace their readable columns, and leave what the server needs.
+        let sealed = d.send("PUT", "/api/settings", "{'encryptedPreferences':'sealed','theme':'light'}")
+        assert sealed.at("/encryptedPreferences") == "sealed" && sealed.at("/theme") == fresh.at("/theme") && sealed.at("/workingDays") == fresh.at("/workingDays")
+        assert sealed.at("/timezone") == "Europe/Amsterdam" && sealed.at("/defaultCalendarId") == d.calendar
+        assert d.send("PUT", "/api/settings", "{'defaultCalendarId':null}").at("/defaultCalendarId") == "null"
+        assert d.send("DELETE", "/api/settings", "").status == 200
+        let again = d.send("GET", "/api/settings", "")
+        assert again.at("/encryptedPreferences") == "null" && again.at("/timezone") == fresh.at("/timezone") && again.at("/id") != fresh.at("/id")
+    }
+}
+
+test "settings that make no sense are refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let theirs = d.app.send(d.app.account()?, "POST", "/api/calendars", "{'encryptedName':'x','color':'blue'}").at("/id")
+        let cases: Vec<(str, str)> = [
+            ("{'workingHoursStart':17,'workingHoursEnd':9}", "Working hours start must be before working hours end"),
+            ("{'workingHoursStart':9,'workingHoursEnd':9}", "Working hours start must be before working hours end"),
+            ("{'workingDays':'[7]'}", "Working days must be a JSON array of numbers 0-6"),
+            ("{'workingDays':'monday'}", "Invalid working days format - must be valid JSON array"),
+            ("{'defaultCalendarId':'$theirs'}", "Invalid default calendar or calendar does not belong to user"),
+        ]
+        for (body, message) in cases { std.test.assert_eq(body, d.send("PUT", "/api/settings", body).at("/message"), message) }
+        d.run(sql"UPDATE calendar SET kind = 'subscribed' WHERE id = ${d.calendar}")?
+        assert d.send("PUT", "/api/settings", "{'defaultCalendarId':'${d.calendar}'}").at("/message") == "The default calendar must be one of your editable calendars."
+        for body in ["{'theme':'neon'}", "{'weekStartDay':9}", "{'emailNotifications':'yes'}", "{'unknown':1}", "[]", ""] { std.test.assert_eq(body, d.send("PUT", "/api/settings", body).status, 400) }
+    }
+}
+
+test "eight devices sealing the same preferences leave one winner" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        for expected in ["null", "'round 1'"] {
+            let next = if expected == "null" { "round 1" } else { "round 2" }
+            let statuses = std.tasks.for_n_bounded<u16>(8, 8, |_i| app.send(ada, "PUT", "/api/settings", "{'encryptedPreferences':'$next','expectedEncryptedPreferences':$expected}").status)
+            assert statuses.count { s => s == 200 } == 1 && statuses.count { s => s == 409 } == 7
+        }
+        assert app.count(sql"SELECT 1 FROM user_settings WHERE user_id = ${ada.id} AND encrypted_preferences = 'round 2'")? == 1
+    }
+}
+
+test "a blob comes back byte for byte and keeps its version" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        for path in ["/api/mail-settings", "/api/recent-contacts"] {
+            assert app.send(ada, "GET", path, "").text == "null"
+            let text = " é 🦊 \\n "
+            assert app.send(ada, "PUT", path, "{'encryptedContent':'$text','encryptionKeyVersion':3}").at("/encryptionKeyVersion") == "3"
+            assert app.send(ada, "GET", path, "").at("/encryptedContent") == " é 🦊 \n "
+            assert app.send(ada, "PUT", path, "{'encryptedContent':'next'}").at("/encryptionKeyVersion") == "3"
+            assert app.send(bob, "GET", path, "").text == "null"
+            for body in ["{}", "{'encryptedContent':''}", "{'encryptedContent':'x','encryptionKeyVersion':0}"] { std.test.assert_eq(body, app.send(ada, "PUT", path, body).status, 400) }
+        }
+    }
+}

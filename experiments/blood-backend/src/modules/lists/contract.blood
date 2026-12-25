@@ -1,0 +1,188 @@
+/// `/api/lists`: shared ideas (dates, things to watch, play and cook), sealed on the device, and the list two accounts share.
+namespace solace.lists
+
+/// A sealed idea carries its picture as a small WebP, so it can reach a few hundred kilobytes.
+const MAX_ENCRYPTED_CONTENT: u64 = 524_288
+/// A sealed 32-byte list key is a couple of hundred characters.
+const MAX_SEALED_KEY: u64 = 2048
+/// Far more ideas than any board holds, so a sync request stays small.
+const MAX_KNOWN_ITEMS: u64 = 10_000
+
+priv fn sealed_content() -> contract.Rule { contract.text().at_least(1).at_most(MAX_ENCRYPTED_CONTENT) }
+priv fn sealed_key() -> contract.Rule { contract.text().at_least(1).at_most(MAX_SEALED_KEY) }
+priv fn expected_settings() -> contract.Rule { contract.text().at_most(MAX_ENCRYPTED_CONTENT) }
+priv fn datetime() -> contract.Rule { contract.text().datetime() }
+priv fn known_id() -> contract.Rule { contract.text().at_least(1).at_most(64) }
+priv fn known_items() -> contract.Rule { contract.list(ListItemVersion.rule()).at_most(MAX_KNOWN_ITEMS) }
+
+/// Whether this account may use Lists; clients hide every entry point without it.
+@derive(contract.Dto, Copy)
+pub struct ListsAccess { pub enabled: bool }
+
+@derive(contract.Dto, sql.Row)
+pub struct ListItem {
+    @contract.Dto(alias: "ListItemId") pub id: str,
+    /// Everything about the idea, sealed with the account key, or with the shared list's key when `share_id` is set; bound to `id` either way.
+    pub encrypted_content: str,
+    pub encryption_key_version: i32,
+    /// The shared list holding the idea; null for the account's own ideas.
+    pub share_id: contract.Nullable<str>,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto)
+pub struct ListItemList {
+    /// Every idea the caller sees, in board order; ideas missing here are gone.
+    @contract.Dto(alias: "ListItemId") pub ids: Vec<str>,
+    /// Only the ideas the request did not already hold at their current `updated_at`.
+    pub items: Vec<ListItem>,
+    /// The shared list this account belongs to; null when it shares none.
+    pub share: contract.Nullable<ListShare>,
+}
+
+/// An idea a device already holds opened, at the `updated_at` it was read with.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ListItemVersion {
+    @contract.Dto(rule: solace.lists.known_id) pub id: str,
+    @contract.Dto(rule: solace.lists.datetime) pub updated_at: str,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ListItemSyncRequest {
+    /// Ideas the device already opened; they come back sealed only once they have changed.
+    @contract.Dto(rule: solace.lists.known_items) pub known: Vec<ListItemVersion>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct CreateListItemRequest {
+    /// The row id the client proposes, which the ciphertext is bound to.
+    @contract.Dto(rule: solace.schemas.client_id) pub id: str,
+    @contract.Dto(rule: solace.lists.sealed_content) pub encrypted_content: str,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: i32,
+    /// The caller's shared list, whose key sealed the idea; null or absent keeps it the caller's own.
+    @contract.Dto(rule: solace.schemas.client_id) pub share_id: Option<contract.Nullable<str>>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct UpdateListItemRequest {
+    @contract.Dto(rule: solace.lists.sealed_content) pub encrypted_content: str,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: i32,
+    /// Where the idea belongs from now on, as for a new idea.
+    @contract.Dto(rule: solace.schemas.client_id) pub share_id: Option<contract.Nullable<str>>,
+    @contract.Dto(rule: solace.lists.datetime) pub expected_updated_at: str,
+}
+
+@derive(contract.Dto)
+pub struct ListShareMember {
+    pub name: str,
+    pub email: str,
+    /// True for the caller.
+    pub you: bool,
+}
+
+/// A list two accounts share: one key, sealed separately with each member's own account key.
+@derive(contract.Dto)
+pub struct ListShare {
+    pub id: str,
+    /// The list key sealed with the caller's account key and bound to the list's id.
+    pub encrypted_key: str,
+    pub encryption_key_version: i32,
+    /// Set once a member stopped sharing: nothing more can be written, and each member copies the ideas and leaves.
+    pub ended: bool,
+    /// Members in the order they joined.
+    pub members: Vec<ListShareMember>,
+    /// The list's sections, sealed with the list key and bound to its id; null until a member saves them.
+    pub encrypted_settings: contract.Nullable<str>,
+    /// The invite still waiting to be used, so the inviter's devices can show its link again; null when none is open.
+    pub open_invite_id: contract.Nullable<str>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct CreateListShareRequest {
+    /// The id the client proposes, which the sealed key is bound to.
+    @contract.Dto(rule: solace.schemas.client_id) pub id: str,
+    /// The creator's sections, sealed with the new list key; absent keeps the defaults.
+    @contract.Dto(rule: solace.lists.sealed_content) pub encrypted_settings: Option<contract.Nullable<str>>,
+    @contract.Dto(rule: solace.lists.sealed_key) pub encrypted_key: str,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: i32,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct UpdateListShareSettingsRequest {
+    @contract.Dto(rule: solace.lists.sealed_content) pub encrypted_settings: str,
+    /// The sealed sections the change was made over; null when there were none. A mismatch answers 409.
+    @contract.Dto(rule: solace.lists.expected_settings) pub expected_encrypted_settings: Option<contract.Nullable<str>>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct CreateListShareInviteRequest {
+    /// The id the client proposes, which the sealed key is bound to.
+    @contract.Dto(rule: solace.schemas.client_id) pub id: str,
+    /// The list key sealed with a secret that only travels in the invite link's fragment.
+    @contract.Dto(rule: solace.lists.sealed_key) pub sealed_key: str,
+}
+
+@derive(contract.Dto)
+pub struct ListShareInviteCreated { pub id: str, pub expires_at: solace.Instant }
+
+/// What the holder of an invite link sees before joining.
+@derive(contract.Dto)
+pub struct ListShareInvite {
+    pub id: str,
+    pub share_id: str,
+    pub sealed_key: str,
+    pub inviter_name: str,
+    pub inviter_email: str,
+    pub expires_at: solace.Instant,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct JoinListShareRequest {
+    /// The list key, sealed with the joining account's own key.
+    @contract.Dto(rule: solace.lists.sealed_key) pub encrypted_key: str,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: i32,
+}
+
+@derive(solace.web.Api)
+pub service Lists {
+    /// Whether the caller may use Lists; answered for every account so clients can hide the entry points.
+    @solace.web.get(path: "/api/lists/access", id: "getListsAccess")
+    fn access(user: solace.web.User) -> ListsAccess fails { sql.Error }
+    /// The caller's board: every idea by id, sealed only where the device does not already hold it at its current version.
+    @solace.web.post(path: "/api/lists/sync", id: "syncListItems")
+    fn sync(user: solace.web.User, body: ListItemSyncRequest) -> ListItemList fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/lists/items", id: "createListItem")
+    fn create_item(user: solace.web.User, body: CreateListItemRequest) -> ListItem fails { solace.AppError, sql.Error }
+    @solace.web.put(path: "/api/lists/items/{id}", id: "updateListItem")
+    fn update_item(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateListItemRequest) -> ListItem fails { solace.AppError, sql.Error }
+    @solace.web.delete(path: "/api/lists/items/{id}", id: "deleteListItem")
+    fn delete_item(user: solace.web.User, path: solace.schemas.IdPath) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error }
+    /// Starts a shared list holding the caller's sealed copy of its key; an account shares one list at a time.
+    @solace.web.post(path: "/api/lists/share", id: "createListShare")
+    fn create_share(user: solace.web.User, body: CreateListShareRequest) -> ListShare fails { solace.AppError, sql.Error }
+    /// Leaves an ended shared list; the last member to leave deletes it with its ideas.
+    @solace.web.delete(path: "/api/lists/share", id: "leaveListShare")
+    fn leave_share(user: solace.web.User) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error }
+    /// Stops sharing for both members; the list then takes no more writes.
+    @solace.web.post(path: "/api/lists/share/end", id: "endListShare")
+    fn end_share(user: solace.web.User) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error }
+    /// Replaces the list's sealed sections, only over the version the caller changed.
+    @solace.web.put(path: "/api/lists/share/settings", id: "updateListShareSettings", status: 204)
+    fn update_share_settings(user: solace.web.User, body: UpdateListShareSettingsRequest) -> () fails { solace.AppError, sql.Error }
+    /// Stores the list key sealed with a secret that stays in the invite link; replaces the list's earlier invite.
+    @solace.web.post(path: "/api/lists/share/invites", id: "createListShareInvite")
+    fn create_invite(user: solace.web.User, body: CreateListShareInviteRequest) -> ListShareInviteCreated fails { solace.AppError, sql.Error }
+    @solace.web.get(path: "/api/lists/invites/{id}", id: "getListShareInvite")
+    fn read_invite(user: solace.web.User, path: solace.schemas.IdPath) -> ListShareInvite fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/lists/invites/{id}/accept", id: "acceptListShareInvite")
+    fn accept_invite(user: solace.web.User, path: solace.schemas.IdPath, body: JoinListShareRequest) -> ListShare fails { solace.AppError, sql.Error }
+}

@@ -1,0 +1,10 @@
+namespace native
+
+test "an answer comes back whole" {
+    provide { Library, Rust } { assert Native.run("echo", b"solace")? == b"solace" }
+}
+
+test "a refusal carries its reason" {
+    let reason = provide { Library, Rust } { try { Native.run("missing", b"")?; "" } catch { Refused { reason } => reason } }
+    assert reason == "unknown operation"
+}

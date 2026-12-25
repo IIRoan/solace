@@ -1,0 +1,155 @@
+/// The `calendar_event` row and the queries every event route shares, always scoped to the owner.
+namespace solace.events
+
+pub const COLUMNS: str = "id, title, description, encrypted_content, blind_index_tokens, encryption_state, encryption_key_version, start, \"end\", all_day, location, color, timezone, is_private, reminder, recurrence, parent_event_id, is_cancelled, is_synced, external_id, subscription_id, synced_at, stalwart_account_id, stalwart_calendar_id, stalwart_event_id, stalwart_uid, stalwart_synced_at, user_id, calendar_id, category_id, created_at, updated_at"
+
+@derive(sql.Row)
+pub struct EventRow {
+    pub id: str,
+    pub title: str,
+    pub description: Option<str>,
+    pub encrypted_content: Option<str>,
+    pub blind_index_tokens: Option<str>,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub start: solace.Instant,
+    pub end: solace.Instant,
+    pub all_day: bool,
+    pub location: Option<str>,
+    pub color: Option<str>,
+    pub timezone: str,
+    pub is_private: bool,
+    pub reminder: Option<i32>,
+    pub recurrence: Option<str>,
+    pub parent_event_id: Option<str>,
+    pub is_cancelled: bool,
+    pub is_synced: bool,
+    pub external_id: Option<str>,
+    pub subscription_id: Option<str>,
+    pub synced_at: Option<solace.Instant>,
+    pub stalwart_account_id: Option<str>,
+    pub stalwart_calendar_id: Option<str>,
+    pub stalwart_event_id: Option<str>,
+    pub stalwart_uid: Option<str>,
+    pub stalwart_synced_at: Option<solace.Instant>,
+    pub user_id: str,
+    pub calendar_id: str,
+    pub category_id: Option<str>,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+/// The row with its calendar and category; participants, instance flag and exceptions are the caller's.
+pub fn event_of(move row: EventRow, move calendar: EventCalendar, move category: Option<EventCategory>) -> Event {
+    Event {
+        id: row.id,
+        title: row.title,
+        description: contract.Nullable.of(row.description),
+        encrypted_content: contract.Nullable.of(row.encrypted_content),
+        blind_index_tokens: contract.Nullable.of(row.blind_index_tokens),
+        encryption_state: row.encryption_state,
+        encryption_key_version: row.encryption_key_version,
+        start: row.start,
+        end: row.end,
+        all_day: row.all_day,
+        location: contract.Nullable.of(row.location),
+        color: contract.Nullable.of(row.color),
+        timezone: row.timezone,
+        is_private: row.is_private,
+        reminder: contract.Nullable.of(row.reminder),
+        recurrence: contract.Nullable.of(row.recurrence),
+        parent_event_id: contract.Nullable.of(row.parent_event_id),
+        is_cancelled: row.is_cancelled,
+        is_synced: row.is_synced,
+        external_id: contract.Nullable.of(row.external_id),
+        subscription_id: contract.Nullable.of(row.subscription_id),
+        synced_at: contract.Nullable.of(row.synced_at),
+        stalwart_account_id: contract.Nullable.of(row.stalwart_account_id),
+        stalwart_calendar_id: contract.Nullable.of(row.stalwart_calendar_id),
+        stalwart_event_id: contract.Nullable.of(row.stalwart_event_id),
+        stalwart_uid: contract.Nullable.of(row.stalwart_uid),
+        stalwart_synced_at: contract.Nullable.of(row.stalwart_synced_at),
+        user_id: row.user_id,
+        calendar_id: row.calendar_id,
+        category_id: contract.Nullable.of(row.category_id),
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        category: contract.Nullable.of(category),
+        calendar,
+        participants: .None,
+        is_recurring_instance: .None,
+        recurrence_exceptions: .None,
+        warnings: .None,
+    }
+}
+
+pub fn find_event(user: str, id: str) -> Option<EventRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(COLUMNS)} FROM calendar_event WHERE id = $id AND user_id = $user".query_opt<EventRow>()?
+}
+
+pub fn find_events(user: str, ids: Vec<str>) -> Vec<EventRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(COLUMNS)} FROM calendar_event WHERE ${sql.in_list(sql.frag("id"), ids)} AND user_id = $user".query_as<EventRow>()?
+}
+
+/// A single plaintext-free event with the column defaults, dated when it is stored.
+pub fn EventRow.new(id: str, user: str, calendar: str, start: solace.Instant, end: solace.Instant) -> EventRow {
+    let at = solace.Instant { ms: 0 }
+    EventRow {
+        id: id.clone(), title: "", description: .None, encrypted_content: .None, blind_index_tokens: .None, encryption_state: "plaintext", encryption_key_version: 1,
+        start, end, all_day: false, location: .None, color: .None, timezone: "UTC", is_private: false, reminder: .None, recurrence: .None, parent_event_id: .None,
+        is_cancelled: false, is_synced: false, external_id: .None, subscription_id: .None, synced_at: .None, stalwart_account_id: .None, stalwart_calendar_id: .None,
+        stalwart_event_id: .None, stalwart_uid: .None, stalwart_synced_at: .None, user_id: user.clone(), calendar_id: calendar.clone(), category_id: .None,
+        created_at: at, updated_at: at,
+    }
+}
+
+/// New ciphertext replaces the content, so no plaintext copy or search token stays beside it.
+pub fn EventRow.seal(mut e: EventRow, ciphertext: str, version: Option<i32>) {
+    e.clear_plaintext()
+    e.encrypted_content = .Some(ciphertext.clone())
+    e.blind_index_tokens = .None
+    e.encryption_key_version = version ?? BOUND_CONTENT_VERSION
+}
+pub fn EventRow.clear_plaintext(mut e: EventRow) {
+    e.title = ""
+    e.description = .None
+    e.location = .None
+    e.encryption_state = "encrypted"
+}
+
+/// The version of content bound to its row id (`event-content:v2:<id>`); 1 is the unbound format.
+pub const BOUND_CONTENT_VERSION: i32 = 2
+
+pub fn insert_event(e: EventRow) -> EventRow needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = solace.now()
+    sql"""
+        INSERT INTO calendar_event (${sql.frag(COLUMNS)}) VALUES (${e.id}, ${e.title}, ${e.description}, ${e.encrypted_content}, ${e.blind_index_tokens},
+        ${e.encryption_state}, ${e.encryption_key_version}, ${e.start}, ${e.end}, ${e.all_day}, ${e.location}, ${e.color}, ${e.timezone}, ${e.is_private},
+        ${e.reminder}, ${e.recurrence}, ${e.parent_event_id}, ${e.is_cancelled}, ${e.is_synced}, ${e.external_id}, ${e.subscription_id}, ${e.synced_at},
+        ${e.stalwart_account_id}, ${e.stalwart_calendar_id}, ${e.stalwart_event_id}, ${e.stalwart_uid}, ${e.stalwart_synced_at}, ${e.user_id},
+        ${e.calendar_id}, ${e.category_id}, $at, $at) RETURNING ${sql.frag(COLUMNS)}
+        """.returning_one<EventRow>()?
+}
+
+/// Stores what an edit may change, unless somebody changed the row since it was read; `None` then.
+pub fn update_event_row(e: EventRow, seen: solace.Instant) -> Option<EventRow> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql"""
+        UPDATE calendar_event SET title = ${e.title}, description = ${e.description}, encrypted_content = ${e.encrypted_content},
+        blind_index_tokens = ${e.blind_index_tokens}, encryption_state = ${e.encryption_state}, encryption_key_version = ${e.encryption_key_version},
+        start = ${e.start}, "end" = ${e.end}, all_day = ${e.all_day}, location = ${e.location}, color = ${e.color}, timezone = ${e.timezone},
+        reminder = ${e.reminder}, recurrence = ${e.recurrence}, calendar_id = ${e.calendar_id}, category_id = ${e.category_id}, updated_at = ${solace.now()}
+        WHERE id = ${e.id} AND updated_at = $seen RETURNING ${sql.frag(COLUMNS)}
+        """.returning_opt<EventRow>()?
+}
+
+/// Deletes the owner's events with their recurrence exceptions, which no foreign key removes.
+pub fn delete_events(user: str, ids: Vec<str>) -> i64 needs { sql.Db } fails { sql.Error } {
+    let chosen = sql"${sql.in_list(sql.frag("id"), ids)} AND user_id = $user"
+    let _ = sql"DELETE FROM recurrence_exception WHERE parent_event_id IN (SELECT id FROM calendar_event WHERE $chosen)".exec()?
+    sql"DELETE FROM calendar_event WHERE $chosen".exec()?
+}
+
+pub fn delete_notification_logs(user: Option<str>, ids: Vec<str>) needs { sql.Db } fails { sql.Error } {
+    let mine = if user is .Some(id) { sql"AND user_id = $id" } else { sql"" }
+    let _ = sql"DELETE FROM notification_log WHERE ${sql.in_list(sql.frag("event_id"), ids)} $mine".exec()?
+}

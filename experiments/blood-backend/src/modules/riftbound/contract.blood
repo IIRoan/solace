@@ -1,0 +1,39 @@
+/// `/api/riftbound`: public event data from Riot, read without a Riot login or username.
+namespace solace.riftbound
+
+priv fn event_id() -> contract.Rule { contract.text().at_least(1).at_most(30) }
+priv fn store_ids() -> contract.Rule { contract.list(contract.text().at_least(1).at_most(64)).at_least(1).at_most(10) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ResolveRiftboundStoreRequest {
+    @contract.Dto(rule: solace.riftbound.event_id, schema: "\"minLength\":1,\"maxLength\":30") pub event_id: str,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RiftboundEventsRequest {
+    @contract.Dto(rule: solace.riftbound.store_ids, schema: "\"minItems\":1,\"maxItems\":10") pub store_ids: Vec<str>,
+    pub include_registrations: bool,
+}
+
+@derive(contract.Dto)
+pub struct RiftboundStore { pub id: str, pub name: str, pub address: str }
+
+@derive(contract.Dto)
+pub struct RiftboundPublicEvent {
+    pub id: str,
+    pub store_id: str,
+    pub title: str,
+    pub start: solace.Instant,
+    pub location: str,
+    pub registered_riot_id_hashes: Vec<str>,
+}
+
+@derive(solace.web.Api)
+pub service Riftbound {
+    @solace.web.post(path: "/api/riftbound/stores/resolve", id: "resolveRiftboundStore")
+    fn resolve_store(user: solace.web.User, body: ResolveRiftboundStoreRequest) -> RiftboundStore fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/riftbound/events", id: "listRiftboundEvents")
+    fn events(user: solace.web.User, body: RiftboundEventsRequest) -> Vec<RiftboundPublicEvent> fails { solace.AppError, sql.Error }
+}

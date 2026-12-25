@@ -1,0 +1,137 @@
+/// Cross-references for watch ideas: Wikidata and the two sites' searches pair IMDb titles with anime entries, and JustWatch says where a title streams.
+namespace solace.lists
+
+const WIKIDATA_SPARQL: str = "https://query.wikidata.org/sparql"
+const JUSTWATCH_GRAPHQL: str = "https://apis.justwatch.com/graphql"
+const JUSTWATCH_QUERY: str = "query WhereToWatch($$country: Country!, $$language: Language!, $$first: Int!, $$filter: TitleFilter) { popularTitles(country: $$country, first: $$first, filter: $$filter) { edges { node { content(country: $$country, language: $$language) { originalReleaseYear externalIds { imdbId } } offers(country: $$country, platform: WEB) { monetizationType package { technicalName } } } } } }"
+const MAL_ANIME_PATH: Option<regex.Matcher> = (try regex.Matcher.compile("^/anime/([0-9]{1,9})(?:/|$$)", SEARCH)).ok()
+
+pub fn mal_url(id: str) -> str { "https://myanimelist.net/anime/$id" }
+pub fn imdb_url(id: str) -> str { "https://www.imdb.com/title/$id/" }
+priv fn is_mal_id(s: str) -> bool { s.len() <= 9 && all_digits(s) }
+
+/// The first value of `name` a SPARQL query returns; the ids in queries are checked by pattern first, so nothing can be injected.
+priv fn wikidata(query: str, name: str) -> Option<str> needs { solace.fetch.Outside } {
+    let body = get_json("$WIKIDATA_SPARQL?format=json&query=${encoded(query)}", "application/sparql-results+json") ?? { return .None }
+    solace.text_at(body, "/results/bindings/0/$name/value")
+}
+
+/// The words to search a title by, unless they are too few to mean anything.
+priv fn search_words(title: str) -> Option<str> {
+    let words = first_chars(title, 100)
+    if std.text.char_count(words) < 3 { .None } else { .Some(encoded(words)) }
+}
+
+/// MyAnimeList's search box, trusted only for an entry that started airing in the title's year.
+pub fn mal_pick(body: std.json.Value, year: i32) -> Option<str> {
+    for item in solace.list_at(body, "/categories/0/items") {
+        if solace.int_at(item, "/payload/start_year") == .Some(year.to_i64()) { return solace.int_at(item, "/id").map({ move id => mal_url("$id") }) }
+    }
+    .None
+}
+
+/// IMDb's search box, trusted only for a film or series released in the anime's year.
+pub fn imdb_pick(body: std.json.Value, year: i32) -> Option<str> {
+    for item in solace.list_at(body, "/d") {
+        let qid = solace.text_at(item, "/qid") ?? ""
+        let known = false
+        for kind in IMDB_TYPES { if kind.0 == qid { known = true } }
+        if known && solace.int_at(item, "/y") == .Some(year.to_i64()) { return solace.text_at(item, "/id").filter({ id => is_imdb_id(id) }) }
+    }
+    .None
+}
+
+/// The MyAnimeList entry of an anime known by its IMDb id: Wikidata's mapping first, else a search by title and year.
+priv fn mal_for_imdb(imdb_id: str, title: str, year: Option<i32>) -> Option<str> needs { solace.fetch.Outside } {
+    if !is_imdb_id(imdb_id) { return .None }
+    let mapped = wikidata("SELECT ?mal WHERE { ?item wdt:P345 \"$imdb_id\" . ?item wdt:P4086 ?mal } LIMIT 1", "mal")
+    if mapped is .Some(id) && is_mal_id(id) { return .Some(mal_url(id)) }
+    let .Some(aired) = year else { return .None }
+    let words = search_words(title) ?? { return .None }
+    mal_pick(get_json("$MAL_SEARCH?type=anime&v=1&keyword=$words", "application/json") ?? .Null, aired)
+}
+
+/// The IMDb id of an anime known by its MyAnimeList id, found the same way.
+priv fn imdb_for_mal(mal_id: str, title: str, year: Option<i32>) -> Option<str> needs { solace.fetch.Outside } {
+    let mapped = wikidata("SELECT ?imdb WHERE { ?item wdt:P4086 \"$mal_id\" . ?item wdt:P345 ?imdb } LIMIT 1", "imdb")
+    if mapped is .Some(id) && is_imdb_id(id) { return mapped }
+    let .Some(aired) = year else { return .None }
+    let words = search_words(title) ?? { return .None }
+    imdb_pick(get_json("$IMDB_SEARCH$words.json", "application/json") ?? .Null, aired)
+}
+
+/// An anime's other listing, and its IMDb id when that is what was found.
+pub struct Counterpart { pub link: ListRelatedLink, pub imdb_id: Option<str> }
+
+pub fn mal_anime_id(preview: ListLinkPreview) -> Option<str> {
+    if preview.source != .Myanimelist { return .None }
+    let url = std.url.parse(preview.url) ?? { return .None }
+    captured(MAL_ANIME_PATH, url.path)
+}
+
+/// Pairs an anime from IMDb with its MyAnimeList entry, and one from MyAnimeList with its IMDb id; a failed lookup only leaves them unpaired.
+pub fn counterpart(preview: ListLinkPreview) -> Option<Counterpart> needs { solace.fetch.Outside } {
+    if preview.source == .Imdb && preview.anime {
+        let url = mal_for_imdb(preview.imdb_id.value ?? "", preview.title, preview.year.value) ?? { return .None }
+        return .Some(Counterpart { link: ListRelatedLink { label: "MyAnimeList", url }, imdb_id: .None })
+    }
+    let mal_id = mal_anime_id(preview) ?? { return .None }
+    let id = imdb_for_mal(mal_id, preview.english_title.value ?? preview.title, preview.year.value) ?? { return .None }
+    .Some(Counterpart { link: ListRelatedLink { label: "IMDb", url: imdb_url(id) }, imdb_id: .Some(id) })
+}
+
+/// The search result with the idea's IMDb id, else the first from its year, else the first.
+pub fn justwatch_pick(body: std.json.Value, imdb_id: Option<str>, year: Option<i32>) -> Option<std.json.Value> {
+    let edges = solace.list_at(body, "/data/popularTitles/edges")
+    if imdb_id is .Some(_) {
+        for edge in edges { if solace.text_at(edge, "/node/content/externalIds/imdbId") == imdb_id { return (try edge.get("node")).ok() } }
+    }
+    for edge in edges {
+        if year is .Some(wanted) && solace.int_at(edge, "/node/content/originalReleaseYear") != .Some(wanted.to_i64()) { continue }
+        if edge.get_view("node") is .Some(node) { return .Some(node.to_owned()) }
+    }
+    .None
+}
+
+/// JustWatch's package names; Amazon channels such as `amazoncrunchyroll` are other subscriptions.
+priv fn carries(service: ListStreamingService, package: str) -> bool {
+    match service {
+        .Netflix => package.starts_with("netflix"),
+        .PrimeVideo => package.starts_with("amazonprimevideo"),
+        .Crunchyroll => package == "crunchyroll",
+    }
+}
+
+/// The checked services among a title's offers, counting subscription, free and with-ads offers only.
+pub fn services_in(node: std.json.Value) -> Vec<ListStreamingService> {
+    let packages: Vec<str> = []
+    for offer in solace.list_at(node, "/offers") {
+        let kind = solace.text_at(offer, "/monetizationType") ?? ""
+        if kind == "FLATRATE" || kind == "FREE" || kind == "ADS" { packages.push(solace.text_at(offer, "/package/technicalName") ?? "") }
+    }
+    let services: Vec<ListStreamingService> = []
+    for service in [ListStreamingService.Netflix, ListStreamingService.PrimeVideo, ListStreamingService.Crunchyroll] {
+        for package in packages { if carries(service, package) && !services.contains(service) { services.push(service) } }
+    }
+    services
+}
+
+/// Asks JustWatch for the title in `country`; its GraphQL takes only POST.
+pub fn streaming_on(request: ListWhereToWatchRequest) -> Vec<ListStreamingService> needs { solace.fetch.Outside } fails { solace.AppError } {
+    let filter = std.json.object()
+    filter.push("searchQuery", .Str { value: request.title.clone() })
+    let variables = std.json.object()
+    variables.push("country", .Str { value: request.country.clone() })
+    variables.push("language", .Str { value: "en" })
+    variables.push("first", std.json.Value.from_i64(5))
+    variables.push("filter", filter.finish())
+    let question = std.json.object()
+    question.push("query", .Str { value: JUSTWATCH_QUERY })
+    question.push("variables", variables.finish())
+    let headers = [("user-agent", solace.fetch.BROWSER_USER_AGENT), ("accept", "application/json"), ("content-type", "application/json")]
+    let answer = call(JUSTWATCH_GRAPHQL, headers, .Some(question.finish().encode()), JSON_BYTES)
+    let body = answer.and_then({ move a => json_of(a) }) ?? .Null
+    let data = body.get_view("data")
+    if data is .None || data is .Some(.Null) { fail solace.AppError.upstream(502, "Where it streams could not be checked. Try again later.") }
+    services_in(justwatch_pick(body, request.imdb_id, request.year) ?? .Null)
+}

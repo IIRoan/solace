@@ -1,0 +1,97 @@
+/// What a pasted link says about itself, with its image re-encoded here; neither the link nor the page is stored or logged.
+namespace solace.lists
+
+const IMDB_GRAPHQL: str = "https://caching.graphql.imdb.com/"
+const IMDB_TITLE: Option<regex.Matcher> = (try regex.Matcher.compile("/title/(tt[0-9]{5,10})", SEARCH)).ok()
+const IMDB_FIELDS: str = "titleText { text } releaseYear { year } titleType { text } ratingsSummary { aggregateRating } primaryImage { url } runtime { seconds } episodes { episodes(first: 1) { total } } plot { plotText { plainText } } genres { genres { text } } countriesOfOrigin { countries { id } }"
+
+/// Reads the link and its image; a missing or broken image only leaves `image` empty.
+pub fn preview_link(raw_url: str) -> ListLinkPreview
+    needs { solace.Settings, solace.fetch.Outside, solace.Memory, native.Native, std.tasks.Tasks } fails { solace.AppError } {
+    let url = std.url.parse(contract.js_trim(raw_url)) ?? { fail link_error(.InvalidUrl) }
+    let (reading, steam) = all { read_link(url)?, steam_game(url) }
+    let Reading { preview, image_url } = reading
+    if steam is .Some(game) {
+        if igdb_page(game) is .Some(page) { preview.related.push(ListRelatedLink { label: "IGDB", url: page }) }
+        preview.year = contract.Nullable.of(either(preview.year.value, game_year(game)))
+        // Steam's page offers a small wide banner; the cover is portrait and sharp.
+        image_url = either(cover(game, "t_1080p"), image_url)
+    }
+    preview.anime = preview.anime || mal_anime_id(preview) is .Some(_)
+    let (image, paired) = all { picture_at(image_url), counterpart(preview) }
+    if paired is .Some(found) {
+        preview.related.push(found.link.clone())
+        if found.imdb_id is .Some(_) { preview.imdb_id = contract.Nullable.of(found.imdb_id.clone()) }
+    }
+    // MyAnimeList's pictures are at most 425 pixels wide; IMDb's poster of the same anime is sharp.
+    if preview.source == .Myanimelist && preview.imdb_id.value is .Some(id) { image = either(imdb_poster(id), image) }
+    preview.image = contract.Nullable.of(image)
+    preview
+}
+
+priv fn read_link(url: std.url.Url) -> Reading needs { solace.Settings, solace.fetch.Outside, solace.Memory } fails { solace.AppError } {
+    if imdb_title(url) is .Some(id) { return imdb(id)? }
+    if igdb_slug(url) is .Some(slug) {
+        // igdb.com pages challenge servers, so a game is read only through the API.
+        let .Some(app) = solace.Settings.config().igdb else { fail unreadable() }
+        return igdb_game(app, slug).and_then({ move game => igdb_reading(game) }) ?? { fail unreadable() }
+    }
+    let page = get(url.href(), "text/html,application/xhtml+xml", PAGE_BYTES, [])?
+    read_page(url, std.text.from_utf8_lossy(page))
+}
+
+priv fn steam_game(url: std.url.Url) -> Option<std.json.Value> needs { solace.Settings, solace.fetch.Outside, solace.Memory } {
+    let .Some(app) = solace.Settings.config().igdb else { return .None }
+    let app_id = steam_app(url) ?? { return .None }
+    steam_entry(app, app_id)
+}
+
+priv fn picture_at(url: Option<str>) -> Option<str> needs { solace.fetch.Outside, native.Native } {
+    if url is .Some(link) { picture(link, IMAGE_WIDTH, IMAGE_HEIGHT) } else { .None }
+}
+
+priv fn imdb_poster(id: str) -> Option<str> needs { solace.fetch.Outside, native.Native } {
+    let reading = imdb(id) ?? { return .None }
+    picture_at(reading.image_url)
+}
+
+pub fn imdb_title(url: std.url.Url) -> Option<str> {
+    let site = site_of(url)
+    if site == "imdb.com" || site.ends_with(".imdb.com") { captured(IMDB_TITLE, url.path) } else { .None }
+}
+
+/// IMDb answers page requests from servers with a challenge, so titles come from the GraphQL endpoint its own pages use.
+priv fn imdb(id: str) -> Reading needs { solace.fetch.Outside } fails { solace.AppError } {
+    let query = "{ title(id: \"$id\") { $IMDB_FIELDS } }"
+    let answer = get("$IMDB_GRAPHQL?query=${encoded(query)}", "application/json", PAGE_BYTES, [("x-imdb-client-name", "imdb-web-next-localized")])?
+    let body = std.json.Value.parse_bytes(answer) ?? { fail unreadable() }
+    imdb_reading(id, body) ?? { fail unreadable() }
+}
+
+pub fn imdb_reading(id: str, body: std.json.Value) -> Option<Reading> {
+    let .Some(entry) = solace.pointer(body, "/data/title") else { return .None }
+    let title = cleaned(solace.text_at(entry, "/titleText/text"), TITLE_MAX) ?? { return .None }
+    .Some(Reading {
+        preview: ListLinkPreview {
+            url: imdb_url(id), source: .Imdb, kind: contract.Nullable.of(.Some(.Watch)), title,
+            description: contract.Nullable.of(cleaned(solace.text_at(entry, "/plot/plotText/plainText"), DESCRIPTION_MAX)),
+            site_name: contract.Nullable.of(.Some("IMDb")),
+            score: contract.Nullable.of(solace.number_at(entry, "/ratingsSummary/aggregateRating")),
+            year: contract.Nullable.of(solace.small_at(entry, "/releaseYear/year")),
+            media_type: contract.Nullable.of(cleaned(solace.text_at(entry, "/titleType/text"), 40)),
+            episodes: contract.Nullable.of(solace.small_at(entry, "/episodes/episodes/total").filter({ total => total > 0 })),
+            runtime_minutes: contract.Nullable.of(solace.small_at(entry, "/runtime/seconds").map({ move seconds => seconds / 60 })),
+            imdb_id: contract.Nullable.of(.Some(id.clone())), anime: is_anime(entry),
+        },
+        image_url: solace.text_at(entry, "/primaryImage/url").map({ move poster => std.text.replace(poster, "._V1_.", "._V1_QL90_UX720_.") }),
+    })
+}
+
+/// IMDb has no anime flag; Japanese animation is what MyAnimeList lists.
+priv fn is_anime(entry: std.json.Value) -> bool {
+    lists_text(entry, "/genres/genres", "/text", "Animation") && lists_text(entry, "/countriesOfOrigin/countries", "/id", "JP")
+}
+priv fn lists_text(entry: std.json.Value, at: str, key: str, wanted: str) -> bool {
+    for item in solace.list_at(entry, at) { if solace.text_at(item, key) == .Some(wanted.clone()) { return true } }
+    false
+}

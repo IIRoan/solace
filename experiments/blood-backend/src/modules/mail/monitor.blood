@@ -1,0 +1,111 @@
+/// The shared monitoring cycle over every mailbox's metadata, kept in one row; public health never controls mail acceptance.
+namespace solace.mail
+
+const MONITOR_EVERY_NS: u64 = 300_000_000_000
+const PASS_INTERVAL_MS: i64 = 3_600_000
+const RETRY_INTERVAL_MS: i64 = 300_000
+const PASS_MAX_AGE_MS: i64 = 10_800_000
+const CYCLE_MAX_AGE_MS: i64 = 604_800_000
+const CYCLE_COLUMNS: str = "directory_cursor, cycle_near_expiry, cycle_drift, near_expiry, drift, incomplete, last_pass_at, next_pass_at, last_cycle_at"
+
+/// How far the current pass over the directory is, and what the last complete one found.
+@derive(sql.Row)
+pub struct Cycle {
+    pub directory_cursor: Option<str> = .None,
+    pub cycle_near_expiry: bool = false,
+    pub cycle_drift: bool = false,
+    pub near_expiry: bool = false,
+    pub drift: bool = false,
+    pub incomplete: bool = false,
+    pub last_pass_at: Option<i64> = .None,
+    pub next_pass_at: Option<i64> = .None,
+    pub last_cycle_at: Option<i64> = .None,
+}
+
+@derive(Copy, Eq)
+pub struct MonitorHealth { pub policy: bool, pub expiry: bool }
+
+pub fn Cycle.is_due(c: Cycle, now: i64) -> bool { now >= (c.next_pass_at ?? now) }
+
+/// Records a pass that stopped; the next one starts where it did.
+pub fn Cycle.failed(mut c: Cycle, mut report: Report, now: i64) {
+    report.incomplete = true
+    report.cycle_complete = false
+    c.advance(report, now, now)
+}
+
+pub fn Cycle.advance(mut c: Cycle, report: Report, started: i64, now: i64) {
+    c.last_pass_at = .Some(now)
+    c.incomplete = report.incomplete
+    c.next_pass_at = .Some(if report.incomplete { now + RETRY_INTERVAL_MS } else { started + PASS_INTERVAL_MS })
+    c.directory_cursor = report.next_cursor.clone()
+    c.cycle_near_expiry = c.cycle_near_expiry || report.near_expiry > 0
+    c.cycle_drift = c.cycle_drift || report.drifted > 0
+    c.near_expiry = c.near_expiry || c.cycle_near_expiry
+    c.drift = c.drift || c.cycle_drift
+    if !report.cycle_complete { return }
+    c.directory_cursor = .None
+    if !report.incomplete {
+        c.last_cycle_at = .Some(now)
+        c.near_expiry = c.cycle_near_expiry
+        c.drift = c.cycle_drift
+    }
+    c.cycle_near_expiry = false
+    c.cycle_drift = false
+}
+
+priv fn is_fresh(stamp: Option<i64>, now: i64, max_age: i64) -> bool { if stamp is .Some(at) { at <= now && now - at <= max_age } else { false } }
+
+pub fn Cycle.health(c: Cycle, now: i64) -> MonitorHealth {
+    let complete = !c.incomplete && is_fresh(c.last_pass_at, now, PASS_MAX_AGE_MS) && is_fresh(c.last_cycle_at, now, CYCLE_MAX_AGE_MS)
+    MonitorHealth { policy: complete && !c.drift, expiry: complete && !c.near_expiry }
+}
+
+priv fn load_cycle() -> Cycle needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(CYCLE_COLUMNS)} FROM mail_policy_monitor WHERE singleton".query_opt<Cycle>()? ?? Cycle {}
+}
+priv fn save_cycle(c: Cycle) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        INSERT INTO mail_policy_monitor (singleton, ${sql.frag(CYCLE_COLUMNS)})
+        VALUES (true, ${c.directory_cursor}, ${c.cycle_near_expiry}, ${c.cycle_drift}, ${c.near_expiry}, ${c.drift}, ${c.incomplete},
+            ${c.last_pass_at}, ${c.next_pass_at}, ${c.last_cycle_at})
+        ON CONFLICT (singleton) DO UPDATE SET directory_cursor = excluded.directory_cursor, cycle_near_expiry = excluded.cycle_near_expiry,
+            cycle_drift = excluded.cycle_drift, near_expiry = excluded.near_expiry, drift = excluded.drift, incomplete = excluded.incomplete,
+            last_pass_at = excluded.last_pass_at, next_pass_at = excluded.next_pass_at, last_cycle_at = excluded.last_cycle_at
+        """.exec()?
+}
+/// The database's clock, so processes on different machines agree.
+priv fn database_ms() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint".scalar<i64>()?
+}
+
+pub fn monitor_health() -> MonitorHealth needs { sql.Db } fails { sql.Error } { load_cycle()?.health(database_ms()?) }
+
+/// One monitoring pass when it is due and no other process runs one; the jobs process calls it every five minutes.
+pub fn run_monitor_pass() needs { sql.Db, Process, solace.Settings, native.Native, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let held = Process.lock(.Monitor, false)? ?? { return }
+    defer Process.unlock(held)
+    let cycle = load_cycle()?
+    let started = database_ms()?
+    if !cycle.is_due(started) { return }
+    let report = Report { next_cursor: cycle.directory_cursor.clone() }
+    let finished: Option<()> = try check_mailboxes(mut report)
+    let now = database_ms()?
+    if finished is .Some(_) {
+        cycle.advance(report, started, now)
+        std.Log.info("Mail metadata maintenance completed", [
+            .Int("checked", report.checked), .Int("drifted", report.drifted), .Int("near_expiry", report.near_expiry), .Bool("incomplete", report.incomplete),
+        ])
+    } else {
+        cycle.failed(mut report, now)
+    }
+    save_cycle(cycle)?
+}
+
+/// [[run_monitor_pass]] every five minutes until `stop`; one of the `jobs` process's loops.
+pub fn keep_monitoring(stop: std.tasks.CancelToken) needs { sql.Db, Process, solace.Settings, native.Native, solace.System, std.Log, std.tasks.Tasks } {
+    while !stop.is_cancelled() {
+        run_monitor_pass() ?? { std.Log.error("Mail metadata monitoring failed", []) }
+        let _ = stop.wait_timeout(MONITOR_EVERY_NS)
+    }
+}

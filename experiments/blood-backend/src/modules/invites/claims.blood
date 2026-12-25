@@ -1,0 +1,45 @@
+/// What the holder of an invite token may do before signing up.
+namespace solace.invites
+
+priv fn by_token(token: str) -> Option<Stored> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(COLUMNS)} FROM invite WHERE token = $token".query_opt<Stored>()?
+}
+
+priv fn unavailable_reason(invite: Stored) -> Option<str> needs { std.sys.Clock } {
+    match invite.status {
+        .Revoked => .Some("This invite has been revoked."),
+        .Accepted => .Some("This invite has already been used."),
+        .Claimed => .Some("This invite has already been claimed."),
+        .Pending => if solace.now().is_after(invite.expires_at) { .Some("This invite has expired.") } else { .None },
+    }
+}
+
+/// Whether the token can still be used, and who sent it.
+pub fn validate(token: str) -> InviteValidation needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(found) = by_token(token)? else {
+        return .Invalid { refusal: InviteInvalid { valid: false, reason: "Invite not found. Please check the token and try again." } }
+    }
+    if unavailable_reason(found) is .Some(reason) { return .Invalid { refusal: InviteInvalid { valid: false, reason } } }
+    let name = sql"SELECT name FROM \"user\" WHERE id = ${found.invited_by_id}".scalar_opt<str>()? ?? ""
+    .Valid { invite: InviteValid { valid: true, invite_id: found.id, email: found.email, inviter_name: if name.is_empty() { "Someone" } else { name } } }
+}
+
+priv fn refuse(reason: str) -> InviteClaimResult { .Refused { refusal: InviteClaimRefused { success: false, reason: reason.clone() } } }
+
+/// Reserves the chosen Solace address for the sign-up that follows; one concurrent claim wins.
+pub fn claim(token: str, chosen_email: str) -> InviteClaimResult needs { sql.Db, std.Log, std.sys.Clock } fails { sql.Error } {
+    let .Some(found) = by_token(token)? else { return refuse("Invite not found.") }
+    if unavailable_reason(found) is .Some(reason) { return refuse(reason) }
+    let chosen = solace.addresses.normalize(chosen_email)
+    if chosen.is_empty() { return refuse("A Solace email is required.") }
+    if solace.addresses.is_reserved(chosen, .None) { return refuse("That email address is reserved.") }
+    if has_account(chosen)? { return refuse("That email address already has an account.") }
+    let at = solace.now()
+    let claimed = sql"""
+        UPDATE invite SET status = 'claimed', claimed_for_email = $chosen, claimed_at = $at, updated_at = $at WHERE id = ${found.id} AND status = 'pending'
+        """.exec()?
+    if claimed == 0 { return refuse("This invite is no longer available.") }
+    let recipient = solace.log_ref(chosen)
+    std.Log.info("Invite claimed", [.Str("invite_id", found.id), .Str("recipient_ref", recipient)])
+    .Claimed { invite: InviteClaimed { success: true, invite_id: found.id } }
+}

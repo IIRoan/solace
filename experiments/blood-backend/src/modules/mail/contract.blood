@@ -1,0 +1,208 @@
+/// `/api/mail/*`: mailbox status, provisioning, vault backups, the public config, the key directory, mail tokens and key trust.
+namespace solace.mail
+
+/// `GET /api/mail/account`.
+@derive(contract.Dto)
+pub struct MailAccountStatus {
+    pub email: str,
+    pub display_name: contract.Nullable<str>,
+    pub provisioned: bool,
+    pub mailbox_approved: bool,
+    /// The directory key's fingerprint, which a client compares with its vault to finish an interrupted key rotation.
+    pub fingerprint: Option<contract.Nullable<str>>,
+}
+
+priv fn generation() -> contract.Rule { contract.integer().gte(3.0).lte(3.0) }
+priv fn sized(max: u64) -> contract.Rule { contract.text().at_least(1).at_most(max) }
+priv fn armored() -> contract.Rule { sized(131_072) }
+priv fn fingerprint_text() -> contract.Rule { contract.text().at_least(16).at_most(128) }
+priv fn short() -> contract.Rule { sized(32) }
+priv fn medium() -> contract.Rule { sized(64) }
+priv fn salt() -> contract.Rule { sized(512) }
+priv fn sealed_vault() -> contract.Rule { sized(500_000) }
+priv fn sealed_secret() -> contract.Rule { sized(8_000) }
+// The bounds a mail vault's Argon2id parameters are stored with, from `calendar-core`'s crypto-policy.json.
+priv fn vault_memory() -> contract.Rule { contract.integer().gte(8192.0).lte(131_072.0) }
+priv fn vault_cost() -> contract.Rule { contract.integer().gte(1.0).lte(4.0) }
+
+/// Argon2id parameters of the encrypted private-key vault.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct MailVaultKdfParams {
+    @contract.Dto(rule: salt) pub salt_b64: str,
+    @contract.Dto(name: "memoryKiB", rule: vault_memory, schema: "\"minimum\":0") pub memory_kib: i32,
+    @contract.Dto(rule: vault_cost, schema: "\"minimum\":0") pub iterations: i32,
+    @contract.Dto(rule: vault_cost, schema: "\"minimum\":0") pub parallelism: i32,
+}
+
+/// `POST /api/mail/account/bootstrap`; the mailbox address is the session user's email.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct MailBootstrapRequest {
+    @contract.Dto(rule: armored) pub public_key_armored: str,
+    @contract.Dto(rule: fingerprint_text) pub fingerprint: str,
+    @contract.Dto(rule: short) pub algorithm: str,
+    @contract.Dto(rule: medium) pub created_at: str,
+    @contract.Dto(rule: generation, schema: "\"minimum\":3,\"maximum\":3") pub vault_version: i32,
+    @contract.Dto(rule: sealed_vault) pub encrypted_vault_b64: str,
+    @contract.Dto(rule: short) pub kdf: str,
+    pub kdf_params: MailVaultKdfParams,
+    @contract.Dto(rule: sealed_secret) pub wrapped_secret: str,
+    @contract.Dto(rule: medium) pub wrap_algorithm: Option<contract.Nullable<str>>,
+}
+
+/// The provisioned mailbox returned by bootstrap.
+@derive(contract.Dto)
+pub struct MailSignup {
+    pub email: str,
+    pub display_name: contract.Nullable<str>,
+    @contract.Dto(alias: "MailAccountId") pub stalwart_account_id: str,
+    pub stalwart_public_key_id: str,
+    pub fingerprint: str,
+    pub encryption_at_rest_enabled: bool,
+}
+
+/// `PUT /api/mail/account/vault-backup`; an omitted or null seal keeps the stored one.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct MailVaultBackupRequest {
+    @contract.Dto(rule: generation, schema: "\"minimum\":3,\"maximum\":3") pub vault_version: i32,
+    @contract.Dto(rule: sealed_vault) pub encrypted_vault_b64: str,
+    @contract.Dto(rule: short) pub kdf: str,
+    pub kdf_params: MailVaultKdfParams,
+    /// Absent keeps the stored seal; a vault is never left unsealed.
+    @contract.Dto(rule: sealed_secret) pub wrapped_secret: Option<str>,
+    @contract.Dto(rule: medium) pub wrap_algorithm: Option<contract.Nullable<str>>,
+    /// The stored vault this write replaces; required once the stored vault is version 2.
+    @contract.Dto(rule: sealed_vault) pub expected_encrypted_vault_b64: Option<str>,
+}
+
+/// `POST /api/mail/account/key-rotation`: the replacement key and the vault that already holds it with the earlier keys.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct MailKeyRotationRequest {
+    @contract.Dto(rule: armored) pub public_key_armored: str,
+    @contract.Dto(rule: fingerprint_text) pub fingerprint: str,
+    @contract.Dto(rule: medium) pub created_at: str,
+    @contract.Dto(rule: generation, schema: "\"minimum\":3,\"maximum\":3") pub vault_version: i32,
+    @contract.Dto(rule: sealed_vault) pub encrypted_vault_b64: str,
+    @contract.Dto(rule: short) pub kdf: str,
+    pub kdf_params: MailVaultKdfParams,
+    @contract.Dto(rule: sealed_secret) pub wrapped_secret: str,
+    @contract.Dto(rule: medium) pub wrap_algorithm: str,
+    /// The stored vault this rotation replaces; a retry may send the vault it already stored.
+    @contract.Dto(rule: sealed_vault) pub expected_encrypted_vault_b64: str,
+}
+
+/// `GET /api/mail/account/vault-backup` and the answer of its `PUT`.
+@derive(contract.Dto)
+pub struct MailVaultBackup {
+    pub email: str,
+    @contract.Dto(schema: "\"minimum\":0") pub vault_version: i32,
+    pub encrypted_vault_b64: str,
+    pub kdf: str,
+    pub kdf_params: MailVaultKdfParams,
+    pub wrapped_secret: str,
+    pub wrap_algorithm: contract.Nullable<str>,
+}
+
+@derive(contract.Dto)
+pub struct MailOAuthConfig { pub mail_token_endpoint: str }
+
+/// `GET /api/mail/config`, public.
+@derive(contract.Dto)
+pub struct MailConfig {
+    pub default_domain: str,
+    pub discovery_base_url: str,
+    pub signup_enabled: bool,
+    pub oauth: MailOAuthConfig,
+    /// Null when Stalwart's limits could not be read.
+    pub server_limits: contract.Nullable<MailServerLimits>,
+}
+
+/// Stalwart's Email and Jmap singleton limits; a field is absent when Stalwart did not report it.
+@derive(contract.Dto)
+pub struct MailServerLimits {
+    @contract.Dto(schema: "\"minimum\":0") pub max_blob_upload_bytes: Option<contract.Nullable<i64>>,
+    @contract.Dto(schema: "\"minimum\":0") pub max_attachment_size_bytes: contract.Nullable<i64>,
+    @contract.Dto(schema: "\"minimum\":0") pub max_message_size_bytes: contract.Nullable<i64>,
+    @contract.Dto(schema: "\"minimum\":0") pub max_mailbox_depth: Option<contract.Nullable<i32>>,
+    @contract.Dto(schema: "\"minimum\":0") pub max_mailbox_name_length: Option<contract.Nullable<i32>>,
+    @contract.Dto(schema: "\"minimum\":0") pub max_mailboxes: Option<contract.Nullable<i32>>,
+    @contract.Dto(schema: "\"minimum\":0") pub max_identities: Option<contract.Nullable<i32>>,
+    pub default_folders: Option<contract.Nullable<Vec<MailDefaultFolder>>>,
+    @contract.Dto(schema: "\"minimum\":0") pub get_max_results: Option<contract.Nullable<i32>>,
+    @contract.Dto(schema: "\"minimum\":0") pub query_max_results: Option<contract.Nullable<i32>>,
+    @contract.Dto(schema: "\"minimum\":0") pub max_method_calls: Option<contract.Nullable<i32>>,
+    @contract.Dto(schema: "\"minimum\":0") pub max_concurrent_uploads: Option<contract.Nullable<i32>>,
+    @contract.Dto(schema: "\"minimum\":0") pub max_request_size_bytes: Option<contract.Nullable<i64>>,
+    @contract.Dto(schema: "\"minimum\":0") pub upload_ttl_ms: Option<contract.Nullable<i64>>,
+}
+
+@derive(contract.Dto)
+pub struct MailDefaultFolder { pub role: str, pub name: str, pub create: bool, pub subscribe: bool }
+
+/// `GET /api/mail/keys/:email`.
+@derive(contract.Dto)
+pub struct MailDirectoryKey {
+    pub email: str,
+    pub public_key_armored: str,
+    pub fingerprint: str,
+    pub source: str,
+    pub trust: str,
+}
+
+@derive(contract.Dto)
+pub struct EmailPath { pub email: str }
+
+/// `GET /api/mail/oauth/access-token`: a Stalwart bearer; the wire keeps OAuth's snake_case.
+@derive(contract.Dto)
+pub struct MailAccessToken {
+    @contract.Dto(name: "access_token") pub access_token: str,
+    @contract.Dto(name: "expires_in", schema: "\"minimum\":0") pub expires_in: i64,
+    /// Epoch seconds.
+    @contract.Dto(name: "expires_at", schema: "\"minimum\":0") pub expires_at: i64,
+}
+
+@derive(solace.web.Api)
+pub service Mail {
+    /// Whether the caller's Solace account has a linked mailbox, and its address.
+    @solace.web.get(path: "/api/mail/account", id: "getMailAccount")
+    fn account(user: solace.web.User) -> MailAccountStatus fails { solace.AppError, sql.Error }
+    /// Provisions the caller's mailbox with the client-made OpenPGP key, encryption at rest and the sealed vault backup.
+    @solace.web.post(path: "/api/mail/account/bootstrap", id: "bootstrapMailAccount")
+    fn bootstrap(user: solace.web.User, body: MailBootstrapRequest) -> MailSignup fails { solace.AppError, sql.Error }
+    /// Stores the vault holding the caller's new post-quantum key, then makes that key the mailbox's encryption key; a retry resumes.
+    @solace.web.post(path: "/api/mail/account/key-rotation", id: "rotateMailKey")
+    fn rotate_key(user: solace.web.User, body: MailKeyRotationRequest) -> MailSignup fails { solace.AppError, sql.Error }
+    /// Turns off Stalwart's encrypt-on-append for the caller's mailbox, keeping its current key; serialized with key rotation.
+    @solace.web.post(path: "/api/mail/account/append-encryption/disable", id: "disableMailAppendEncryption")
+    fn disable_append_encryption(user: solace.web.User) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error }
+    /// The caller's encrypted private-key vault backup.
+    @solace.web.get(path: "/api/mail/account/vault-backup", id: "getMailVaultBackup")
+    fn vault_backup(user: solace.web.User) -> MailVaultBackup fails { solace.AppError, sql.Error }
+    /// Replaces the caller's ciphertext-only vault backup.
+    @solace.web.put(path: "/api/mail/account/vault-backup", id: "putMailVaultBackup")
+    fn put_vault_backup(user: solace.web.User, body: MailVaultBackupRequest) -> MailVaultBackup fails { solace.AppError, sql.Error }
+    /// The public mail configuration: domain, JMAP discovery base, token endpoint and Stalwart's limits.
+    @solace.web.get(path: "/api/mail/config", id: "getMailConfig")
+    fn config() -> MailConfig
+    /// A mailbox's committed OpenPGP public key. 60 a minute per user or client.
+    @solace.web.get(path: "/api/mail/keys/{email}", id: "getMailDirectoryKey")
+    fn directory_key(path: EmailPath, mut cx: solace.web.Context) -> MailDirectoryKey fails { solace.AppError, sql.Error }
+    /// A Stalwart bearer for the caller's own mailbox, minted server-side; refused while the session still needs passkey step-up.
+    @solace.web.get(path: "/api/mail/oauth/access-token", id: "getMailAccessToken")
+    fn access_token(user: solace.web.User) -> MailAccessToken fails { solace.AppError }
+    @solace.web.get(path: "/api/mail/trust", id: "getMailTrust")
+    fn trust(user: solace.web.User) -> MailTrust fails { sql.Error }
+    @solace.web.put(path: "/api/mail/trust", id: "putMailTrust", errors: "409")
+    fn put_trust(user: solace.web.User, body: PutMailTrustRequest) -> MailTrust fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/mail/trust/record", id: "getMailTrustRecord", errors: "404")
+    fn trust_record(user: solace.web.User, body: GetMailTrustRecordRequest) -> MailTrustRecord fails { solace.AppError, sql.Error }
+}
+
+@derive(solace.web.Api)
+pub service AdminAccess {
+    @solace.web.get(path: "/api/internal/stalwart/admin-access", status: 204, id: "authorizeStalwartAdminAccess", tag: "Mail", errors: "401:ErrorResponse, 403:ErrorResponse, 404:ErrorResponse, 429:ErrorResponse")
+    fn authorize(mut cx: solace.web.Context) -> http.Response fails { solace.AppError, sql.Error }
+}

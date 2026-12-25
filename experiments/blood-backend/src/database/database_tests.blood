@@ -1,0 +1,96 @@
+/// Runs against `TEST_DATABASE_URL`, an empty scratch database `just test-integration` makes.
+namespace solace.database
+
+priv fn open(size: u64) -> sql.pg.Pool needs { std.sys.Host } fails { sql.Error } {
+    let url = std.sys.Env.var("TEST_DATABASE_URL") ?? ""
+    assert url.contains("/solace_test_blood")
+    let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url) ?? { fail sql.Error.Usage })
+    config.max_size = size
+    sql.pg.Pool.open(config)?
+}
+
+priv fn add_user(id: str) needs { sql.Db } fails { sql.Error } {
+    let email = "$id@solace.test"
+    sql"INSERT INTO \"user\"(id, name, email, email_verified, created_at, updated_at) VALUES ($id, 'Test', $email, true, now(), now())".exec()?
+    ()
+}
+priv fn users(prefix: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM \"user\" WHERE id LIKE ${"$prefix%"}".scalar<i64>()?
+}
+
+priv fn migrated(pool: sql.pg.Pool) -> u64 needs { solace.System } { provide { sql.pg.Pooled(pool) } { migrate("migrations") ?? 1000 } }
+priv fn incremented(pool: sql.pg.Pool) -> i64 needs { solace.System } {
+    provide { sql.pg.Pooled(pool) } { sql"UPDATE rate_limit SET count = count + 1 WHERE key = 'race'".exec() ?? 0 }
+}
+
+test "migrations apply once, whoever starts first" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let pool = open(4)?
+        defer pool.close()
+        let applied = std.tasks.for_n_bounded<u64>(2, 2, |_| migrated(pool))
+        let (first, second) = (applied[0], applied[1])
+        provide { sql.pg.Pooled(pool) } {
+            assert first + second == 20 || first + second == 0
+            assert pending("migrations")? == 0
+            assert migrate("migrations")? == 0
+        }
+    }
+}
+
+test "a failed transaction leaves nothing behind" {
+    provide { std.sys.Host } {
+        let pool = open(1)?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } {
+            migrate("migrations")?
+            sql"DELETE FROM \"user\" WHERE id LIKE 'rollback-%'".exec()?
+            let refused = try {
+                sql.tx(|tx| { provide { sql.InTx(tx.id()) } {
+                    add_user("rollback-1")?
+                    fail solace.AppError.conflict("stop")
+                } })?
+                false
+            } catch { solace.AppError { status, .. } => status == 409, e => fail e }
+            assert refused && users("rollback-")? == 0
+            sql.tx(|tx| { provide { sql.InTx(tx.id()) } { add_user("rollback-2")? } })?
+            assert users("rollback-")? == 1
+        }
+        // One connection served all of it, so the rollback gave it back clean.
+        assert pool.stats().in_use == 0
+    }
+}
+
+test "constraints answer as typed errors and the connection lives on" {
+    provide { std.sys.Host } {
+        let pool = open(1)?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } {
+            migrate("migrations")?
+            sql"DELETE FROM \"user\" WHERE id LIKE 'unique-%'".exec()?
+            add_user("unique-1")?
+            let kind = try { add_user("unique-1")?; "none" } catch { sql.Error.UniqueViolation => "unique", e => fail e }
+            assert kind == "unique"
+            let foreign = try {
+                sql"INSERT INTO event_category(id, name, color, user_id, updated_at) VALUES ('orphan', '', 'blue', 'nobody', now())".exec()?
+                "none"
+            } catch { sql.Error.ForeignKeyViolation => "foreign key", e => fail e }
+            assert foreign == "foreign key"
+            assert sql"SELECT 1".scalar<i64>()? == 1
+        }
+    }
+}
+
+test "concurrent increments of one row all count" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let pool = open(4)?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } {
+            migrate("migrations")?
+            sql"INSERT INTO rate_limit(key, count, last_request) VALUES ('race', 0, 0) ON CONFLICT (key) DO UPDATE SET count = 0".exec()?
+        }
+        let done = std.tasks.for_n_bounded<i64>(40, 8, |_| incremented(pool))
+        assert done.len() == 40
+        provide { sql.pg.Pooled(pool) } { assert sql"SELECT count::int8 FROM rate_limit WHERE key = 'race'".scalar<i64>()? == 40 }
+        assert pool.stats().in_use == 0
+    }
+}
