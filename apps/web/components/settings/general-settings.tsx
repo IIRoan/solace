@@ -140,12 +140,10 @@ export function GeneralSettings({
                 disabled={saving}
                 onClick={() =>
                   confirmActionToast({
-                    id: "confirm-reset-preferences",
                     title: "Reset preferences?",
                     description:
                       "This will reset all preferences to their default values. This cannot be undone.",
                     confirmLabel: "Reset preferences",
-                    destructive: true,
                     onConfirm: handleReset,
                   })
                 }

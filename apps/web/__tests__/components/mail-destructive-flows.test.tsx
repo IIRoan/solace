@@ -155,7 +155,6 @@ describe("mailbox manager", () => {
         title: "Delete “Receipts”?",
         description: expect.stringContaining("permanently deleted"),
         confirmLabel: "Delete mailbox",
-        destructive: true,
       }),
     );
     const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
@@ -253,7 +252,6 @@ describe("contacts", () => {
       expect.objectContaining({
         title: "Remove “Ada”?",
         confirmLabel: "Remove contact",
-        destructive: true,
       }),
     );
     const options = mockConfirmActionToast.mock.calls[0]?.[0] as {

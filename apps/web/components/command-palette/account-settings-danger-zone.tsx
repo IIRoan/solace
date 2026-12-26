@@ -30,12 +30,10 @@ export function AccountDangerZone({
           disabled={isBusy}
           onClick={() =>
             confirmActionToast({
-              id: "confirm-reset-settings",
               title: "Reset all settings?",
               description:
                 "This will reset all settings to their default values. This cannot be undone.",
               confirmLabel: "Reset all settings",
-              destructive: true,
               onConfirm: handleReset,
             })
           }
