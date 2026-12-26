@@ -13,7 +13,7 @@ pub use migrations::{Migrator, await_migrations, migrate};
 
 use std::time::Duration;
 
-use sea_orm::sqlx::{self, Connection, PgConnection};
+use sea_orm::sqlx::{self, Connection, PgConnection, postgres::PgConnectOptions};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, DbErr};
 
 /// Small on purpose: memory per connection is part of the budget. `DATABASE_POOL_SIZE` overrides it.
@@ -56,14 +56,41 @@ pub async fn connect(url: &str, pool_size: u32) -> Result<DatabaseConnection, Db
     Database::connect(options).await
 }
 
+/// A connection outside the pool, for a lock held longer than one query.
+pub async fn connect_alone(url: &str) -> Result<PgConnection, sqlx::Error> {
+    let options: PgConnectOptions = url.parse()?;
+    PgConnection::connect_with(&options.options(SESSION_OPTIONS)).await
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use sea_orm::ConnectionTrait;
+    use sea_orm::{ConnectionTrait, DbBackend, Statement, sqlx};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::Notify;
+
+    #[tokio::test]
+    async fn postgres_notices_a_lost_client_within_a_minute() {
+        let scratch = super::scratch::ScratchDatabase::create().await;
+        let db = super::connect(&scratch.url, 1).await.unwrap();
+        let mut alone = super::connect_alone(&scratch.url).await.unwrap();
+        let mut seconds = Vec::new();
+        for (name, _) in super::SESSION_OPTIONS {
+            let show = Statement::from_string(DbBackend::Postgres, format!("SHOW {name}"));
+            let row = db.query_one_raw(show).await.unwrap().unwrap();
+            let value: String = row.try_get_by_index(0).unwrap();
+            let held: String = sqlx::query_scalar("SELECT current_setting($1)")
+                .bind(name)
+                .fetch_one(&mut alone)
+                .await
+                .unwrap();
+            assert_eq!(held, value);
+            seconds.push(value.parse::<u32>().unwrap());
+        }
+        assert_eq!(seconds[0] + seconds[1] * seconds[2], 60);
+    }
 
     /// Relays to the test Postgres until `lost`, after which open connections stay up without an answer, as when a host dies.
     async fn relay(server: String, lost: Arc<Notify>) -> u16 {
@@ -101,14 +128,5 @@ mod tests {
         let started = Instant::now();
         tokio::try_join!(slow(), slow()).unwrap();
         assert!(started.elapsed() < Duration::from_secs(8));
-        let keepalive = db
-            .query_one_raw(sea_orm::Statement::from_string(
-                sea_orm::DbBackend::Postgres,
-                "SHOW tcp_keepalives_idle",
-            ))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(keepalive.try_get_by_index::<String>(0).unwrap(), "30");
     }
 }

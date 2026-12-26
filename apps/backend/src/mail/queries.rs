@@ -63,12 +63,11 @@ async fn lock_connection<'a>(
     permit: tokio::sync::SemaphorePermit<'a>,
     wait: bool,
 ) -> Result<Option<ProvisioningLock<'a>>, crate::error::AppError> {
-    use sea_orm::sqlx::Connection;
     use std::time::Duration;
     // Dedicated connections keep waiting advisory locks outside the application's query pool.
     let mut connection = tokio::time::timeout(
         Duration::from_secs(5),
-        sea_orm::sqlx::PgConnection::connect(&state.config.database_url),
+        crate::db::connect_alone(&state.config.database_url),
     )
     .await
     .map_err(|_| lock_busy())?
