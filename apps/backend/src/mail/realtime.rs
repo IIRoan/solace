@@ -1016,6 +1016,28 @@ mod tests {
         );
     }
 
+    fn watched(
+        state: &AppState,
+        every: Duration,
+    ) -> (
+        Subscription,
+        UnboundedReceiver<MailChangedEvent>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let (sender, events) = mpsc::unbounded_channel();
+        let open = sender.downgrade();
+        let accounts = vec!["acct-1".into()];
+        let subscription = subscribe(state, "sub-1".into(), accounts, &owner(), sender);
+        let watch = tokio::spawn(routes::end_with_session(
+            state.clone(),
+            "stream-session".into(),
+            "sub-1".into(),
+            open,
+            every,
+        ));
+        (subscription, events, watch)
+    }
+
     #[tokio::test]
     async fn a_stream_ends_soon_after_its_session() {
         use sea_orm::ConnectionTrait;
@@ -1030,21 +1052,7 @@ mod tests {
             ))
             .await
             .unwrap();
-        let (sender, mut events) = mpsc::unbounded_channel();
-        let _subscription = subscribe(
-            &state,
-            "sub-1".into(),
-            vec!["acct-1".into()],
-            &owner(),
-            sender.clone(),
-        );
-        let watch = tokio::spawn(routes::end_with_session(
-            state.clone(),
-            "stream-session".into(),
-            "sub-1".into(),
-            sender,
-            Duration::from_millis(20),
-        ));
+        let (_subscription, mut events, watch) = watched(&state, Duration::from_millis(20));
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(!watch.is_finished(), "a live session keeps its stream");
 
@@ -1058,6 +1066,19 @@ mod tests {
         .await
         .expect("the stream ends");
         stop(&state);
+    }
+
+    #[tokio::test]
+    async fn stop_ends_a_stream_whose_session_is_watched() {
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|method, _| unchanged(method)).await;
+        let state = ready(&database, &fake, true).await;
+        let (_subscription, mut events, watch) = watched(&state, Duration::from_secs(60));
+        tokio::task::yield_now().await;
+        stop(&state);
+        let ended = tokio::time::timeout(Duration::from_secs(5), events.recv()).await;
+        assert!(ended.expect("the stream ends").is_none());
+        watch.abort();
     }
 
     #[tokio::test]

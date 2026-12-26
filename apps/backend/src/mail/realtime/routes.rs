@@ -56,18 +56,13 @@ pub async fn stream(
         user_id: user.id.clone(),
         email: user.email.trim().to_owned(),
     };
-    let subscription = subscribe(
-        &state,
-        subscriber_id.clone(),
-        account_ids,
-        &owner,
-        sender.clone(),
-    );
+    let open = sender.downgrade();
+    let subscription = subscribe(&state, subscriber_id.clone(), account_ids, &owner, sender);
     tokio::spawn(end_with_session(
         state,
         session.token,
         subscriber_id,
-        sender,
+        open,
         SESSION_CHECK,
     ));
     let body = EventStream {
@@ -91,18 +86,18 @@ pub async fn stream(
     Ok(response)
 }
 
-/// Closes the stream once its session is gone; every process checks the streams it holds.
+/// Closes the stream once its session is gone; it holds no sender, which would keep the stream open through a shutdown.
 pub(super) async fn end_with_session(
     state: AppState,
     session_token: String,
     subscriber_id: String,
-    events: mpsc::UnboundedSender<MailChangedEvent>,
+    open: mpsc::WeakUnboundedSender<MailChangedEvent>,
     every: Duration,
 ) {
     loop {
-        tokio::select! {
-            () = events.closed() => return,
-            () = tokio::time::sleep(every) => {}
+        tokio::time::sleep(every).await;
+        if open.strong_count() == 0 {
+            return;
         }
         // An unreachable database says nothing about the session.
         if let Ok(found) = store::find_session(&state.db, &session_token).await
