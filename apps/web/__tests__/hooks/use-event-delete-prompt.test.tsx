@@ -127,10 +127,10 @@ describe("useEventDeletePrompt", () => {
     deleteEvent.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
     act(() => prompt.requestDelete(single));
     act(() => prompt.confirmPrompt.onConfirm());
-    expect(prompt.pending).toBe(true);
+    expect(prompt.deletingId).toBe(single.id);
 
     await act(async () => fail(new Error("offline")));
-    expect(prompt.pending).toBe(false);
+    expect(prompt.deletingId).toBeNull();
     expect(toast.error).toHaveBeenCalledWith("Failed to delete event", expect.anything());
     expect(onDeleted).not.toHaveBeenCalled();
 

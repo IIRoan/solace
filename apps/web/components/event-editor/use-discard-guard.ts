@@ -8,23 +8,24 @@ export function useDiscardGuard(
   { confirms, saving }: { confirms: boolean; saving: boolean },
   leave: (action: EventEditorLeave) => void,
 ) {
-  const [pending, setPending] = useState<EventEditorLeave | null>(null);
+  const [held, setHeld] = useState<{ action: EventEditorLeave; asks: boolean } | null>(null);
 
   function requestLeave(action: EventEditorLeave) {
     if (confirms || saving) {
-      setPending(action);
+      // Offline, or when asked again, a save can take too long to wait for.
+      setHeld({ action, asks: held !== null || !navigator.onLine });
       return;
     }
     leave(action);
   }
 
-  const cancel = () => setPending(null);
+  const cancel = () => setHeld(null);
 
   /** Closes a saved event, then does what was asked for during the save, such as opening another one. */
   const closeSaved = useLatest(() => {
     leave("close");
-    setPending(null);
-    if (typeof pending === "object") pending?.run();
+    setHeld(null);
+    if (typeof held?.action === "object") held.action.run();
   });
 
   return {
@@ -32,12 +33,12 @@ export function useDiscardGuard(
     cancel,
     closeSaved,
     dialog: {
-      open: pending !== null && !saving,
+      open: held !== null && (held.asks || !saving),
       onOpenChange: cancel,
       onConfirm: () => {
-        setPending(null);
-        if (pending) {
-          leave(pending);
+        setHeld(null);
+        if (held) {
+          leave(held.action);
         }
       },
     },

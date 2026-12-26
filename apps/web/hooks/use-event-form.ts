@@ -334,8 +334,12 @@ export function useEventForm({
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [showNotifications, setShowNotificationsState] = useState(false);
   const [loadedSnapshot, setLoadedSnapshot] = useState<string | null>(null);
-  // Bumped by every load and reset, so a late reminders fetch never lands on another event's form.
+  // Bumped by every load and reset, so a late reminders fetch or save never lands on another event's form.
   const loadGenerationRef = useRef(0);
+  const startGeneration = () => {
+    setEventSaving(false);
+    return ++loadGenerationRef.current;
+  };
   const eventReminder = getReminderFromNotifications(eventNotifications);
   const isDirty =
     loadedSnapshot !== null &&
@@ -457,7 +461,7 @@ export function useEventForm({
             createLegacyReminderNotification,
           )
         : fallbackNotifications);
-    const generation = ++loadGenerationRef.current;
+    const generation = startGeneration();
 
     setSelectedEvent(event);
     setEventViewMode(isNewEvent ? "edit" : "view");
@@ -505,7 +509,7 @@ export function useEventForm({
   const duplicateEvent = (source: CalendarEvent) => {
     const copy = buildEventDuplicate(source, calendarsRef.current ?? []);
     if (!copy) return;
-    const generation = ++loadGenerationRef.current;
+    const generation = startGeneration();
     const loadCopy = async () => {
       const saved = await fetchEmailNotifications(queryClient, source.id).catch(
         () => null,
@@ -525,7 +529,7 @@ export function useEventForm({
     const startDate = new Date();
     const endDate = new Date();
     endDate.setHours(startDate.getHours() + 1);
-    loadGenerationRef.current++;
+    startGeneration();
 
     setSelectedEvent(null);
     setEventViewMode("view");
@@ -726,6 +730,7 @@ export function useEventForm({
     };
 
     setEventSaving(true);
+    const generation = loadGenerationRef.current;
     const saveEvent = async () => {
       if (recurrence && !(await acceptsRecurrence(recurrence))) return;
       const isUpdate =
@@ -865,8 +870,6 @@ export function useEventForm({
             return isUpdate ? oldEvents : [...oldEvents, nextEvent];
           },
         );
-
-        setSelectedEvent(nextEvent);
       }
 
       if (eventData.participants.length > 0) {
@@ -884,21 +887,23 @@ export function useEventForm({
         }
       }
 
+      if (generation !== loadGenerationRef.current) return;
       onEventSaved?.();
-
       onSaved?.();
       resetForm();
     };
     await saveEvent().catch((error: unknown) => {
       log.error("Failed to save event:", error);
 
-      if (isEventNotFoundError(error)) {
+      if (isEventNotFoundError(error) && generation === loadGenerationRef.current) {
         setSelectedEvent(null);
         // Saving again makes a new event, which mails everyone still listed.
         setEventParticipants((guests) => guests.filter(({ invite }) => invite));
       }
       toast.error(describeEventSaveError(error));
-    }).finally(() => setEventSaving(false));
+    }).finally(() => {
+      if (generation === loadGenerationRef.current) setEventSaving(false);
+    });
   };
 
   return {

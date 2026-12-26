@@ -29,7 +29,7 @@ export function useEventDeletePrompt(
 ) {
   const [target, setTarget] = useState<CalendarEvent | null>(null);
   const [open, setOpen] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   // Deleting dates of an invitation can decline it, which mails the organizer, so the chosen scope is confirmed.
   const [declineScope, setDeclineScope] = useState<RecurrenceDeleteScope>();
   const showTrashUndo = useEventTrashUndo();
@@ -52,7 +52,7 @@ export function useEventDeletePrompt(
     if (!target) return;
     const event = target;
     setOpen(false);
-    setPending(true);
+    setDeletingId(event.id);
     const deletion = scope
       ? calendarData.deleteRecurringEvent({ event, scope })
       : calendarData.deleteEvent(event.id);
@@ -75,14 +75,14 @@ export function useEventDeletePrompt(
           );
         },
       )
-      .finally(() => setPending(false));
+      .finally(() => setDeletingId(null));
   };
 
   const eventTitle = target?.title ?? "";
 
   return {
     requestDelete,
-    pending,
+    deletingId,
     confirmPrompt: {
       open: open && (!asksScope || declineScope !== undefined),
       onOpenChange,

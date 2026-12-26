@@ -141,7 +141,9 @@ jest.mock("@workspace/ui/components/calendar", () => ({
 }));
 
 jest.mock("@workspace/ui/components/ui/drawer", () => ({
-  Drawer: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  Drawer: ({ children, dismissible }: { children: React.ReactNode; dismissible?: boolean }) => (
+    <div data-testid="drawer" data-dismissible={String(dismissible)}>{children}</div>
+  ),
   DrawerContent: ({
     children,
     className,
@@ -638,6 +640,85 @@ describe("EventEditor", () => {
       await showCalendar(refreshed);
       await act(async () => save.resolve(refreshed));
       expect(title()).toBe("Lunch");
+    });
+
+    const startSave = async (event: object, calendarData: object) => {
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], ...calendarData } as any);
+      await show(event);
+      await act(async () => findButton("Type title").click());
+      await act(async () => findButton("Save").click());
+    };
+
+    it("asks at once when it is asked again or the browser is offline", async () => {
+      await startSave(draft, { createEvent: () => new Promise(() => {}) });
+      await act(async () => closeHandle.current?.requestClose());
+      expect(findButton("Discard event")).toBeUndefined();
+      await act(async () => closeHandle.current?.requestClose());
+      await act(async () => findButton("Discard event").click());
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+
+      const online = jest.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      const openAnother = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(openAnother));
+      await act(async () => findButton("Discard event").click());
+      expect(openAnother).toHaveBeenCalledTimes(1);
+      online.mockRestore();
+    });
+
+    it("leaves another event alone when an abandoned save ends", async () => {
+      const save = deferred();
+      const updateEvent = jest.fn(async () => existingEvent);
+      await startSave(draft, { createEvent: () => save.promise, updateEvent });
+      await act(async () => closeHandle.current?.requestClose());
+      await act(async () => closeHandle.current?.requestLeave(() => {}));
+      await act(async () => findButton("Discard event").click());
+      await show(existingEvent);
+      onOpenChange.mockClear();
+
+      await act(async () => save.resolve({ ...existingEvent, id: "created", title: "Lunch" }));
+      expect(toast.success).toHaveBeenCalledWith('Event "Lunch" created');
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(title()).toBe("Planning");
+    });
+
+    it("still asks when the event turns out to be deleted elsewhere", async () => {
+      const save = deferred();
+      await startSave(draft, { createEvent: () => save.promise });
+      const openAnother = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(openAnother));
+      await act(async () => save.reject(Object.assign(new Error("gone"), { code: "EVENT_NOT_FOUND", statusCode: 404 })));
+      await act(async () => findButton("Discard event").click());
+      expect(openAnother).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the request when Save is pressed again", async () => {
+      const save = deferred();
+      await startSave(draft, { createEvent: () => save.promise });
+      const openAnother = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(openAnother));
+      await act(async () => findButton("Save").click());
+      await act(async () => save.resolve({ ...existingEvent, id: "created", title: "Lunch" }));
+      expect(openAnother).toHaveBeenCalledTimes(1);
+    });
+
+    it("cannot be swiped away on a phone", async () => {
+      mockUseIsMobile.mockReturnValue(true);
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], createEvent: () => new Promise(() => {}) } as any);
+      const dismissible = () => container.querySelector<HTMLElement>('[data-testid="drawer"]')?.dataset.dismissible;
+      await show({ ...draft, title: "Copied" });
+      expect(dismissible()).toBe("true");
+      await act(async () => findButton("Save").click());
+      expect(dismissible()).toBe("false");
+    });
+
+    it("saves another event while a delete is running", async () => {
+      const createEvent = jest.fn(() => new Promise(() => {}));
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], createEvent, deleteEvent: () => new Promise(() => {}) } as any);
+      await show(existingEvent);
+      await act(async () => findButton("Delete").click());
+      await act(async () => findButton("Delete event").click());
+      await startSave(draft, { createEvent });
+      expect(createEvent).toHaveBeenCalledTimes(1);
     });
 
     it("asks to discard when the save failed after something else was asked for", async () => {

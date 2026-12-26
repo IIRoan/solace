@@ -208,15 +208,15 @@ export function EventEditor({
   }
 
   function handleEventSave() {
-    discardGuard.cancel();
     if (selectedEvent && !canCurrentUserEditEvent(selectedEvent)) {
       toast.error("Imported invitation events are read-only for attendees.");
       return;
     }
     // A missing title or calendar reaches saveEvent, which names the fix in a toast.
-    if (eventSaving || deletePrompt.pending) {
+    if (eventSaving || (selectedEvent?.id && deletePrompt.deletingId === selectedEvent.id)) {
       return;
     }
+    discardGuard.cancel();
     // The recurring edit endpoint cannot clear a rule, so turning repeat off keeps the plain series update.
     const stopsRepeating = Boolean(selectedEvent?.recurrence) && !isRecurring;
     if (
@@ -232,7 +232,7 @@ export function EventEditor({
   }
 
   function handleEventDelete() {
-    if (!selectedEvent || eventSaving || deletePrompt.pending) return;
+    if (!selectedEvent || eventSaving || deletePrompt.deletingId !== null) return;
     if (!selectedEvent.id || !canCurrentUserDeleteEvent(selectedEvent)) {
       toast.error("Synced calendar events cannot be deleted.");
       return;
@@ -285,7 +285,7 @@ export function EventEditor({
       badgeItem={badgeItem}
       calendars={calendars}
       categories={categories}
-      confirmsDiscard={confirmsDiscard}
+      confirmsDiscard={confirmsDiscard || eventSaving}
       dialogTitle={dialogTitle}
       eventForm={eventForm}
       flags={{
@@ -327,34 +327,32 @@ export function EventEditor({
       }
       open={open}
       recurringModal={
-        selectedEvent ? (
-          <>
-            <EventConfirmDialog
-              {...discardGuard.dialog}
-              title={selectedEvent.id ? "Discard your changes?" : "Discard this event?"}
-              description={
-                selectedEvent.id
-                  ? "Your edits to this event haven’t been saved."
-                  : "The event hasn’t been saved yet."
-              }
-              cancelLabel="Keep editing"
-              confirmLabel={selectedEvent.id ? "Discard changes" : "Discard event"}
-            />
-            <EventConfirmDialog {...deletePrompt.confirmPrompt} />
-            <RecurringScopeModal {...deletePrompt.scopePrompt} />
-            <RecurringScopeModal
-              open={showRecurringSaveModal}
-              onOpenChange={setShowRecurringSaveModal}
-              action="edit"
-              eventTitle={eventTitle}
-              onSelect={(scope) => {
-                setShowRecurringSaveModal(false);
-                save(scope);
-              }}
-              loading={eventSaving}
-            />
-          </>
-        ) : null
+        <>
+          <EventConfirmDialog
+            {...discardGuard.dialog}
+            title={selectedEvent?.id ? "Discard your changes?" : "Discard this event?"}
+            description={
+              selectedEvent?.id
+                ? "Your edits to this event haven’t been saved."
+                : "The event hasn’t been saved yet."
+            }
+            cancelLabel="Keep editing"
+            confirmLabel={selectedEvent?.id ? "Discard changes" : "Discard event"}
+          />
+          <EventConfirmDialog {...deletePrompt.confirmPrompt} />
+          <RecurringScopeModal {...deletePrompt.scopePrompt} />
+          <RecurringScopeModal
+            open={showRecurringSaveModal}
+            onOpenChange={setShowRecurringSaveModal}
+            action="edit"
+            eventTitle={eventTitle}
+            onSelect={(scope) => {
+              setShowRecurringSaveModal(false);
+              save(scope);
+            }}
+            loading={eventSaving}
+          />
+        </>
       }
     />
   );
