@@ -349,17 +349,12 @@ async fn fill_account(app: &TestApp, user: &mut TestUser) -> String {
         &[&feed, &user.id, &feed_calendar],
     )
     .await;
-    assert_eq!(
-        user.post(
-            &format!("/api/subscriptions/{feed}/sync"),
-            json!({"url": "http://10.0.0.1/feed.ics"})
-        )
-        .await
-        .status
-        .as_u16(),
-        400,
-        "the refused sync still writes a sync log"
-    );
+    exec(
+        db,
+        "INSERT INTO calendar_sync_log (id, subscription_id, status) VALUES ($1, $2, 'success')",
+        &[&format!("suitelog{}", hex(8)), &feed],
+    )
+    .await;
     let directory_entry_stalwart = bootstrap_mailbox(app, user).await;
     exec(
         db,

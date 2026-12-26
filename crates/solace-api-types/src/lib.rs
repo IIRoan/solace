@@ -247,7 +247,6 @@ pub use common::{ErrorCode, ErrorDetails, ErrorIssue, ErrorResponse, SuccessMess
     subscriptions::SyncStatus,
     subscriptions::CalendarSubscription,
     subscriptions::SubscribedCalendar,
-    subscriptions::SyncLogCount,
     subscriptions::CreateSubscriptionRequest,
     subscriptions::UpdateSubscriptionRequest,
     subscriptions::SyncSubscriptionRequest,

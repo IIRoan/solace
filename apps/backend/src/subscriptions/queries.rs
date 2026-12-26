@@ -1,6 +1,4 @@
-//! Feed, sync log, mirrored calendar and imported event rows, always scoped to the owner where a request names them.
-
-use std::collections::HashMap;
+//! Feed, mirrored calendar and imported event rows, always scoped to the owner where a request names them.
 
 use sea_orm::prelude::TimeDateTime;
 use sea_orm::sea_query::{Condition, Expr, LockType, OnConflict};
@@ -10,9 +8,7 @@ use sea_orm::{
 };
 
 use crate::db::cuid;
-use crate::db::entities::{
-    calendar, calendar_event, calendar_subscription, calendar_sync_log, recurrence_exception,
-};
+use crate::db::entities::{calendar, calendar_event, calendar_subscription, recurrence_exception};
 use crate::entity_metadata::{EncryptedName, apply_name};
 use crate::events::queries as events;
 use crate::instant;
@@ -30,22 +26,6 @@ pub async fn owned_with_calendars<C: ConnectionTrait>(
         .order_by_desc(calendar_subscription::Column::CreatedAt)
         .all(db)
         .await
-}
-
-pub async fn sync_log_counts<C: ConnectionTrait>(
-    db: &C,
-    subscription_ids: Vec<String>,
-) -> Result<HashMap<String, i64>, sea_orm::DbErr> {
-    let counts: Vec<(String, i64)> = calendar_sync_log::Entity::find()
-        .select_only()
-        .column(calendar_sync_log::Column::SubscriptionId)
-        .column_as(calendar_sync_log::Column::Id.count(), "count")
-        .filter(calendar_sync_log::Column::SubscriptionId.is_in(subscription_ids))
-        .group_by(calendar_sync_log::Column::SubscriptionId)
-        .into_tuple()
-        .all(db)
-        .await?;
-    Ok(counts.into_iter().collect())
 }
 
 pub async fn owned<C: ConnectionTrait>(
@@ -295,57 +275,6 @@ pub async fn user_timezone<C: ConnectionTrait>(
 ) -> Result<String, sea_orm::DbErr> {
     let settings = settings::get_or_create(db, user_id).await?;
     Ok(instant::resolve_timezone(Some(&settings.timezone)))
-}
-
-pub async fn start_sync_log<C: ConnectionTrait>(
-    db: &C,
-    subscription_id: &str,
-) -> Result<calendar_sync_log::Model, sea_orm::DbErr> {
-    calendar_sync_log::ActiveModel {
-        subscription_id: Set(subscription_id.to_owned()),
-        status: Set("started".into()),
-        started_at: Set(instant::now()),
-        ..Default::default()
-    }
-    .insert(db)
-    .await
-}
-
-/// How a sync attempt ended, as its log records it.
-pub struct SyncOutcome {
-    pub error_message: Option<String>,
-    pub added: i32,
-    pub updated: i32,
-    pub deleted: i32,
-    pub duration_ms: i32,
-    pub http_status: Option<i32>,
-}
-
-pub async fn finish_sync_log<C: ConnectionTrait>(
-    db: &C,
-    log: calendar_sync_log::Model,
-    outcome: SyncOutcome,
-) -> Result<(), sea_orm::DbErr> {
-    let mut row: calendar_sync_log::ActiveModel = log.into();
-    row.status = Set(if outcome.error_message.is_some() {
-        "error"
-    } else {
-        "success"
-    }
-    .into());
-    if outcome.error_message.is_some() {
-        row.error_message = Set(outcome.error_message);
-    } else {
-        row.events_added = Set(outcome.added);
-        row.events_updated = Set(outcome.updated);
-        row.events_deleted = Set(outcome.deleted);
-    }
-    if outcome.http_status.is_some() {
-        row.http_status_code = Set(outcome.http_status);
-    }
-    row.completed_at = Set(Some(instant::now()));
-    row.sync_duration_ms = Set(Some(outcome.duration_ms));
-    row.update(db).await.map(|_| ())
 }
 
 /// Stamps the feed after a sync attempt; validators are only replaced by a full fetch.

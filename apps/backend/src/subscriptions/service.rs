@@ -1,7 +1,7 @@
 //! `SubscriptionService`: feeds fetched only through safe fetch, mirrored into read-only calendars, and ICS file imports.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use reqwest::header::{
     ACCEPT, ACCEPT_LANGUAGE, CACHE_CONTROL, ETAG, HeaderMap, HeaderValue, IF_MODIFIED_SINCE,
@@ -15,15 +15,13 @@ use solace_api_types::events::ParticipantInput;
 use solace_api_types::subscriptions::{
     CalendarSubscription, CreateSubscriptionRequest, DeleteSubscriptionResponse,
     EncryptedIcsImportRequest, ImportIcsResponse, SubscribedCalendar, SubscriptionSyncResult,
-    SyncLogCount, SyncStatus, UpdateSubscriptionRequest,
+    SyncStatus, UpdateSubscriptionRequest,
 };
 
 use super::holidays;
-use super::queries::{self, FeedChanges, SyncOutcome};
+use super::queries::{self, FeedChanges};
 use crate::auth::guard::RouteUser;
-use crate::db::entities::{
-    calendar, calendar_event, calendar_subscription, calendar_sync_log, event_participant,
-};
+use crate::db::entities::{calendar, calendar_event, calendar_subscription, event_participant};
 use crate::entity_metadata::{
     EncryptedName, NameInput, calendar_kind, encryption_state, resolve_name_persistence,
 };
@@ -192,11 +190,7 @@ fn name_revision(feed: &calendar_subscription::Model, calendar: &calendar::Model
     hex::encode(hash.finalize())
 }
 
-fn dto(
-    feed: calendar_subscription::Model,
-    calendar: calendar::Model,
-    sync_logs: Option<i64>,
-) -> CalendarSubscription {
+fn dto(feed: calendar_subscription::Model, calendar: calendar::Model) -> CalendarSubscription {
     CalendarSubscription {
         name_revision: name_revision(&feed, &calendar),
         id: feed.id.into(),
@@ -215,24 +209,18 @@ fn dto(
         created_at: instant::iso(feed.created_at),
         updated_at: instant::iso(feed.updated_at),
         calendar: calendar_dto(calendar),
-        count: sync_logs.map(|sync_logs| SyncLogCount { sync_logs }),
     }
 }
 
-/// The caller's feeds, newest first, with their calendars and sync log counts.
+/// The caller's feeds, newest first, with their calendars.
 pub async fn list(
     state: &AppState,
     user: &RouteUser,
 ) -> Result<Vec<CalendarSubscription>, AppError> {
     let feeds = queries::owned_with_calendars(&state.db, &user.id).await?;
-    let ids = feeds.iter().map(|(feed, _)| feed.id.clone()).collect();
-    let counts = queries::sync_log_counts(&state.db, ids).await?;
     Ok(feeds
         .into_iter()
-        .filter_map(|(feed, calendar)| {
-            let sync_logs = counts.get(&feed.id).copied().unwrap_or(0);
-            Some(dto(feed, calendar?, Some(sync_logs)))
-        })
+        .filter_map(|(feed, calendar)| Some(dto(feed, calendar?)))
         .collect())
 }
 
@@ -288,9 +276,7 @@ pub async fn create(
     // The first sync mirrors what the probe fetched, so the feed is requested once and its URL is not kept.
     let (background, initial) = (state.clone(), feed.clone());
     tokio::spawn(async move {
-        let first = logged(&background, &initial, |log, started| {
-            apply(&background, &initial, probed, log, started)
-        });
+        let first = stamped(&background, &initial, apply(&background, &initial, probed));
         if let Err(error) = first.await {
             tracing::error!(
                 subscription_id = %initial.id,
@@ -299,7 +285,7 @@ pub async fn create(
             );
         }
     });
-    Ok(dto(feed, calendar, None))
+    Ok(dto(feed, calendar))
 }
 
 /// Fetches and parses the feed once, so a subscription is only created for one that answers.
@@ -332,12 +318,11 @@ async fn probe(state: &AppState, user_id: &str, url: &str) -> Result<Snapshot, A
     snapshot(state, user_id, response).await
 }
 
-/// A parsed feed, with the validators and status of the response that carried it.
+/// A parsed feed, with the validators of the response that carried it.
 struct Snapshot {
     events: Vec<ParsedEvent>,
     unreadable: HashSet<Option<String>>,
     validators: (Option<String>, Option<String>),
-    http_status: i32,
 }
 
 /// Reads a successful feed response in the owner's zone; one that is no calendar or holds only unreadable events is refused.
@@ -363,7 +348,6 @@ async fn snapshot(
             header(&response.headers, ETAG),
             header(&response.headers, LAST_MODIFIED),
         ),
-        http_status: i32::from(response.status.as_u16()),
     })
 }
 
@@ -399,7 +383,7 @@ pub async fn update(
     };
     let (feed, calendar) = queries::update_feed(&transaction, feed, calendar, changes).await?;
     transaction.commit().await?;
-    Ok(dto(feed, calendar, None))
+    Ok(dto(feed, calendar))
 }
 
 /// Deletes a feed; with `delete_events` its events and calendar go too, otherwise both become ordinary.
@@ -437,72 +421,38 @@ pub async fn sync(
     sync_feed(state, &feed, url).await
 }
 
-fn elapsed_ms(started: Instant) -> i32 {
-    i32::try_from(started.elapsed().as_millis()).unwrap_or(i32::MAX)
-}
-
-/// Mirrors the feed into its calendar; every attempt leaves a sync log and stamps the feed, and a failure is also returned.
+/// Mirrors the feed into its calendar; every attempt stamps the feed, and a failure is also returned.
 async fn sync_feed(
     state: &AppState,
     feed: &calendar_subscription::Model,
     url: &str,
 ) -> Result<SubscriptionSyncResult, AppError> {
-    logged(state, feed, |log, started| {
-        mirror(state, feed, url, log, started)
-    })
-    .await
+    stamped(state, feed, mirror(state, feed, url)).await
 }
 
-/// Runs one sync attempt under a new sync log; a failure is recorded on the log and the feed, then returned.
-async fn logged<F>(
+/// Runs one sync attempt; a failure is recorded on the feed, then returned.
+async fn stamped(
     state: &AppState,
     feed: &calendar_subscription::Model,
-    attempt: impl FnOnce(calendar_sync_log::Model, Instant) -> F,
-) -> Result<SubscriptionSyncResult, AppError>
-where
-    F: Future<Output = Result<SubscriptionSyncResult, AppError>>,
-{
-    let log = queries::start_sync_log(&state.db, &feed.id).await?;
-    let started = Instant::now();
-    match attempt(log.clone(), started).await {
-        Ok(result) => Ok(result),
-        Err(error) => {
-            let message = error.client_message();
-            let outcome = SyncOutcome {
-                error_message: Some(message.clone()),
-                added: 0,
-                updated: 0,
-                deleted: 0,
-                duration_ms: elapsed_ms(started),
-                http_status: None,
-            };
-            queries::finish_sync_log(&state.db, log, outcome).await?;
-            queries::record_sync(&state.db, &feed.id, Some(message), None).await?;
-            Err(error)
-        }
+    attempt: impl Future<Output = Result<SubscriptionSyncResult, AppError>>,
+) -> Result<SubscriptionSyncResult, AppError> {
+    let result = attempt.await;
+    if let Err(error) = &result {
+        let message = error.client_message();
+        queries::record_sync(&state.db, &feed.id, Some(message), None).await?;
     }
+    result
 }
 
 async fn mirror(
     state: &AppState,
     feed: &calendar_subscription::Model,
     url: &str,
-    log: calendar_sync_log::Model,
-    started: Instant,
 ) -> Result<SubscriptionSyncResult, AppError> {
     let request = feed_request(feed.etag.as_deref(), feed.last_modified.as_deref());
     let response = fetch(state, url, &request).await?;
     let status = response.status;
     if status == StatusCode::NOT_MODIFIED {
-        let outcome = SyncOutcome {
-            error_message: None,
-            added: 0,
-            updated: 0,
-            deleted: 0,
-            duration_ms: elapsed_ms(started),
-            http_status: Some(304),
-        };
-        queries::finish_sync_log(&state.db, log, outcome).await?;
         queries::record_sync(&state.db, &feed.id, None, None).await?;
         return Ok(SubscriptionSyncResult {
             status: SyncStatus::Success,
@@ -520,31 +470,20 @@ async fn mirror(
         ));
     }
     let fetched = snapshot(state, &feed.user_id, response).await?;
-    apply(state, feed, fetched, log, started).await
+    apply(state, feed, fetched).await
 }
 
-/// Mirrors a parsed feed into its calendar under the feed lock, then stamps the feed and the log.
+/// Mirrors a parsed feed into its calendar under the feed lock, then stamps the feed.
 async fn apply(
     state: &AppState,
     feed: &calendar_subscription::Model,
     fetched: Snapshot,
-    log: calendar_sync_log::Model,
-    started: Instant,
 ) -> Result<SubscriptionSyncResult, AppError> {
     let mirror = state.db.begin().await?;
     queries::lock_feed_mirror(&mirror, &feed.id).await?;
     let counts = reconcile(&mirror, feed, &fetched).await?;
     queries::record_sync(&mirror, &feed.id, None, Some(fetched.validators)).await?;
     mirror.commit().await?;
-    let outcome = SyncOutcome {
-        error_message: None,
-        added: counts.added,
-        updated: counts.updated,
-        deleted: counts.deleted,
-        duration_ms: elapsed_ms(started),
-        http_status: Some(fetched.http_status),
-    };
-    queries::finish_sync_log(&state.db, log, outcome).await?;
     Ok(SubscriptionSyncResult {
         status: SyncStatus::Success,
         message: None,
@@ -1008,25 +947,6 @@ mod tests {
             self.state.db.execute_unprepared(sql).await.unwrap();
         }
 
-        /// The `(status, error message)` of every sync log of a feed, oldest first.
-        async fn logs(&self, subscription_id: &str) -> Vec<(String, Option<String>)> {
-            let db = &self.state.db;
-            let sql = format!(
-                "SELECT status, error_message FROM calendar_sync_log WHERE subscription_id = '{subscription_id}' ORDER BY started_at"
-            );
-            db.query_all_raw(Statement::from_string(db.get_database_backend(), sql))
-                .await
-                .unwrap()
-                .iter()
-                .map(|row| {
-                    (
-                        row.try_get("", "status").unwrap(),
-                        row.try_get("", "error_message").unwrap(),
-                    )
-                })
-                .collect()
-        }
-
         /// `(last_sync_status, last_error_message, etag)` of a feed.
         async fn feed_state(&self, id: &str) -> (String, Option<String>, Option<String>) {
             let db = &self.state.db;
@@ -1125,16 +1045,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sync_timeout_is_recorded_on_the_log_and_the_feed() {
+    async fn a_sync_timeout_is_recorded_on_the_feed() {
         let fixture = fixture().await;
         let (feed, url) = fixture.feed("/slow.ics").await;
         let message = "Calendar request timed out after 10 seconds";
         let error = sync_feed(&fixture.state, &feed, &url).await.unwrap_err();
         assert_eq!(error.client_message(), message);
-        assert_eq!(
-            fixture.logs(&feed.id).await,
-            [("error".to_owned(), Some(message.to_owned()))]
-        );
         assert_eq!(
             fixture.feed_state(&feed.id).await,
             ("error".to_owned(), Some(message.to_owned()), None)

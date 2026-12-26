@@ -1564,7 +1564,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's feeds, newest first, with their calendars and sync log counts. */
+        /** The caller's feeds, newest first, with their calendars. */
         get: operations["listSubscriptions"];
         put?: never;
         /** Subscribes to a feed that answers, in a new read-only calendar, and syncs it in the background. */
@@ -1760,9 +1760,8 @@ export interface components {
         CalendarList: {
             calendars: components["schemas"]["Calendar"][];
         };
-        /** @description A feed subscription with its mirrored calendar; only the list carries `_count`. */
+        /** @description A feed subscription with its mirrored calendar. */
         CalendarSubscription: {
-            _count?: components["schemas"]["SyncLogCount"];
             calendar: components["schemas"]["SubscribedCalendar"];
             calendarId: components["schemas"]["CalendarId"];
             createdAt: components["schemas"]["Timestamp"];
@@ -3531,10 +3530,6 @@ export interface components {
         SuccessMessage: {
             message: string;
             success: boolean;
-        };
-        SyncLogCount: {
-            /** Format: int64 */
-            syncLogs: number;
         };
         /** @enum {string} */
         SyncStatus: "pending" | "success" | "error";
