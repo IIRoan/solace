@@ -302,11 +302,7 @@ export function NativePasskeyBridgeContent() {
     });
   }, [bridgeToken, callbackURL, isMounted, mode, passkeyName]);
 
-  function redirectToApp(options: {
-    oneTimeToken?: string;
-    passkeyRegistered?: boolean;
-    error?: string;
-  }) {
+  function redirectToApp(options: { error: string }) {
     if (!callbackURL || !isValidCallback) {
       emitLog("warn", "Refusing bridge redirect due to invalid callback", {
         callbackUrl: summarizeUrl(callbackURL),

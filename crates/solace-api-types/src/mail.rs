@@ -184,8 +184,6 @@ pub struct MailServerLimits {
     pub max_concurrent_uploads: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_request_size_bytes: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub upload_ttl_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
