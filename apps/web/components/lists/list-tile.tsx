@@ -2,11 +2,14 @@
 
 import { Star } from "lucide-react";
 import {
+  LIST_STAGE_LABELS,
   listCountsEpisodes,
-  listSectionOf,
   listGameStore,
+  listIdeaMention,
   listLinkHost,
+  listSectionOf,
   listSourceSummary,
+  markListMatches,
   type ListIdea,
   type ListItemContent,
   type ListSection,
@@ -54,59 +57,76 @@ function TileMeta({ children }: { children: React.ReactNode }) {
   return <span className="block truncate text-[12.5px] leading-[18px] opacity-80">{children}</span>;
 }
 
-function PosterTile({ content }: { content: ListItemContent }) {
-  const summary = listSourceSummary(content);
-  const store = content.source ? listGameStore(content.source.url) : null;
-  const where = content.kind === "watch" ? content.links.map((link) => link.label).join(" · ") : (store ?? content.platform);
-  return (
-    <>
-      {content.image ? (
-        <ListPicture src={content.image} className="mb-2.5 aspect-[4/3] w-full rounded-xl" />
-      ) : null}
-      <TileTitle content={content} />
-      {summary ? <TileMeta>{summary}</TileMeta> : null}
-      {where ? <TileMeta>{where}</TileMeta> : null}
-    </>
+/** Text with the letters searched for underlined. */
+function Marked({ text, query }: { text: string; query: string }) {
+  return markListMatches(text, query).map((piece, index) =>
+    index % 2 ? (
+      <mark key={`${index} ${piece}`} className="bg-transparent text-inherit underline decoration-2 underline-offset-[3px]">
+        {piece}
+      </mark>
+    ) : (
+      piece
+    ),
   );
 }
 
-function CookTile({ content }: { content: ListItemContent }) {
-  const host = content.source ? listLinkHost(content.source.url) : null;
-  return (
-    <>
+/** The lines under a tile's title: what a show or game is and where, a recipe's site, or a date's place and cost. */
+function tileFacts(content: ListItemContent): string[] {
+  const { kind, source, links, platform, place, cost } = content;
+  const facts: Record<string, () => (string | null | undefined)[]> = {
+    cook: () => [source ? listLinkHost(source.url) : null],
+    watch: () => [listSourceSummary(content), links.map((link) => link.label).join(" · ")],
+    play: () => [listSourceSummary(content), (source ? listGameStore(source.url) : null) ?? platform],
+  };
+  const lines = facts[kind]?.() ?? [place?.name, cost];
+  return [...new Set(lines)].filter((line): line is string => Boolean(line));
+}
+
+function TileHead({ content, query }: { content: ListItemContent; query: string }) {
+  const title = (
+    <span className="block min-w-0 text-[14.5px] leading-5 font-[600] [overflow-wrap:anywhere]">
+      <Marked text={content.title} query={query} />
+    </span>
+  );
+  if (content.kind === "cook") {
+    return (
       <span className="flex items-center gap-2.5">
         {content.image ? <ListPicture src={content.image} className="size-12 shrink-0 rounded-full" /> : null}
-        <TileTitle content={content} />
+        {title}
       </span>
-      {host ? <TileMeta>{host}</TileMeta> : null}
+    );
+  }
+  return (
+    <>
+      {content.image ? <ListPicture src={content.image} className="mb-2.5 aspect-[4/3] w-full rounded-xl" /> : null}
+      {title}
     </>
   );
 }
 
-function DateTile({ content }: { content: ListItemContent }) {
+/** The part of a found idea that holds the words when nothing on its tile does. */
+function TileMention({ content, facts, query }: { content: ListItemContent; facts: string[]; query: string }) {
+  const mention = listIdeaMention(content, query);
+  if (!mention || facts.some((fact) => markListMatches(fact, query).length > 1)) return null;
   return (
-    <>
-      {content.image ? (
-        <ListPicture src={content.image} className="mb-2.5 aspect-[4/3] w-full rounded-xl" />
-      ) : null}
-      <TileTitle content={content} />
-      {content.place ? <TileMeta>{content.place.name}</TileMeta> : null}
-      {content.cost ? <TileMeta>{content.cost}</TileMeta> : null}
-    </>
+    <span className="mt-1 line-clamp-3 text-[12.5px] leading-[18px]">
+      {mention.label}: <Marked text={mention.text} query={query} />
+    </span>
   );
 }
 
-function TileTitle({ content }: { content: ListItemContent }) {
-  return <span className="block min-w-0 text-[14.5px] leading-5 font-[600] [overflow-wrap:anywhere]">{content.title}</span>;
-}
-
-function TileBody({ content, label }: { content: ListItemContent; label: string }) {
-  const poster = content.kind === "watch" || content.kind === "play";
-  const Kind = content.kind === "cook" ? CookTile : poster ? PosterTile : DateTile;
+function TileBody({ content, label, query }: { content: ListItemContent; label: string; query: string }) {
+  const facts = tileFacts(content);
   return (
     <>
-      <span className="mb-1 text-[12px] leading-4 font-medium opacity-75">{label}</span>
-      <Kind content={content} />
+      <span className="mb-1 text-[12px] leading-4 font-medium opacity-75">{query ? `${label} · ${LIST_STAGE_LABELS[content.stage]}` : label}</span>
+      <TileHead content={content} query={query} />
+      {facts.map((fact) => (
+        <TileMeta key={fact}>
+          <Marked text={fact} query={query} />
+        </TileMeta>
+      ))}
+      {query ? <TileMention content={content} facts={facts} query={query} /> : null}
       {content.progress && content.stage !== "done" && listCountsEpisodes(content) ? (
         <span className="mt-2 block">
           <ListProgress current={content.progress.current} total={content.progress.total} />
@@ -117,16 +137,18 @@ function TileBody({ content, label }: { content: ListItemContent; label: string 
   );
 }
 
-/** A scrapbook tile: posters for shows and games, the dish and its site for recipes, the place for dates. */
+/** A scrapbook tile: posters for shows and games, the dish and its site for recipes, the place for dates; a search's tile names its stage and marks what matched. */
 export function ListTile({
   idea,
   sections,
   selected,
+  query = "",
   onOpen,
 }: {
   idea: ListIdea;
   sections: readonly ListSection[];
   selected: boolean;
+  query?: string;
   onOpen: (id: string) => void;
 }) {
   const content = idea.content;
@@ -144,7 +166,7 @@ export function ListTile({
       style={section ? getEventColorStyles(section.color) : undefined}
     >
       {content && section ? (
-        <TileBody content={content} label={section.label} />
+        <TileBody content={content} label={section.label} query={query} />
       ) : (
         <UnavailableIdea className="text-[13px] leading-[18px]" />
       )}
