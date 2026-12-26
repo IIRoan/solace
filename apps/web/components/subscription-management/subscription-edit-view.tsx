@@ -64,7 +64,7 @@ export function SubscriptionEditView({
   const updateEditField = (field: "name" | "color", value: string) =>
     setOverride((current) => ({ ...current, [field]: value }));
   const handleSyncSubscription = (subscription: CalendarSubscription) =>
-    syncMutation.mutate(subscription.id);
+    syncMutation.mutate(subscription);
   const handleUpdateSubscription = () => {
     if (!editingSubscriptionData) return;
     const parsed = editableSubscriptionSchema.safeParse({

@@ -58,7 +58,7 @@ export function SubscriptionListView({
       );
     });
   const handleSyncSubscription = (subscription: CalendarSubscription) =>
-    syncMutation.mutate(subscription.id);
+    syncMutation.mutate(subscription);
   return (
     <SubscriptionView
       queryError={queryError}

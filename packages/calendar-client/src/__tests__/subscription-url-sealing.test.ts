@@ -309,7 +309,7 @@ describe("sealed feed URLs", () => {
     });
 
     expect(subscription?.url).toBe("sealed:other-key");
-    await expect(service.syncSubscription("other-key", undefined)).rejects.toMatchObject({
+    await expect(service.syncSubscription({ id: "other-key", url: "sealed:other-key" })).rejects.toMatchObject({
       message: "This calendar's address could not be opened on this device.",
     });
     expect(post).not.toHaveBeenCalled();

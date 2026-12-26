@@ -2608,15 +2608,15 @@ export class CalendarApiService {
     }
   }
 
-  /** A feed syncs only from `url`, its URL opened on this device (`feedSyncUrl`); the server never stores it. */
+  /** A feed syncs only from its URL as opened on this device (`feedSyncUrl`); the server never stores it. */
   async syncSubscription(
-    id: string,
-    url: string | undefined,
+    subscription: Pick<CalendarSubscription, "id" | "url">,
   ): Promise<SyncSubscriptionResponse> {
     try {
+      const url = feedSyncUrl(subscription);
       if (!url) throw new Error("This calendar's address could not be opened on this device.");
       return await this.client.post("/api/subscriptions/{id}/sync", {
-        path: { id },
+        path: { id: subscription.id },
         body: { url },
       });
     } catch (error) {
@@ -2636,10 +2636,7 @@ export class CalendarApiService {
     let changed = 0;
     for (const subscription of due) {
       // A failed fetch is recorded on the feed, so one bad feed never stops the rest.
-      const result = await this.syncSubscription(
-        subscription.id,
-        feedSyncUrl(subscription),
-      ).catch(() => undefined);
+      const result = await this.syncSubscription(subscription).catch(() => undefined);
       changed +=
         (result?.eventsAdded ?? 0) +
         (result?.eventsUpdated ?? 0) +
