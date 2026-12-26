@@ -48,7 +48,6 @@ const mailConfigSchema = z.object({
       maxMethodCalls: optionalLimit,
       maxConcurrentUploads: optionalLimit,
       maxRequestSizeBytes: optionalLimit,
-      uploadTtlMs: optionalLimit,
     })
     .nullable(),
 });

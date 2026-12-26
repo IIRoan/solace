@@ -94,8 +94,15 @@ fn is_method_response(response: &Value) -> bool {
 }
 
 pub fn method_result<'a>(envelope: &'a Value, method: &str) -> Result<&'a Value, AdminError> {
-    super::method_response(envelope, method)
-        .ok_or_else(|| AdminError::MissingMethod(method.to_owned()))
+    super::method_response(envelope, method).ok_or_else(|| {
+        // A mail server whose store is failing over says so inside a 200.
+        if super::method_response(envelope, "error")
+            .is_some_and(|error| error["type"] == "serverUnavailable")
+        {
+            return AdminError::Status(503);
+        }
+        AdminError::MissingMethod(method.to_owned())
+    })
 }
 
 pub struct Admin<'a> {

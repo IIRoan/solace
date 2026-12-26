@@ -1186,85 +1186,6 @@ describe("StalwartJmapClient", () => {
     expect(uploaded.blobId).toBe("blob-1");
   });
 
-  it("respects upload concurrency when refreshing expired outgoing attachments", async () => {
-    const now = jest.spyOn(Date, "now").mockReturnValue(1_000);
-    const fetcher = jest.fn<
-      (url: string, init?: RequestInit) => Promise<Response>
-    >(
-      async () =>
-        new Response(
-          JSON.stringify({
-            methodResponses: [
-              ["Email/set", { created: { draft1: { id: "email" } } }, "c1"],
-              ["EmailSubmission/set", { created: { s1: { id: "sub" } } }, "c2"],
-            ],
-          }),
-        ),
-    );
-    const client = new StalwartJmapClient({
-      baseUrl: "https://mail.example.test",
-      accessToken: "token",
-      fetcher,
-    });
-    const session: JmapSession = {
-      apiUrl: "https://mail.example.test/jmap/",
-      accounts: { acc: {} },
-      primaryAccounts: { "urn:ietf:params:jmap:mail": "acc" },
-    };
-    let active = 0;
-    let peak = 0;
-    let uploadedCount = 0;
-    jest.spyOn(client, "uploadBlob").mockImplementation(async () => {
-      active += 1;
-      peak = Math.max(peak, active);
-      const blobId = `blob-${++uploadedCount}`;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      active -= 1;
-      return { blobId, size: 1, type: "text/plain" };
-    });
-    try {
-      const attachments = await Promise.all(
-        Array.from({ length: 5 }, () => client.uploadTextBlob(session, "x")),
-      );
-      // An earlier plaintext send's attachment stays registered but is not part of this message.
-      await client.uploadTextBlob(session, "earlier attachment");
-      peak = 0;
-      now.mockReturnValue(7_200_000);
-      client.setMailServerPolicy(
-        resolveMailServerPolicy({
-          jmapSettings: { maxConcurrentUploads: 4, uploadTtl: 3_600_000 },
-        }),
-      );
-
-      await expect(
-        client.sendMessage(session, {
-          sendScope: "test-compose-session",
-          draftsMailboxId: "drafts",
-          sentMailboxId: null,
-          fromEmail: "alice@example.test",
-          to: ["bob@solace.onl"],
-          subject: "Files",
-          textBody: "Hello",
-          identityId: "identity-1",
-          sentCopyCiphertext: null,
-          attachments: attachments.map((attachment, index) => ({
-            ...attachment,
-            name: `attachment-${index}.txt`,
-          })),
-        }),
-      ).resolves.toEqual(expect.objectContaining({ emailId: "email" }));
-
-      expect(peak).toBeLessThanOrEqual(4);
-      expect(uploadedCount).toBe(11);
-      const body = String(fetcher.mock.calls[0]?.[1]?.body);
-      expect(body).toContain('"blob-7"');
-      expect(body).toContain('"blob-11"');
-      expect(body).not.toContain('"blob-1"');
-    } finally {
-      now.mockRestore();
-    }
-  });
-
   it("rejects blob uploads that do not return a blob id", async () => {
     const client = new StalwartJmapClient({
       baseUrl: "http://localhost:4001/api/mail/jmap",
@@ -1811,36 +1732,6 @@ describe("send retries across client rebuilds", () => {
   });
 });
 
-describe("stale upload refresh fences", () => {
-  it("rejects an expired plaintext attachment refresh after deferred authorization without another upload", async () => {
-    let current = true;
-    let tokenCalls = 0;
-    let releaseToken: ((token: string) => void) | undefined;
-    let markRefreshing: (() => void) | undefined;
-    const refreshing = new Promise<void>((resolve) => { markRefreshing = resolve; });
-    const fetcher = jest.fn<(input: string, init?: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify({ blobId: "original-blob", size: 1, type: "text/plain" })));
-    const client = new StalwartJmapClient({ baseUrl: "http://localhost:4001/api/mail/jmap", getAccessToken: async () => {
-      tokenCalls += 1;
-      if (tokenCalls === 1) return "synthetic-token";
-      markRefreshing?.();
-      return new Promise<string>((resolve) => { releaseToken = resolve; });
-    }, fetcher });
-    const session: JmapSession = { apiUrl: "http://localhost:4001/api/mail/jmap/", uploadUrl: "http://localhost:4001/api/mail/upload/{accountId}/", accounts: { "refresh-account": {} }, primaryAccounts: { "urn:ietf:params:jmap:mail": "refresh-account" } };
-    const now = jest.spyOn(Date, "now").mockReturnValue(0);
-    try {
-      await client.uploadTextBlob(session, "x", "text/plain");
-      now.mockReturnValue(7_200_000);
-      client.setMailServerPolicy(resolveMailServerPolicy({ jmapSettings: { uploadTtl: 3_600_000 } }));
-      const send = client.sendMessage(session, { sendScope: "expired-attachment-session", isCurrent: () => current, draftsMailboxId: "drafts", fromEmail: "owner@solace.test", to: ["other@example.test"], subject: "Attachment", textBody: "Body", attachments: [{ blobId: "original-blob", name: "file.txt", type: "text/plain", size: 1 }], identityId: "identity", sentCopyCiphertext: null });
-      await refreshing;
-      current = false;
-      releaseToken?.("synthetic-token");
-      await expect(send).rejects.toThrow("unlocked mailbox changed");
-      expect(fetcher).toHaveBeenCalledTimes(1);
-    } finally { now.mockRestore(); }
-  });
-});
-
 describe("discarded compose authorization", () => {
   it("lets an already-authorized command finish and refuses new sends on its discarded scope", async () => {
     let releaseToken: ((token: string) => void) | undefined;
@@ -1893,4 +1784,17 @@ it("keeps the byte offset and validator across an OAuth refresh", async () => {
     "If-Range": '"stable"',
     Range: "bytes=3-5",
   });
+});
+
+it("names the reason when the server can't tell what changed since a state", async () => {
+  const client = new StalwartJmapClient({
+    baseUrl: "https://mail.example.com",
+    accessToken: "synthetic",
+    fetcher: async () => Response.json({ methodResponses: [["error", { type: "cannotCalculateChanges" }, "c1"]] }),
+  });
+  await expect(client.getChanges({
+    apiUrl: "https://mail.example.com/jmap/",
+    accounts: { n: {} },
+    primaryAccounts: { "urn:ietf:params:jmap:mail": "n" },
+  }, "Email", "old")).rejects.toMatchObject({ type: "cannotCalculateChanges" });
 });

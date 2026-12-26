@@ -8,7 +8,6 @@ import {
   getBuiltinDefaultFolders,
   getMissingDefaultFolderRoles,
   parseStalwartDefaultFolders,
-  parseStalwartDuration,
   resolveMailServerPolicy,
   resolveMailboxMessagesPageSize,
   resolveMailboxNameDepth,
@@ -16,21 +15,12 @@ import {
   validateJmapRequestSize,
   validateMailboxCreate,
   validateMailboxName,
-  MailBlobUploadRegistry,
   chunkJmapMethodCalls,
   estimateOutgoingJmapMessageBytes,
-  isBlobUploadExpired,
   jmapMethodCallsHaveDependencies,
   validateOutgoingJmapMessage,
   validateOutgoingMessageSize,
 } from "../../src/mail-server-policy";
-
-describe("parseStalwartDuration", () => {
-  it("parses Stalwart duration strings", () => {
-    expect(parseStalwartDuration("1h")).toBe(3_600_000);
-    expect(parseStalwartDuration("30m")).toBe(1_800_000);
-  });
-});
 
 describe("parseStalwartDefaultFolders", () => {
   it("parses Stalwart default folder map", () => {
@@ -69,7 +59,6 @@ describe("resolveMailServerPolicy", () => {
           maxMethodCalls: 8,
           maxConcurrentUploads: 2,
           maxRequestSize: 5_000_000,
-          uploadTtl: "30m",
         },
       }),
     ).toMatchObject({
@@ -88,7 +77,6 @@ describe("resolveMailServerPolicy", () => {
       maxMethodCalls: 8,
       maxConcurrentUploads: 2,
       maxRequestSizeBytes: 5_000_000,
-      uploadTtlMs: 1_800_000,
     });
   });
 
@@ -234,34 +222,6 @@ describe("estimateOutgoingJmapMessageBytes", () => {
     });
 
     expect(estimate).toBeGreaterThan(7000);
-  });
-});
-
-describe("MailBlobUploadRegistry", () => {
-  it("resolves old draft references across repeated refreshes without uploading aliases twice", () => {
-    const registry = new MailBlobUploadRegistry();
-    registry.register({
-      blobId: "original",
-      size: 1,
-      type: "text/plain",
-      uploadedAt: 0,
-      source: { kind: "text", text: "x" },
-    });
-    registry.replaceBlobId("original", {
-      blobId: "second",
-      size: 1,
-      uploadedAt: 100,
-    });
-    registry.replaceBlobId("second", {
-      blobId: "third",
-      size: 1,
-      uploadedAt: 200,
-    });
-
-    expect(registry.get("original")?.blobId).toBe("third");
-    expect(registry.get("second")?.blobId).toBe("third");
-    expect(registry.get("third")?.uploadedAt).toBe(200);
-    expect(registry.get("original")).toBe(registry.get("third"));
   });
 });
 

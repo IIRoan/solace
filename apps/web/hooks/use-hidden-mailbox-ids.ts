@@ -5,19 +5,21 @@ import {
   toggleHiddenMailboxId,
 } from "@workspace/calendar-core";
 import { mailQueryKeys } from "@/lib/mail/mail-query-keys";
+import {
+  HIDDEN_MAILBOX_IDS_STORAGE_KEY,
+  LEGACY_HIDDEN_MAILBOX_IDS_STORAGE_KEY,
+} from "@/lib/mail/mail-settings-storage";
 
-const STORAGE_KEY = "mail:hiddenMailboxIds:v1";
-const LEGACY_STORAGE_KEY = "mail:hiddenMailboxIds";
 const EMPTY_IDS: string[] = [];
 
 function loadHiddenMailboxIds(): string[] {
   try {
-    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacy && !localStorage.getItem(STORAGE_KEY)) {
-      localStorage.setItem(STORAGE_KEY, legacy);
+    const legacy = localStorage.getItem(LEGACY_HIDDEN_MAILBOX_IDS_STORAGE_KEY);
+    if (legacy && !localStorage.getItem(HIDDEN_MAILBOX_IDS_STORAGE_KEY)) {
+      localStorage.setItem(HIDDEN_MAILBOX_IDS_STORAGE_KEY, legacy);
     }
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
-    return parseHiddenMailboxIds(localStorage.getItem(STORAGE_KEY));
+    localStorage.removeItem(LEGACY_HIDDEN_MAILBOX_IDS_STORAGE_KEY);
+    return parseHiddenMailboxIds(localStorage.getItem(HIDDEN_MAILBOX_IDS_STORAGE_KEY));
   } catch {
     return [];
   }
@@ -35,7 +37,7 @@ export function useHiddenMailboxIds() {
     const next = toggleHiddenMailboxId(hiddenIds, mailboxId);
     queryClient.setQueryData(mailQueryKeys.hiddenMailboxIds(), next);
     try {
-      localStorage.setItem(STORAGE_KEY, serializeHiddenMailboxIds(next));
+      localStorage.setItem(HIDDEN_MAILBOX_IDS_STORAGE_KEY, serializeHiddenMailboxIds(next));
     } catch {
       // Private mode / quota: keep the in-memory preference for this session.
     }

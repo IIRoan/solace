@@ -17,6 +17,21 @@ function pressAction(options: unknown): void {
 }
 
 describe("announceHeldSend", () => {
+  it("offers Undo for the whole undo window", () => {
+    announceHeldSend({
+      hold: { forSeconds: 30 },
+      submissionId: "sub",
+      sentMessage: "Message sent.",
+      timezone: "Europe/Amsterdam",
+      timeFormat: "24h",
+      cancel: async () => "canceled",
+      hasCopy: () => true,
+      moveToDrafts: async () => undefined,
+      onCanceled: jest.fn(),
+    });
+    expect(toast).toHaveBeenLastCalledWith("Sending…", expect.objectContaining({ duration: 30_000 }));
+  });
+
   it("says the copy is still in Sent and retries the move when the cancel could not move it", async () => {
     const moveToDrafts = jest.fn(async () => undefined);
     const onCanceled = jest.fn();

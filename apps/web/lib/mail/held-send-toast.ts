@@ -49,10 +49,11 @@ export function announceHeldSend(input: {
     },
   };
   if ("forSeconds" in input.hold) {
-    toast("Sending…", { id, action });
+    const duration = input.hold.forSeconds * 1000;
+    toast("Sending…", { id, action, duration });
     setTimeout(() => {
       if (!settled) toast(input.sentMessage, { id, action: undefined, duration: 4000 });
-    }, input.hold.forSeconds * 1000);
+    }, duration);
     return;
   }
   toast(`Scheduled for ${formatScheduledSendTime(input.hold.until, input.timezone, input.timeFormat)}.`, { id, action });

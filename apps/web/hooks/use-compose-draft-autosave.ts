@@ -258,14 +258,6 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     );
   });
 
-  const flushBeforeUnload = useEffectEvent(() => {
-    const bridge = getMailComposeBridge();
-    if (!bridge?.isComposeDirty() || !bridge.hasUserContent()) return;
-    void flushDraftSave().catch((error) => {
-      log.error("Failed to flush draft save before unload", error);
-    });
-  });
-
   useEffect(() => {
     clearPendingSave(saveTimeoutRef);
     if (!enabled || !composeActive) return;
@@ -297,12 +289,6 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     enabled,
     composeActive,
   ]);
-
-  useEffect(() => {
-    const handleBeforeUnload = () => flushBeforeUnload();
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, []);
 
   return { saveDraft, flushDraftSave, inflightSaveRef };
 }

@@ -18,6 +18,8 @@ export const MAIL_TEMPLATES_STORAGE_KEY = "mail:templates:sealed";
 export const MAIL_SIGNATURES_STORAGE_KEY = "mail:signatures:sealed";
 export const MAIL_COMPOSE_SETTINGS_STORAGE_KEY = "mail:composeSettings";
 export const MAIL_LIST_SETTINGS_STORAGE_KEY = "mail:listSettings";
+export const HIDDEN_MAILBOX_IDS_STORAGE_KEY = "mail:hiddenMailboxIds:v1";
+export const LEGACY_HIDDEN_MAILBOX_IDS_STORAGE_KEY = "mail:hiddenMailboxIds";
 export const MAIL_SETTINGS_SYNC_PENDING_KEY = "mail:settingsSyncPending";
 
 const LEGACY_MAIL_DISPLAY_KEYS = [
@@ -206,6 +208,8 @@ export function clearLocalMailSettings(): void {
     MAIL_SIGNATURES_STORAGE_KEY,
     MAIL_COMPOSE_SETTINGS_STORAGE_KEY,
     MAIL_LIST_SETTINGS_STORAGE_KEY,
+    HIDDEN_MAILBOX_IDS_STORAGE_KEY,
+    LEGACY_HIDDEN_MAILBOX_IDS_STORAGE_KEY,
     MAIL_SETTINGS_SYNC_PENDING_KEY,
     ...LEGACY_MAIL_DISPLAY_KEYS,
   ]) {

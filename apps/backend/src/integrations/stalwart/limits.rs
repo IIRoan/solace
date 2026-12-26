@@ -17,14 +17,13 @@ const EMAIL_PROPERTIES: [&str; 7] = [
     "maxIdentities",
     "defaultFolders",
 ];
-const JMAP_PROPERTIES: [&str; 7] = [
+const JMAP_PROPERTIES: [&str; 6] = [
     "maxUploadSize",
     "getMaxResults",
     "queryMaxResults",
     "maxMethodCalls",
     "maxConcurrentUploads",
     "maxRequestSize",
-    "uploadTtl",
 ];
 
 pub async fn fetch(admin: &Admin<'_>) -> Result<MailServerLimits, AdminError> {
@@ -51,7 +50,6 @@ pub async fn fetch(admin: &Admin<'_>) -> Result<MailServerLimits, AdminError> {
         max_method_calls: number(jmap, "maxMethodCalls"),
         max_concurrent_uploads: number(jmap, "maxConcurrentUploads"),
         max_request_size_bytes: field(jmap, "maxRequestSize").and_then(size_bytes),
-        upload_ttl_ms: field(jmap, "uploadTtl").and_then(duration_ms),
     })
 }
 
@@ -99,26 +97,6 @@ fn size_bytes(value: &Value) -> Option<u64> {
         _ => return None,
     };
     (amount > 0.0).then(|| (amount * multiplier).floor() as u64)
-}
-
-/// `parseStalwartDuration`: positive milliseconds, or an amount of `s`, `m`, `h` or `d`.
-fn duration_ms(value: &Value) -> Option<u64> {
-    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(\d+(?:\.\d+)?)([smhd])$").unwrap_or_else(|e| panic!("duration pattern: {e}"))
-    });
-    if value.is_number() {
-        return positive_integer(value);
-    }
-    let text = value.as_str()?.trim().to_lowercase();
-    let captures = PATTERN.captures(&text)?;
-    let amount: f64 = captures.get(1)?.as_str().parse().ok()?;
-    let unit = match captures.get(2)?.as_str() {
-        "s" => 1e3,
-        "m" => 6e4,
-        "h" => 3.6e6,
-        _ => 8.64e7,
-    };
-    (amount > 0.0).then(|| (amount * unit).floor() as u64)
 }
 
 fn builtin_folders() -> Vec<MailDefaultFolder> {
@@ -203,15 +181,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_sizes_durations_and_folders_like_calendar_core() {
+    fn parses_sizes_and_folders_like_calendar_core() {
         assert_eq!(size_bytes(&json!(50_000_000)), Some(50_000_000));
         assert_eq!(size_bytes(&json!(" 1.5KiB ")), Some(1536));
         assert_eq!(size_bytes(&json!("10")), Some(10));
         assert_eq!(size_bytes(&json!("10tb")), None);
         assert_eq!(size_bytes(&json!(-1)), None);
-        assert_eq!(duration_ms(&json!("1h")), Some(3_600_000));
-        assert_eq!(duration_ms(&json!(3_600_000)), Some(3_600_000));
-        assert_eq!(duration_ms(&json!("5w")), None);
         assert_eq!(default_folders(&json!({})), builtin_folders());
         assert_eq!(
             default_folders(

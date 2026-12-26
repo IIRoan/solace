@@ -23,6 +23,7 @@ import type { StoredMailVault } from "@workspace/calendar-core/mail-key-rotation
 import { assertMailVerificationContext, captureMailVerificationContext } from "./mail-sender-verification";
 import { mailDemoApiService } from "@/lib/mail/api-service";
 import { StalwartJmapClient } from "@/lib/mail/jmap-client";
+import type { MailChanges } from "@/lib/mail/mail-sync";
 import type { MailMailboxMessagesCache } from "@/lib/mail/mail-query-keys";
 import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
 import type {
@@ -33,7 +34,6 @@ import type {
   MailAttachment,
   MailDecryptResult,
   MailSignatureVerificationState,
-  MailSyncResponse,
   UserKeyVault,
 } from "@/lib/mail/types";
 
@@ -394,7 +394,7 @@ export function resolveOutgoingMessageBody(input: OutgoingContent & {
 
 export function mergeMailboxes(
   currentMailboxes: JmapMailbox[],
-  sync: MailSyncResponse["mailbox"],
+  sync: MailChanges["mailbox"],
 ): JmapMailbox[] {
   if (sync.records.length === 0 && sync.destroyed.length === 0) {
     return currentMailboxes;
@@ -423,7 +423,7 @@ export function mergeMailboxes(
 export function mergeMessagesForMailbox(
   currentMessages: JmapEmailMessage[],
   mailboxId: string,
-  sync: MailSyncResponse["email"],
+  sync: MailChanges["email"],
   keywordGuard?: MailKeywordGuard,
 ): JmapEmailMessage[] {
   if (sync.records.length === 0 && sync.destroyed.length === 0) {

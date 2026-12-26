@@ -1,4 +1,5 @@
 import { captureSessionDataScope, isSessionDataScopeCurrent } from "@workspace/native-core/lib/session-data-lifecycle";
+import { collectMailChanges } from "@workspace/calendar-client/jmap-mail-client";
 import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import {
@@ -11,8 +12,6 @@ import type { MailRuntime } from "./mail-runtime";
 import type { JmapEmailMessage, JmapEmailPlacement } from "./types";
 import { changesCachedMail } from "./unsaved-mail-work";
 
-/** Past this many Email/changes pages a full refetch is cheaper than replaying the delta. */
-const MAX_CHANGE_PAGES = 5;
 /** Above this many changed cached messages, skip the placement lookup and let the list refetch settle them. */
 const MAX_PLACEMENT_LOOKUPS = 500;
 
@@ -30,39 +29,6 @@ export function setMailSyncState(state: string | null): void {
 export function resetMailSync(): void {
   emailState = null;
   inflight = null;
-}
-
-type EmailDelta = {
-  newState: string;
-  created: string[];
-  updated: string[];
-  destroyed: string[];
-};
-
-async function readEmailDelta(
-  runtime: MailRuntime,
-  sinceState: string,
-): Promise<EmailDelta | null> {
-  let state = sinceState;
-  const delta: Omit<EmailDelta, "newState"> = {
-    created: [],
-    updated: [],
-    destroyed: [],
-  };
-  for (let page = 0; page < MAX_CHANGE_PAGES; page += 1) {
-    const changes = await runtime.client.getEmailChanges(
-      runtime.session,
-      state,
-    );
-    delta.created.push(...changes.created);
-    delta.updated.push(...changes.updated);
-    delta.destroyed.push(...changes.destroyed);
-    state = changes.newState;
-    if (!changes.hasMoreChanges) {
-      return { ...delta, newState: state };
-    }
-  }
-  return null;
 }
 
 function isDetailKey(key: readonly unknown[]): boolean {
@@ -204,7 +170,7 @@ async function runMailboxSync(
   if (!isCurrent()) return;
   const since = emailState;
   const delta = since
-    ? await readEmailDelta(runtime, since).catch(() => null)
+    ? await collectMailChanges((state) => runtime.client.getEmailChanges(runtime.session, state), since).catch(() => null)
     : null;
 
   if (!delta) {

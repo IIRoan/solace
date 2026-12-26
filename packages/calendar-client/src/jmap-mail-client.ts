@@ -145,6 +145,29 @@ const MAIL_CAPABILITIES = [
 
 const BLOB_CAPABILITIES = [...MAIL_CAPABILITIES, "urn:ietf:params:jmap:blob"];
 
+type MailObjectKind = "Email" | "Mailbox";
+export type MailDelta = Pick<JmapEmailChanges, "newState" | "created" | "updated" | "destroyed">;
+
+/** Past this many pages a full refetch is cheaper than replaying the delta. */
+const MAX_CHANGE_PAGES = 5;
+
+/** Every page of changes since a state, or null when there are too many to replay. */
+export async function collectMailChanges(
+  readPage: (sinceState: string) => Promise<JmapEmailChanges>,
+  sinceState: string,
+): Promise<MailDelta | null> {
+  const delta: MailDelta = { newState: sinceState, created: [], updated: [], destroyed: [] };
+  for (let page = 0; page < MAX_CHANGE_PAGES; page += 1) {
+    const changes = await readPage(delta.newState);
+    delta.created.push(...changes.created);
+    delta.updated.push(...changes.updated);
+    delta.destroyed.push(...changes.destroyed);
+    delta.newState = changes.newState;
+    if (!changes.hasMoreChanges) return delta;
+  }
+  return null;
+}
+
 export abstract class JmapMailClient {
   protected mailServerPolicy: MailServerPolicy | null = null;
   private mailServerPolicyConfig: Partial<MailServerPolicyConfig> | null = null;
@@ -1078,22 +1101,36 @@ export abstract class JmapMailClient {
     return byThread;
   }
 
-  async getEmailChanges(
+  /** The state this client's own changes are counted from. */
+  async getState(session: JmapSession, kind: MailObjectKind): Promise<string> {
+    const accountId = this.requirePrimaryAccountId(session);
+    const envelope = await this.call(session, MAIL_CAPABILITIES, [
+      [`${kind}/get`, { accountId, ids: [], properties: ["id"] }, "c1"],
+    ]);
+    const { state } = this.getMethodResult<{ state?: string }>(envelope, `${kind}/get`);
+    if (!state) {
+      throw new MailServerError(`JMAP ${kind}/get did not return a state.`);
+    }
+    return state;
+  }
+
+  getEmailChanges(session: JmapSession, sinceState: string): Promise<JmapEmailChanges> {
+    return this.getChanges(session, "Email", sinceState);
+  }
+
+  async getChanges(
     session: JmapSession,
+    kind: MailObjectKind,
     sinceState: string,
-    options: { maxChanges?: number } = {},
   ): Promise<JmapEmailChanges> {
     const accountId = this.requirePrimaryAccountId(session);
     const envelope = await this.call(session, MAIL_CAPABILITIES, [
-      [
-        "Email/changes",
-        { accountId, sinceState, maxChanges: options.maxChanges ?? 500 },
-        "c1",
-      ],
+      [`${kind}/changes`, { accountId, sinceState, maxChanges: 500 }, "c1"],
     ]);
+    assertSuccessfulJmapResponses(envelope, `${kind}/changes`);
     const result = this.getMethodResult<Partial<JmapEmailChanges>>(
       envelope,
-      "Email/changes",
+      `${kind}/changes`,
     );
 
     return {
@@ -1169,14 +1206,6 @@ export abstract class JmapMailClient {
     });
   }
 
-  /** Brings a message's uploaded blobs up to date just before it is sent. */
-  protected async refreshOutgoingBlobs(
-    _session: JmapSession,
-    input: ScopedOutgoingJmapMessage,
-  ): Promise<ScopedOutgoingJmapMessage> {
-    return input;
-  }
-
   async sendMessage(
     session: JmapSession,
     input: ScopedOutgoingJmapMessage,
@@ -1188,9 +1217,7 @@ export abstract class JmapMailClient {
       await this.syncMailServerPolicy(session);
       assertMailSendCurrent(guardedInput);
 
-      // A submission that was never answered is only looked up, so its files are not needed again.
-      const outgoing = attempt.mayHaveSubmitted ? guardedInput : await this.refreshOutgoingBlobs(session, guardedInput);
-      return sendJmapMessage(outgoing, {
+      return sendJmapMessage(guardedInput, {
         ...this.sendContext(session, attempt, guardedInput.isCurrent),
         uploadMessage: (wire) =>
           this.uploadMessageWire(session, wire, guardedInput.isCurrent),

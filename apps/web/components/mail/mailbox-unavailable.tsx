@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { WorkspaceHeader } from "@workspace/ui/components/layout";
 
 import { LoadError } from "@/components/load-error";
+import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
 import { SignOutPrompt, useSignOutPrompt } from "@/components/workspace/sign-out-prompt";
 import { useListsHref } from "@/hooks/use-lists";
 import type { useMailApp } from "@/hooks/use-mail-app";
@@ -15,7 +16,7 @@ export function MailboxUnavailable({
 }: {
   mail: Pick<
     ReturnType<typeof useMailApp>,
-    "user" | "handleSignOut" | "mailboxOpenFailureDetail" | "retryOpenMailbox"
+    "user" | "handleSignOut" | "mailboxOpenFailureDetail" | "mailboxProbe" | "retryOpenMailbox"
   >;
 }) {
   const router = useRouter();
@@ -39,6 +40,7 @@ export function MailboxUnavailable({
         detail={mail.mailboxOpenFailureDetail}
         onRetry={mail.retryOpenMailbox}
       />
+      <ConnectionStatusCard mailClient={mail.mailboxProbe} className="mx-4 mb-4 sm:mx-auto sm:w-full sm:max-w-sm" />
     </main>
   );
 }

@@ -17,19 +17,14 @@ import {
   assertMailSendCurrent,
   JmapHttpStatusError,
   MailServerError,
-  type ScopedOutgoingJmapMessage,
   type JmapAttachmentInput,
   type JmapPgpMimeCiphertext,
   parseJmapBlobUploadResponse,
   validateUploadedBlob,
   type PreparedOutgoingAttachment,
-  runTasksWithConcurrencyLimit,
   resolveMailboxMessagesPageSize,
   STALWART_EMAIL_POLICY_PROPERTIES,
   STALWART_JMAP_POLICY_PROPERTIES,
-  DEFAULT_JMAP_UPLOAD_TTL_MS,
-  MailBlobUploadRegistry,
-  isBlobUploadExpired,
   type MailMessageFlags,
   AUTH_RESULTS_JMAP_PROPERTY,
   AUTO_SUBMITTED_JMAP_PROPERTY,
@@ -189,7 +184,6 @@ export type GetMessagesOptions = {
 };
 
 export class StalwartJmapClient extends JmapMailClient {
-  private readonly blobUploadRegistry = new MailBlobUploadRegistry();
   private cachedSession: JmapSession | null = null;
   private discoverSessionInflight: Promise<JmapSession> | null = null;
 
@@ -234,110 +228,6 @@ export class StalwartJmapClient extends JmapMailClient {
 
   protected disableAppendEncryptionOnServer(): Promise<unknown> {
     return mailDemoApiService.disableAppendEncryption();
-  }
-
-  private getUploadTtlMs(): number {
-    return this.mailServerPolicy?.uploadTtlMs ?? DEFAULT_JMAP_UPLOAD_TTL_MS;
-  }
-
-  /** Re-uploads only this message's expired blobs, so attachments from earlier plaintext sends never return to the server. */
-  private async refreshRegisteredBlobUploads(
-    session: JmapSession,
-    blobIds: string[],
-    isCurrent?: () => boolean,
-  ): Promise<void> {
-    assertMailSendCurrent({ isCurrent });
-    const uploadTtlMs = this.getUploadTtlMs();
-    const now = Date.now();
-    const records = new Set(
-      blobIds.flatMap((blobId) => this.blobUploadRegistry.get(blobId) ?? []),
-    );
-
-    await runTasksWithConcurrencyLimit(
-      [...records].map((record) => async () => {
-        assertMailSendCurrent({ isCurrent });
-        if (!isBlobUploadExpired(record.uploadedAt, uploadTtlMs, now)) {
-          return;
-        }
-
-        const refreshed =
-          record.source.kind === "text"
-            ? await this.uploadBlob(
-                session,
-                new Blob([record.source.text], {
-                  type: record.source.contentType ?? "application/octet-stream",
-                }),
-                record.source.contentType ?? "application/octet-stream",
-                true, isCurrent,
-              )
-            : await this.uploadBlob(
-                session,
-                new Blob([record.source.content.slice()], {
-                  type: record.source.contentType,
-                }),
-                record.source.contentType,
-                true, isCurrent,
-              );
-
-        assertMailSendCurrent({ isCurrent });
-        this.blobUploadRegistry.replaceBlobId(record.blobId, {
-          blobId: refreshed.blobId,
-          size: refreshed.size,
-          uploadedAt: Date.now(),
-        });
-      }),
-      this.mailServerPolicy?.maxConcurrentUploads ?? 1,
-    );
-  }
-
-  private async refreshOutgoingBlobReferences(
-    session: JmapSession,
-    input: {
-      attachments?: JmapAttachmentInput[];
-      pgpMimeCiphertext?: JmapPgpMimeCiphertext;
-      isCurrent?: () => boolean;
-    },
-  ): Promise<{
-    attachments?: JmapAttachmentInput[];
-    pgpMimeCiphertext?: JmapPgpMimeCiphertext;
-  }> {
-    assertMailSendCurrent(input);
-    if (!input.attachments?.length && !input.pgpMimeCiphertext) {
-      return input;
-    }
-
-    await this.refreshRegisteredBlobUploads(session, [
-      ...(input.attachments ?? []).map((attachment) => attachment.blobId),
-      ...(input.pgpMimeCiphertext ? [input.pgpMimeCiphertext.blobId] : []),
-    ], input.isCurrent);
-    assertMailSendCurrent(input);
-
-    const attachments = input.attachments?.map((attachment) => {
-      const refreshed = this.blobUploadRegistry.get(attachment.blobId);
-      if (!refreshed) {
-        return attachment;
-      }
-      return {
-        ...attachment,
-        blobId: refreshed.blobId,
-        size: refreshed.size,
-        type: refreshed.type,
-      };
-    });
-
-    const pgpRecord = input.pgpMimeCiphertext
-      ? this.blobUploadRegistry.get(input.pgpMimeCiphertext.blobId)
-      : null;
-
-    return {
-      attachments,
-      pgpMimeCiphertext: input.pgpMimeCiphertext
-        ? {
-            blobId: pgpRecord?.blobId ?? input.pgpMimeCiphertext.blobId,
-            size: pgpRecord?.size ?? input.pgpMimeCiphertext.size,
-          }
-        : undefined,
-    };
   }
 
   async discoverSession(): Promise<JmapSession> {
@@ -621,26 +511,12 @@ export class StalwartJmapClient extends JmapMailClient {
       expectedSize: attachment.size,
       label: attachment.filename,
     });
-    const result = {
+    return {
       blobId: validated.blobId,
       name: attachment.filename,
       type: uploaded.type,
       size: validated.size,
     };
-    this.blobUploadRegistry.register({
-      blobId: result.blobId,
-      size: result.size,
-      type: result.type,
-      name: result.name,
-      uploadedAt: Date.now(),
-      source: {
-        kind: "bytes",
-        content: attachment.content,
-        contentType: attachment.contentType,
-        filename: attachment.filename,
-      },
-    });
-    return result;
   }
 
   async uploadTextBlob(
@@ -649,24 +525,7 @@ export class StalwartJmapClient extends JmapMailClient {
     contentType = "application/octet-stream",
   ): Promise<{ blobId: string; size: number; type: string }> {
     const blob = new Blob([text], { type: contentType });
-    const uploaded = await this.uploadBlob(session, blob, contentType);
-    this.blobUploadRegistry.register({
-      blobId: uploaded.blobId,
-      size: uploaded.size,
-      type: uploaded.type,
-      uploadedAt: Date.now(),
-      source: { kind: "text", text, contentType },
-    });
-    return uploaded;
-  }
-
-  protected async refreshOutgoingBlobs(
-    session: JmapSession,
-    input: ScopedOutgoingJmapMessage,
-  ): Promise<ScopedOutgoingJmapMessage> {
-    const refreshed = await this.refreshOutgoingBlobReferences(session, input);
-    assertMailSendCurrent(input);
-    return { ...input, ...refreshed };
+    return this.uploadBlob(session, blob, contentType);
   }
 
   protected uploadMessageWire(
