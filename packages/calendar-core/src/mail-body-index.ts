@@ -89,6 +89,25 @@ export type MailBodyLoader = (
   batch: TitleIndexDocument[],
 ) => Promise<Map<string, IndexedMailBody>>;
 
+/** Reads one message at a time so indexing never holds several decrypted bodies in memory. */
+export function createMailBodyLoader<Message extends { id: string }>(
+  getMessages: (ids: string[]) => Promise<Message[]>,
+  readBody: (message: Message) => Promise<IndexedMailBody>,
+): MailBodyLoader {
+  return async (batch) => {
+    const ids = batch.flatMap(({ messageId }) => (messageId ? [messageId] : []));
+    const bodies = new Map<string, IndexedMailBody>();
+    for (const message of await getMessages(ids)) {
+      try {
+        bodies.set(`mail:${message.id}`, await readBody(message));
+      } catch {
+        // Left out so the pass can tell unreadable messages from a locked vault.
+      }
+    }
+    return bodies;
+  };
+}
+
 /** Carries over recent excerpts and leaves failed reads pending for a later pass. */
 export async function refreshMailBodyExcerpts(input: {
   documents: TitleIndexDocument[];
