@@ -64,6 +64,9 @@ pub enum MailerError {
     RecipientDeferred,
     #[error("Stalwart request failed")]
     Transport(#[from] reqwest::Error),
+    /// The message may have been queued all the same.
+    #[error("Stalwart did not answer the send")]
+    Unanswered,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -113,7 +116,12 @@ pub async fn send(
         message,
         &attachments,
     );
-    let envelope = client.call(&session.api_url, calls).await?;
+    let envelope = match client.call(&session.api_url, calls).await {
+        Err(MailerError::Transport(error)) if !error.is_connect() => {
+            return Err(MailerError::Unanswered);
+        }
+        answered => answered?,
+    };
     if let Err(error) = assert_success(&without_follow_ups(&envelope), "Stalwart email send") {
         discard_unsent(&client, &session, &envelope).await;
         return Err(error);

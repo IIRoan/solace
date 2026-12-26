@@ -210,14 +210,15 @@ impl Worker {
     }
 
     async fn dispatch(&self, job: &Job) -> Result<(), Undelivered> {
-        if job.kind() == "event_reminder"
-            && !TEST_EVENT_IDS.contains(&job.event_id())
-            && !jobs::reminder_current(&self.db, job).await?
-        {
-            jobs::mark_skipped(&self.db, &job.id).await?;
-            return Err(Undelivered::Skipped);
+        let mut upcoming = false;
+        if job.kind() == "event_reminder" && !TEST_EVENT_IDS.contains(&job.event_id()) {
+            let Some(starts_later) = jobs::reminder_upcoming(&self.db, job).await? else {
+                jobs::mark_skipped(&self.db, &job.id).await?;
+                return Err(Undelivered::Skipped);
+            };
+            upcoming = starts_later;
         }
-        if job.out_of_attempts(Timestamp::now()) {
+        if job.out_of_attempts(upcoming) {
             return self.skip(job, "max delivery attempts exceeded").await;
         }
         match job.channel.as_str() {
@@ -232,7 +233,7 @@ impl Worker {
         if job.channel == "push"
             && job.payload.email_fallback
             && jobs::delivered_devices(&self.db, &job.id).await?.is_empty()
-            && jobs::reminder_current(&self.db, job).await?
+            && jobs::reminder_upcoming(&self.db, job).await?.is_some()
         {
             let mut tx = self.db.begin().await?;
             jobs::mark_skipped(&mut *tx, &job.id).await?;
@@ -273,6 +274,14 @@ impl Worker {
             Err(MailerError::RecipientRefused) => {
                 return self
                     .skip(job, "the mail server refused the recipient")
+                    .await;
+            }
+            Err(MailerError::Unanswered) if job.attempts >= jobs::MAX_ATTEMPTS => {
+                return self
+                    .skip(
+                        job,
+                        "the mail server never answered, so it may have gone out",
+                    )
                     .await;
             }
             Err(error) => {

@@ -48,15 +48,9 @@ impl Job {
         self.payload.minutes_before.unwrap_or_default()
     }
 
-    /// Whether to stop retrying: a reminder is worth sending until its event starts, unless its email waits for this push to give up.
-    pub fn out_of_attempts(&self, now: Timestamp) -> bool {
-        let starts_at = self
-            .payload
-            .due_at
-            .map(|due_at| due_at + self.minutes_before() * 60);
-        let still_useful = !self.payload.email_fallback
-            && starts_at.is_some_and(|starts_at| now.as_second() < starts_at);
-        self.attempts >= MAX_ATTEMPTS && !still_useful
+    /// Whether to stop retrying: a reminder is worth sending while its event is `upcoming`, unless its email waits for this push to give up.
+    pub fn out_of_attempts(&self, upcoming: bool) -> bool {
+        self.attempts >= MAX_ATTEMPTS && (!upcoming || self.payload.email_fallback)
     }
 }
 
@@ -224,23 +218,21 @@ pub async fn record_push_delivery(
     Ok(())
 }
 
-/// Whether the job's schedule still stands and its event, taken to last at least 15 minutes, is not over.
-pub async fn reminder_current(db: &PgPool, job: &Job) -> Result<bool, sqlx::Error> {
+/// Whether the job's event has yet to start; none when its schedule no longer stands or the event, taken to last at least 15 minutes, is over.
+pub async fn reminder_upcoming(db: &PgPool, job: &Job) -> Result<Option<bool>, sqlx::Error> {
     sqlx::query_scalar(
-        r#"SELECT EXISTS (
-        SELECT 1 FROM event_notification en JOIN calendar_event ce ON ce.id = en.event_id
+        r#"SELECT ce.start > timezone('UTC', NOW()) FROM event_notification en JOIN calendar_event ce ON ce.id = en.event_id
         WHERE en.id = $1 AND en.event_id = $2 AND ce.user_id = $3 AND en.is_enabled
           AND FLOOR(extract(epoch FROM en.notification_time))::bigint = $4
           AND en.minutes_before = $5
-          AND GREATEST(ce."end", ce.start + interval '15 minutes') > timezone('UTC', NOW())
-    )"#,
+          AND GREATEST(ce."end", ce.start + interval '15 minutes') > timezone('UTC', NOW())"#,
     )
     .bind(&job.payload.schedule_id)
     .bind(job.event_id())
     .bind(&job.user_id)
     .bind(job.payload.due_at)
     .bind(job.minutes_before())
-    .fetch_one(db)
+    .fetch_optional(db)
     .await
 }
 
@@ -411,31 +403,26 @@ mod tests {
 
     #[test]
     fn reminders_are_retried_until_the_event_starts() {
-        let job = |attempts, due_at, email_fallback| Job {
+        let job = |attempts, email_fallback| Job {
             id: "j1".into(),
             user_id: "u1".into(),
             kind: "event_reminder".into(),
             channel: "push".into(),
             event_id: Some("e1".into()),
             payload: Payload {
-                due_at,
-                minutes_before: Some(1440),
                 email_fallback,
                 ..Default::default()
             },
             attempts,
             created_at: PrimitiveDateTime::MIN,
         };
-        let at = |second| Timestamp::from_second(second).unwrap();
-        let (due, start) = (1_800_000_000, 1_800_086_400);
-        assert!(!job(MAX_ATTEMPTS + 50, Some(due), false).out_of_attempts(at(start - 1)));
-        assert!(job(MAX_ATTEMPTS, Some(due), false).out_of_attempts(at(start)));
-        assert!(!job(MAX_ATTEMPTS - 1, Some(due), false).out_of_attempts(at(start)));
+        assert!(!job(MAX_ATTEMPTS + 50, false).out_of_attempts(true));
+        assert!(job(MAX_ATTEMPTS, false).out_of_attempts(false));
+        assert!(!job(MAX_ATTEMPTS - 1, false).out_of_attempts(false));
         assert!(
-            job(MAX_ATTEMPTS, Some(due), true).out_of_attempts(at(due)),
+            job(MAX_ATTEMPTS, true).out_of_attempts(true),
             "the email this push stood in for goes out instead"
         );
-        assert!(job(MAX_ATTEMPTS, None, false).out_of_attempts(at(due)));
     }
 
     #[test]
