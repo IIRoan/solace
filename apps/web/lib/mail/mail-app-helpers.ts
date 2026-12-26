@@ -7,9 +7,12 @@ import {
   mergeMailMessagePreservingKeywords,
   type MailKeywordGuard,
   sealOutgoingMessageBody,
+  ATTACHMENT_SNIFF_BYTES,
+  sniffAttachmentPreviewType,
   MAIL_KEY_CONTINUITY_ENABLED,
   type JmapAttachmentInput,
   type MailSealer,
+  type MailAttachmentPreviewKind,
   type MailServerPolicy,
   type OutgoingMessageBody,
   type OutgoingMailContent,
@@ -20,6 +23,7 @@ import type { StoredMailVault } from "@workspace/calendar-core/mail-key-rotation
 import { assertMailVerificationContext, captureMailVerificationContext } from "./mail-sender-verification";
 import { mailDemoApiService } from "@/lib/mail/api-service";
 import { StalwartJmapClient } from "@/lib/mail/jmap-client";
+import type { MailChanges } from "@/lib/mail/mail-sync";
 import type { MailMailboxMessagesCache } from "@/lib/mail/mail-query-keys";
 import { mailCryptoWorkerClient } from "@/lib/mail/worker-client";
 import type {
@@ -30,7 +34,6 @@ import type {
   MailAttachment,
   MailDecryptResult,
   MailSignatureVerificationState,
-  MailSyncResponse,
   UserKeyVault,
 } from "@/lib/mail/types";
 
@@ -206,13 +209,16 @@ export function createAttachmentBlobLoader() {
   return load;
 }
 
+/** Files are handed to the page without the type their sender declared. */
+const UNTYPED_FILE = "application/octet-stream";
+
 async function resolveAttachmentBlob(input: {
   attachment: MailAttachment;
   activeMailbox: AttachmentMailbox | null;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; filename: string }> {
   const filename = input.attachment.name?.trim() || "attachment";
-  const contentType = input.attachment.type ?? "application/octet-stream";
+  const contentType = input.attachment.type ?? UNTYPED_FILE;
 
   if (input.attachment.blobId) {
     if (!input.activeMailbox) {
@@ -225,13 +231,13 @@ async function resolveAttachmentBlob(input: {
       contentType,
       input.signal,
     );
-    return { blob, filename };
+    return { blob: blob.slice(0, blob.size, UNTYPED_FILE), filename };
   }
 
   if (input.attachment.content != null) {
     return {
       blob: new Blob([toAttachmentBlobPart(input.attachment.content)], {
-        type: contentType,
+        type: UNTYPED_FILE,
       }),
       filename,
     };
@@ -281,6 +287,16 @@ export function createOptimisticReplyMessage(input: {
       size: attachment.size,
     })),
   };
+}
+
+/** A picture or PDF under the type its own bytes show; throws for a file that is neither. */
+export async function buildAttachmentPreviewBlob(
+  kind: Exclude<MailAttachmentPreviewKind, "text">,
+  blob: Blob,
+): Promise<Blob> {
+  const type = sniffAttachmentPreviewType(kind, new Uint8Array(await blob.slice(0, ATTACHMENT_SNIFF_BYTES).arrayBuffer()));
+  if (!type) throw new Error("The attachment is not a picture or PDF.");
+  return blob.slice(0, blob.size, type);
 }
 
 export async function buildTextAttachmentPreview(
@@ -378,7 +394,7 @@ export function resolveOutgoingMessageBody(input: OutgoingContent & {
 
 export function mergeMailboxes(
   currentMailboxes: JmapMailbox[],
-  sync: MailSyncResponse["mailbox"],
+  sync: MailChanges["mailbox"],
 ): JmapMailbox[] {
   if (sync.records.length === 0 && sync.destroyed.length === 0) {
     return currentMailboxes;
@@ -407,7 +423,7 @@ export function mergeMailboxes(
 export function mergeMessagesForMailbox(
   currentMessages: JmapEmailMessage[],
   mailboxId: string,
-  sync: MailSyncResponse["email"],
+  sync: MailChanges["email"],
   keywordGuard?: MailKeywordGuard,
 ): JmapEmailMessage[] {
   if (sync.records.length === 0 && sync.destroyed.length === 0) {

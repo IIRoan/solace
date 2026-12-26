@@ -4,6 +4,9 @@ import {
   type TitleIndexShardPayload,
   buildMailBodyExcerpt,
   collectOwnMailAddresses,
+  createMailBodyLoader,
+  decryptedMailHasFile,
+  messageHasVisibleAttachments,
   collectPrivateMailTitles,
   parsePrivateSearchCoverage,
   unknownPrivateSearchCoverage,
@@ -13,7 +16,6 @@ import {
   encryptLocalJson,
   calendarTitleDocuments,
   refreshMailBodyExcerpts,
-  runTasksWithConcurrencyLimit,
 } from "@workspace/calendar-core";
 import type { QueryClient } from "@tanstack/react-query";
 import { calendarCorpusQueryOptions } from "./calendar-corpus";
@@ -109,9 +111,12 @@ async function messageBodyExcerpt(
   session: JmapSession,
   message: JmapEmailMessage,
   ensureVault: () => Promise<void>,
-): Promise<string> {
+) {
   if (classifyMessageEncryption(message) === "plain") {
-    return buildMailBodyExcerpt(extractMessageBodies(message));
+    return {
+      body: buildMailBodyExcerpt(extractMessageBodies(message)),
+      hasFile: messageHasVisibleAttachments(message),
+    };
   }
   await ensureVault();
   const decrypted = await decryptMessageForCompose({
@@ -120,7 +125,7 @@ async function messageBodyExcerpt(
     message,
     config: null,
   });
-  return buildMailBodyExcerpt(decrypted);
+  return { body: buildMailBodyExcerpt(decrypted), hasFile: decryptedMailHasFile(decrypted) };
 }
 
 async function loadMailVault(accountId: string, client: StalwartJmapClient, session: JmapSession): Promise<void> {
@@ -156,7 +161,6 @@ async function loadMailVault(accountId: string, client: StalwartJmapClient, sess
   });
 }
 
-/** Decrypts one message at a time so indexing never holds several bodies in memory. */
 function createBodyLoader(
   client: StalwartJmapClient,
   session: JmapSession,
@@ -164,27 +168,10 @@ function createBodyLoader(
 ) {
   let vaultReady: Promise<void> | undefined;
   const ensureVault = () => (vaultReady ??= loadMailVault(accountId, client, session));
-  return async (batch: TitleIndexDocument[]): Promise<Map<string, string>> => {
-    const ids = batch.flatMap((document) =>
-      document.messageId ? [document.messageId] : [],
-    );
-    const messages = await client.getMessagesByIds(session, ids);
-    const excerpts = new Map<string, string>();
-    await runTasksWithConcurrencyLimit(
-      messages.map((message) => async () => {
-        try {
-          excerpts.set(
-            `mail:${message.id}`,
-            await messageBodyExcerpt(client, session, message, ensureVault),
-          );
-        } catch {
-          // Left out so the pass can tell unreadable messages from a locked vault.
-        }
-      }),
-      1,
-    );
-    return excerpts;
-  };
+  return createMailBodyLoader(
+    (ids) => client.getMessagesByIds(session, ids),
+    (message) => messageBodyExcerpt(client, session, message, ensureVault),
+  );
 }
 
 export async function loadPrivateTitleIndex(

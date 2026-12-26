@@ -125,6 +125,7 @@ describe("persistRecurringEventEdit", () => {
     api.getEvent.mockResolvedValue({
       id: "series-1",
       recurrence: '{"frequency":"weekly","interval":1,"byWeekDay":[1]}',
+      timezone: "Europe/Amsterdam",
       start: "2026-06-01T09:00:00.000Z",
       end: "2026-06-01T09:30:00.000Z",
     } as never);
@@ -167,6 +168,7 @@ describe("persistRecurringEventEdit", () => {
       id: "series-1",
       parentEventId: null,
       isRecurringInstance: false,
+      timezone: "Europe/Amsterdam",
       recurrence: '{"frequency":"weekly","interval":1,"byWeekDay":[1]}',
     };
     await persistRecurringEventEdit({
@@ -274,6 +276,98 @@ describe("persistRecurringEventEdit", () => {
       const rule = api.editRecurringEvent.mock.calls[0]?.[1].updates.recurrence;
       expect(JSON.parse(rule ?? "{}")).toMatchObject({ until: "2026-06-29T09:00:00.000Z" });
     });
+  });
+
+  it("changes the series itself for this and following events from its first occurrence", async () => {
+    const recurrence = JSON.stringify({ frequency: "weekly", interval: 1, count: 5 });
+    const first = { ...occurrence, id: "series-1", parentEventId: null, recurrence, start: new Date("2026-06-01T09:00:00.000Z"), end: new Date("2026-06-01T09:30:00.000Z") };
+    api.getEvent.mockResolvedValue(first as never);
+    await persistRecurringEventEdit({
+      event: first,
+      scope: "this_and_future",
+      updates: { start: "2026-06-01T10:00:00.000Z", end: "2026-06-01T10:30:00.000Z" },
+      newEventId: "half",
+    });
+    expect(api.editRecurringEvent).toHaveBeenCalledWith("series-1", {
+      editScope: "all",
+      updates: { start: "2026-06-01T10:00:00.000Z", end: "2026-06-01T10:30:00.000Z" },
+    });
+  });
+
+  it("sends a split again when an earlier try already replaced the series", async () => {
+    api.getEvent.mockRejectedValue(Object.assign(new Error("Event not found"), { code: "EVENT_NOT_FOUND", statusCode: 404 }));
+    const edit = { event: occurrence, scope: "this_and_future" as const, updates: { title: "Renamed" } };
+    await persistRecurringEventEdit({ ...edit, newEventId: "half" });
+    expect(api.editRecurringEvent.mock.calls[0]?.[1]).toMatchObject({ editScope: "this_and_future", newEventId: "half" });
+    await expect(persistRecurringEventEdit(edit)).rejects.toThrow("Event not found");
+  });
+
+  it("takes the rule along to the zone an edit gives the series", async () => {
+    // An all-day Monday made while the account was on UTC, saved again in Amsterdam.
+    const recurrence = JSON.stringify({ frequency: "weekly", interval: 2, byWeekDay: [1, 3], timezone: "UTC" });
+    const series = { ...occurrence, id: "series-1", parentEventId: null, recurrence, timezone: "UTC", allDay: true, start: new Date("2026-06-01T00:00:00.000Z"), end: new Date("2026-06-02T00:00:00.000Z") };
+    api.getEvent.mockResolvedValue(series as never);
+    await persistRecurringEventEdit({
+      event: series,
+      scope: "all",
+      updates: { title: "Renamed", start: "2026-05-31T22:00:00.000Z", end: "2026-06-01T22:00:00.000Z", timezone: "Europe/Amsterdam" },
+    });
+    expect(JSON.parse(api.editRecurringEvent.mock.calls[0]?.[1].updates.recurrence ?? "{}")).toEqual({
+      frequency: "weekly", interval: 2, byWeekDay: [1, 3], timezone: "Europe/Amsterdam",
+    });
+  });
+
+  it("names the days of a rule changed in the form in the form's zone", async () => {
+    const weekly = { frequency: "weekly", interval: 1, byWeekDay: [1] };
+    const utc = { ...occurrence, id: "series-1", parentEventId: null, timezone: "UTC", recurrence: JSON.stringify({ ...weekly, timezone: "UTC" }) };
+    const updates = { title: "Renamed", timezone: "Europe/Amsterdam", recurrence: JSON.stringify({ ...weekly, count: 10, timezone: "UTC" }) };
+    const sentZone = async (start: string) => {
+      const event = { ...utc, start: new Date(start) };
+      api.getEvent.mockResolvedValue(event as never);
+      await persistRecurringEventEdit({ event, scope: "all", updates });
+      return JSON.parse(api.editRecurringEvent.mock.calls.at(-1)?.[1].updates.recurrence ?? "{}").timezone;
+    };
+    expect(await sentZone("2026-06-01T00:00:00.000Z")).toBe("Europe/Amsterdam");
+    // Shown on Tuesday, so its Monday is still that of UTC and the server takes it along.
+    expect(await sentZone("2026-06-01T23:00:00.000Z")).toBe("UTC");
+  });
+
+  it("saves the form's days again over a rule without a zone, for the whole series only", async () => {
+    const stored = { frequency: "weekly", interval: 1, byWeekDay: [1] };
+    const recurrence = JSON.stringify(stored);
+    const [start, end] = ["2026-05-31T22:00:00.000Z", "2026-06-01T22:00:00.000Z"];
+    const series = { ...occurrence, id: "series-1", parentEventId: null, recurrence, timezone: "Europe/Amsterdam", allDay: true, start: new Date(start), end: new Date(end) };
+    api.getEvent.mockResolvedValue(series as never);
+    const save = async (event: CalendarEvent, scope: "all" | "this_and_future", days: number) => {
+      const later = (value: Date | string) => new Date(new Date(value).getTime() + days * 86_400_000).toISOString();
+      await persistRecurringEventEdit({
+        event,
+        scope,
+        updates: { start: later(event.start), end: later(event.end), timezone: "Europe/Amsterdam", recurrence: JSON.stringify({ ...stored, timezone: "Europe/Amsterdam" }) },
+      });
+      return api.editRecurringEvent.mock.calls.at(-1)?.[1].updates.recurrence;
+    };
+    expect(JSON.parse((await save(series, "all", 0)) ?? "{}")).toEqual({ ...stored, timezone: "Europe/Amsterdam" });
+    expect(JSON.parse((await save(series, "all", 1)) ?? "{}")).toEqual({ ...stored, byWeekDay: [2], timezone: "Europe/Amsterdam" });
+    const later = { ...series, id: "series-1_2026-06-08T22:00:00.000Z", parentEventId: "series-1", start: new Date("2026-06-08T22:00:00.000Z"), end: new Date("2026-06-09T22:00:00.000Z") };
+    expect(await save(later, "this_and_future", 0)).toBeUndefined();
+  });
+
+  it("moves the series no further when it is saved again after a lost answer", async () => {
+    const recurrence = JSON.stringify({ frequency: "weekly", interval: 1, byWeekDay: [1], timezone: "Europe/Amsterdam" });
+    const event = { ...occurrence, id: "series-1", parentEventId: null, recurrence, timezone: "Europe/Amsterdam", start: new Date("2026-06-01T09:00:00.000Z"), end: new Date("2026-06-01T09:30:00.000Z") };
+    const updates = { start: "2026-06-02T10:00:00.000Z", end: "2026-06-02T10:30:00.000Z", recurrence };
+    let row: Record<string, unknown> = { ...event };
+    api.getEvent.mockImplementation(async () => row as never);
+    api.editRecurringEvent.mockImplementationOnce(async (_id, request) => {
+      row = { ...row, ...request.updates };
+      throw new Error("Network request failed");
+    });
+    await expect(persistRecurringEventEdit({ event, scope: "all", updates })).rejects.toThrow("Network");
+    await persistRecurringEventEdit({ event, scope: "all", updates });
+    row = { ...row, ...api.editRecurringEvent.mock.calls.at(-1)?.[1].updates };
+    expect(row).toMatchObject({ start: updates.start, end: updates.end });
+    expect(JSON.parse(String(row.recurrence)).byWeekDay).toEqual([2]);
   });
 
   it("splits a monthly series on the days it had, counted from its own start", async () => {

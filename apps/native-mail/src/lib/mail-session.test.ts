@@ -1,6 +1,8 @@
 import { clearMailSendAttempts, getMailSendAttemptStore } from "@workspace/calendar-core";
 import { activateSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import { QueryClient } from "@tanstack/react-query";
+import * as SecureStore from "expo-secure-store";
+import { SECURE_STORE_KEYS } from "@workspace/native-core/lib/constants";
 import { MAIL_AUTH_LIFECYCLE, prepareMailSession, restoreMailSession } from "./mail-session";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import { buildMailRuntime } from "./mail/mail-runtime";
@@ -19,6 +21,7 @@ const mockLoadSnapshot = jest.fn<
   [string]
 >();
 
+jest.mock("expo-secure-store", () => ({ deleteItemAsync: jest.fn(async () => undefined) }));
 jest.mock("./mail/account-bootstrap", () => ({
   bootstrapMailboxForAccount: jest.fn(),
 }));
@@ -102,6 +105,11 @@ describe("restoreMailSession", () => {
     );
     expect(holdVaultUnlock).toHaveBeenCalledTimes(1);
     expect(setMailSyncState).toHaveBeenCalledWith("s1");
+  });
+
+  it("leaves no hidden folders behind for the next account", async () => {
+    await MAIL_AUTH_LIFECYCLE.onSignedOut?.();
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(SECURE_STORE_KEYS.HIDDEN_MAILBOX_IDS);
   });
 
   it("wipes decrypted attachments on sign-out", async () => {

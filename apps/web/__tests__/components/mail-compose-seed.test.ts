@@ -69,6 +69,7 @@ it("reply all excludes a verified SimpleLogin alias and uses its reverse alias",
     cc: [{ email: "copy@solace.test" }],
     replyTo: [{ email: "sender_at_shop_example_abc@simplelogin.co" }],
     "header:Delivered-To:asAddresses:all": [[{ email: "me@solace.test" }]],
+    "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
     "header:X-Solace-SimpleLogin:asText": "forward",
     "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop@alias.example.net" }],
   };

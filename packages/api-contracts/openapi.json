@@ -6864,11 +6864,14 @@
         ],
         "properties": {
           "ids": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "$ref": "#/components/schemas/ListItemId"
             },
-            "description": "Every idea the caller sees, in board order; ideas missing here are gone."
+            "description": "Every idea the caller sees, in board order; ideas missing here are gone. Null while more ideas are left than one answer holds: ask again, naming those in `items` too."
           },
           "items": {
             "type": "array",
@@ -8161,14 +8164,6 @@
               "null"
             ],
             "format": "int32",
-            "minimum": 0
-          },
-          "uploadTtlMs": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
             "minimum": 0
           }
         }
@@ -9623,9 +9618,8 @@
             "type": "string"
           },
           "reminder": {
-            "type": "number",
-            "format": "double",
-            "description": "Any number; stored truncated to whole minutes."
+            "type": "integer",
+            "format": "int32"
           },
           "start": {
             "type": "string"

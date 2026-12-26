@@ -4,6 +4,7 @@ import { type FileContext, type Rule, appSourceUnder, calleeName, find, hasSprea
 
 const WEB_UI = appSourceUnder(["apps/web/", "packages/ui/src/"], /\.tsx$/);
 const NATIVE_UI = appSourceUnder(["apps/native-calendar/", "apps/native-mail/", "packages/native-core/src/"], /\.tsx$/);
+const NATIVE_CODE = appSourceUnder(["apps/native-calendar/", "apps/native-mail/", "packages/native-core/src/"]);
 const ALL_UI_CODE = appSourceUnder(["apps/web/", "packages/ui/src/", "apps/native-calendar/", "apps/native-mail/", "packages/native-core/src/"]);
 const WEB_STYLES = sourceUnder(["apps/web/", "packages/ui/src/"], /\.css$/);
 
@@ -221,6 +222,17 @@ export const uiRules: Rule[] = [
       path: "apps/web/app/layout.tsx",
       bad: ["export const viewport = { width: 'device-width', maximumScale: 1 };", "export const viewport = { userScalable: false };"],
       good: ["export const viewport = { width: 'device-width', initialScale: 1 };"],
+    },
+  },
+  {
+    id: "native-app-theme",
+    summary: "Native screens ask useTheme().isDark, because the theme picked in Solace may differ from the phone's.",
+    files: (file) => NATIVE_CODE(file) && !file.endsWith("/ThemeProvider.tsx"),
+    check: (file) => matchLines(file, /\buseColorScheme\b/, () => "useColorScheme is the phone's theme; use useTheme().isDark from native-core"),
+    examples: {
+      path: "apps/native-mail/src/hooks/use-reader.ts",
+      bad: ['const isDark = useColorScheme() === "dark";'],
+      good: ["const { isDark } = useTheme();"],
     },
   },
   {

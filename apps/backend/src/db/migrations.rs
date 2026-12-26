@@ -21,6 +21,9 @@ mod m20261207_134208_list_share_settings;
 mod m20261212_150000_audit_lifecycle;
 mod m20261214_142622_mail_trust_records;
 mod m20261224_160000_mail_masked_addresses;
+mod m20261225_214500_zone_recurring_rules;
+mod m20261225_214600_invitation_versions;
+mod m20261225_214622_unique_passkey_credentials;
 
 use std::collections::HashSet;
 
@@ -58,6 +61,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261212_150000_audit_lifecycle::Migration),
             Box::new(m20261214_142622_mail_trust_records::Migration),
             Box::new(m20261224_160000_mail_masked_addresses::Migration),
+            Box::new(m20261225_214500_zone_recurring_rules::Migration),
+            Box::new(m20261225_214600_invitation_versions::Migration),
+            Box::new(m20261225_214622_unique_passkey_credentials::Migration),
         ]
     }
 }

@@ -45,12 +45,12 @@ export function useMailRowHandlers({
     orderedMessageIdsRef.current = orderedMessageIds;
   }, [orderedMessageIds]);
 
-  // `mutate` is stable while the mutation result object is not; rows stay memoized across swipes.
-  const markReadMutate = mutations.bulkMarkAsRead.mutate;
-  const markUnreadMutate = mutations.bulkMarkAsUnread.mutate;
-  const moveToTrashMutate = mutations.bulkMoveToTrash.mutate;
-  const moveToMailboxMutate = mutations.bulkMoveToMailbox.mutate;
-  const toggleFlaggedMutate = mutations.toggleFlagged.mutate;
+  // `mutateAsync` is stable while the mutation result object is not, and unlike callbacks given to `mutate` it tells every quick swipe its own outcome.
+  const markReadMutate = mutations.bulkMarkAsRead.mutateAsync;
+  const markUnreadMutate = mutations.bulkMarkAsUnread.mutateAsync;
+  const moveToTrashMutate = mutations.bulkMoveToTrash.mutateAsync;
+  const moveToMailboxMutate = mutations.bulkMoveToMailbox.mutateAsync;
+  const toggleFlaggedMutate = mutations.toggleFlagged.mutateAsync;
 
   const handleOpenMessage = (message: JmapEmailMessage) => {
     const mailboxes = runtime?.mailboxes ?? [];
@@ -62,28 +62,22 @@ export function useMailRowHandlers({
     router.push(mailMessageRoute(message.id) as never);
   };
 
+  const tellUpdateFailed = (error: unknown) =>
+    toast(mailErrorMessage(error, "Failed to update message."), "error");
+
   const handleSwipeToggleRead = (ids: string[], read: boolean) => {
     if (ids.length === 0) return;
     const mutate = read ? markUnreadMutate : markReadMutate;
-    mutate(ids, {
-      onError: (error) =>
-        toast(mailErrorMessage(error, "Failed to update message."), "error"),
-    });
+    mutate(ids).catch(tellUpdateFailed);
   };
 
   const handleSwipeTrash = (ids: string[]) => {
     if (ids.length === 0) return;
-    return new Promise<void>((resolve) => {
-      moveToTrashMutate(ids, {
-        onSuccess: (_data, _ids, snapshot) =>
-          showMoveToast("Moved to trash", snapshot),
-        onError: (error) =>
-          toast(
-            mailErrorMessage(error, "Failed to move message to trash."),
-            "error",
-          ),
-        onSettled: () => resolve(),
-      });
+    return moveToTrashMutate({
+      messageIds: ids,
+      onRemoved: (snapshot) => showMoveToast("Moved to trash", snapshot),
+      onRemoveFailed: (error) =>
+        toast(mailErrorMessage(error, "Failed to move message to trash."), "error"),
     });
   };
 
@@ -96,28 +90,17 @@ export function useMailRowHandlers({
       },
     );
     if (!targetMailboxId) return;
-    await new Promise<void>((resolve) => {
-      moveToMailboxMutate(
-        { messageIds: ids, targetMailboxId },
-        {
-          onSuccess: (_data, _input, snapshot) =>
-            showMoveToast("Archived", snapshot),
-          onError: (error) =>
-            toast(mailErrorMessage(error, "Failed to archive."), "error"),
-          onSettled: () => resolve(),
-        },
-      );
+    await moveToMailboxMutate({
+      messageIds: ids,
+      targetMailboxId,
+      onRemoved: (snapshot) => showMoveToast("Archived", snapshot),
+      onRemoveFailed: (error) =>
+        toast(mailErrorMessage(error, "Failed to archive."), "error"),
     });
   };
 
   const handleSwipeToggleStar = (messageId: string, flagged: boolean) => {
-    toggleFlaggedMutate(
-      { messageId, flagged: !flagged },
-      {
-        onError: (error) =>
-          toast(mailErrorMessage(error, "Failed to update message."), "error"),
-      },
-    );
+    toggleFlaggedMutate({ messageId, flagged: !flagged }).catch(tellUpdateFailed);
   };
 
   const canArchive = canArchiveFromMailboxRole(

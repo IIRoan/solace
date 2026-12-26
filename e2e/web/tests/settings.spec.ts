@@ -129,3 +129,19 @@ test("settings persist sealed across a reload; the shortcuts switch turns single
   await page.keyboard.press("w");
   await expect(viewButton("Week")).toHaveAttribute("aria-pressed", "true");
 });
+
+test("a mailbox the server cannot take keeps its form open with the typed name and the reason", async ({ page }) => {
+  const { email, password } = readFixture();
+  await signIn(page, email, password, "/mail");
+  await page.getByRole("button", { name: /^Account menu/ }).click();
+  await page.getByRole("menuitem", { name: /^Settings/ }).click();
+  const settings = page.getByRole("dialog", { name: "Mail settings" });
+  await settings.getByRole("option", { name: /^Mailboxes/ }).click();
+  await settings.getByRole("button", { name: "New mailbox" }).click();
+  const name = settings.getByRole("textbox", { name: "Mailbox name" });
+  const long = "Playwright mailbox ".repeat(20).trim();
+  await name.fill(long);
+  await settings.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(settings.getByRole("alert")).toContainText("characters or fewer");
+  await expect(name).toHaveValue(long);
+});
