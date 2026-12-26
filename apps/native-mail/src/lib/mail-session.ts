@@ -21,6 +21,7 @@ import { buildMailRuntime, type MailRuntime } from "./mail/mail-runtime";
 import { resealSavedMailKeys } from "./mail/mail-trust";
 import { clearSenderKeyCache } from "./mail/mail-sender-key";
 import { clearMailSettings } from "./mail/mail-settings-store";
+import { clearHiddenMailboxIds } from "./mail/hidden-mailboxes-store";
 import { clearMailListSettings } from "./mail/mail-list-settings-store";
 import {
   clearMailOfflineSnapshot,
@@ -207,6 +208,7 @@ export const MAIL_AUTH_LIFECYCLE: AuthLifecycle = {
       clearCachedPrivateKey(),
       clearMailSettings(),
       clearMailListSettings(),
+      clearHiddenMailboxIds(),
       clearMailOfflineSnapshot(),
       clearAttachmentCache(),
     ]);

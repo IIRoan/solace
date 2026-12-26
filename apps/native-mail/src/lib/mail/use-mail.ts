@@ -895,13 +895,13 @@ export function useSimpleLoginAliasAction(runtime: MailRuntime | undefined) {
 
 type UnsubscribeAction = Exclude<MailUnsubscribeTarget, { type: "https" }>;
 
-/** Tries the one-click POST, then the mailto command; each failure falls through to the next, and the last is thrown. */
+/** Tries the one-click POST, then the mailto command, and returns the one that worked; the last failure is thrown. */
 async function runUnsubscribeActions(
   runtime: MailRuntime,
   context: ReturnType<typeof resolveReceivingContext>,
   message: JmapEmailMessage,
   [target, ...rest]: UnsubscribeAction[],
-): Promise<void> {
+): Promise<UnsubscribeAction> {
   if (!target) throw new Error("This message can't be unsubscribed here.");
   try {
     if (target.type === "one-click") {
@@ -911,9 +911,10 @@ async function runUnsubscribeActions(
     } else {
       throw new Error("Could not find the address this message was sent to.");
     }
+    return target;
   } catch (error) {
     if (rest.length === 0) throw error;
-    await runUnsubscribeActions(runtime, context, message, rest);
+    return runUnsubscribeActions(runtime, context, message, rest);
   }
 }
 
@@ -922,7 +923,7 @@ export function useMailUnsubscribeAction(runtime: MailRuntime | undefined) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (message: JmapEmailMessage): Promise<"unsubscribed" | "opened"> => {
+    mutationFn: async (message: JmapEmailMessage): Promise<"unsubscribed" | "requested" | "opened"> => {
       if (!runtime) throw new Error("Your mailbox is not connected.");
       const context = resolveReceivingContext(runtime, message);
       const unsubscribe = getMailUnsubscribe(message, { allowOneClick: true, allowMailto: context !== null });
@@ -938,7 +939,8 @@ export function useMailUnsubscribeAction(runtime: MailRuntime | undefined) {
         (target): target is UnsubscribeAction =>
           target.type !== "https" && unsubscribeAddress(runtime.identities, message, target) === named,
       );
-      await runUnsubscribeActions(runtime, context, message, actions);
+      const used = await runUnsubscribeActions(runtime, context, message, actions);
+      if (used.type === "mailto" && used.general) return "requested";
       await runtime.client
         .setMessageKeyword(runtime.session, message.id, MAIL_UNSUBSCRIBED_KEYWORD, true)
         .catch(() => undefined);
