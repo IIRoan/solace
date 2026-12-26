@@ -24,6 +24,7 @@ const onCancel = jest.fn();
 
 function Settings() {
   const [open, setOpen] = useState(true);
+  const [listed, setListed] = useState(true);
   return (
     <>
       <SettingsDialog open={open} onOpenChange={setOpen} title="Settings">
@@ -42,6 +43,21 @@ function Settings() {
         >
           Delete
         </button>
+        {listed ? (
+          <button
+            type="button"
+            onClick={() =>
+              confirmActionToast({
+                id: "delete-category",
+                title: "Delete “Trips”?",
+                confirmLabel: "Delete category",
+                onConfirm: () => setListed(false),
+              })
+            }
+          >
+            Delete Trips
+          </button>
+        ) : null}
       </SettingsDialog>
       <ConfirmActionHost />
     </>
@@ -111,4 +127,11 @@ it("stays until the action is done, and leaves Settings open", async () => {
   await settle();
   expect(dialogs()).toEqual(["Settings"]);
   expect(onConfirm).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the keyboard in Settings when the action removed the button that asked", async () => {
+  await press("Delete Trips");
+  await press("Delete category");
+  expect(dialogs()).toEqual(["Settings"]);
+  expect(document.activeElement?.getAttribute("role")).toBe("dialog");
 });

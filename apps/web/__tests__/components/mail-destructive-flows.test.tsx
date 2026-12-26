@@ -243,7 +243,7 @@ describe("mailbox manager", () => {
 });
 
 describe("contacts", () => {
-  it("asks in the toaster before removing a contact", async () => {
+  it("asks before removing a contact", async () => {
     act(() => root.render(<ContactsSettingsPanel goBack={jest.fn()} />));
 
     act(() => button("ada@example.com").click());

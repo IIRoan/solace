@@ -15,13 +15,18 @@ export type ConfirmActionToastOptions = {
   onCancel?: () => void;
 };
 
-type ConfirmRequest = { options: ConfirmActionToastOptions; opener: Element | null };
+type ConfirmRequest = {
+  options: ConfirmActionToastOptions;
+  opener: HTMLElement | null;
+  surface: HTMLElement | null;
+};
 
 let openPrompt: ((request: ConfirmRequest) => void) | null = null;
 
 /** Asks in a dialog over whatever is open, Settings included, whose focus trap keeps the keyboard out of the toaster. */
 export function confirmActionToast(options: ConfirmActionToastOptions): void {
-  openPrompt?.({ options, opener: document.activeElement });
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  openPrompt?.({ options, opener, surface: opener?.closest<HTMLElement>('[role="dialog"]') ?? null });
 }
 
 /** Shows what `confirmActionToast` asks; mounted once for the signed-in app. */
@@ -41,7 +46,7 @@ export function ConfirmActionHost() {
   }, []);
 
   if (!request) return null;
-  const { options, opener } = request;
+  const { options, opener, surface } = request;
 
   const cancel = () => {
     if (pending) return;
@@ -68,7 +73,9 @@ export function ConfirmActionHost() {
         title={options.title}
         description={options.description}
         onCloseAutoFocus={() => {
-          if (opener instanceof HTMLElement) opener.focus();
+          opener?.focus();
+          // The action may have removed or disabled that button; the keyboard then stays in the dialog it was in.
+          if (document.activeElement === document.body) surface?.focus();
         }}
       >
         <PaletteButton disabled={pending} onClick={cancel}>

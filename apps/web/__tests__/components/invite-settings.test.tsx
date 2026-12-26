@@ -80,7 +80,7 @@ describe("InviteSettings", () => {
     container.remove();
   });
 
-  it("asks in the toaster before revoking an invite and restores focus on cancel", async () => {
+  it("asks before revoking an invite and restores focus on cancel", async () => {
     await act(async () => {
       root.render(<InviteSettings goBack={() => {}} />);
     });
