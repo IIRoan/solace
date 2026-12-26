@@ -58,11 +58,10 @@ function isStaticSpacer(src: string): boolean {
 }
 
 function isTrackingPixel(img: Element, src: string): boolean {
-  const width = pixelSize(img, "width");
-  const height = pixelSize(img, "height");
-  const tiny = (width !== null && width <= 2) || (height !== null && height <= 2);
-  // A hidden picture with a class or id can be one a media query shows on phones.
-  const hidden = HIDDEN_STYLE.test(img.getAttribute("style") ?? "") && !img.className && !img.id && isRemoteUrl(src);
+  const sizes = [pixelSize(img, "width"), pixelSize(img, "height")];
+  const tiny = sizes.some((size) => size !== null && size > 0 && size <= 2);
+  // A hidden or zero-size picture with a class or id can be one a media query shows on phones.
+  const hidden = (sizes.includes(0) || HIDDEN_STYLE.test(img.getAttribute("style") ?? "")) && !img.className && !img.id && isRemoteUrl(src);
   return (tiny || hidden) && !isStaticSpacer(src);
 }
 

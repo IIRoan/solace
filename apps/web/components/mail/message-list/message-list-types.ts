@@ -1,3 +1,4 @@
+import type { MailFileSearch } from "@workspace/calendar-client/use-mail-files";
 import type { KnownMailFiles, TimeFormat } from "@workspace/calendar-core";
 import type { JmapEmailMessage, JmapMailbox, LabelDef } from "@/lib/mail/types";
 
@@ -17,6 +18,7 @@ export type MessageListPaginationState = {
   /** The last page could not be read, so the list asks again when it is scrolled and not by itself. */
   loadMoreFailed?: boolean;
   onLoadMore?: () => void;
+  fileSearch?: MailFileSearch;
 };
 
 export type MessageListThreadUiState = {

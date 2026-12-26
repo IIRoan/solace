@@ -4,7 +4,7 @@ import {
   type TitleIndexShardPayload,
   buildMailBodyExcerpt,
   collectOwnMailAddresses,
-  hasDecryptedFile,
+  decryptedMailHasFile,
   messageHasVisibleAttachments,
   collectPrivateMailTitles,
   parsePrivateSearchCoverage,
@@ -125,7 +125,7 @@ async function messageBodyExcerpt(
     message,
     config: null,
   });
-  return { body: buildMailBodyExcerpt(decrypted), hasFile: hasDecryptedFile(decrypted.attachments) };
+  return { body: buildMailBodyExcerpt(decrypted), hasFile: decryptedMailHasFile(decrypted) };
 }
 
 async function loadMailVault(accountId: string, client: StalwartJmapClient, session: JmapSession): Promise<void> {

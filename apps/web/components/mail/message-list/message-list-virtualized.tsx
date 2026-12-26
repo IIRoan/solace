@@ -2,7 +2,8 @@
 
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { AppLoadingState } from "@workspace/ui/components/ui";
+import { MAIL_FILE_SEARCH_OLDER, mailFileSearchText } from "@workspace/calendar-client/use-mail-files";
+import { AppLoadingState, Button } from "@workspace/ui/components/ui";
 import { useIsMobile } from "@workspace/ui/hooks";
 import { cn } from "@workspace/ui/lib/utils";
 import { MessageListDayHeader, MessageListRow } from "./message-list-row";
@@ -56,7 +57,7 @@ export function MessageListVirtualized({
 }: MessageListVirtualizedProps) {
   "use no memo";
   const { selectedMessageId, selectedIds, onToggleSelect } = interaction;
-  const { hasMore, isLoadingMore, loadMoreFailed, onLoadMore } = pagination;
+  const { hasMore, isLoadingMore, loadMoreFailed, onLoadMore, fileSearch } = pagination;
   const scrollRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
   const rowHeight = isMobile ? MOBILE_ROW_HEIGHT : ROW_HEIGHT;
@@ -74,7 +75,7 @@ export function MessageListVirtualized({
   const virtualItems = virtualizer.getVirtualItems();
   const lastIndex = virtualItems[virtualItems.length - 1]?.index;
   const nearEnd = lastIndex !== undefined && lastIndex >= items.length - 5;
-  const canLoadMore = hasMore && !isLoadingMore && Boolean(onLoadMore);
+  const canLoadMore = hasMore && !isLoadingMore && !fileSearch?.isReading && !fileSearch?.isPaused && Boolean(onLoadMore);
   const loadMore = useEffectEvent(() => onLoadMore?.());
 
   // A filter can leave a page too short to scroll, even when more mail is available.
@@ -156,9 +157,17 @@ export function MessageListVirtualized({
           );
         })}
       </div>
-      {hasMore && isLoadingMore && (
+      {((hasMore && isLoadingMore) || fileSearch?.isReading) && (
         <div className="flex items-center justify-center py-4">
-          <AppLoadingState variant="inline" text="Loading more messages…" />
+          <AppLoadingState variant="inline" text={fileSearch?.isReading ? "Looking for attachments…" : "Loading more messages…"} />
+        </div>
+      )}
+      {hasMore && !isLoadingMore && fileSearch?.isPaused && (
+        <div className="flex flex-col items-center gap-3 p-4 text-center">
+          <p className="text-sm text-muted-foreground">{mailFileSearchText(fileSearch.listed)}</p>
+          <Button variant="secondary" size="sm" onClick={fileSearch.searchOlder}>
+            {MAIL_FILE_SEARCH_OLDER}
+          </Button>
         </div>
       )}
     </div>

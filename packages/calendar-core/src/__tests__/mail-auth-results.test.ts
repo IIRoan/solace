@@ -70,6 +70,17 @@ describe("mail auth results", () => {
     }
   });
 
+  it("separates words only at a space, tab or line break", () => {
+    const { dkimDomains } = parseAuthResults("mx.solace.test; dkim=pass header.i=@one.example\u00a0two.example");
+    expect(dkimDomains).toEqual(["one.example\u00a0two.example"]);
+    expect(parseAuthResults("mx.solace.test;\r\n\tdkim=pass\r\n header.i=@one.example").dkimDomains).toEqual(["one.example"]);
+  });
+
+  it("shows a neutral DKIM result only when there is no other", () => {
+    expect(parseAuthResults("mx; dkim=neutral header.d=a.example; dkim=pass header.d=b.example").dkim).toBe("pass");
+    expect(parseAuthResults("mx; dkim=neutral header.d=a.example").dkim).toBe("none");
+  });
+
   it("says nothing for a header it cannot read to the end, or one with two DMARC results", () => {
     expect(hasAuthResults(parseAuthResults(`mx.solace.test; ${DMARC_PASS}; dkim=pass header.i="x`))).toBe(false);
     expect(hasAuthResults(parseAuthResults(`mx.solace.test; ${DMARC_PASS}; spf=pass (x`))).toBe(false);

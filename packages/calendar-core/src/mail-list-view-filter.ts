@@ -19,8 +19,8 @@ type FilterableMailMessage = {
   bodyStructure?: JmapBodyStructure;
 };
 
-/** Whether each encrypted message this device has read holds a file, by message id. */
-export type KnownMailFiles = ReadonlyMap<string, boolean>;
+/** Whether each encrypted message this device has read holds a file, by message id; undefined when it did not open. */
+export type KnownMailFiles = ReadonlyMap<string, boolean | undefined>;
 
 /** Encrypted mail stays in an attachment filter until this device has read that it holds no file. */
 export function mayHoldMailFile(message: Omit<FilterableMailMessage, "keywords">, files?: KnownMailFiles): boolean {

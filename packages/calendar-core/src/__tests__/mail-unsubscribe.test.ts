@@ -110,6 +110,34 @@ describe("getMailUnsubscribe", () => {
     }
   });
 
+  it("keeps the list's words when the signer and the address share a registered domain", () => {
+    const first = (signer: string, urls: string[]) =>
+      getMailUnsubscribe(
+        listMessage({
+          "header:Authentication-Results:asRaw:all": [`mx.solace.test; dkim=pass header.d=${signer}`],
+          "header:List-Unsubscribe:asURLs": urls,
+          "header:List-Unsubscribe-Post:asText": null,
+        }),
+        ALL,
+      )?.targets[0];
+    const words = { subject: "stop 123" };
+    expect(first("mail.shop.example", ["mailto:leave@shop.example?subject=stop%20123"])).toMatchObject(words);
+    expect(first("mail.shop.co.uk", ["mailto:leave@lists.shop.co.uk?subject=stop%20123"])).toMatchObject(words);
+    for (const [signer, domain] of [
+      ["shop.co.uk", "other.co.uk"],
+      ["co.uk", "other.co.uk"],
+      ["one.github.io", "two.github.io"],
+      ["mail.shop.example", "shop.invalid"],
+    ] as const) {
+      const mailto = `mailto:leave@${domain}?subject=stop%20123`;
+      expect(first(signer, [mailto])).toMatchObject({ type: "mailto", subject: "Unsubscribe", general: true });
+      expect(first(signer, [mailto, "https://page.example/u"])).toEqual({ type: "https", url: "https://page.example/u" });
+      expect(first(signer, [`mailto:id7@${domain}?subject=unsubscribe`, "https://page.example/u"])).toEqual({
+        type: "mailto", to: `id7@${domain}`, subject: "Unsubscribe", body: "Please unsubscribe me.",
+      });
+    }
+  });
+
   it("shares SimpleLogin's done keyword", () => {
     expect(MAIL_UNSUBSCRIBED_KEYWORD).toBe(SIMPLELOGIN_DONE_KEYWORD);
   });

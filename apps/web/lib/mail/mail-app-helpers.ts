@@ -7,6 +7,7 @@ import {
   mergeMailMessagePreservingKeywords,
   type MailKeywordGuard,
   sealOutgoingMessageBody,
+  ATTACHMENT_SNIFF_BYTES,
   sniffAttachmentPreviewType,
   MAIL_KEY_CONTINUITY_ENABLED,
   type JmapAttachmentInput,
@@ -208,7 +209,7 @@ export function createAttachmentBlobLoader() {
   return load;
 }
 
-/** A page URL to a file never carries the type its sender declared, which could make it an active document here. */
+/** Files are handed to the page without the type their sender declared. */
 const UNTYPED_FILE = "application/octet-stream";
 
 async function resolveAttachmentBlob(input: {
@@ -293,7 +294,7 @@ export async function buildAttachmentPreviewBlob(
   kind: Exclude<MailAttachmentPreviewKind, "text">,
   blob: Blob,
 ): Promise<Blob> {
-  const type = sniffAttachmentPreviewType(kind, new Uint8Array(await blob.slice(0, 16).arrayBuffer()));
+  const type = sniffAttachmentPreviewType(kind, new Uint8Array(await blob.slice(0, ATTACHMENT_SNIFF_BYTES).arrayBuffer()));
   if (!type) throw new Error("The attachment is not a picture or PDF.");
   return blob.slice(0, blob.size, type);
 }

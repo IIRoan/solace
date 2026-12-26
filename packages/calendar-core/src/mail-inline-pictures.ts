@@ -56,12 +56,13 @@ export function readCidNames(html: string): Set<string> {
 
 /** Only raster formats every browser draws, read from the bytes, so nothing active or mislabelled reaches the page. */
 export function rasterImageType({ content, mimeType }: PictureFile): string | null {
-  const start = String.fromCharCode(...content.subarray(0, 12));
+  const start = String.fromCharCode(...content.subarray(0, 32));
   if (start.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
   if (start.startsWith("\xff\xd8\xff")) return "image/jpeg";
   if (/^GIF8[79]a/.test(start)) return "image/gif";
   if (/^RIFF[\s\S]{4}WEBP/.test(start)) return "image/webp";
-  if (/^[\s\S]{4}ftypavi[fs]/.test(start)) return "image/avif";
+  // `mif1` names any HEIF picture, so its list of compatible brands must name AVIF.
+  if (/^[\s\S]{4}ftyp(?:avi[fs]|mif1[\s\S]{4}(?:[\s\S]{4})*?avi[fs])/.test(start)) return "image/avif";
   return start.startsWith("BM") && /^image\/(?:x-ms-|x-)?bmp$/.test(mimeType) ? "image/bmp" : null;
 }
 

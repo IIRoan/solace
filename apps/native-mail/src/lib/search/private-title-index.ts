@@ -1,7 +1,7 @@
 import {
   buildMailBodyExcerpt,
   collectPrivateMailTitles,
-  hasDecryptedFile,
+  decryptedMailHasFile,
   messageHasVisibleAttachments,
   withPrivateSearchBodyCoverage,
   type PrivateSearchCoverage,
@@ -74,7 +74,7 @@ async function messageBodyExcerpt(
       text: decrypted.plaintext,
       html: decrypted.html,
     }),
-    hasFile: hasDecryptedFile(decrypted.attachments),
+    hasFile: decryptedMailHasFile(decrypted),
   };
 }
 

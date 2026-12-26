@@ -89,11 +89,14 @@ export function resolveAttachmentPreviewKind(input: {
   return null;
 }
 
+/** How much of a file's start `sniffAttachmentPreviewType` reads; PDF readers accept the marker anywhere in it. */
+export const ATTACHMENT_SNIFF_BYTES = 1024;
+
 /** The type a picture or PDF preview may be shown as, read from the file's own bytes; null when they are no such file. */
 export function sniffAttachmentPreviewType(
   kind: Exclude<MailAttachmentPreviewKind, "text">,
   content: Uint8Array,
 ): string | null {
   if (kind === "image") return rasterImageType({ content, mimeType: "image/bmp" });
-  return String.fromCharCode(...content.subarray(0, 5)) === "%PDF-" ? "application/pdf" : null;
+  return String.fromCharCode(...content.subarray(0, ATTACHMENT_SNIFF_BYTES)).includes("%PDF-") ? "application/pdf" : null;
 }

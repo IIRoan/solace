@@ -11,7 +11,7 @@ export type MailAuthResult = {
   dmarcPolicy: string | null;
 };
 
-/** Raw, because the server's text form also decodes encoded words, even inside a quoted value. */
+/** The header as the server wrote it, without decoding. */
 export const AUTH_RESULTS_JMAP_PROPERTY = "header:Authentication-Results:asRaw:all";
 
 export type MailAuthResultsFields = {
@@ -38,7 +38,7 @@ export function getTrustedAuthResultsHeader(
 type AuthClause = { method: string; result: string; properties: Map<string, string> };
 
 /** White space, a comment, a separator or a word, whose quoted parts may hold any of them. */
-const AUTH_TOKEN = /^(?:\s+|\((?:[^()\\]|\\[\s\S])*\)|;|(?:"(?:[^"\\]|\\[\s\S])*"|[^\s();"\\])+)/;
+const AUTH_TOKEN = /^(?:[ \t\r\n]+|\((?:[^()\\]|\\[\s\S])*\)|;|(?:"(?:[^"\\]|\\[\s\S])*"|[^ \t\r\n();"\\])+)/;
 
 /** The checks of one header (RFC 8601); a header that does not parse to its end says nothing. */
 function readAuthClauses(header: string): AuthClause[] {
@@ -49,7 +49,7 @@ function readAuthClauses(header: string): AuthClause[] {
     if (!token) return [];
     rest = rest.slice(token.length);
     if (token === ";") segments.push([]);
-    else if (!/^[\s(]/.test(token)) segments.at(-1)?.push(token);
+    else if (!/^[ \t\r\n(]/.test(token)) segments.at(-1)?.push(token);
   }
   // The first segment names the server that did the checks.
   return segments.slice(1).flatMap(([check = "", ...words]) => {
@@ -81,7 +81,7 @@ export function parseAuthResults(header: string | null | undefined): MailAuthRes
   const status = (clause: AuthClause | undefined) => AUTH_STATUSES[clause?.result ?? ""] ?? "none";
   return {
     spf: spf?.result === "softfail" || spf?.result === "neutral" ? "fail" : status(spf),
-    dkim: status(dkim[0]),
+    dkim: status(dkim.find(({ result }) => result !== "neutral") ?? dkim[0]),
     dmarc: others.length > 0 || dmarc?.result === "bestguesspass" ? "unknown" : status(dmarc),
     dkimDomains: dkim.flatMap(({ result, properties }) => {
       const signer = properties.get("header.d") ?? properties.get("header.i");

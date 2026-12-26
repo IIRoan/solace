@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import React, { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { clearMailSendAttempts, MAIL_UNSUBSCRIBED_KEYWORD, type MailKeywordEdit } from "@workspace/calendar-core";
+import { clearMailSendAttempts, MAIL_UNSUBSCRIBE_LABELS, MAIL_UNSUBSCRIBED_KEYWORD, type MailKeywordEdit } from "@workspace/calendar-core";
 import { toast } from "@workspace/ui/lib/toast";
 import { useMailUnsubscribeAction } from "@/hooks/use-mail-unsubscribe-action";
 import type { ActiveMailboxState } from "@/lib/mail/mail-app-helpers";
@@ -114,6 +114,15 @@ describe("useMailUnsubscribeAction", () => {
     expect(patchMessageKeyword).toHaveBeenCalledWith(expect.objectContaining({ id: "opaque-list-mail" }), MAIL_UNSUBSCRIBED_KEYWORD, true);
     expect(tracked).toEqual([[{ messageId: "opaque-list-mail", keyword: MAIL_UNSUBSCRIBED_KEYWORD, enabled: true }]]);
     expect(setMessageKeyword).toHaveBeenCalledWith(mailbox.session, "opaque-list-mail", MAIL_UNSUBSCRIBED_KEYWORD, true);
+  });
+
+  it("does not call a general request unsubscribed", async () => {
+    await act(async () => run(listMessage(["mailto:leave@other.example?subject=stop%20123"])));
+
+    expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({ to: ["leave@other.example"], subject: "Unsubscribe" });
+    expect(toast.success).toHaveBeenCalledWith(MAIL_UNSUBSCRIBE_LABELS.requested, expect.anything());
+    expect(patchMessageKeyword).not.toHaveBeenCalled();
+    expect(setMessageKeyword).not.toHaveBeenCalled();
   });
 
   it("sends the mailto command from the plus address on the list", async () => {

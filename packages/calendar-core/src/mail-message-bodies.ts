@@ -187,6 +187,11 @@ export function hasDecryptedFile(attachments: readonly ListedFile[] | null | und
   return attachments?.some((file) => !file.shownInline && !file.unlisted && !isPgpAttachment(file)) ?? false;
 }
 
+/** Mail that opened but could not be parsed may hold a file, so it counts as if it does. */
+export function decryptedMailHasFile(mail: { rawMimeFallback?: boolean; attachments?: readonly ListedFile[] | null }): boolean {
+  return mail.rawMimeFallback === true || hasDecryptedFile(mail.attachments);
+}
+
 /** A sealed draft no editor may open: one it cannot read, or one that is only files, which would be saved over empty. */
 export function isUneditableDraft(draft: {
   rawMimeFallback?: boolean;

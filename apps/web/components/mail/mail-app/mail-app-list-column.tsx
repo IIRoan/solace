@@ -18,7 +18,7 @@ import { MailSearchSuggestions } from "@/components/mail/mail-search-suggestions
 import { NextEventCard } from "@/components/workspace/next-event-card";
 import { ConnectionStatusCard } from "@/components/workspace/connection-status-card";
 import { SignOutPrompt, useSignOutPrompt } from "@/components/workspace/sign-out-prompt";
-import { useDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
+import { useKnownMailFiles } from "@workspace/calendar-client/use-mail-files";
 import { useListsHref } from "@/hooks/use-lists";
 import { applyMailListViewFilter } from "@/components/mail/mail-app-list-chrome-state";
 import type { MailAppContentController } from "@/components/mail/use-mail-app-content-controller";
@@ -261,6 +261,7 @@ export function MailAppListColumn({
     searchActive,
     searchUiActive,
     searchCoverageText,
+    fileSearch,
     searchIssues,
     isSearchDebouncing,
     showSearchLoadingState,
@@ -305,7 +306,7 @@ export function MailAppListColumn({
   const { requestSignOut, signOutPrompt } = useSignOutPrompt(() => {
     void handleSignOut().catch((error) => log.error("Failed to sign out", error));
   });
-  const decryptedFiles = useDecryptedMailFiles();
+  const decryptedFiles = useKnownMailFiles();
   const suggestions = useSearchSuggestionsOpen(searchUiActive);
   useSearchNoticeToasts(searchCoverageText, searchIssues, isSearchDebouncing);
 
@@ -488,6 +489,7 @@ export function MailAppListColumn({
                 hasMore={searchActive ? false : hasMoreMessages}
                 isLoadingMore={isLoadingMore}
                 loadMoreFailed={loadMoreFailed}
+                fileSearch={fileSearch}
                 showLabelChips={listSettings.showLabelChipsInList}
                 threadExpandEnabled={listSettings.threadExpandInList}
                 preserveMessageOrder={searchActive}

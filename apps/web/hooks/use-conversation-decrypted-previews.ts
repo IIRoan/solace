@@ -1,16 +1,16 @@
 "use client";
 
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import {
-  mayHoldMailFile,
-  messageHasVisibleAttachments,
-  runTasksWithConcurrencyLimit,
-  type KnownMailFiles,
+  decryptedMailHasFile,
   type MailDemoConfig,
 } from "@workspace/calendar-core";
 import { limitMailDisplayContent } from "@workspace/calendar-core/mail-mime-limits";
 import { createLogger } from "@workspace/logger";
-import { noteDecryptedMailFiles, useDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
+import { noteMailFiles, useListedMailFiles as useListedFiles } from "@workspace/calendar-client/use-mail-files";
+import { getActiveE2eeSession } from "@/lib/e2ee-session";
+import { isPrivateContentIndexEnabled } from "@/lib/search/private-index-flags";
+import { loadPrivateTitleIndex } from "@/lib/search/private-title-index";
 import { decryptMessageForCompose } from "@/lib/mail/decrypt-message-for-compose";
 import {
   buildMailPreviewSnippet,
@@ -77,6 +77,11 @@ async function loadMessageForPreview(input: {
   });
 }
 
+function isPgpMail(message: JmapEmailMessage): boolean {
+  const encryption = classifyMessageEncryption(message);
+  return encryption === "inline_pgp" || encryption === "pgp_mime";
+}
+
 async function resolveDecryptedPreview(input: {
   message: JmapEmailMessage;
   client: StalwartJmapClient;
@@ -85,9 +90,8 @@ async function resolveDecryptedPreview(input: {
   queryClient: ReturnType<typeof useQueryClient>;
 }): Promise<ConversationMessageContent> {
   const fullMessage = await loadMessageForPreview(input);
-  const encryption = classifyMessageEncryption(fullMessage);
 
-  if (encryption === "inline_pgp" || encryption === "pgp_mime") {
+  if (isPgpMail(fullMessage)) {
     try {
       const decrypted = await decryptMessageForCompose({
         client: input.client,
@@ -95,7 +99,7 @@ async function resolveDecryptedPreview(input: {
         message: fullMessage,
         config: input.config,
       });
-      noteDecryptedMailFiles(input.queryClient, input.message.id, decrypted.attachments);
+      noteMailFiles(input.queryClient, new Map([[input.message.id, decryptedMailHasFile(decrypted)]]));
       return { ...decrypted, ...limitMailDisplayContent(decrypted) };
     } catch {
       log.warn("Failed to decrypt conversation preview", {
@@ -188,34 +192,25 @@ export function useConversationDecryptedPreviews(
   return { previews, attachments, loading };
 }
 
-/** Reads the encrypted mail of a list that asks for files, a few at a time, so each message stays only if it holds one. */
+/** Which encrypted mail of a list that asks for files holds one. */
 export function useListedMailFiles(
   mailbox: { client: StalwartJmapClient; session: JmapSession } | null,
   messages: JmapEmailMessage[],
   enabled: boolean,
-): KnownMailFiles {
+) {
   const queryClient = useQueryClient();
-  const files = useDecryptedMailFiles();
-  const sealed = enabled
-    ? messages.filter((message) => mayHoldMailFile(message) && !messageHasVisibleAttachments(message))
-    : [];
-  useQuery({
-    queryKey: mailQueryKeys.listedFiles(sealed.map((message) => message.id)),
-    enabled: mailbox !== null && sealed.length > 0,
-    staleTime: Infinity,
-    retry: false,
-    queryFn: async ({ signal }) => {
+  return useListedFiles({
+    messages,
+    enabled: enabled && mailbox !== null,
+    readIndex: async () => {
+      const accountId = isPrivateContentIndexEnabled() ? getActiveE2eeSession()?.userId : undefined;
+      return accountId ? (await loadPrivateTitleIndex(accountId)).documents : [];
+    },
+    readFile: async (message) => {
       if (!mailbox) throw new Error("Mail session not available");
-      const known = queryClient.getQueryData<KnownMailFiles>(mailQueryKeys.decryptedFiles());
-      await runTasksWithConcurrencyLimit(
-        sealed.map((message) => async () => {
-          if (signal.aborted || known?.has(message.id)) return;
-          await resolveDecryptedPreview({ message, ...mailbox, config: null, queryClient }).catch(() => undefined);
-        }),
-        2,
-      );
-      return null;
+      const fullMessage = await loadMessageForPreview({ message, ...mailbox, queryClient });
+      if (!isPgpMail(fullMessage)) throw new Error("Mail cannot be opened");
+      return decryptedMailHasFile(await decryptMessageForCompose({ ...mailbox, message: fullMessage, config: null }));
     },
   });
-  return files;
 }

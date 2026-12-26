@@ -165,11 +165,15 @@ describe("prepareMailReader trackers", () => {
         '<img src="https://open.example/a.gif?id=7" width="0" height="0">' +
         '<img src="https://open.example/b.gif?id=7" style="color:red; display:none !important">' +
         '<img src="https://open.example/c.gif?id=7" style="visibility:hidden">' +
-        '<img class="phone" src="https://cdn.example/phone.png" style="display:none">',
+        '<img class="phone" src="https://cdn.example/phone.png" style="display:none">' +
+        '<img class="wide" src="https://cdn.example/wide.png" width="0" height="0">' +
+        '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="0" height="20">',
       { blockTrackingPixels: true },
     );
     expect(html).not.toMatch(/mailtrack|open\.example/);
     expect(html).toContain("phone.png");
+    expect(html).toContain("wide.png");
+    expect(html).toContain("data:image/gif");
     expect(analysis.trackers).toEqual({ count: 5, hosts: ["mailtrack.io", "open.example"] });
   });
 

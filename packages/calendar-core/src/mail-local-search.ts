@@ -108,13 +108,16 @@ export function searchIndexedMailbox(
   const conditions = (input.conditions ?? [])
     .filter(hasIndexStageFields)
     .map((condition) => toIndexStageCondition(condition, input.timezone));
+  const fileConditions = (input.conditions ?? []).filter((condition) => condition.hasAttachment);
   const matching = documents.filter(
     (document) =>
       document.source === "mail" &&
       document.mailboxIds?.includes(input.mailboxId) &&
       conditions.every(
         (condition) => matchesIndexFields(document, condition) !== condition.negated,
-      ),
+      ) &&
+      // Known files are checked before the limit, so newer mail without one never crowds out a match.
+      fileConditions.every(({ negated }) => document.hasFile !== Boolean(negated)),
   );
   const text = input.text?.trim();
   const ranked = text

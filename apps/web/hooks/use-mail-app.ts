@@ -75,7 +75,7 @@ import {
   isSealedMailboxName,
   openMailboxNames,
 } from "@workspace/calendar-core";
-import { noteDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
+import { noteMailFiles } from "@workspace/calendar-client/use-mail-files";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
 import { toast } from "@workspace/ui/lib/toast";
@@ -160,7 +160,7 @@ import {
 import type { InlineImageUpload } from "@/components/mail/rich-text-editor";
 import { readMailComposeSettings } from "@/lib/mail/compose-settings";
 import { resolveQuickReply } from "@/lib/mail/quick-reply";
-import { getEmbeddedImagesSizeError, selfCopyWithEmbeddedImages } from "@workspace/calendar-core";
+import { getEmbeddedImagesSizeError, hasDecryptedFile, selfCopyWithEmbeddedImages } from "@workspace/calendar-core";
 import { announceHeldSend } from "@/lib/mail/held-send-toast";
 import { prepareOutgoingImageFiles } from "@/lib/mail/strip-image-metadata";
 import { MAILBOX_MESSAGES_PAGE_SIZE } from "@/lib/mail/mail-pagination";
@@ -1144,7 +1144,7 @@ export function useMailApp() {
             html: shown.html,
             attachments: attachments ?? [],
           });
-          noteDecryptedMailFiles(queryClient, selectedMessage.id, attachments);
+          noteMailFiles(queryClient, new Map([[selectedMessage.id, hasDecryptedFile(attachments)]]));
         }
         setSelectedMessageDecryptedHtml(shown.html);
         setSelectedMessagePlaintext(shown.text);
@@ -3587,7 +3587,7 @@ export function useMailApp() {
     retryMessageBody,
     loadConversationThread,
     setSelectedConversationMessageId: handleSelectConversationMessageId,
-    selectedMessagePlaintext,
+    selectedMessagePlaintext: readableParts.text ?? selectedMessagePlaintext,
     selectedMessageDecryptedHtml: readableParts.html ?? selectedMessageDecryptedHtml,
     selectedMessageDecryptedAttachments: selectedMessageDecryptedAttachments ?? readableParts.attachments,
     attachmentPreview,

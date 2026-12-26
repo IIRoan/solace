@@ -1,3 +1,4 @@
+import { getDomain } from "tldts";
 import { getEmailDomain } from "./mail-addresses";
 import {
   getTrustedAuthResultsHeader,
@@ -24,7 +25,7 @@ export const MAIL_UNSUBSCRIBED_KEYWORD = SIMPLELOGIN_DONE_KEYWORD;
 
 export type MailUnsubscribeTarget =
   | { type: "one-click"; url: string }
-  | { type: "mailto"; to: string; subject: string; body: string }
+  | { type: "mailto"; to: string; subject: string; body: string; /** The list's own words were left out. */ general?: true }
   | { type: "https"; url: string };
 
 export type MailUnsubscribe = { targets: MailUnsubscribeTarget[]; host: string | null };
@@ -43,6 +44,11 @@ function publicHttpsHost(url: string): string | null {
   }
   // Resolvers read a numeric last label as an IPv4 literal (`127.1`, `0x7f.1`); no real TLD is numeric.
   return /^(?:0x[0-9a-f]*|\d+)$/i.test(host.slice(host.lastIndexOf(".") + 1)) ? null : host;
+}
+
+/** The domain someone registered, never a suffix many share such as co.uk or github.io. */
+function registeredDomain(host: string): string | null {
+  return getDomain(host, { allowPrivateDomains: true });
 }
 
 /** RFC 2369/8058 targets in the order to try, only for DKIM-passing mail that is not a SimpleLogin forward. */
@@ -72,13 +78,17 @@ export function getMailUnsubscribe(
       const to = draft?.to[0];
       if (!draft || !to || draft.to.length + draft.cc.length + draft.bcc.length !== 1) continue;
       // Only a signer writing to its own domain chooses the words sent in the user's name.
-      const domain = getEmailDomain(to) ?? "";
-      const own = dkimDomains.some((signer) => domain === signer || domain.endsWith(`.${signer}`));
+      const domain = registeredDomain(getEmailDomain(to) ?? "");
+      const own = domain !== null && dkimDomains.some((signer) => registeredDomain(signer) === domain);
+      const general = !own && [draft.subject, draft.body].some((words) => !/^(?:unsubscribe)?$/i.test(words.trim()));
+      // Without its own words the list may not know whom to remove, so its page comes first.
+      if (general && https) break;
       targets.push({
         type: "mailto",
         to,
         subject: (own && draft.subject) || "Unsubscribe",
         body: (own && draft.body.trim()) || "Please unsubscribe me.",
+        ...(general ? { general } : {}),
       });
       break;
     }
@@ -99,6 +109,7 @@ export const MAIL_UNSUBSCRIBE_LABELS = {
   action: "Unsubscribe",
   pending: "Unsubscribing…",
   done: "Unsubscribed",
+  requested: "Unsubscribe request sent. The sender may still ask you to confirm.",
   failed: "Couldn't unsubscribe. Try again.",
   openPage: "Open page",
 } as const;

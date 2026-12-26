@@ -58,6 +58,17 @@ export function isCompleteArmoredPgpMessage(
   );
 }
 
+/** One complete armored message with readable text around it, as inline-PGP replies and footers leave it. */
+export function splitEmbeddedPgp(
+  text: string | null | undefined,
+): { armored: string; before: string; after: string } | null {
+  const [before = "", rest, ...moreStarts] = (text ?? "").split(PGP_MESSAGE_BEGIN);
+  const [armor, after, ...moreEnds] = (rest ?? "").split(PGP_MESSAGE_END);
+  if (armor === undefined || after === undefined || moreStarts.length + moreEnds.length > 0) return null;
+  if (before.includes(PGP_MESSAGE_END) || !(before.trim() || after.trim())) return null;
+  return { armored: PGP_MESSAGE_BEGIN + armor + PGP_MESSAGE_END, before, after };
+}
+
 export async function resolveLayerSignatureVerificationState(input: {
   signatures: PgpSignatureVerification[] | undefined;
   hasVerificationKey: boolean;

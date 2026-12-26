@@ -113,6 +113,17 @@ describe("useMailUnsubscribeAction", () => {
     expect(cachedKeyword()).toBe(true);
   });
 
+  it("does not call a general request unsubscribed", async () => {
+    let outcome: string | null = null;
+    await act(async () => {
+      outcome = await run({ ...message, "header:List-Unsubscribe:asURLs": ["mailto:leave@other.example?subject=stop%20123"] });
+    });
+    expect(outcome).toBe("requested");
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(setMessageKeyword).not.toHaveBeenCalled();
+    expect(cachedKeyword()).toBeUndefined();
+  });
+
   it("accepts a redirect answer without following it to an unchecked host", async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 307, type: "default" });
     await act(async () => run(message));

@@ -51,6 +51,17 @@ describe("searchIndexedMailbox", () => {
     })).toEqual(["m2"]);
   });
 
+  it("leaves out mail known to hold no file before limiting the hits", () => {
+    const mail = Array.from({ length: 4 }, (_, index) => ({
+      ...documents[0]!, id: `mail:f${index}`, messageId: `f${index}`, source: "mail" as const, mailboxIds: ["inbox"],
+      timestamp: `2026-09-0${9 - index}T10:00:00.000Z`, hasFile: [false, false, true, undefined][index],
+    }));
+    const search = (negated?: true) =>
+      searchIndexedMailbox(mail, { mailboxId: "inbox", conditions: [{ hasAttachment: true, negated }], limit: 2 });
+    expect(search()).toEqual(["f2", "f3"]);
+    expect(search(true)).toEqual(["f0", "f1"]);
+  });
+
   it("matches field conditions, recipients and dates without any text", () => {
     expect(
       searchIndexedMailbox(documents, {

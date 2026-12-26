@@ -1,6 +1,7 @@
 "use client";
 
 import { canArchiveFromMailboxRole, createMailListDayLabeler, type KnownMailFiles, type TimeFormat } from "@workspace/calendar-core";
+import type { MailFileSearch } from "@workspace/calendar-client/use-mail-files";
 import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { MOTION_EASING, slideFadeIn } from "@workspace/ui/lib/motion";
 import type { JmapEmailMessage, JmapMailbox, LabelDef } from "@/lib/mail/types";
@@ -120,6 +121,7 @@ export interface MessageListProps {
   hasMore?: boolean;
   isLoadingMore?: boolean;
   loadMoreFailed?: boolean;
+  fileSearch?: MailFileSearch;
   showLabelChips?: boolean;
   threadExpandEnabled?: boolean;
   onExpandThread?: (threadId: string) => Promise<JmapEmailMessage[]> | void;
@@ -161,6 +163,7 @@ export function MessageList({
   hasMore,
   isLoadingMore,
   loadMoreFailed,
+  fileSearch,
   showLabelChips = true,
   threadExpandEnabled = true,
   onExpandThread,
@@ -219,7 +222,7 @@ export function MessageList({
   const handleToggleThreadExpand = (threadId: string) =>
     expandThread(threadId, state, dispatch, onExpandThread, cachedThreadMessages);
 
-  if (messages.length === 0 && !hasMore) {
+  if (messages.length === 0 && !hasMore && !fileSearch?.isReading) {
     return (
       <div className="flex flex-1 items-center justify-center p-8">
         <p className="text-sm text-muted-foreground">No messages</p>
@@ -275,7 +278,7 @@ export function MessageList({
         primaryIds={primaryIds}
         interaction={interaction}
         presentation={presentation}
-        pagination={{ hasMore, isLoadingMore, loadMoreFailed, onLoadMore }}
+        pagination={{ hasMore, isLoadingMore, loadMoreFailed, onLoadMore, fileSearch }}
         selectionActive={hasBulkSelection}
       />
       {hasBulkSelection ? (

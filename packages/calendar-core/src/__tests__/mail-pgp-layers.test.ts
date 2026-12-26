@@ -12,6 +12,7 @@ import {
   PGP_MESSAGE_END,
   resolveLayerSignatureVerificationState,
   resolveNestedPgpMimeCiphertext,
+  splitEmbeddedPgp,
 } from "../mail-pgp-layers";
 
 describe("mail pgp layer helpers", () => {
@@ -183,6 +184,14 @@ describe("mail decryption byte budgets", () => {
     const ciphertext = "x".repeat(75_000_000);
     const result = await decryptPgpMessageLayers({ armoredMessage:ciphertext, decryptLayer:async () => ({plaintext:"Readable body",hasVerificationKey:false}), extractMimeCiphertext:() => null });
     expect(result.plaintext).toBe("Readable body");
+  });
+
+  it("finds one complete armored message between readable text", () => {
+    const armored = `${PGP_MESSAGE_BEGIN}\n\nabc\n${PGP_MESSAGE_END}`;
+    expect(splitEmbeddedPgp(`Hello,\n${armored}\n-- \nList footer`)).toEqual({ armored, before: "Hello,\n", after: "\n-- \nList footer" });
+    for (const text of [null, "Hello", armored, `\n${armored}\n`, `Hi ${armored} ${armored}`, `Hi ${PGP_MESSAGE_BEGIN} abc`, `Hi ${PGP_MESSAGE_END} ${armored}`]) {
+      expect(splitEmbeddedPgp(text)).toBeNull();
+    }
   });
 
   it("refuses oversized input before decryption and oversized plaintext before parsing", async () => {
