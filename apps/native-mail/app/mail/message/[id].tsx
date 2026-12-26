@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   StyleSheet,
   Text,
-  useColorScheme,
   View,
   type TextStyle,
   type ViewStyle,
@@ -55,9 +54,8 @@ import { useLabels } from "@/lib/mail/use-labels";
 const SHEET_TOP_GAP = 4;
 
 export default function MailMessageScreen() {
-  const { theme } = useTheme();
+  const { theme, isDark } = useTheme();
   const insets = useSafeAreaInsets();
-  const isDark = useColorScheme() === "dark";
   const { replace, back, canGoBack, setParams } = useRouter();
   const { openCompose } = useMailCompose();
   const { readerOrder } = useMailSelection();

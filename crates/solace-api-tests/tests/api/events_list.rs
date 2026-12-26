@@ -360,7 +360,8 @@ async fn recurrence_rules_expand_like_the_hand_written_engine() {
     ];
     for (start, rule, expected) in cases {
         let end = start.replace("T09:00", "T10:00");
-        let created = series(&mut user, &calendar, start, &end, rule).await;
+        let rule = rule.replace('}', r#","timezone":"UTC"}"#);
+        let created = series(&mut user, &calendar, start, &end, &rule).await;
         let list = list_events(
             &mut user,
             "2099-01-01T00:00:00.000Z",
@@ -394,7 +395,7 @@ async fn timezone_rules_keep_the_wall_clock_across_dst() {
         r#"{"frequency":"weekly","interval":1,"count":3,"timezone":"Europe/Amsterdam"}"#,
     )
     .await;
-    let floating = series(
+    let unnamed = series(
         &mut user,
         &calendar,
         "2099-10-19T08:30:00.000Z",
@@ -425,13 +426,13 @@ async fn timezone_rules_keep_the_wall_clock_across_dst() {
         "10:00 Amsterdam time on both sides of the change"
     );
     assert_eq!(
-        of(&floating.id.0),
+        of(&unnamed.id.0),
         [
             "2099-10-19T08:30:00.000Z",
-            "2099-10-26T08:30:00.000Z",
-            "2099-11-02T08:30:00.000Z"
+            "2099-10-26T09:30:00.000Z",
+            "2099-11-02T09:30:00.000Z"
         ],
-        "a rule without a timezone repeats in UTC"
+        "a rule without a timezone repeats in its event's"
     );
     let zoned_end = list
         .events
@@ -607,7 +608,7 @@ async fn a_split_series_lists_both_halves_and_the_detached_row_once() {
         &calendar,
         "2099-03-02T09:00:00.000Z",
         "2099-03-02T10:00:00.000Z",
-        r#"{"frequency":"weekly","interval":1}"#,
+        r#"{"frequency":"weekly","interval":1,"timezone":"UTC"}"#,
     )
     .await;
     let future: Event = ok(user

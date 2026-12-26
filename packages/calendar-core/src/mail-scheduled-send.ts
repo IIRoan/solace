@@ -4,7 +4,6 @@ import {
   formatInUserTimezone,
   getZonedDateParts,
   utcToPickerDate,
-  wallClockFromCalendarDayKey,
   wallClockToUtc,
 } from "./timezone";
 
@@ -85,17 +84,6 @@ export function suggestScheduledSendTime(day: Date, first: Date, latest: number,
   const offered = wallClockToUtc(day, first.getHours(), first.getMinutes(), timezone);
   if (offered.getTime() <= latest) return first;
   return new Date(2000, 0, 1, getZonedDateParts(new Date(latest), timezone).hours);
-}
-
-/** Day `YYYY-MM-DD` and time `HH:MM` as wall-clock time in the user's zone. */
-export function parseScheduledSendInput(day: string, time: string, timezone: string): string | null {
-  const match = /^(\d{2}):(\d{2})$/.exec(time.trim());
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (hours > 23 || minutes > 59) return null;
-  const instant = wallClockFromCalendarDayKey(day.trim(), hours, minutes, timezone);
-  return instant && !Number.isNaN(instant.getTime()) ? toHoldUntil(instant) : null;
 }
 
 export function formatScheduledSendTime(sendAt: string, timezone: string, timeFormat: TimeFormat): string {

@@ -79,6 +79,8 @@ export function useSettingsState(): SettingsContextValue {
   });
 
   const resetSettingsMutation = useMutation({
+    // Offline it fails at once, so its confirmation never waits for the connection to return.
+    networkMode: "always",
     mutationFn: () => calendarApiService.resetUserSettings(),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: settingsQueryKey });

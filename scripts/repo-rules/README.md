@@ -61,6 +61,7 @@ Add it to the matching module (`repository`, `comments`, `client`, `typescript`,
 | `wcag-keyboard-access` | WCAG 2.1.1/2.4.3: clickable non-interactive elements need a role and key handler; no positive `tabIndex`. |
 | `wcag-visible-focus` | WCAG 2.4.7: `outline-none` requires a `focus-visible:` style on the same element. |
 | `wcag-allow-zoom` | WCAG 1.4.4: never disable pinch zoom or cap the viewport scale. |
+| `native-app-theme` | Native code asks `useTheme().isDark`, never React Native's `useColorScheme`: the theme picked in Solace may differ from the phone's. |
 | `theme-tokens-only` | Colors come from theme tokens: no hex/rgb/hsl literals, raw palette or white/black classes, gradients, or backdrop blur outside palette and email-template files. |
 | `modal-content-padding` | Modal surfaces inset their content: `DialogHeader`/`DialogFooter` (like the Sheet and Drawer slots) pad themselves, and a title, description or raw element placed directly in `DialogContent` (or a title in `SheetContent`/`DrawerContent`) needs `px-*`/`p-*` padding or `sr-only`. |
 | `list-row-spacing` | Rows that highlight on hover, focus or selection sit at least 4px apart (`gap-1` on the list, like the mail list's `ROW_GAP`), so a hovered row never touches the selected one. A list inside a component (such as `PaletteSection`) is that component's job. |

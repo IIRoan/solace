@@ -90,6 +90,12 @@ export function resolveRecurringEventTarget(
   return null;
 }
 
+/** Whether "this and following" from this occurrence is the whole series: its first one is listed under the id of the series itself. */
+export function isFirstOccurrence(event: RecurringEventLike): boolean {
+  const target = resolveRecurringEventTarget(event);
+  return !!target && !target.detachedEventId && target.parentEventId === event.id;
+}
+
 /** The half a split made names the series it came from, but is one of its own. */
 export function isRecurringSeriesMember(
   event: Pick<CalendarEvent, "id" | "parentEventId" | "recurrence">,
@@ -195,24 +201,43 @@ export function shiftRecurringSeriesTimes(input: {
   };
 }
 
-/** The rule for a series whose start moved, or for the half that begins at its occurrence `from`: the days it names and its end move as far, read in the rule's own zone like the server does; null when those days cannot all move that way. */
+/** The rule for a series whose start moved, or for the half that begins at its occurrence `from`: the days it names and its end move as far and a count leaves out what came before, read in the rule's own zone like the server does, or in `timezone` once moved there; null when those days cannot all move that way. */
 export function shiftRecurrenceRule(
   recurrence: string,
   from: Date | string,
   to: Date | string,
   seriesStart: Date | string = from,
+  timezone?: string,
 ): string | null {
   const stored = RecurrenceEngine.parseRecurrenceRule(recurrence);
   if (!stored) return recurrence;
   const zone = stored.timezone ?? "UTC";
-  const [before, after] = [wallClockStamp(from, zone), wallClockStamp(to, zone)];
+  const nextZone = timezone ?? zone;
+  const [before, after] = [wallClockStamp(from, zone), wallClockStamp(to, nextZone)];
   const rule = nameClampedDay(stored, wallClockStamp(seriesStart, zone), before);
   const named = shiftNamedDays(rule, before, after);
   if (!named) return null;
-  const until = rule.until && shiftRuleEnd(rule.until, [rule, before], [{ ...rule, ...named }, after], zone);
+  const until = rule.until && shiftRuleEnd(rule.until, [rule, before], [{ ...rule, ...named }, after], [zone, nextZone]);
   const sameEnd = until?.getTime() === rule.until?.getTime();
-  if (sameEnd && rule === stored && Object.keys(named).length === 0) return recurrence;
-  return JSON.stringify({ ...rule, ...named, ...(sameEnd ? {} : { until }) });
+  if (sameEnd && nextZone === zone && rule === stored && Object.keys(named).length === 0) return recurrence;
+  const count = rule.count && countFrom(stored, wallClockStamp(seriesStart, zone), before);
+  return JSON.stringify({
+    ...rule,
+    ...named,
+    ...(count ? { count } : {}),
+    ...(sameEnd ? {} : { until }),
+    ...(nextZone === zone ? {} : { timezone: nextZone }),
+  });
+}
+
+/** What a rule's COUNT leaves for the half that begins at one of its occurrences, as the API counts it. */
+function countFrom(rule: RecurrenceRule, seriesStart: number, occurrence: number): number {
+  let left = rule.count ?? 1;
+  for (const day of RecurrenceEngine.occurrenceDays(rule, seriesStart)) {
+    if (day >= dayOf(occurrence) || left <= 1) break;
+    left--;
+  }
+  return left;
 }
 
 /** A series that starts on the 31st has its February occurrence on the 28th; a half that begins there has to name the 31st to keep it. */
@@ -265,9 +290,9 @@ function shiftNamedDays(
 type AnchoredRule = readonly [rule: RecurrenceRule, start: number];
 
 /** Whole days keep the end on the day people picked; the exact distance is taken only when the last occurrence would else fall outside it, or one more inside. */
-function shiftRuleEnd(until: Date, before: AnchoredRule, after: AnchoredRule, zone: string): Date {
+function shiftRuleEnd(until: Date, before: AnchoredRule, after: AnchoredRule, [zone, nextZone]: [string, string]): Date {
   const [[rule, from], [, to]] = [before, after];
-  if (Number.isNaN(until.getTime()) || from === to) return until;
+  if (Number.isNaN(until.getTime()) || (from === to && zone === nextZone)) return until;
   const end = wallClockStamp(until, zone);
   const countsLastDay = (start: number, stamp = end) => timeOfDay(start) <= timeOfDay(stamp);
   const days = dayOf(to) - dayOf(from);
@@ -277,10 +302,10 @@ function shiftRuleEnd(until: Date, before: AnchoredRule, after: AnchoredRule, zo
     const lastMovedDay = lastDay(to, end + distance);
     distance += (sameLastOccurrence(before, after, lastDay(from, end), lastMovedDay) - lastMovedDay) * DAY_MS;
   }
-  const moved = distance === 0 ? until : fromWallClock(end + distance, zone);
+  const moved = distance === 0 && zone === nextZone ? until : fromWallClock(end + distance, nextZone);
   if (!countsLastDay(to, end + distance)) return moved;
   // A time the clocks skip on the last day comes an hour later than it says.
-  const lastStart = fromWallClock(dayOf(end + distance) * DAY_MS + timeOfDay(to), zone);
+  const lastStart = fromWallClock(dayOf(end + distance) * DAY_MS + timeOfDay(to), nextZone);
   return lastStart > moved ? lastStart : moved;
 }
 

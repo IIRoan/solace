@@ -7,7 +7,7 @@ import {
   signInWithBrowserPasskey,
 } from "./passkey-browser-bridge";
 import type { PasskeyRouteClient } from "./passkey-auth";
-import { persistRenewedSessionCookie } from "./session-cookie";
+import { persistRenewedSessionCookie, rememberSessionTokenFromJar } from "./session-cookie";
 
 const mockLog = jest.fn();
 jest.mock("@workspace/logger", () => ({
@@ -24,11 +24,16 @@ jest.mock("expo-linking", () => ({
 jest.mock("./session-cookie", () => ({
   getSessionCookie: () => "better-auth.session_token=fixture-token",
   persistRenewedSessionCookie: jest.fn(async () => undefined),
+  rememberSessionTokenFromJar: jest.fn(async () => undefined),
 }));
 
 function createNoopSubscription() {
   return { remove: jest.fn() };
 }
+
+const owner = { data: { id: "user-1", email: "avery@solace.test" }, error: null };
+const browserSession = { data: { session: { token: "browser-token" }, user: { id: "user-1" } }, error: null };
+const done = { data: { ok: true }, error: null };
 
 function createRouteClient(
   responses: { data: unknown; error: { message?: string } | null }[],
@@ -71,17 +76,15 @@ describe("passkey browser bridge", () => {
     ).toEqual({
       oneTimeToken: "token-1",
       passkeyRegistered: true,
-      passkeyVerified: false,
       error: null,
     });
     expect(
       parsePasskeyBridgeCallback(
-        "solace://calendar?oneTimeToken=token-2&passkeyVerified=1",
+        "solace://calendar?oneTimeToken=token-2",
       ),
     ).toEqual({
       oneTimeToken: "token-2",
       passkeyRegistered: false,
-      passkeyVerified: true,
       error: null,
     });
   });
@@ -100,22 +103,17 @@ describe("passkey browser bridge", () => {
         data: { token: "handoff-ott" },
         error: null,
       },
-      {
-        data: {
-          session: { token: "session-token" },
-          user: { id: "user-1" },
-        },
-        error: null,
-      },
-      {
-        data: { ok: true },
-        error: null,
-      },
+      owner,
+      owner,
+      browserSession,
+      done,
+      done,
+      done,
     ]);
 
     const openAuthSessionAsync = jest.fn(async () => ({
       type: "success",
-      url: "solace://sign-in?oneTimeToken=bridge-ott&passkeyVerified=1",
+      url: "solace://sign-in?oneTimeToken=bridge-ott",
     }));
 
     await expect(
@@ -125,10 +123,7 @@ describe("passkey browser bridge", () => {
         addUrlListener: jest.fn(() => createNoopSubscription()),
         openAuthSessionAsync,
       }),
-    ).resolves.toEqual({
-      session: { token: "session-token" },
-      user: { id: "user-1" },
-    });
+    ).resolves.toEqual({ user: { id: "user-1" } });
 
     expect(routeClient.$fetch).toHaveBeenNthCalledWith(
       1,
@@ -143,7 +138,7 @@ describe("passkey browser bridge", () => {
       "solace://sign-in",
     );
     expect(routeClient.$fetch).toHaveBeenNthCalledWith(
-      2,
+      4,
       "/one-time-token/verify",
       {
         method: "POST",
@@ -152,7 +147,7 @@ describe("passkey browser bridge", () => {
       },
     );
     expect(routeClient.$fetch).toHaveBeenNthCalledWith(
-      3,
+      5,
       "/passkey-bridge/complete-step-up",
       {
         method: "POST",
@@ -166,17 +161,21 @@ describe("passkey browser bridge", () => {
     expect(received?.get("set-cookie")).toContain("fixture-signed");
   });
 
-  it("registers a passkey through the browser bridge", async () => {
+  it("takes a session of its own and ends the browser's after it registered a passkey", async () => {
     const routeClient = createRouteClient([
-      {
-        data: { token: "setup-ott" },
-        error: null,
-      },
+      { data: { token: "setup-ott" }, error: null },
+      owner,
+      owner,
+      browserSession,
+      done,
+      done,
+      done,
     ]);
+    jest.mocked(rememberSessionTokenFromJar).mockClear();
 
     const openAuthSessionAsync = jest.fn(async () => ({
       type: "success",
-      url: "solace://settings?passkeyRegistered=1",
+      url: "solace://settings?oneTimeToken=back-ott&passkeyRegistered=1",
     }));
 
     await expect(
@@ -186,9 +185,20 @@ describe("passkey browser bridge", () => {
         addUrlListener: jest.fn(() => createNoopSubscription()),
         openAuthSessionAsync,
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ user: { id: "user-1" } });
 
-    expect(JSON.stringify(mockLog.mock.calls)).not.toMatch(/This device|setup-ott|solace:\/\/settings/);
+    expect(routeClient.$fetch.mock.calls.map(([path, options]) => [path, options.body])).toEqual([
+      ["/one-time-token/generate", undefined],
+      ["/passkey-bridge/account", { token: "setup-ott" }],
+      ["/passkey-bridge/account", { token: "back-ott" }],
+      ["/one-time-token/verify", { token: "back-ott" }],
+      ["/passkey-bridge/complete-step-up", {}],
+      ["/passkey-bridge/freshen-session", {}],
+      ["/revoke-session", { token: "browser-token" }],
+    ]);
+    expect(rememberSessionTokenFromJar).toHaveBeenCalledTimes(1);
+
+    expect(JSON.stringify(mockLog.mock.calls)).not.toMatch(/This device|setup-ott|back-ott|solace:\/\/settings/);
     expect(routeClient.$fetch).toHaveBeenCalledWith(
       "/one-time-token/generate",
       {
@@ -202,23 +212,39 @@ describe("passkey browser bridge", () => {
     );
   });
 
+  it("leaves a session of another account unused", async () => {
+    const routeClient = createRouteClient([
+      { data: { token: "setup-ott" }, error: null },
+      owner,
+      { data: { id: "user-2", email: "blake@solace.test" }, error: null },
+    ]);
+
+    await expect(
+      registerBrowserPasskey(routeClient, "This device", {
+        appBaseUrl: "https://app.example.com",
+        createCallbackUrl: () => "solace://settings",
+        addUrlListener: jest.fn(() => createNoopSubscription()),
+        openAuthSessionAsync: jest.fn(async () => ({
+          type: "success",
+          url: "solace://settings?oneTimeToken=other-ott&passkeyRegistered=1",
+        })),
+      }),
+    ).rejects.toThrow("another account");
+    expect(routeClient.$fetch.mock.calls.map(([path]) => path)).not.toContain("/one-time-token/verify");
+  });
+
   it("accepts a callback captured from Linking even when the auth session result is not success", async () => {
     const routeClient = createRouteClient([
       {
         data: { token: "handoff-ott" },
         error: null,
       },
-      {
-        data: {
-          session: { token: "session-token" },
-          user: { id: "user-1" },
-        },
-        error: null,
-      },
-      {
-        data: { ok: true },
-        error: null,
-      },
+      owner,
+      owner,
+      browserSession,
+      done,
+      done,
+      done,
     ]);
 
     let listener: ((url: string) => void) | undefined;
@@ -243,9 +269,6 @@ describe("passkey browser bridge", () => {
     }
     listener("solace:///sign-in?oneTimeToken=bridge-ott");
 
-    await expect(resultPromise).resolves.toEqual({
-      session: { token: "session-token" },
-      user: { id: "user-1" },
-    });
+    await expect(resultPromise).resolves.toEqual({ user: { id: "user-1" } });
   });
 });

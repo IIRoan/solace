@@ -39,7 +39,6 @@ export function useMailMessageCalendar({
 
   const calendarInvitation = useMailCalendarInvitation({
     message,
-    plaintext: plainContent,
     attachments,
     runtime,
     userId,

@@ -23,6 +23,7 @@ import {
   clearVaultCache,
   isVaultLoaded,
   isMailVaultCurrent,
+  getVaultLabels,
   saveVaultLabels,
   type MailDecryptResult,
 } from "./mail-crypto";
@@ -611,6 +612,40 @@ describe("mail-crypto", () => {
       expect(isMailVaultCurrent(sending)).toBe(true);
       await closeSessionData();
       expect(isMailVaultCurrent(sending)).toBe(false);
+    });
+
+    it("keeps every one of several quick label changes", async () => {
+      mockSuccessfulVaultLoad(3);
+      await ensureVaultLoaded();
+      mockUpsertAccountVaultBackup.mockResolvedValue({});
+      const add = (id: string) => saveVaultLabels((labels) => [...labels, { id, name: id, color: "blue" }]);
+
+      await Promise.all([add("work"), add("travel")]);
+      expect(getVaultLabels().map(({ id }) => id)).toEqual(["work", "travel"]);
+    });
+
+    it("never saves a waiting label change to the vault opened after it", async () => {
+      mockSuccessfulVaultLoad(3);
+      await ensureVaultLoaded();
+      const waiting = saveVaultLabels(() => []);
+      clearVaultCache();
+      await expect(waiting).rejects.toThrow("Mail encryption session changed.");
+      expect(mockUpsertAccountVaultBackup).not.toHaveBeenCalled();
+    });
+
+    it("saves labels after the cache was cleared, also when an earlier save never ended", async () => {
+      mockSuccessfulVaultLoad(3);
+      await ensureVaultLoaded();
+      mockUpsertAccountVaultBackup.mockReturnValueOnce(new Promise(() => undefined));
+      saveVaultLabels(() => []).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(mockUpsertAccountVaultBackup).toHaveBeenCalledTimes(1);
+      clearVaultCache();
+      mockSuccessfulVaultLoad(3);
+      await ensureVaultLoaded();
+      mockUpsertAccountVaultBackup.mockResolvedValue({});
+      await saveVaultLabels(() => [{ id: "work", name: "Work", color: "blue" }]);
+      expect(getVaultLabels().map(({ id }) => id)).toEqual(["work"]);
     });
 
     it("invalidates the opened vault when the cache is cleared", async () => {

@@ -65,7 +65,6 @@ function Reader({ id, unwanted = false }: { id: string; unwanted?: boolean }) {
 function Message({ id, unwanted }: { id: string; unwanted: boolean }) {
   const { currentCalendarInviteEvent } = useMailCalendarInvitation({
     message: { id },
-    plaintext: null,
     attachments: [],
     unwanted,
   });

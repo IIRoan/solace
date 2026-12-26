@@ -4,6 +4,7 @@ import { useReducer, useRef, useState } from "react";
 import { Tag } from "lucide-react";
 import type { LabelDef } from "@/lib/mail/types";
 import {
+  mailErrorMessage,
   normalizeLabelColorInput,
   resolveLabelDisplayColor,
 } from "@workspace/calendar-core";
@@ -90,7 +91,9 @@ function LabelForm({
         patch({ saving: false });
         onBack();
       })
-      .catch(() => patch({ saving: false, failure: failureMessage }));
+      .catch((error: unknown) =>
+        patch({ saving: false, failure: mailErrorMessage(error, failureMessage) }),
+      );
   };
 
   const submit = () => {
@@ -156,13 +159,11 @@ function LabelForm({
             disabled={saving}
             onClick={() =>
               confirmActionToast({
-                id: `confirm-delete-label-${initialName}`,
                 title: `Delete “${initialName}”?`,
                 description:
                   "Messages stay in their mailboxes; only this label is removed from them.",
                 confirmLabel: "Delete label",
                 cancelLabel: "Keep label",
-                destructive: true,
                 onConfirm: () =>
                   run(
                     onDelete,

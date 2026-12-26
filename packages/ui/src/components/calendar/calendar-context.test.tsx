@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals
 import { createRoot, type Root } from "react-dom/client";
 
 import { CalendarProvider, useCalendarContext } from "./calendar-context";
+import type { Calendar } from "./types";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -27,7 +28,16 @@ function DateControls() {
   );
 }
 
-describe("CalendarProvider onCurrentDateChange", () => {
+function WorkToggle() {
+  const { isCalendarVisible, toggleCalendarVisibility } = useCalendarContext();
+  return (
+    <button type="button" onClick={() => toggleCalendarVisibility("work")}>
+      {isCalendarVisible("work") ? "shown" : "hidden"}
+    </button>
+  );
+}
+
+describe("CalendarProvider", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -67,5 +77,26 @@ describe("CalendarProvider onCurrentDateChange", () => {
     click("Today");
     expect(onCurrentDateChange).toHaveBeenCalledTimes(2);
     expect(onCurrentDateChange.mock.calls[1]?.[0]).not.toEqual(MARCH_1);
+  });
+
+  it("shows a calendar as the account has it and asks for a toggle to be saved", () => {
+    const onCalendarVisibilityChange = jest.fn();
+    const render = (isVisible: boolean) =>
+      act(() =>
+        root.render(
+          <CalendarProvider
+            initialCalendars={[{ id: "work", isVisible } as Calendar]}
+            onCalendarVisibilityChange={onCalendarVisibilityChange}
+          >
+            <WorkToggle />
+          </CalendarProvider>,
+        ),
+      );
+    render(true);
+    act(() => container.querySelector("button")?.click());
+    expect(onCalendarVisibilityChange).toHaveBeenCalledWith("work", false);
+    expect(container.textContent).toBe("shown");
+    render(false);
+    expect(container.textContent).toBe("hidden");
   });
 });
