@@ -131,14 +131,9 @@ export function EventTrashView({ onBack }: { onBack: () => void }) {
   const askConfirm = (pending: PendingConfirm) => {
     const copy = confirmCopy(pending);
     confirmActionToast({
-      id:
-        pending.kind === "all"
-          ? "confirm-empty-trash"
-          : `confirm-delete-trash-${pending.entry.id}`,
       title: copy.title,
       description: copy.description,
       confirmLabel: copy.confirmLabel,
-      destructive: true,
       onConfirm: () => {
         if (pending.kind === "all") empty.mutate();
         else deleteForever.mutate(pending.entry.id);

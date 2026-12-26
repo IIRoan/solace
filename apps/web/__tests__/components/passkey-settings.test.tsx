@@ -83,7 +83,6 @@ describe("PasskeySettings", () => {
       expect.objectContaining({
         title: "Delete “YubiKey”?",
         confirmLabel: "Delete passkey",
-        destructive: true,
       }),
     );
 

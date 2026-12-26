@@ -562,7 +562,6 @@ export function useMailComposeController({
       seedNewMessage,
       restoreDraft,
       seedDraft,
-      openDraftEditor: seedDraft,
       isComposeDirty,
       hasUserContent,
       acknowledgeSavedDraft,

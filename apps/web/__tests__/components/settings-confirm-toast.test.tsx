@@ -20,7 +20,6 @@ let container: HTMLDivElement;
 let root: Root;
 let resolveConfirm: () => void;
 const onConfirm = jest.fn(() => new Promise<void>((resolve) => { resolveConfirm = resolve; }));
-const onCancel = jest.fn();
 
 function Settings() {
   const [open, setOpen] = useState(true);
@@ -32,12 +31,10 @@ function Settings() {
           type="button"
           onClick={() =>
             confirmActionToast({
-              id: "delete-calendar",
               title: "Delete “Work”?",
               description: "Its events are deleted too.",
               confirmLabel: "Delete calendar",
               onConfirm,
-              onCancel,
             })
           }
         >
@@ -48,7 +45,6 @@ function Settings() {
             type="button"
             onClick={() =>
               confirmActionToast({
-                id: "delete-category",
                 title: "Delete “Trips”?",
                 confirmLabel: "Delete category",
                 onConfirm: () => setListed(false),
@@ -108,7 +104,6 @@ it("takes the keyboard while it asks, and Cancel returns to the button in Settin
   expect(document.activeElement).toBe(confirm);
 
   await press("Cancel");
-  expect(onCancel).toHaveBeenCalledTimes(1);
   expect(onConfirm).not.toHaveBeenCalled();
   expect(dialogs()).toEqual(["Settings"]);
   expect(document.activeElement).toBe(button("Delete"));
@@ -121,7 +116,6 @@ it("stays until the action is done, and leaves Settings open", async () => {
   act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await settle();
   expect(dialogs()).toEqual(["Settings", "Delete “Work”?"]);
-  expect(onCancel).not.toHaveBeenCalled();
 
   await act(async () => resolveConfirm());
   await settle();

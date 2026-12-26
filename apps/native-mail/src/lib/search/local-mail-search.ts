@@ -1,7 +1,6 @@
 import {
   applyMailListFilters,
   fieldSearchConditions,
-  indexedMailFiles,
   LOCAL_MAIL_SEARCH_LIMIT,
   searchIndexedMailboxMessages,
   type MailListFilters,
@@ -36,7 +35,6 @@ export async function searchMailboxLocally(input: {
     messages: applyMailListFilters(result.messages, input.listFilters, {
       now: new Date(),
       timezone: input.timezone,
-      files: indexedMailFiles(documents),
     }),
     coverage,
     matchCount: result.matchCount,

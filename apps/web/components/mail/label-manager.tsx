@@ -159,13 +159,11 @@ function LabelForm({
             disabled={saving}
             onClick={() =>
               confirmActionToast({
-                id: `confirm-delete-label-${initialName}`,
                 title: `Delete “${initialName}”?`,
                 description:
                   "Messages stay in their mailboxes; only this label is removed from them.",
                 confirmLabel: "Delete label",
                 cancelLabel: "Keep label",
-                destructive: true,
                 onConfirm: () =>
                   run(
                     onDelete,

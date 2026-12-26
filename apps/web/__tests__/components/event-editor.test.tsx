@@ -387,6 +387,8 @@ describe("EventEditor", () => {
 
   it("asks for confirmation before deleting an event", async () => {
     const deleteEvent = jest.fn(async (_eventId: string) => {});
+    const onOpenChange = jest.fn();
+    const onEventSaved = jest.fn();
     mockUseSharedCalendarData.mockReturnValue({
       calendars: [...calendars],
       deleteEvent,
@@ -397,7 +399,8 @@ describe("EventEditor", () => {
         <QueryClientProvider client={queryClient}>
           <EventEditor
             open={true}
-            onOpenChange={() => {}}
+            onOpenChange={onOpenChange}
+            onEventSaved={onEventSaved}
             eventToEdit={existingEvent as any}
             onBack={() => {}}
             localSettings={localSettings as any}
@@ -426,6 +429,8 @@ describe("EventEditor", () => {
 
     expect(deleteEvent).toHaveBeenCalledWith("event-1");
     expect(findButton("Delete event")).toBeUndefined();
+    expect(onEventSaved).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("says a series is declined before it deletes an invitation to it", async () => {
@@ -454,6 +459,7 @@ describe("EventEditor", () => {
         </QueryClientProvider>,
       );
     });
+    await act(async () => findButton("Delete").click());
     await act(async () => findButton("All events").click());
     expect(deleteRecurringEvent).not.toHaveBeenCalled();
 

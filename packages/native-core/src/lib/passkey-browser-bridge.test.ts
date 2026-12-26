@@ -76,17 +76,15 @@ describe("passkey browser bridge", () => {
     ).toEqual({
       oneTimeToken: "token-1",
       passkeyRegistered: true,
-      passkeyVerified: false,
       error: null,
     });
     expect(
       parsePasskeyBridgeCallback(
-        "solace://calendar?oneTimeToken=token-2&passkeyVerified=1",
+        "solace://calendar?oneTimeToken=token-2",
       ),
     ).toEqual({
       oneTimeToken: "token-2",
       passkeyRegistered: false,
-      passkeyVerified: true,
       error: null,
     });
   });
@@ -115,7 +113,7 @@ describe("passkey browser bridge", () => {
 
     const openAuthSessionAsync = jest.fn(async () => ({
       type: "success",
-      url: "solace://sign-in?oneTimeToken=bridge-ott&passkeyVerified=1",
+      url: "solace://sign-in?oneTimeToken=bridge-ott",
     }));
 
     await expect(

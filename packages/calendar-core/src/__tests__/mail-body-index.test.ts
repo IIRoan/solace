@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from "@jest/globals";
 import {
   MAIL_BODY_EXCERPT_MAX_CHARS,
   buildMailBodyExcerpt,
+  createMailBodyLoader,
   mailBodySnippet,
   refreshMailBodyExcerpts,
 } from "../mail-body-index";
@@ -21,6 +22,25 @@ const doc = (
 });
 
 const read = (body: string, hasFile = false) => ({ body, hasFile });
+
+describe("createMailBodyLoader", () => {
+  it("reads one message at a time and leaves out one that does not open", async () => {
+    let open = 0;
+    const load = createMailBodyLoader(
+      async (ids) => ids.map((id) => ({ id })),
+      async ({ id }) => {
+        open += 1;
+        expect(open).toBe(1);
+        await Promise.resolve();
+        open -= 1;
+        if (id === "locked") throw new Error("No key");
+        return read(id);
+      },
+    );
+    const bodies = await load(["a", "locked", "b"].map((id) => doc(id, "2026-06-01T00:00:00Z")));
+    expect([...bodies]).toEqual([["mail:a", read("a")], ["mail:b", read("b")]]);
+  });
+});
 
 describe("buildMailBodyExcerpt", () => {
   it("bounds preprocessing even when a giant body starts with whitespace or an unterminated style", () => {

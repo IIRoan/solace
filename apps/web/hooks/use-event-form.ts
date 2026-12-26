@@ -13,7 +13,6 @@ import {
   validateEventData,
   canDuplicateEvent,
   formatCalendarDayKey,
-  getErrorMessage,
   getEventPickerDateRange,
   getOperationWarningMessages,
   eventNotificationsQueryKey,
@@ -27,7 +26,6 @@ import {
   resolveTimezone,
   storedEventId,
   type QuickAddResult,
-  type RecurrenceDeleteScope,
   type RecurrenceEditScope,
   RecurrenceEngine,
   type RecurrenceRule,
@@ -58,12 +56,7 @@ import {
 import { useSession } from "@/lib/auth-client";
 import { useRecentContacts } from "./use-recent-contacts";
 import type { UseCalendarDataReturn } from "./use-calendar-data";
-import { useEventTrashUndo } from "./use-event-trash";
-import {
-  describeEventSaveError,
-  RECURRING_DELETE_FAILURE_MESSAGES,
-  RECURRING_DELETE_SUCCESS_MESSAGES,
-} from "@/lib/event-editor-view-model";
+import { describeEventSaveError } from "@/lib/event-editor-view-model";
 
 const log = createLogger("event-form");
 
@@ -201,7 +194,6 @@ interface UseEventFormReturn {
 
   eventSaving: boolean;
   isDirty: boolean;
-  showRecurringDeleteModal: boolean;
   startDateOpen: boolean;
   endDateOpen: boolean;
   startTimeOpen: boolean;
@@ -227,7 +219,6 @@ interface UseEventFormReturn {
   setEventParticipants: (participants: EventParticipantInput[]) => void;
   setIsRecurring: (recurring: boolean) => void;
   setRecurrenceRule: (rule: RecurrenceRule | null) => void;
-  setShowRecurringDeleteModal: (show: boolean) => void;
   setStartDateOpen: (open: boolean) => void;
   setEndDateOpen: (open: boolean) => void;
   setStartTimeOpen: (open: boolean) => void;
@@ -248,13 +239,6 @@ interface UseEventFormReturn {
       "createEvent" | "updateEvent" | "editRecurringEvent"
     >,
     recurringScope?: RecurrenceEditScope,
-  ) => Promise<void>;
-  handleEventDelete: (
-    calendarData: Pick<UseCalendarDataReturn, "deleteEvent">,
-  ) => Promise<void>;
-  handleRecurringDelete: (
-    calendarData: Pick<UseCalendarDataReturn, "deleteRecurringEvent">,
-    scope: RecurrenceDeleteScope,
   ) => Promise<void>;
 }
 
@@ -293,7 +277,6 @@ export function useEventForm({
   const queryClient = useQueryClient();
   const { data: session } = useSession();
   const { recordUsage } = useRecentContacts();
-  const showTrashUndo = useEventTrashUndo();
   // Use ref to store calendars to avoid infinite loops
   const calendarsRef = useRef(calendars);
   useEffect(() => {
@@ -318,8 +301,6 @@ export function useEventForm({
   const [recurrenceRule, setRecurrenceRule] = useState<RecurrenceRule | null>(
     null,
   );
-  const [showRecurringDeleteModal, setShowRecurringDeleteModal] =
-    useState(false);
   const [startDateOpen, setStartDateOpen] = useState(false);
   const [endDateOpen, setEndDateOpen] = useState(false);
   const [startTimeOpen, setStartTimeOpen] = useState(false);
@@ -549,7 +530,6 @@ export function useEventForm({
     setEventParticipants([]);
     setIsRecurring(false);
     setRecurrenceRule(null);
-    setShowRecurringDeleteModal(false);
     setStartDateOpen(false);
     setEndDateOpen(false);
     setStartTimeOpen(false);
@@ -924,53 +904,6 @@ export function useEventForm({
     }).finally(() => setEventSaving(false));
   };
 
-  const handleEventDelete: (calendarData: Pick<UseCalendarDataReturn, "deleteEvent">) => Promise<void> = async (calendarData) => {
-    if (!selectedEvent?.id) return;
-
-    setEventSaving(true);
-    const deleteEvent = async () => {
-      const trashId = await calendarData.deleteEvent(selectedEvent.id);
-      if (trashId) showTrashUndo({ trashId, calendarId: selectedEvent.calendarId });
-      else toast.success(`Event "${eventTitle}" deleted`);
-      onEventSaved?.();
-
-      setTimeout(() => {
-        onClose();
-        resetForm();
-      }, 100);
-    };
-    await deleteEvent().catch((error: unknown) => {
-      log.error("Failed to delete event:", error);
-      toast.error("Failed to delete event");
-    }).finally(() => setEventSaving(false));
-  };
-
-  const handleRecurringDelete = async (
-    calendarData: Pick<UseCalendarDataReturn, "deleteRecurringEvent">,
-    scope: RecurrenceDeleteScope,
-  ) => {
-    if (!selectedEvent?.id || eventSaving) return;
-
-    setShowRecurringDeleteModal(false);
-    setEventSaving(true);
-    const deleteOccurrences = async () => {
-      const trashId = await calendarData.deleteRecurringEvent({
-        event: selectedEvent,
-        scope,
-      });
-      if (trashId) showTrashUndo({ trashId, calendarId: selectedEvent.calendarId });
-      else toast.success(RECURRING_DELETE_SUCCESS_MESSAGES[scope]);
-      onEventSaved?.();
-      onClose();
-    };
-    await deleteOccurrences().catch((error: unknown) => {
-      log.error("Failed to delete recurring event:", error);
-      toast.error(
-        getErrorMessage(error, RECURRING_DELETE_FAILURE_MESSAGES[scope]),
-      );
-    }).finally(() => setEventSaving(false));
-  };
-
   return {
     selectedEvent,
     eventViewMode,
@@ -992,7 +925,6 @@ export function useEventForm({
 
     eventSaving,
     isDirty,
-    showRecurringDeleteModal,
     startDateOpen,
     endDateOpen,
     startTimeOpen,
@@ -1018,7 +950,6 @@ export function useEventForm({
     setEventParticipants,
     setIsRecurring,
     setRecurrenceRule,
-    setShowRecurringDeleteModal,
     setStartDateOpen,
     setEndDateOpen,
     setStartTimeOpen,
@@ -1034,7 +965,5 @@ export function useEventForm({
     duplicateEvent,
     resetForm,
     handleEventSave,
-    handleEventDelete,
-    handleRecurringDelete,
   };
 }
