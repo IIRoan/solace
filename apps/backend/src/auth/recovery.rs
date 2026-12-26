@@ -102,8 +102,10 @@ pub async fn complete(
             .map_err(|_| ApiError::internal())?
         {
             Completed::Done(user) => {
-                mail::service::revoke_access(&state, &user.id).await;
-                recovery::notify_recovered(&state, &user).await;
+                tokio::join!(
+                    mail::service::revoke_access(&state, &user.id),
+                    recovery::notify_recovered(&state, &user)
+                );
                 // Every session just ended, this browser's included.
                 Ok(hooks::Reply::new(
                     json(&StatusFlag { status: true }),

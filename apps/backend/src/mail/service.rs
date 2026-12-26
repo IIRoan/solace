@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use axum::http::StatusCode;
 use regex_lite::Regex;
 use sea_orm::{DbErr, SqlErr, TransactionTrait};
+use sha2::{Digest, Sha256};
 use solace_api_types::mail::{
     MailAccessToken, MailAccountId, MailAccountStatus, MailBootstrapRequest, MailConfig,
     MailDirectoryKey, MailKeySource, MailKeyTrust, MailOAuthConfig, MailServerLimits, MailSignup,
@@ -30,11 +31,13 @@ const MAIL_TOKEN_EXPIRY_SKEW_MS: i64 = 60_000;
 const SERVER_LIMITS_TTL: Duration = Duration::from_secs(60);
 const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_TOKEN_LIFETIME_SECONDS: u64 = 3600;
+const REFUSED_TOKENS_KEPT: usize = 10_000;
 
 /// Per-process mail state, bounded by the number of users and accounts.
 pub struct MailCache {
     tokens: Mutex<TokenCache>,
     bridge_passwords: Mutex<HashSet<String>>,
+    refused: Mutex<HashMap<[u8; 32], Instant>>,
     limits: tokio::sync::Mutex<Option<(Instant, Option<MailServerLimits>)>>,
     oauth_redirect: tokio::sync::OnceCell<()>,
     pub(super) maintenance_slots: tokio::sync::Semaphore,
@@ -46,6 +49,7 @@ impl Default for MailCache {
         Self {
             tokens: Mutex::default(),
             bridge_passwords: Mutex::default(),
+            refused: Mutex::default(),
             limits: tokio::sync::Mutex::default(),
             oauth_redirect: tokio::sync::OnceCell::new(),
             maintenance_slots: tokio::sync::Semaphore::new(1),
@@ -195,8 +199,42 @@ pub async fn invalidate_rejected_access_token(state: &AppState, user_id: &str, r
     }
 }
 
+/// Remembers a bearer Stalwart refused, as a hash and for as long as one can live, so it is not tried there again.
+pub fn remember_refused_token(state: &AppState, token: &str) {
+    let now = Instant::now();
+    let mut refused = state
+        .mail_cache
+        .refused
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    refused.retain(|_, until| *until > now);
+    if refused.len() < REFUSED_TOKENS_KEPT {
+        refused.insert(
+            Sha256::digest(token.as_bytes()).into(),
+            now + Duration::from_secs(DEFAULT_TOKEN_LIFETIME_SECONDS),
+        );
+    }
+}
+
+pub fn is_refused_token(state: &AppState, token: &str) -> bool {
+    let hash: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+    state
+        .mail_cache
+        .refused
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&hash)
+        .is_some_and(|until| *until > Instant::now())
+}
+
 /// Ends every bearer handed out for the user's mailbox: Stalwart refuses them once the bridge password is set again, even to the same value.
 pub async fn revoke_access(state: &AppState, user_id: &str) {
+    // On its own task, so a client that hangs up does not stop it halfway.
+    let (state, user_id) = (state.clone(), user_id.to_owned());
+    let _ = tokio::spawn(async move { revoke_bearers(&state, &user_id).await }).await;
+}
+
+async fn revoke_bearers(state: &AppState, user_id: &str) {
     let revoked = tokio::time::timeout(REVOKE_TIMEOUT, async {
         let Some(mailbox) = queries::entry_by_user(&state.db, user_id)
             .await?

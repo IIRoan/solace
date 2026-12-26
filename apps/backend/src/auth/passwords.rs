@@ -179,12 +179,14 @@ pub async fn change_password(
                 ));
             }
         }
-        if current_token.is_some() {
-            mail::service::revoke_access(&state, &active.user.id).await;
-        }
         // Native fallback auth and the notification extension keep this session's cookie.
         let token = current_token.map(str::to_owned);
-        notify_password_updated(&state, &active.user).await;
+        let revoked = async {
+            if token.is_some() {
+                mail::service::revoke_access(&state, &active.user.id).await;
+            }
+        };
+        tokio::join!(revoked, notify_password_updated(&state, &active.user));
         let user: AuthUser = session::user_dto(&active.user);
         // Clients fall back to `PUT /api/e2ee/password` when an API that predates the envelope leaves this out.
         Ok(json(
