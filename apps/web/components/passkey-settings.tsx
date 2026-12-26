@@ -124,12 +124,10 @@ export function PasskeySettings({
                       aria-label={`Delete ${passkeyLabel}`}
                       onClick={() =>
                         confirmActionToast({
-                          id: `confirm-delete-passkey-${passkey.id}`,
                           title: `Delete “${passkeyLabel}”?`,
                           description:
                             "You can no longer sign in with this passkey.",
                           confirmLabel: "Delete passkey",
-                          destructive: true,
                           onConfirm: () =>
                             deletePasskeyMutation.mutate(passkey.id),
                         })

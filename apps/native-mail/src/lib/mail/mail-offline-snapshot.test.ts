@@ -132,6 +132,20 @@ describe("captureMailOfflineSnapshot", () => {
     expect(JSON.stringify(snapshot)).not.toContain("secret-search-hit");
   });
 
+  it("discards the sync baseline while a change is not stored on the server yet", () => {
+    const queryClient = seededClient();
+    queryClient.setQueryData(QUERY_KEYS.mailMessages("inbox"), listData([message("a")]));
+    void queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationFn: () => new Promise(() => undefined) })
+      .execute(undefined);
+
+    const snapshot = captureMailOfflineSnapshot(queryClient, { userId: "u1", emailState: "s1" });
+
+    expect(snapshot?.lists).toHaveLength(1);
+    expect(snapshot?.emailState).toBeNull();
+  });
+
   it("keeps invalidated lists offline but discards the sync baseline", async () => {
     const queryClient = seededClient();
     queryClient.setQueryData(

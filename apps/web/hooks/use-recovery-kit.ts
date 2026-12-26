@@ -18,6 +18,8 @@ export function useRecoveryKit() {
   const queryKey = recoveryKitQueryKey(userId);
   const status = useQuery(recoveryKitQueryOptions(accountApiService, userId));
   const remove = useMutation({
+    // Offline it fails at once, so its confirmation never waits for the connection to return.
+    networkMode: "always",
     mutationFn: () => accountApiService.deleteRecoveryKit(),
     onSuccess: () => queryClient.setQueryData(queryKey, { exists: false }),
   });

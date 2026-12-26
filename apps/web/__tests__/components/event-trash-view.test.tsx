@@ -110,7 +110,7 @@ describe("EventTrashView", () => {
     expect(api.restoreTrashedEvent).toHaveBeenCalledWith("trash-1");
   });
 
-  it("asks in the toaster before deleting one event forever or emptying the trash", async () => {
+  it("asks before deleting one event forever or emptying the trash", async () => {
     api.listTrashedEvents.mockResolvedValue([entry]);
     api.deleteTrashedEvent.mockResolvedValue({ success: true, message: "" });
     api.emptyEventTrash.mockResolvedValue({ success: true, message: "" });
@@ -122,7 +122,6 @@ describe("EventTrashView", () => {
       expect.objectContaining({
         title: "Delete “Dentist” forever?",
         confirmLabel: "Delete forever",
-        destructive: true,
       }),
     );
     const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
@@ -143,7 +142,6 @@ describe("EventTrashView", () => {
       expect.objectContaining({
         title: "Empty the trash?",
         confirmLabel: "Empty trash",
-        destructive: true,
       }),
     );
     const options = mockConfirmActionToast.mock.calls[0]?.[0] as {

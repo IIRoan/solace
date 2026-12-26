@@ -2,6 +2,17 @@ import { rasterImageType } from "./mail-inline-pictures";
 
 export type MailAttachmentPreviewKind = "image" | "pdf" | "text";
 
+const MAX_TEXT_PREVIEW_CHARACTERS = 200_000;
+
+/** Enough UTF-8 for every character a text preview shows and one more, so a longer file is recognised. */
+export const MAX_TEXT_PREVIEW_BYTES = 3 * (MAX_TEXT_PREVIEW_CHARACTERS + 1);
+
+/** The start of a text file, saying so when there is more. */
+export function mailTextPreview(text: string): string {
+  if (text.length <= MAX_TEXT_PREVIEW_CHARACTERS) return text;
+  return `${text.slice(0, MAX_TEXT_PREVIEW_CHARACTERS)}\n\n[This preview ends here. Save the file to read the rest.]`;
+}
+
 const SAFE_IMAGE_MIME_TYPES = new Set([
   "image/avif",
   "image/bmp",

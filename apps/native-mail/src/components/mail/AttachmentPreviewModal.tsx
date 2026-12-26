@@ -12,10 +12,12 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
-import * as FileSystem from "expo-file-system/legacy";
+import { File } from "expo-file-system";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import {
   mailErrorMessage,
+  MAX_TEXT_PREVIEW_BYTES,
+  mailTextPreview,
   type MailAttachmentPreviewKind,
 } from "@workspace/calendar-core";
 import {
@@ -33,6 +35,15 @@ interface LoadedPreview {
   error: string | null;
 }
 
+async function readTextPreview(uri: string): Promise<string> {
+  const file = new File(uri).open();
+  try {
+    return mailTextPreview(new TextDecoder().decode(await file.readBytes(MAX_TEXT_PREVIEW_BYTES)));
+  } finally {
+    file.close();
+  }
+}
+
 async function loadPreview(
   kind: MailAttachmentPreviewKind,
   loadCached: () => Promise<CachedAttachment>,
@@ -41,7 +52,7 @@ async function loadPreview(
   try {
     cached = await loadCached();
     const textContent =
-      kind === "text" ? await FileSystem.readAsStringAsync(cached.uri) : null;
+      kind === "text" ? await readTextPreview(cached.uri) : null;
     return { cached, textContent, error: null };
   } catch (err) {
     return {
@@ -141,6 +152,7 @@ export function AttachmentPreviewModal({
             <Pressable
               onPress={onClose}
               style={styles.iconButton}
+              accessibilityRole="button"
               accessibilityLabel="Close preview"
             >
               <Feather name="x" size={22} color={theme.colors.foreground} />
@@ -154,6 +166,7 @@ export function AttachmentPreviewModal({
                   onPress={() => cached && onOpen(cached)}
                   disabled={!cached}
                   style={styles.iconButton}
+                  accessibilityRole="button"
                   accessibilityLabel="Open in another app"
                 >
                   <Feather
@@ -169,6 +182,7 @@ export function AttachmentPreviewModal({
                 onPress={() => cached && onShare(cached)}
                 disabled={!cached}
                 style={styles.iconButton}
+                accessibilityRole="button"
                 accessibilityLabel="Share attachment"
               >
                 <Feather
@@ -212,6 +226,7 @@ export function AttachmentPreviewModal({
                     <Pressable
                       onPress={() => onOpen(cached)}
                       style={styles.openButton}
+                      accessibilityRole="button"
                     >
                       <Text style={styles.openButtonText}>Open in another app</Text>
                     </Pressable>
@@ -239,6 +254,7 @@ export function AttachmentPreviewModal({
                     <Pressable
                       onPress={() => onOpen(cached)}
                       style={styles.openButton}
+                      accessibilityRole="button"
                     >
                       <Text style={styles.openButtonText}>Open in another app</Text>
                     </Pressable>
@@ -252,11 +268,11 @@ export function AttachmentPreviewModal({
                   Preview not available for this file.
                 </Text>
                 {cached && onOpen ? (
-                  <Pressable onPress={() => onOpen(cached)} style={styles.openButton}>
+                  <Pressable onPress={() => onOpen(cached)} accessibilityRole="button" style={styles.openButton}>
                     <Text style={styles.openButtonText}>Open</Text>
                   </Pressable>
                 ) : cached ? (
-                  <Pressable onPress={() => onShare(cached)} style={styles.openButton}>
+                  <Pressable onPress={() => onShare(cached)} accessibilityRole="button" style={styles.openButton}>
                     <Text style={styles.openButtonText}>Share</Text>
                   </Pressable>
                 ) : null}

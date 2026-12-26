@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React from "react";
 import { StyleSheet, Text, type TextStyle } from "react-native";
+import { useVacationReplyForm } from "@workspace/calendar-client/use-vacation-reply-form";
 import {
   mailErrorMessage,
   VACATION_REPLY_DESCRIPTION,
@@ -7,9 +8,7 @@ import {
   VACATION_REPLY_SERVER_NOTICE,
   VACATION_REPLY_UNAVAILABLE,
   VACATION_SUBJECT_MAX_CHARS,
-  vacationFormToUpdate,
   vacationResponseToForm,
-  validateVacationForm,
   type MailVacationForm,
   type VacationResponseUpdate,
 } from "@workspace/calendar-core";
@@ -58,8 +57,7 @@ export function VacationReplySettingsContent() {
   return (
     <SettingsPage title="Auto-reply">
       <VacationReplyForm
-        key={vacation.dataUpdatedAt}
-        initial={vacationResponseToForm(vacation.response, timezone)}
+        stored={vacationResponseToForm(vacation.response, timezone)}
         timezone={timezone}
         saving={vacation.saving}
         onSave={vacation.save}
@@ -69,12 +67,12 @@ export function VacationReplySettingsContent() {
 }
 
 function VacationReplyForm({
-  initial,
+  stored,
   timezone,
   saving,
   onSave,
 }: {
-  initial: MailVacationForm;
+  stored: MailVacationForm;
   timezone: string;
   saving: boolean;
   onSave: (update: VacationResponseUpdate) => Promise<void>;
@@ -82,19 +80,15 @@ function VacationReplyForm({
   const { theme } = useTheme();
   const styles = createStyles(theme);
   const { toast } = useToast();
-  const [form, setForm] = useState(initial);
-  const [submitted, setSubmitted] = useState(false);
-  const error = submitted ? validateVacationForm(form) : null;
-  const patch = (next: Partial<MailVacationForm>) => setForm((current) => ({ ...current, ...next }));
+  const { form, error, patch, save } = useVacationReplyForm(stored, timezone, onSave);
 
-  const save = () => {
-    setSubmitted(true);
-    if (validateVacationForm(form)) return;
-    onSave(vacationFormToUpdate(form, timezone)).then(
-      () => toast("Auto-reply saved", "success"),
+  const submit = () =>
+    save().then(
+      (saved) => {
+        if (saved) toast("Auto-reply saved", "success");
+      },
       (saveError: unknown) => toast(mailErrorMessage(saveError, "Couldn't save the auto-reply."), "error"),
     );
-  };
 
   const dayError = error?.field === "fromDay" || error?.field === "toDay" ? error.message : null;
   const messageError = error?.field === "subject" || error?.field === "text" ? error.message : null;
@@ -164,7 +158,7 @@ function VacationReplyForm({
         ) : null}
       </SheetSection>
 
-      <SheetButton label="Save" onPress={save} pending={saving} />
+      <SheetButton label="Save" onPress={submit} pending={saving} />
     </SheetScroll>
   );
 }

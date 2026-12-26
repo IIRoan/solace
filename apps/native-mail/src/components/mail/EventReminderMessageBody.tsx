@@ -13,6 +13,7 @@ import { APP_BASE_URL } from "@workspace/native-core/lib/constants";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { READER_BLOCK_GAP } from "./mail-reader-layout";
 
+const logoSource = require("@workspace/native-core/assets/logo.png");
 const appUrl = APP_BASE_URL?.replace(/\/+$/, "");
 
 type EventReminderMessageBodyProps = {
@@ -39,13 +40,7 @@ export function EventReminderMessageBody({
 
   return (
     <View style={styles.container}>
-      {appUrl ? (
-        <Image
-          source={{ uri: `${appUrl}/favicon-192x192.png` }}
-          style={styles.logo}
-          accessibilityLabel="Solace"
-        />
-      ) : null}
+      <Image source={logoSource} style={styles.logo} accessibilityLabel="Solace" />
 
       <Text style={styles.title}>{reminder.title}</Text>
       <Text style={styles.subtitle}>{reminder.timeUntilEvent}</Text>
@@ -82,6 +77,7 @@ export function EventReminderMessageBody({
       {onOpenEvent ? (
         <Pressable
           onPress={onOpenEvent}
+          accessibilityRole="button"
           style={({ pressed }) => [
             styles.openButton,
             pressed && styles.openButtonPressed,
@@ -100,11 +96,11 @@ export function EventReminderMessageBody({
       </Text>
       {appUrl ? (
         <View style={styles.footerLinks}>
-          <Pressable onPress={openSettings} hitSlop={8}>
+          <Pressable onPress={openSettings} accessibilityRole="link" hitSlop={8}>
             <Text style={styles.footerLink}>Settings</Text>
           </Pressable>
           <Text style={styles.footerSeparator}>·</Text>
-          <Pressable onPress={openPrivacy} hitSlop={8}>
+          <Pressable onPress={openPrivacy} accessibilityRole="link" hitSlop={8}>
             <Text style={styles.footerLink}>Privacy</Text>
           </Pressable>
         </View>

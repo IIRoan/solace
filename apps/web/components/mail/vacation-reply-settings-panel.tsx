@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId } from "react";
+import { useVacationReplyForm } from "@workspace/calendar-client/use-vacation-reply-form";
 import {
   mailErrorMessage,
   VACATION_REPLY_DESCRIPTION,
@@ -8,9 +9,7 @@ import {
   VACATION_REPLY_SERVER_NOTICE,
   VACATION_REPLY_UNAVAILABLE,
   VACATION_SUBJECT_MAX_CHARS,
-  vacationFormToUpdate,
   vacationResponseToForm,
-  validateVacationForm,
   type MailVacationForm,
   type VacationResponseUpdate,
 } from "@workspace/calendar-core";
@@ -65,8 +64,7 @@ export function VacationReplySettingsPanel({
         </PaletteEmptyState>
       ) : (
         <VacationReplyForm
-          key={vacation.dataUpdatedAt}
-          initial={vacationResponseToForm(vacation.response, timezone)}
+          stored={vacationResponseToForm(vacation.response, timezone)}
           timezone={timezone}
           saving={vacation.saving}
           onSave={vacation.save}
@@ -77,37 +75,32 @@ export function VacationReplySettingsPanel({
 }
 
 function VacationReplyForm({
-  initial,
+  stored,
   timezone,
   saving,
   onSave,
 }: {
-  initial: MailVacationForm;
+  stored: MailVacationForm;
   timezone?: string | null;
   saving: boolean;
   onSave: (update: VacationResponseUpdate) => Promise<void>;
 }) {
   const id = useId();
-  const [form, setForm] = useState(initial);
-  const [submitted, setSubmitted] = useState(false);
-  const error = submitted ? validateVacationForm(form) : null;
+  const { form, error, patch, save } = useVacationReplyForm(stored, timezone, onSave);
   const errorId = `${id}-error`;
-  const patch = (next: Partial<MailVacationForm>) =>
-    setForm((current) => ({ ...current, ...next }));
   const fieldError = (field: keyof MailVacationForm) =>
     error?.field === field
       ? { "aria-invalid": true, "aria-describedby": errorId }
       : {};
 
-  const save = () => {
-    setSubmitted(true);
-    if (validateVacationForm(form)) return;
-    onSave(vacationFormToUpdate(form, timezone)).then(
-      () => toast.success("Auto-reply saved."),
+  const submit = () =>
+    save().then(
+      (saved) => {
+        if (saved) toast.success("Auto-reply saved.");
+      },
       (saveError: unknown) =>
         toast.error(mailErrorMessage(saveError, "Couldn't save the auto-reply.")),
     );
-  };
 
   return (
     <>
@@ -174,7 +167,7 @@ function VacationReplyForm({
         </p>
       ) : null}
       <PaletteFormActions>
-        <PaletteButton variant="primary" loading={saving} onClick={save}>
+        <PaletteButton variant="primary" loading={saving} onClick={submit}>
           Save
         </PaletteButton>
       </PaletteFormActions>

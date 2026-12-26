@@ -159,12 +159,10 @@ export function CalendarEditorView({
                 variant="destructive"
                 onClick={() =>
                   confirmActionToast({
-                    id: `confirm-delete-calendar-${editedCalendar.id}`,
                     title: `Delete “${editedCalendar.name}”?`,
                     description:
                       "All events in this calendar will be permanently deleted.",
                     confirmLabel: "Delete calendar",
-                    destructive: true,
                     onConfirm: () =>
                       handleCalendarDelete(
                         editedCalendar,

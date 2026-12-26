@@ -4,8 +4,9 @@ import dynamic from "next/dynamic";
 import { useLayoutEffect, useRef } from "react";
 import { createLogger } from "@workspace/logger";
 import { MOTION_EASING, revealSequence } from "@workspace/ui/lib/motion";
+import { toast } from "@workspace/ui/lib/toast";
 import { cn } from "@workspace/ui/lib/utils";
-import { applyMailListViewFilter, resolveTimezone, type TimeFormat } from "@workspace/calendar-core";
+import { applyMailListViewFilter, mailErrorMessage, resolveTimezone, type TimeFormat } from "@workspace/calendar-core";
 import { resolveEventColorValue } from "@workspace/ui/components/calendar";
 import { Typography, TypographySize, TypographyWeight } from "@workspace/ui/solace";
 import { useNextEvent } from "@/hooks/use-next-event";
@@ -219,8 +220,8 @@ export function MailAppDetailPane({
                 onCreateLabel={(name, color) => handleCreateLabel(name, color)}
                 onUpdateLabel={(id, updates) => handleUpdateLabel(id, updates)}
                 onDeleteLabel={(id) =>
-                  void handleDeleteLabel(id).catch((error) =>
-                    log.error("Failed to delete label", error),
+                  void handleDeleteLabel(id).catch((error: unknown) =>
+                    toast.error(mailErrorMessage(error, "Could not delete the label.")),
                   )
                 }
                 labels={labels}

@@ -132,10 +132,14 @@ test("a masked address is made, turned off and deleted without its label leaving
   await row.click();
   await expect(settings.getByRole("textbox", { name: "Note" })).toHaveValue(NOTE);
   await settings.getByRole("button", { name: "Delete", exact: true }).click();
-  await page.getByRole("region", { name: /Notifications/ }).getByRole("button", { name: "Delete" }).click();
-  // Confirming in the toast closes settings, as it does for every other delete there.
-  await expect(settings).toBeHidden();
-  settings = await openPanel();
+  const confirmation = page.getByRole("dialog", { name: "Delete this address?" });
+  await expectNoSeriousViolations(page, "mail-masked-address-delete");
+  // The keyboard alone reaches the answer, and settings stay open behind it.
+  await page.keyboard.press("Tab");
+  await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(confirmation).toBeHidden();
   await expect(settings.getByRole("button", { name: /^New masked address/ })).toBeVisible();
   await expect(row).toBeHidden();
 });

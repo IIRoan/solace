@@ -5,7 +5,6 @@ import {
   isMailSendHeld,
   formatScheduledSendShortTime,
   getScheduledSendPresets,
-  parseScheduledSendInput,
   resolveMailSendHold,
   scheduledSendKeyword,
   scheduledSendLatest,
@@ -62,12 +61,6 @@ describe("scheduled send presets", () => {
     expect(getScheduledSendPresets(sunday, zone, sunday.getTime() + 13 * HOUR).map((preset) => preset.label)).toEqual([
       "Tomorrow morning",
     ]);
-  });
-
-  it("parses a custom day and time in the user's zone", () => {
-    expect(parseScheduledSendInput("2026-07-01", "09:30", zone)).toBe("2026-07-01T07:30:00Z");
-    expect(parseScheduledSendInput("2026-07-01", "25:00", zone)).toBeNull();
-    expect(parseScheduledSendInput("01-07-2026", "09:30", zone)).toBeNull();
   });
 
   it("names the zone its times are in", () => {

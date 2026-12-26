@@ -72,7 +72,7 @@ describe("PasskeySettings", () => {
     container.remove();
   });
 
-  it("asks in the toaster before deleting a passkey and names it", async () => {
+  it("asks before deleting a passkey and names it", async () => {
     await act(async () => {
       root.render(<PasskeySettings open onBack={() => {}} />);
     });
@@ -83,7 +83,6 @@ describe("PasskeySettings", () => {
       expect.objectContaining({
         title: "Delete “YubiKey”?",
         confirmLabel: "Delete passkey",
-        destructive: true,
       }),
     );
 

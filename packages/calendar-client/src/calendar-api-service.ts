@@ -1108,6 +1108,7 @@ export class CalendarApiService {
       return await this.client.delete("/api/calendars/{id}", {
         path: { id },
         query: { action, targetCalendarId },
+        retries: 0,
       });
     } catch (error) {
       throw this.transformError(error, "Failed to delete calendar");
@@ -1376,7 +1377,7 @@ export class CalendarApiService {
 
   async resetUserSettings(): Promise<Schema<"SuccessMessage">> {
     try {
-      const answer = await this.client.delete("/api/settings");
+      const answer = await this.client.delete("/api/settings", { retries: 0 });
       await this.adoptDeviceTimezone().catch(() => undefined);
       return answer;
     } catch (error) {

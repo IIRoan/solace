@@ -32,6 +32,8 @@ export type MailComposeFieldsContextValue = {
   setSelectedIdentityId: (id: string | null) => void;
   signatureChoice: string | null | undefined;
   setSignatureChoice: (choice: string | null | undefined) => void;
+  scheduledSendAt: string | null;
+  setScheduledSendAt: (sendAt: string | null) => void;
   draftSaveStatus: DraftSaveStatus;
   setDraftSaveStatus: (status: DraftSaveStatus) => void;
   composeDraftId: string | null;

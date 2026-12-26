@@ -1,6 +1,6 @@
-import { useColorScheme } from "react-native";
 import type { EmailTrackerSummary } from "@workspace/calendar-core";
 import type { MailReaderAnalysis } from "@workspace/mail-reader/protocol";
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import type { useMailMessageCalendar } from "./use-mail-message-calendar";
 import type { useMailMessageContent } from "./use-mail-message-content";
 import { useMailDisplaySettings } from "./use-mail-settings";
@@ -15,7 +15,7 @@ export function useMailReaderBody(
   calendar: ReturnType<typeof useMailMessageCalendar>,
   appearance: { flipped: boolean; analysis: MailReaderAnalysis | null; onAnalysis: (analysis: MailReaderAnalysis) => void },
 ) {
-  const isDark = useColorScheme() === "dark";
+  const { isDark } = useTheme();
   const { settings } = useMailDisplaySettings();
   const { analysis } = appearance;
   const quoted = useQuotedText(messageId, content.htmlContent, content.plainContent, analysis?.hasQuote ?? false);

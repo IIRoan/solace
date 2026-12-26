@@ -306,7 +306,6 @@ describe("CategoryManager", () => {
         title: "Delete “Work”?",
         description: "2 events will keep their details but lose this category.",
         confirmLabel: "Delete Work",
-        destructive: true,
       }),
     );
 

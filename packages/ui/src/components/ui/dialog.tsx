@@ -189,6 +189,7 @@ function ConfirmationDialogContent({
   description,
   details,
   onOpenAutoFocus,
+  onCloseAutoFocus,
   children,
 }: {
   title: React.ReactNode;
@@ -196,12 +197,15 @@ function ConfirmationDialogContent({
   details?: React.ReactNode;
   /** Set it to start in a field; `autoFocus` is lost when the dialog opens over another one. */
   onOpenAutoFocus?: DialogContentProps["onOpenAutoFocus"];
+  /** Return focus here when the dialog has no `DialogTrigger`; Radix would drop it. */
+  onCloseAutoFocus?: DialogContentProps["onCloseAutoFocus"];
   children?: React.ReactNode;
 }) {
   return (
     <DialogContent
       showClose={false}
       onOpenAutoFocus={onOpenAutoFocus}
+      onCloseAutoFocus={onCloseAutoFocus}
       className={cn(
         "flex w-[28rem] flex-col rounded-2xl border-border/50 bg-popover",
         "max-sm:top-auto max-sm:bottom-0 max-sm:w-full max-sm:max-w-none max-sm:translate-y-0 max-sm:rounded-t-[30px] max-sm:rounded-b-none",

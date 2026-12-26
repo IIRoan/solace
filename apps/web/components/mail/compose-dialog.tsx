@@ -353,6 +353,8 @@ export function ComposeForm({
     setSelectedIdentityId,
     signatureChoice,
     setSignatureChoice,
+    scheduledSendAt,
+    setScheduledSendAt,
     draftSaveStatus,
     composeDraftId,
     clearCompose,
@@ -374,8 +376,6 @@ export function ComposeForm({
     open: false,
     keyword: "",
   });
-  // A picked send time only arms the Schedule button; nothing is scheduled until the user presses it.
-  const [scheduledSendAt, setScheduledSendAt] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const dragTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -390,20 +390,10 @@ export function ComposeForm({
     cc: !!composeCc,
     bcc: !!composeBcc,
   });
-  const { isComposeOpen } = useMailComposeChrome();
   const [fieldFeedback, setFieldFeedback] = useState({
-    composeOpen: isComposeOpen,
     toTouched: false,
     sendAttempted: false,
   });
-  // The dialog keeps this form mounted between composes, so feedback resets when compose opens or closes.
-  if (fieldFeedback.composeOpen !== isComposeOpen) {
-    setFieldFeedback({
-      composeOpen: isComposeOpen,
-      toTouched: false,
-      sendAttempted: false,
-    });
-  }
   const fieldId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isMobile = useIsMobile();
@@ -752,12 +742,7 @@ export function ComposeForm({
 
   function clearMessage() {
     clearCompose();
-    setScheduledSendAt(null);
-    setFieldFeedback((current) => ({
-      ...current,
-      toTouched: false,
-      sendAttempted: false,
-    }));
+    setFieldFeedback({ toTouched: false, sendAttempted: false });
   }
 
   return (
@@ -1333,7 +1318,7 @@ export function ComposeDialog({
   activeMailbox,
   scheduling,
 }: ComposeDialogProps) {
-  const { isComposeOpen, isComposeMinimized: minimized, setIsComposeMinimized, requestComposeClose } = useMailComposeChrome();
+  const { composeSessionId, isComposeOpen, isComposeMinimized: minimized, setIsComposeMinimized, requestComposeClose } = useMailComposeChrome();
   const isMobile = useIsMobile();
   const open = isComposeOpen;
   const { size, windowRef, handleProps } = useComposeWindowSize();
@@ -1380,7 +1365,7 @@ export function ComposeDialog({
               <DrawerTitle>New mail</DrawerTitle>
             </DrawerHeader>
           </VisuallyHidden>
-          <ComposeForm {...formProps} />
+          <ComposeForm key={composeSessionId} {...formProps} />
         </DrawerContent>
       </Drawer>
     );
@@ -1417,6 +1402,7 @@ export function ComposeDialog({
         </VisuallyHidden>
         {minimized ? null : <ComposeResizeHandles handleProps={handleProps} />}
         <ComposeForm
+          key={composeSessionId}
           {...formProps}
           autoFocus
           minimized={minimized}

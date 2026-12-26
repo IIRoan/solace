@@ -3,7 +3,6 @@
 import React, { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
-import { parseScheduledSendInput } from "@workspace/calendar-core";
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
@@ -57,6 +56,46 @@ describe("ComposeSchedulePopover", () => {
       item.getAttribute("aria-label")?.startsWith(prefix),
     );
 
+  const setTime = () =>
+    act(() =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+        .find((item) => item.textContent?.trim() === "Set time")
+        ?.click(),
+    );
+  const picked = () => [byLabel("Day")?.getAttribute("aria-label"), byLabel("Time")?.getAttribute("aria-label")];
+  const pickDay = (key: string) => {
+    act(() => byLabel("Day")?.click());
+    act(() => document.querySelector<HTMLButtonElement>(`td[data-day="${key}"] button`)?.click());
+  };
+
+  it("starts at the first hour that can be scheduled, again each time it opens", () => {
+    const onSchedule = jest.fn();
+    const popover = () => (
+      <ComposeSchedulePopover
+        scheduling={scheduling}
+        recipients={["sam@example.com"]}
+        disabled={false}
+        scheduledSendAt={null}
+        onSchedule={onSchedule}
+        onClear={jest.fn()}
+      />
+    );
+    jest.setSystemTime(new Date("2026-12-25T10:45:00Z"));
+    act(() => root.render(popover()));
+    act(() => byLabel("Schedule send")?.click());
+    expect(picked()).toEqual(["Day, Fri, Dec 25", "Time, 12:00"]);
+
+    // Someone outside Solace gets it within a day, so the last day offers its last whole hour.
+    pickDay("2026-12-26");
+    expect(picked()).toEqual(["Day, Sat, Dec 26", "Time, 11:00"]);
+    setTime();
+    expect(onSchedule).toHaveBeenCalledWith("2026-12-26T10:00:00Z");
+
+    jest.setSystemTime(new Date("2026-12-25T13:10:00Z"));
+    act(() => byLabel("Schedule send")?.click());
+    expect(picked()).toEqual(["Day, Fri, Dec 25", "Time, 15:00"]);
+  });
+
   it("picks the day from the shared calendar, keeps it inside the send window and schedules that day and time", () => {
     const onSchedule = jest.fn();
     act(() =>
@@ -79,7 +118,7 @@ describe("ComposeSchedulePopover", () => {
     expect(presetTimes[0]).toBe("Nov 27, 08:00");
     expect(document.body.textContent).toContain("Times are in Europe/Amsterdam.");
     expect(presetTimes.join(" ")).not.toContain("2026");
-    expect(byLabel("Time")?.getAttribute("aria-label")).toBe("Time, 09:00");
+    expect(byLabel("Time")?.getAttribute("aria-label")).toBe("Time, 12:00");
 
     act(() => byLabel("Day")?.click());
     const dayButton = (key: string) =>
@@ -89,13 +128,8 @@ describe("ComposeSchedulePopover", () => {
     act(() => dayButton("2026-11-28")?.click());
     expect(byLabel("Day")?.getAttribute("aria-label")).toBe("Day, Sat, Nov 28");
 
-    const schedule = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
-      (item) => item.textContent?.trim() === "Set time",
-    );
-    act(() => schedule?.click());
-    expect(onSchedule).toHaveBeenCalledWith(
-      parseScheduledSendInput("2026-11-28", "09:00", scheduling.timezone),
-    );
+    setTime();
+    expect(onSchedule).toHaveBeenCalledWith("2026-11-28T11:00:00Z");
   });
 
   it("shows the armed time on its trigger and offers to clear it", () => {

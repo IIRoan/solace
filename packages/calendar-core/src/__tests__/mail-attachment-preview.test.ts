@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { sniffAttachmentPreviewType } from "../mail-attachment-preview";
+import { MAX_TEXT_PREVIEW_BYTES, mailTextPreview, sniffAttachmentPreviewType } from "../mail-attachment-preview";
 
 const bytes = (text: string) => Uint8Array.from(text, (character) => character.charCodeAt(0));
 
@@ -26,5 +26,19 @@ describe("sniffAttachmentPreviewType", () => {
       expect(sniffAttachmentPreviewType("image", bytes(text))).toBeNull();
     }
     expect(sniffAttachmentPreviewType("pdf", bytes("<!doctype html>"))).toBeNull();
+  });
+});
+
+describe("mailTextPreview", () => {
+  it("shows a file that fits whole", () => {
+    const text = "a".repeat(200_000);
+    expect(mailTextPreview(text)).toBe(text);
+  });
+
+  it.each(["a", "é", "€", "😀"])("cuts a longer file of %s, also when only its first bytes were read", (character) => {
+    const bytes = new TextEncoder().encode(character.repeat(300_000)).slice(0, MAX_TEXT_PREVIEW_BYTES);
+    const [shown, notice] = mailTextPreview(new TextDecoder().decode(bytes)).split("\n\n");
+    expect(shown).toBe(character.repeat(200_000 / character.length));
+    expect(notice).toContain("Save the file to read the rest");
   });
 });

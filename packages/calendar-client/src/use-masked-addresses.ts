@@ -78,6 +78,8 @@ export function useMaskedAddresses(client: MaskedAddressesClient | null, queryKe
     onError: refreshAfterFailure,
   });
   const remove = useMutation({
+    // Offline it fails at once, so its confirmation never waits for the connection to return.
+    networkMode: "always",
     mutationFn: async (id: string) => connected().remove(id),
     onSuccess: async (_result, id) => {
       await queryClient.cancelQueries({ queryKey, exact: true });

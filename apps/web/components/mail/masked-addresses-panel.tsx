@@ -292,11 +292,9 @@ function MaskedAddressDetails({
   };
   const confirmDelete = () =>
     confirmActionToast({
-      id: `delete-masked-address-${address.id}`,
       title: MASKED_ADDRESS_LABELS.deleteTitle,
       description: MASKED_ADDRESS_LABELS.deleteDetail,
       confirmLabel: "Delete",
-      destructive: true,
       onConfirm: () =>
         state.remove(address.id).then(onClose, () => {
           toast.error(MASKED_ADDRESS_LABELS.deleteFailed);

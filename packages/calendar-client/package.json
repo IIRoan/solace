@@ -38,6 +38,7 @@
     "./use-masked-addresses": "./src/use-masked-addresses.ts",
     "./use-scheduled-mail-sends": "./src/use-scheduled-mail-sends.ts",
     "./use-categories": "./src/use-categories.ts",
+    "./use-vacation-reply-form": "./src/use-vacation-reply-form.ts",
     "./use-category-delete-pending": "./src/use-category-delete-pending.ts",
     "./use-mail-invitation-event": "./src/use-mail-invitation-event.ts",
     "./use-mail-trust-review": "./src/use-mail-trust-review.ts",
