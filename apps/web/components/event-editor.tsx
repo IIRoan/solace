@@ -5,9 +5,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   canCurrentUserDeleteEvent,
   canCurrentUserEditEvent,
-  getEventDeleteConfirmCopy,
-  isAttendeeImportedInvitationEvent,
-  type RecurrenceDeleteScope,
   type UserSettings,
   getInvitationResponseStatus,
 } from "@workspace/calendar-core";
@@ -18,6 +15,7 @@ import { toast } from "@workspace/ui/lib/toast";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
 import { RecurringScopeModal } from "@/components/command-palette/recurring-scope-modal";
 import { useCategories } from "@/hooks/use-categories";
+import { useEventDeletePrompt } from "@/hooks/use-event-delete-prompt";
 import { useEventForm } from "@/hooks/use-event-form";
 import { useUnsavedWorkCheck } from "@/hooks/use-unsaved-work";
 import {
@@ -96,24 +94,22 @@ export function EventEditor({
     eventStartTime,
     eventTitle,
     eventViewMode,
-    handleEventDelete: deleteEvent,
     handleEventSave: saveEvent,
-    handleRecurringDelete: deleteRecurring,
     duplicateEvent,
     isRecurring,
     loadEventData,
     resetForm,
     selectedEvent,
     setEventViewMode,
-    setShowRecurringDeleteModal,
-    showRecurringDeleteModal,
     eventSaving,
   } = eventForm;
   const [inviteResponsePending, setInviteResponsePending] =
     useState<EventEditorInvitationResponseStatus | null>(null);
   const [showRecurringSaveModal, setShowRecurringSaveModal] = useState(false);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [declineScope, setDeclineScope] = useState<RecurrenceDeleteScope>();
+  const deletePrompt = useEventDeletePrompt(calendarData, () => {
+    onEventSaved?.();
+    onOpenChange(false);
+  });
   const isMobile = useIsMobile();
 
   useEventEditorLivePreview({
@@ -208,7 +204,7 @@ export function EventEditor({
       return;
     }
     // A missing title or calendar reaches saveEvent, which names the fix in a toast.
-    if (eventSaving) {
+    if (eventSaving || deletePrompt.pending) {
       return;
     }
     // The recurring edit endpoint cannot clear a rule, so turning repeat off keeps the plain series update.
@@ -227,35 +223,12 @@ export function EventEditor({
   }
 
   function handleEventDelete() {
-    if (
-      selectedEvent &&
-      (!selectedEvent.id || !canCurrentUserDeleteEvent(selectedEvent))
-    ) {
+    if (!selectedEvent || eventSaving || deletePrompt.pending) return;
+    if (!selectedEvent.id || !canCurrentUserDeleteEvent(selectedEvent)) {
       toast.error("Synced calendar events cannot be deleted.");
       return;
     }
-    setDeclineScope(undefined);
-    setShowDeleteConfirm(true);
-  }
-
-  function confirmEventDelete() {
-    setShowDeleteConfirm(false);
-    // Both toast every failure path themselves.
-    void (declineScope
-      ? deleteRecurring(calendarData, declineScope)
-      : deleteEvent(calendarData)
-    ).catch(() => undefined);
-  }
-
-  function handleDeleteScope(scope: RecurrenceDeleteScope) {
-    if (selectedEvent && isAttendeeImportedInvitationEvent(selectedEvent)) {
-      setShowRecurringDeleteModal(false);
-      setDeclineScope(scope);
-      setShowDeleteConfirm(true);
-      return;
-    }
-    // deleteRecurring toasts every failure path itself.
-    void deleteRecurring(calendarData, scope).catch(() => undefined);
+    deletePrompt.requestDelete(selectedEvent);
   }
 
   function handleInvitationResponse(
@@ -353,20 +326,8 @@ export function EventEditor({
               cancelLabel="Keep editing"
               confirmLabel={selectedEvent.id ? "Discard changes" : "Discard event"}
             />
-            <EventConfirmDialog
-              open={showDeleteConfirm}
-              onOpenChange={setShowDeleteConfirm}
-              {...getEventDeleteConfirmCopy(selectedEvent, declineScope)}
-              onConfirm={confirmEventDelete}
-            />
-            <RecurringScopeModal
-              open={showRecurringDeleteModal}
-              onOpenChange={setShowRecurringDeleteModal}
-              action="delete"
-              eventTitle={selectedEvent.title}
-              onSelect={handleDeleteScope}
-              loading={eventSaving}
-            />
+            <EventConfirmDialog {...deletePrompt.confirmPrompt} />
+            <RecurringScopeModal {...deletePrompt.scopePrompt} />
             <RecurringScopeModal
               open={showRecurringSaveModal}
               onOpenChange={setShowRecurringSaveModal}
