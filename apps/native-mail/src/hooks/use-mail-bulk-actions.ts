@@ -110,12 +110,13 @@ export function useMailBulkActions({
         text: "Delete",
         style: "destructive",
         onPress: () =>
-          bulkDestroyMessages.mutate(input, {
-            onSuccess: (left) => {
+          bulkDestroyMessages.mutate({
+            ...input,
+            onRemoved: (_snapshot, left) => {
               clearSelection();
               toast(describeMailDelete(input.messageIds.length - left.length));
             },
-            onError: (error) =>
+            onRemoveFailed: (error) =>
               toast(
                 mailErrorMessage(error, "Failed to delete messages."),
                 "error",
@@ -133,12 +134,13 @@ export function useMailBulkActions({
     }
     closeSheet();
     const count = bulkIds.length;
-    bulkMoveToTrash.mutate(bulkIds, {
-      onSuccess: (_data, _ids, snapshot) => {
+    bulkMoveToTrash.mutate({
+      messageIds: bulkIds,
+      onRemoved: (snapshot) => {
         clearSelection();
         showMoveToast(`Moved ${count} to trash`, snapshot);
       },
-      onError: (error) =>
+      onRemoveFailed: (error) =>
         toast(
           mailErrorMessage(error, "Failed to move messages to trash."),
           "error",
@@ -147,18 +149,17 @@ export function useMailBulkActions({
   };
 
   const moveSelection = (targetMailboxId: string, successMessage: string) => {
-    bulkMoveToMailbox.mutate(
-      { messageIds: bulkIds, targetMailboxId },
-      {
-        onSuccess: (_data, _input, snapshot) => {
-          clearSelection();
-          closeSheet();
-          showMoveToast(successMessage, snapshot);
-        },
-        onError: (error) =>
-          toast(mailErrorMessage(error, "Failed to move messages."), "error"),
+    bulkMoveToMailbox.mutate({
+      messageIds: bulkIds,
+      targetMailboxId,
+      onRemoved: (snapshot) => {
+        clearSelection();
+        closeSheet();
+        showMoveToast(successMessage, snapshot);
       },
-    );
+      onRemoveFailed: (error) =>
+        toast(mailErrorMessage(error, "Failed to move messages."), "error"),
+    });
   };
 
   const handleBulkMove = (targetMailboxId: string) => {

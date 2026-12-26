@@ -151,6 +151,20 @@ impl Probe<'_> {
         })
     }
 
+    /// Whether a strict validator does not know the key `path` ends in; the issue sits on the object, which `rejects` cannot tell from a refused value.
+    fn unrecognized(&self, body: &Value, path: &[String]) -> bool {
+        let Some((key, parent)) = path.split_last() else {
+            return false;
+        };
+        self.validator.parse(Some(body)).is_err_and(|issues| {
+            issues.iter().any(|issue| {
+                issue.path == parent
+                    && issue.message.starts_with("Unrecognized key")
+                    && issue.message.contains(&format!("'{key}'"))
+            })
+        })
+    }
+
     /// The base object for a component: a valid sample inside a union, else an empty object.
     fn base(&mut self, component: Option<&str>, sampled: bool, path: &[String]) -> Option<Value> {
         if !sampled {
@@ -197,6 +211,13 @@ impl Probe<'_> {
                 };
                 wrap(Value::Object(object))
             };
+            if self.unrecognized(&with(Some(Value::Null)), &path) {
+                self.report(
+                    &path,
+                    "OpenAPI documents it, the validator does not know it",
+                );
+                continue;
+            }
             if !self.query {
                 let missing_ok = !self.rejects(&with(None), &path);
                 match (required.contains(&key.as_str()), missing_ok) {
@@ -226,7 +247,7 @@ impl Probe<'_> {
         }
     }
 
-    /// Integer bounds, then the objects and arrays inside a property.
+    /// Enum values and integer bounds, then the objects and arrays inside a property.
     fn value(
         &mut self,
         property: &Value,
@@ -235,8 +256,22 @@ impl Probe<'_> {
         sampled: bool,
     ) {
         let alternatives = self.alternatives(property);
-        let sampled = sampled || alternatives.len() > 1;
+        let single = alternatives.len() == 1;
+        let sampled = sampled || !single;
         for (schema, name) in alternatives {
+            if let Some(values) = schema["enum"].as_array() {
+                for value in values.iter().filter(|value| !value.is_null()) {
+                    if self.rejects(&with(Some(value.clone())), path) {
+                        self.report(
+                            path,
+                            &format!("the validator refuses {value}, which OpenAPI lists"),
+                        );
+                    }
+                }
+                if single && !self.rejects(&with(Some(json!("__not_a_value__"))), path) {
+                    self.report(path, "the validator accepts text OpenAPI does not list");
+                }
+            }
             if let Some((min, max)) = integer_range(&schema) {
                 for number in [max + 1.0, min - 1.0, 1.5] {
                     let probe = if self.query {

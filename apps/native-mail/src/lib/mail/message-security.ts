@@ -1,6 +1,6 @@
 import {
-  containsArmoredPgpMessage,
   classifyMessageEncryption as classifyBodyEncryption,
+  isArmoredPgpText,
   isPgpAttachment as isHiddenAttachment,
 } from "@workspace/calendar-core";
 import type {
@@ -30,7 +30,7 @@ export function classifyMessageEncryption(
   >,
 ): MessageEncryptionState {
   // Rows omit body values, so their preview can be the only evidence of inline PGP.
-  if (!message.bodyValues && containsArmoredPgpMessage(message.preview)) return "inline_pgp";
+  if (!message.bodyValues && isArmoredPgpText(message.preview)) return "inline_pgp";
   return classifyBodyEncryption(message);
 }
 

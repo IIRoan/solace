@@ -92,6 +92,7 @@ jest.mock("@workspace/ui/components/ui/popover", () => ({
 
 jest.mock("@workspace/ui/components/ui", () => ({
   AppLoadingState: () => <div>Loading...</div>,
+  Button: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) => <button onClick={onClick}>{children}</button>,
 }));
 
 jest.mock("@/components/mail/mail-avatar", () => ({
@@ -231,6 +232,44 @@ describe("MessageList", () => {
     }
   });
 
+  it("reads no page while a file search looks or waits, and offers older mail", () => {
+    // Like a real one, it reports the size as soon as it starts.
+    globalThis.ResizeObserver = class {
+      constructor(private readonly report: ResizeObserverCallback) {}
+      observe() { this.report([], this); }
+      disconnect() {}
+      unobserve() {}
+    };
+    jest.useFakeTimers();
+    try {
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+      const renderedRoot = root;
+      const onLoadMore = jest.fn();
+      const searchOlder = jest.fn();
+      const render = (state: { isReading: boolean; isPaused: boolean }) => act(() => {
+        renderedRoot.render(
+          <MessageList messages={[]} selectedMessageId={null} timeFormat="24h" onSelect={jest.fn()} hasMore onLoadMore={onLoadMore} fileSearch={{ listed: 100, searchOlder, ...state }} />,
+        );
+      });
+      const wait = () => act(() => { jest.advanceTimersByTime(1_000); });
+      render({ isReading: true, isPaused: false });
+      wait();
+      render({ isReading: false, isPaused: true });
+      wait();
+      expect(onLoadMore).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("newest 100 messages");
+      act(() => container?.querySelector("button")?.click());
+      expect(searchOlder).toHaveBeenCalledTimes(1);
+      render({ isReading: false, isPaused: false });
+      wait();
+      expect(onLoadMore).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("avoids nested buttons while keeping row and selection controls interactive", () => {
     const onSelect = jest.fn();
 
@@ -363,16 +402,16 @@ describe("MessageList", () => {
     root = createRoot(container);
     const renderedRoot = root;
     const encrypted: JmapEmailMessage = { ...message, hasAttachment: true, "header:Content-Type:asText": " multipart/encrypted; boundary=x" };
-    const label = (decryptedFileIds?: ReadonlySet<string>) => {
+    const label = (decryptedFiles?: ReadonlyMap<string, boolean>) => {
       act(() => {
         renderedRoot.render(
-          <MessageList messages={[encrypted]} decryptedFileIds={decryptedFileIds} selectedMessageId={null} timeFormat="24h" onSelect={jest.fn()} />,
+          <MessageList messages={[encrypted]} decryptedFiles={decryptedFiles} selectedMessageId={null} timeFormat="24h" onSelect={jest.fn()} />,
         );
       });
       return document.body.querySelector("button[aria-label*='Hello']")?.getAttribute("aria-label");
     };
     expect(label()).not.toContain("Has attachment");
-    expect(label(new Set([message.id]))).toContain("Has attachment");
+    expect(label(new Map([[message.id, true]]))).toContain("Has attachment");
   });
 
   it("drops selected messages that a filter hides", () => {

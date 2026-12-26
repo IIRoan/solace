@@ -8,8 +8,8 @@ export const DEFAULT_MAX_BLOB_UPLOAD_BYTES = 50_000_000;
 /** Stalwart default Email singleton `maxAttachmentSize`. */
 export const DEFAULT_MAX_ATTACHMENT_BYTES = 50_000_000;
 
-/** Stalwart default Email singleton `maxMessageSize`; the deployed plan keeps it. */
-export const DEFAULT_MAX_MESSAGE_BYTES = 75_000_000;
+/** The deployed plan's `maxMessageSize`, for sessions that cannot read it. */
+export const DEFAULT_MAX_MESSAGE_BYTES = 52_428_800;
 
 /** A self-encrypted copy base64-encodes attachments in MIME and again in the armor (about 1.85x), plus room for the body. */
 const SEALED_COPY_EXPANSION = 1.875;

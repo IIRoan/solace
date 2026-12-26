@@ -98,6 +98,11 @@ async fn main() -> anyhow::Result<()> {
             .context("apply the migrations")?;
     }
     let worker = Arc::new(Worker::new(db.clone(), settings));
+    if release_migrates && !worker.can_deliver() {
+        bail!(
+            "`run` needs the Stalwart mailer and APNs settings; the warnings above name what is missing"
+        );
+    }
     let (stop, stopped) = watch::channel(false);
     let ticker = tokio::spawn(run_ticks(worker.clone(), stopped.clone()));
     let cleaner = tokio::spawn(run_cleanups(worker.clone(), stopped));
@@ -197,6 +202,7 @@ async fn connect(settings: &Settings) -> anyhow::Result<PgPool> {
     if !url.contains("sslmode=") {
         options = options.ssl_mode(PgSslMode::Require);
     }
+    options = options.options(solace_server::db::SESSION_OPTIONS);
     let db = PgPoolOptions::new()
         .max_connections(10)
         .acquire_timeout(Duration::from_secs(5))

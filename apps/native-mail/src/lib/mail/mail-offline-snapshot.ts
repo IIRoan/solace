@@ -20,9 +20,10 @@ import type { MailDecryptResult } from "./mail-crypto";
 import { listPreviewSnippet } from "./mail-preview";
 import { classifyMessageEncryption } from "./message-security";
 import type { JmapEmailMessage, LabelDef, MailAccountStatus } from "./types";
+import { changesCachedMail } from "./unsaved-mail-work";
 
-// Version 5: older snapshots lack the headers that show a masked address, or hold decrypted copies without their photos.
-export const MAIL_OFFLINE_SNAPSHOT_VERSION = 5;
+// Version 6: older snapshots lack the raw authentication results, the headers that show a masked address or the photos of decrypted copies.
+export const MAIL_OFFLINE_SNAPSHOT_VERSION = 6;
 const MAX_LISTS = 6;
 const MAX_MESSAGES_PER_LIST = MAILBOX_MESSAGES_PAGE_SIZE;
 const MAX_THREADS = 20;
@@ -375,9 +376,11 @@ export function captureMailOfflineSnapshot(
     userId: input.userId,
     savedAt: input.now ?? Date.now(),
     // Retain stale mail for offline use, but never claim it already includes the latest server changes.
-    emailState: [...listQueries, ...threadQueries].every(isReconciledQuery)
-      ? input.emailState
-      : null,
+    emailState:
+      queryClient.isMutating({ predicate: changesCachedMail }) === 0 &&
+      [...listQueries, ...threadQueries].every(isReconciledQuery)
+        ? input.emailState
+        : null,
     account,
     runtime: toPersistedMailRuntime(runtime),
     lists,
