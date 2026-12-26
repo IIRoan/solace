@@ -203,7 +203,7 @@ async fn connect(settings: &Settings) -> anyhow::Result<PgPool> {
         options = options.ssl_mode(PgSslMode::Require);
     }
     options = options.options(solace_server::db::SESSION_OPTIONS);
-    let db = PgPoolOptions::new()
+    let db = solace_server::db::replace_lost_connections(PgPoolOptions::new())
         .max_connections(10)
         .acquire_timeout(Duration::from_secs(5))
         .max_lifetime(Duration::from_secs(30 * 60))
