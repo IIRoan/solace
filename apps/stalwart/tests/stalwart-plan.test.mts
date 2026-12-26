@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { renderPlan } from "../../../.zeabur/solace-mail/stalwart-config/render-plan.mts";
+import { DEFAULT_MAX_MESSAGE_BYTES } from "../../../packages/calendar-core/src/mail-server-limits.ts";
 import { CONFIG_DIR, planEntry, readApiKey, readPlan } from "./plan.mts";
 
 /** What the CLI needs for each repeatable operation; a plan that is applied again and again uses no other. */
@@ -27,6 +28,19 @@ describe("StalwartPlanTests", () => {
 
   it("it holds no secret values", () => {
     assert.doesNotMatch(readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8"), /"(secret|privateKey)":/);
+  });
+});
+
+describe("MailSizePlanTests", () => {
+  // A sealed copy is one attachment of one message, so a lower limit on either would refuse what clients allow.
+  it("a message has the same limit however it arrives, and one upload or attachment may fill it", () => {
+    const { maxMessageSize: smtp } = planEntry<{ maxMessageSize: { else: string } }>("MtaStageData").value;
+    const email = planEntry<{ maxMessageSize: number; maxAttachmentSize: number }>("Email").value;
+    const { maxUploadSize } = planEntry<{ maxUploadSize: number }>("Jmap").value;
+    const proxy = readFileSync(join(CONFIG_DIR, "../../../apps/backend/src/mail/proxy.rs"), "utf8");
+    const [, relayed] = proxy.match(/const UPLOAD_LIMIT_BYTES: u64 = ([\d_]+);/) ?? [];
+    const limits = [smtp.else, email.maxMessageSize, email.maxAttachmentSize, maxUploadSize, relayed?.replaceAll("_", "")];
+    assert.deepEqual(limits.map(Number), Array(5).fill(DEFAULT_MAX_MESSAGE_BYTES));
   });
 });
 

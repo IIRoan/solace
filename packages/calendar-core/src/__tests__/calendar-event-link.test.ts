@@ -48,6 +48,18 @@ describe("calendar-event-link", () => {
     expect(extractReminderLeadMinutes(source)).toBe(15);
   });
 
+  it.each([
+    ["Your event is starting now", 0],
+    ["Your event starts in 1 minute", 1],
+    ["Your event starts in 1 hour", 60],
+    ["Your event starts in 1h 30m", 90],
+    ["Your event starts in 24 hours", 1440],
+    ["Your event has started", null],
+  ])("reads the lead of %j", (headline, minutes) => {
+    const text = `${headline}\n\nYou have an event at 14:30. Open Solace to view the details.\n\nDetails:\nDate: Wednesday, Jul 15\nTime: 14:30\nDuration: 1h 15m\nEvent ID: event-1\n`;
+    expect(extractReminderLeadMinutes({ subject: "Event reminder", bodies: [text] })).toBe(minutes);
+  });
+
   it("does not classify Solace invitation emails as reminders", () => {
     const source = {
       subject: "Bob invited you to Planning sync",

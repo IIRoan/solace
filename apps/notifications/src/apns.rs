@@ -191,7 +191,8 @@ pub struct Device<'a> {
 pub struct Delivery {
     pub status: u16,
     pub reason: String,
-    pub unregistered: bool,
+    /// Apple will never take this token for this app again.
+    pub gone: bool,
 }
 
 pub fn alternate_environment(environment: &str) -> &'static str {
@@ -293,7 +294,9 @@ impl Apns {
             .unwrap_or_default();
         Ok(Delivery {
             status,
-            unregistered: status == 410 || reason.eq_ignore_ascii_case("Unregistered"),
+            gone: status == 410
+                || reason.eq_ignore_ascii_case("Unregistered")
+                || reason.eq_ignore_ascii_case("DeviceTokenNotForTopic"),
             reason,
         })
     }
@@ -313,7 +316,9 @@ impl Apns {
             environment,
             ..*device
         };
-        Ok((self.send(&retry, notification).await?, environment.into()))
+        let mut delivery = self.send(&retry, notification).await?;
+        delivery.gone |= delivery.reason.eq_ignore_ascii_case("BadDeviceToken");
+        Ok((delivery, environment.into()))
     }
 }
 
@@ -459,7 +464,7 @@ pub(crate) mod tests {
             .send(&DEVICE, &event_reminder("e1", "", "", 0))
             .await
             .unwrap();
-        assert!(delivery.unregistered);
+        assert!(delivery.gone);
         let request = &fake.requests()[0];
         assert_eq!(request.path, "/production/3/device/tok");
         let body: Value = serde_json::from_str(&request.body).unwrap();
@@ -502,7 +507,7 @@ pub(crate) mod tests {
             .send_preferring(&DEVICE, &new_mail(1, "m1", "a1"))
             .await
             .unwrap();
-        assert_eq!((delivery.status, delivery.unregistered), (200, false));
+        assert_eq!((delivery.status, delivery.gone), (200, false));
         assert_eq!(environment, "sandbox");
         assert_eq!(fake.requests().len(), 2);
     }

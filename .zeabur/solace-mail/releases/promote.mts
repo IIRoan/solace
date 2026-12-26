@@ -40,7 +40,7 @@ export type Build = {
 type Container = { name: string; image: string; envFrom?: { configMapRef?: { name: string }; [source: string]: unknown }[]; [field: string]: unknown };
 export type Workload = {
   metadata: Metadata;
-  spec: { replicas?: number; template: { spec: { containers: Container[]; [field: string]: unknown } } };
+  spec: { replicas?: number; template: { spec: { containers: Container[]; tolerations?: { effect?: string; [field: string]: unknown }[]; [field: string]: unknown } } };
   status?: {
     observedGeneration?: number; availableReplicas?: number; updatedReplicas?: number; readyReplicas?: number;
     replicas?: number; terminatingReplicas?: number; conditions?: Conditions;
@@ -244,6 +244,8 @@ export async function releaseMigrations(api: Kubernetes, create: Create = kubeCr
   const { spec: { template } } = await api<Workload>(`${DEPLOYMENTS}solace-api`);
   const server = template.spec.containers.find(({ name }) => name === "api");
   if (!server) throw Error("Release workload has no api container");
+  // The API stays on a node that loses contact; a Job must be replaced on another one.
+  const tolerations = template.spec.tolerations?.filter(({ effect }) => effect !== "NoExecute");
   const { env, envFrom, volumeMounts, resources, securityContext } = server;
   const labels = { "app.kubernetes.io/name": "solace-migrate", "app.kubernetes.io/part-of": "solace" };
   const status = await create(JOBS, {
@@ -253,12 +255,14 @@ export async function releaseMigrations(api: Kubernetes, create: Create = kubeCr
     spec: {
       // Kubernetes' doubling retry delays spread ten attempts over about 35 minutes, enough to outlast a database failover.
       backoffLimit: 10,
+      // Past those attempts, so a Job that can neither finish nor fail is given up and the release can be tried again.
+      activeDeadlineSeconds: 3600,
       ttlSecondsAfterFinished: 300,
       template: {
         metadata: { labels },
         spec: {
           // The API's replica anti-affinity would keep the Job off every node already serving.
-          ...template.spec, affinity: undefined, initContainers: undefined, restartPolicy: "Never",
+          ...template.spec, tolerations, affinity: undefined, initContainers: undefined, restartPolicy: "Never",
           containers: [{ name: "migrate", image, args: ["migrate"], env, envFrom, volumeMounts, resources, securityContext }],
         },
       },

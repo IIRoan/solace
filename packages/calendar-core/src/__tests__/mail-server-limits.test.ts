@@ -41,7 +41,7 @@ describe("resolveMailServerLimits", () => {
     ).toMatchObject({
       maxBlobUploadBytes: 100_000_000,
       maxAttachmentSizeBytes: null,
-      maxOutgoingAttachmentBytes: 40_000_000,
+      maxOutgoingAttachmentBytes: 27_962_026,
     });
   });
 
@@ -67,12 +67,12 @@ describe("resolveMailServerLimits", () => {
             "urn:ietf:params:jmap:core": { maxSizeUpload: 100_000_000 },
           },
         },
-        emailSettings: { maxAttachmentSize: 30_000_000 },
+        emailSettings: { maxAttachmentSize: 20_000_000 },
       }),
     ).toMatchObject({
       maxBlobUploadBytes: 100_000_000,
-      maxAttachmentSizeBytes: 30_000_000,
-      maxOutgoingAttachmentBytes: 30_000_000,
+      maxAttachmentSizeBytes: 20_000_000,
+      maxOutgoingAttachmentBytes: 20_000_000,
     });
   });
 
@@ -85,7 +85,7 @@ describe("resolveMailServerLimits", () => {
     ).toMatchObject({
       maxBlobUploadBytes: 75_000_000,
       maxAttachmentSizeBytes: null,
-      maxOutgoingAttachmentBytes: 40_000_000,
+      maxOutgoingAttachmentBytes: 27_962_026,
     });
   });
 
@@ -127,7 +127,7 @@ describe("resolveMailServerLimits", () => {
     ).toMatchObject({
       maxBlobUploadBytes: 80_000_000,
       maxAttachmentSizeBytes: null,
-      maxOutgoingAttachmentBytes: 40_000_000,
+      maxOutgoingAttachmentBytes: 27_962_026,
     });
   });
 
@@ -158,7 +158,7 @@ describe("resolveMaxOutgoingAttachmentBytes", () => {
         },
         emailSettings: { maxAttachmentSize: 100 * 1024 * 1024 },
       }),
-    ).toBe(40_000_000);
+    ).toBe(27_962_026);
   });
 });
 

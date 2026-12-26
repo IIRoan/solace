@@ -47,6 +47,11 @@ impl Job {
     pub fn minutes_before(&self) -> i64 {
         self.payload.minutes_before.unwrap_or_default()
     }
+
+    /// Whether to stop retrying: a reminder is worth sending while its event is `upcoming`, unless its email waits for this push to give up.
+    pub fn out_of_attempts(&self, upcoming: bool) -> bool {
+        self.attempts >= MAX_ATTEMPTS && (!upcoming || self.payload.email_fallback)
+    }
 }
 
 /// 15 s doubling per attempt, at most 15 minutes.
@@ -213,21 +218,21 @@ pub async fn record_push_delivery(
     Ok(())
 }
 
-pub async fn reminder_current(db: &PgPool, job: &Job) -> Result<bool, sqlx::Error> {
+/// Whether the job's event has yet to start; none when its schedule no longer stands or the event, taken to last at least 15 minutes, is over.
+pub async fn reminder_upcoming(db: &PgPool, job: &Job) -> Result<Option<bool>, sqlx::Error> {
     sqlx::query_scalar(
-        r#"SELECT EXISTS (
-        SELECT 1 FROM event_notification en JOIN calendar_event ce ON ce.id = en.event_id
+        r#"SELECT ce.start > timezone('UTC', NOW()) FROM event_notification en JOIN calendar_event ce ON ce.id = en.event_id
         WHERE en.id = $1 AND en.event_id = $2 AND ce.user_id = $3 AND en.is_enabled
           AND FLOOR(extract(epoch FROM en.notification_time))::bigint = $4
           AND en.minutes_before = $5
-    )"#,
+          AND GREATEST(ce."end", ce.start + interval '15 minutes') > timezone('UTC', NOW())"#,
     )
     .bind(&job.payload.schedule_id)
     .bind(job.event_id())
     .bind(&job.user_id)
     .bind(job.payload.due_at)
     .bind(job.minutes_before())
-    .fetch_one(db)
+    .fetch_optional(db)
     .await
 }
 
@@ -289,6 +294,8 @@ pub struct Reminder {
     pub all_day: bool,
     pub user_email: String,
     pub timezone: String,
+    pub event_timezone: String,
+    pub time_format: String,
 }
 
 /// `encrypted_display_title` is read through `to_jsonb`, so this also runs before the migration that adds it.
@@ -303,7 +310,7 @@ const LOAD_REMINDER: &str = r#"
             LIMIT 1
         ),
         ce.start, ce."end", ce.all_day,
-        u.email, COALESCE(us.timezone, 'UTC')
+        u.email, COALESCE(us.timezone, 'UTC'), ce.timezone, COALESCE(us."timeFormat", '24h')
     FROM calendar_event ce
     INNER JOIN "user" u ON u.id = ce.user_id
     LEFT JOIN user_settings us ON us.user_id = u.id
@@ -317,6 +324,8 @@ type ReminderRow = (
     bool,
     String,
     String,
+    String,
+    String,
 );
 
 pub async fn load_reminder(
@@ -324,7 +333,7 @@ pub async fn load_reminder(
     event_id: &str,
     user_id: &str,
 ) -> Result<Reminder, sqlx::Error> {
-    let (title, start, end, all_day, user_email, timezone): ReminderRow =
+    let (title, start, end, all_day, user_email, timezone, event_timezone, time_format): ReminderRow =
         sqlx::query_as(LOAD_REMINDER)
             .bind(event_id)
             .bind(user_id)
@@ -337,6 +346,8 @@ pub async fn load_reminder(
         all_day,
         user_email,
         timezone,
+        event_timezone,
+        time_format,
     })
 }
 
@@ -387,6 +398,30 @@ mod tests {
         assert_eq!(
             [0, 1, 2, 3, 6, 7, 8].map(secs),
             [15, 15, 30, 60, 480, 900, 900]
+        );
+    }
+
+    #[test]
+    fn reminders_are_retried_until_the_event_starts() {
+        let job = |attempts, email_fallback| Job {
+            id: "j1".into(),
+            user_id: "u1".into(),
+            kind: "event_reminder".into(),
+            channel: "push".into(),
+            event_id: Some("e1".into()),
+            payload: Payload {
+                email_fallback,
+                ..Default::default()
+            },
+            attempts,
+            created_at: PrimitiveDateTime::MIN,
+        };
+        assert!(!job(MAX_ATTEMPTS + 50, false).out_of_attempts(true));
+        assert!(job(MAX_ATTEMPTS, false).out_of_attempts(false));
+        assert!(!job(MAX_ATTEMPTS - 1, false).out_of_attempts(false));
+        assert!(
+            job(MAX_ATTEMPTS, true).out_of_attempts(true),
+            "the email this push stood in for goes out instead"
         );
     }
 

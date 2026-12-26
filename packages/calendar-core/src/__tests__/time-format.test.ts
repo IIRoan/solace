@@ -77,6 +77,21 @@ describe("buildEventReminderMailView", () => {
   });
 });
 
+describe("buildEventReminderMailView all-day dates", () => {
+  it.each([
+    ["2026-01-05T23:00:00.000Z", "2026-01-06T22:59:59.000Z", AMSTERDAM],
+    ["2026-01-06T00:00:00.000Z", "2026-01-06T23:59:59.000Z", "America/New_York"],
+  ])("keeps the day of %s for an account in another zone", (start, end, eventTimezone) => {
+    const { eventDate } = buildEventReminderMailView({
+      event: { id: "evt-1", title: "Holiday", start: new Date(start), end: new Date(end), allDay: true, timezone: eventTimezone },
+      timezone: "America/New_York",
+      timeFormat: "24h",
+    });
+    expect(eventDate).toMatch(/Tuesday/);
+    expect(eventDate).toMatch(/6/);
+  });
+});
+
 describe("formatQuotedMailDate", () => {
   it("renders a reply or forward date in the user's zone and clock", () => {
     expect(

@@ -7,8 +7,9 @@ const EVENT_QUERY_REGEX = /[?&]eventId=([^&#\s<>"']+)/i;
 const SOLACE_REMINDER_SUBJECT_REGEX =
   /\b(?:encrypted event|event reminder|starting now)\b|\bin (?:\d+\s+minutes?|1 minute|1 hour|\d+\s+hours?(?: \d+ minutes?)?)\s*$/i;
 const SOLACE_INVITATION_SUBJECT_REGEX = /\binvited you to\b/i;
+/** The worker's `reminder_text` forms: "in 15 minutes", "in 2 hours", "in 1h 30m" and "starting now". */
 const REMINDER_LEAD_TIME_REGEX =
-  /\b(\d+)\s+minutes?\b/i;
+  /\b(?:in\s+(?:(\d+)\s*h(?:ours?)?(?:\s+(\d+)\s*m(?:inutes?)?)?|(\d+)\s+minutes?)|starting now)\b/i;
 
 export type CalendarEventLinkSource = {
   subject?: string | null;
@@ -114,11 +115,8 @@ export function extractReminderLeadMinutes(
     }
 
     const match = REMINDER_LEAD_TIME_REGEX.exec(candidate);
-    if (match?.[1]) {
-      const minutes = Number.parseInt(match[1], 10);
-      if (Number.isFinite(minutes) && minutes >= 0) {
-        return minutes;
-      }
+    if (match) {
+      return Number(match[1] ?? 0) * 60 + Number(match[2] ?? match[3] ?? 0);
     }
   }
 
