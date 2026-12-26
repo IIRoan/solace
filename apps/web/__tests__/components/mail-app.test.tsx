@@ -1749,6 +1749,20 @@ describe("MailApp", () => {
     await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
   });
 
+  it("leaves an outage to the connection card instead of also saying it in a toast", async () => {
+    mockApi.getAccountVaultBackup.mockImplementationOnce(async () => {
+      reportReachability("mail", false);
+      throw new Error("offline");
+    });
+    await renderApp();
+    await waitForExpectation(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't open your mailbox"),
+    );
+    expect(mockToastError).not.toHaveBeenCalled();
+    await act(async () => reportReachability("mail", true));
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+  });
+
   it("offers a message whose text failed to load again instead of showing it as empty", async () => {
     const answer = mockJmapClient.getMessagesByIds.getMockImplementation();
     mockJmapClient.getMessagesByIds.mockRejectedValue(new Error("offline"));

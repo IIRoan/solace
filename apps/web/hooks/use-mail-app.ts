@@ -1573,6 +1573,7 @@ export function useMailApp() {
       if (!isCurrent()) return;
       setSignInFailed(true);
       log.error("Mail sign-in failed", error);
+      if (isOnConnectionCard("mail") || isOnConnectionCard("api")) return;
       toast.error(mailErrorMessage(error, "Could not open the mailbox."));
     }).finally(() => {
       if (!isCurrent()) return;
