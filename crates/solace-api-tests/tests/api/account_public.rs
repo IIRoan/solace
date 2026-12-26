@@ -320,11 +320,12 @@ async fn claim(app: &TestApp, token: &str, email: &str) -> Value {
 }
 
 async fn sign_up_status(app: &TestApp, email: &str) -> u16 {
+    let password = auth_key(&format!("solace-test-{}", hex(8)), email);
     ok(app
         .anonymous()
         .post(
             "/api/auth/sign-up/email",
-            json!({"email": email, "password": auth_key("solace-test-password", email), "name": "Invited"}),
+            json!({"email": email, "password": password, "name": "Invited"}),
         )
         .await)
     .status

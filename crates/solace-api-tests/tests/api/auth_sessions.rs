@@ -175,13 +175,14 @@ async fn a_sign_up_that_cannot_use_its_invite_leaves_no_account() {
         .expect_status(200));
     let trigger = format!("invite_accept_{}", hex(8));
     sqlx::raw_sql(&format!("CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.token = '{token}' AND NEW.status = 'accepted' THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER {trigger} BEFORE UPDATE ON invite FOR EACH ROW EXECUTE FUNCTION {trigger}();")).execute(&app.db).await.expect("trigger");
-    let request = json!({"email": email, "password": auth_key("solace-test-password", &email), "name": "Retry"});
+    let password = auth_key(&format!("solace-test-{}", hex(8)), &email);
+    let request = json!({"email": email, "password": password, "name": "Retry"});
     ok(agent
         .post("/api/auth/sign-up/email", request.clone())
         .await
         .expect_status(500));
-    let accounts = "SELECT count(*) FROM \"user\" WHERE email = $1";
-    assert_eq!(count(&app.db, accounts, &email).await, 0);
+    let users = "SELECT count(*) FROM \"user\" WHERE email = $1";
+    assert_eq!(count(&app.db, users, &email).await, 0);
     sqlx::raw_sql(&format!(
         "DROP TRIGGER {trigger} ON invite; DROP FUNCTION {trigger}();"
     ))
@@ -193,7 +194,7 @@ async fn a_sign_up_that_cannot_use_its_invite_leaves_no_account() {
         .post("/api/auth/sign-up/email", request)
         .await
         .expect_status(200));
-    assert_eq!(count(&app.db, accounts, &email).await, 1);
+    assert_eq!(count(&app.db, users, &email).await, 1);
 }
 
 #[tokio::test]
