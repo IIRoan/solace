@@ -25,13 +25,15 @@ use super::hooks::{self, Reply};
 use super::pipeline::AuthBody;
 use super::session::{self, ActiveSession};
 use super::sessions::{require_fresh_session, require_session, require_step_up};
-use super::{cookies, store};
+use super::{cookies, one_time_token, store};
 use crate::db::entities::{passkey, user};
 use crate::http::extract::form_object;
 use crate::http::zod::{self, Schema};
 use crate::instant;
 use crate::state::AppState;
 
+/// Carries an app's hand-off token, so the options list its account's passkeys whoever the browser is signed in as.
+const BRIDGE_TOKEN_HEADER: &str = "x-solace-bridge-token";
 const CHALLENGE_SECONDS: i64 = 300;
 const TIMEOUT_MS: u64 = 60_000;
 const RP_NAME: &str = "Solace";
@@ -320,13 +322,19 @@ pub async fn registration_options(
 pub async fn authentication_options(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let mut cookies = Vec::new();
     let outcome = async {
-        let lookup = session::lookup_without_step_up(&state, &headers).await?;
-        cookies.extend(lookup.cookies);
+        let user = if let Some(token) = headers.get(BRIDGE_TOKEN_HEADER) {
+            let token = token.to_str().unwrap_or_default();
+            Some(one_time_token::token_user(&state, token).await?)
+        } else {
+            let lookup = session::lookup_without_step_up(&state, &headers).await?;
+            cookies.extend(lookup.cookies);
+            lookup.session.map(|active| active.user)
+        };
         let challenge = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
         let mut options =
             json!({"rpId": rp_id(&state.config.passkey_origin), "challenge": challenge});
-        let passkeys = match &lookup.session {
-            Some(active) => store::user_passkeys(&state.db, &active.user.id).await?,
+        let passkeys = match &user {
+            Some(user) => store::user_passkeys(&state.db, &user.id).await?,
             None => Vec::new(),
         };
         if !passkeys.is_empty() {
@@ -334,10 +342,7 @@ pub async fn authentication_options(State(state): State<AppState>, headers: Head
         }
         options["timeout"] = json!(TIMEOUT_MS);
         options["userVerification"] = json!("preferred");
-        let user_id = lookup
-            .session
-            .map(|active| active.user.id)
-            .unwrap_or_default();
+        let user_id = user.map(|user| user.id).unwrap_or_default();
         let data = json!({
             "type": "authentication",
             "expectedChallenge": challenge,

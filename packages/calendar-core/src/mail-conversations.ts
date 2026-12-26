@@ -37,15 +37,10 @@ export function isUnsentDraft(message: Pick<ThreadMessage, "keywords">): boolean
 function getConversationTokens(message: ThreadMessage): string[] {
   if (isUnsentDraft(message)) return [`message:${message.id}`];
 
+  // The server's thread decides, as it does in the reader; headers only group mail without one.
+  if (message.threadId) return [`thread:${message.threadId}`];
+
   const tokens = new Set<string>();
-
-  if (message.threadId) {
-    const threadToken = normalizeConversationToken(message.threadId);
-    if (threadToken) {
-      tokens.add(`thread:${threadToken}`);
-    }
-  }
-
   for (const value of [
     ...headerFieldValues(message.messageId),
     ...headerFieldValues(message.inReplyTo),

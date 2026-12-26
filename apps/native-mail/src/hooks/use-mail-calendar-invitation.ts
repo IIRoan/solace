@@ -29,7 +29,6 @@ type CalendarInviteEventState = {
 
 type UseMailCalendarInvitationInput = {
   message: JmapEmailMessage | null;
-  plaintext: string | null;
   attachments: JmapAttachment[];
   runtime: MailRuntime | null | undefined;
   userId: string | null | undefined;
@@ -68,7 +67,6 @@ async function loadCalendarAttachments(
 
 export function useMailCalendarInvitation({
   message,
-  plaintext,
   attachments,
   runtime,
   userId,
@@ -115,7 +113,6 @@ export function useMailCalendarInvitation({
 
   const mailCalendarInvite = extractMailCalendarInvite({
     message,
-    plaintext,
     attachments: loadedCalendarAttachments ?? attachments,
   });
 

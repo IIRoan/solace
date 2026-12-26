@@ -46,10 +46,6 @@ import {
   classifyMessageEncryption,
   extractMessageBodies,
 } from "@/lib/mail/message-security";
-import {
-  cleanInviteMailHtml,
-  cleanInviteMailText,
-} from "@/lib/mail/invite-boilerplate";
 import { messageHasLoadedBody } from "@workspace/calendar-core";
 import { prepareOutgoingImageFiles } from "@/lib/mail/strip-image-metadata";
 import {
@@ -227,7 +223,6 @@ export function useMessageReaderController(props: MessageReaderProps) {
     : null;
   const calendarInvitation = useMailCalendarInvitation({
     message,
-    plaintext,
     attachments,
     unwanted: message ? isUnwantedMail(message, mailboxes) : false,
   });
@@ -477,16 +472,10 @@ export function useMessageReaderController(props: MessageReaderProps) {
     text: plaintext ?? (_earlyBodies?.text || ""),
     truncated: !decryptedHtml && plaintext == null && _earlyBodies?.truncated,
   });
-  const _displayHtml = cleanInviteMailHtml(
-    limitedBodies.html ?? "",
-  );
-  const _displayText = cleanInviteMailText(
-    limitedBodies.text ?? "",
-  );
+  const _displayHtml = limitedBodies.html ?? "";
+  const _displayText = limitedBodies.text ?? "";
 
-  const { body: plaintextBody, quote: plaintextQuote } = splitPlaintextQuote(
-    _displayText ?? "",
-  );
+  const { body: plaintextBody, quote: plaintextQuote } = splitPlaintextQuote(_displayText);
   const remoteContent = (hasRemoteContent: boolean) =>
     resolveReaderRemoteContent({
       settings: displaySettings,

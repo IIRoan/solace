@@ -235,21 +235,8 @@ export class StalwartJmapClient extends JmapMailClient {
     });
   }
 
-  async getEmailState(session: JmapSession): Promise<string> {
-    const accountId = this.requirePrimaryAccountId(session);
-    const envelope = await this.call(
-      session,
-      ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
-      [["Email/get", { accountId, ids: [], properties: ["id"] }, "c1"]],
-    );
-    const result = this.getMethodResult<{ state?: string }>(
-      envelope,
-      "Email/get",
-    );
-    if (!result.state) {
-      throw new Error("JMAP Email/get did not return a state.");
-    }
-    return result.state;
+  getEmailState(session: JmapSession): Promise<string> {
+    return this.getState(session, "Email");
   }
 
   protected uploadMessageWire(

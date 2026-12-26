@@ -302,7 +302,7 @@ pub async fn complete(
     };
     store::set_password(&transaction, credential, reset.password_hash).await?;
     service::store_password_keys(&transaction, &user.id, reset.envelope).await?;
-    store::delete_user_sessions(&transaction, &user.id).await?;
+    store::end_access(&transaction, &user.id, None, None).await?;
     kit.into_active_model().delete(&transaction).await?;
     if reset.remove_passkeys {
         passkey::Entity::delete_many()
