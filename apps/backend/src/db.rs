@@ -13,7 +13,8 @@ pub use migrations::{Migrator, await_migrations, migrate};
 
 use std::time::Duration;
 
-use sea_orm::sqlx::{self, Connection, PgConnection, postgres::PgConnectOptions};
+use sea_orm::sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sea_orm::sqlx::{self, Connection, PgConnection};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, DbErr};
 
 /// Small on purpose: memory per connection is part of the budget. `DATABASE_POOL_SIZE` overrides it.
@@ -34,25 +35,29 @@ async fn answers(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
     Ok(true)
 }
 
+/// Replaces a pool's connections to a server that went silent; only a rested one costs a query an extra round trip.
+pub fn replace_lost_connections(pool: PgPoolOptions) -> PgPoolOptions {
+    // sqlx's own check before use covers every connection and has no time limit.
+    pool.test_before_acquire(false)
+        .before_acquire(|connection, meta| {
+            Box::pin(async move {
+                Ok(meta.idle_for < Duration::from_secs(1) || answers(connection).await?)
+            })
+        })
+        // sqlx pings on release too, but without a time limit.
+        .after_release(|connection, _| Box::pin(answers(connection)))
+}
+
 pub async fn connect(url: &str, pool_size: u32) -> Result<DatabaseConnection, DbErr> {
     let mut options = ConnectOptions::new(url);
     options
         .max_connections(pool_size)
         .min_connections(0)
         .acquire_timeout(Duration::from_secs(10))
-        // sqlx would ping every connection before handing it out, a second round trip per query; only rested ones are checked below.
-        .test_before_acquire(false)
         .idle_timeout(Duration::from_secs(300))
         .sqlx_logging(false)
         .map_sqlx_postgres_opts(|options| options.options(SESSION_OPTIONS))
-        .map_sqlx_postgres_pool_opts(|pool| {
-            pool.before_acquire(|connection, meta| {
-                Box::pin(async move {
-                    Ok(meta.idle_for < Duration::from_secs(1) || answers(connection).await?)
-                })
-            })
-            .after_release(|connection, _| Box::pin(answers(connection)))
-        });
+        .map_sqlx_postgres_pool_opts(replace_lost_connections);
     Database::connect(options).await
 }
 
@@ -65,15 +70,19 @@ pub async fn connect_alone(url: &str) -> Result<PgConnection, sqlx::Error> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    use sea_orm::{ConnectionTrait, DbBackend, Statement, sqlx};
+    use sea_orm::sqlx::{self, PgPool};
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::Notify;
+    use tokio::time::{sleep, timeout};
+
+    use super::scratch::ScratchDatabase;
 
     #[tokio::test]
     async fn postgres_notices_a_lost_client_within_a_minute() {
-        let scratch = super::scratch::ScratchDatabase::create().await;
+        let scratch = ScratchDatabase::create().await;
         let db = super::connect(&scratch.url, 1).await.unwrap();
         let mut alone = super::connect_alone(&scratch.url).await.unwrap();
         let mut seconds = Vec::new();
@@ -112,21 +121,53 @@ mod tests {
         port
     }
 
-    #[tokio::test]
-    async fn connections_to_a_lost_server_are_replaced() {
-        let scratch = super::scratch::ScratchDatabase::create().await;
+    /// A pool of two behind a relay that goes silent once notified.
+    async fn relayed_pool() -> (ScratchDatabase, PgPool, Arc<Notify>) {
+        let scratch = ScratchDatabase::create().await;
         let mut url = url::Url::parse(&scratch.url).unwrap();
         let server = format!("{}:{}", url.host_str().unwrap(), url.port().unwrap());
         let lost = Arc::new(Notify::new());
         let port = relay(server, lost.clone()).await;
         url.set_port(Some(port)).unwrap();
         let db = super::connect(url.as_str(), 2).await.unwrap();
-        let slow = || db.execute_unprepared("SELECT pg_sleep(0.2)");
-        tokio::try_join!(slow(), slow()).unwrap();
-        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        (scratch, db.get_postgres_connection_pool().clone(), lost)
+    }
+
+    async fn assert_answers(pool: &PgPool) {
+        let ask = || sqlx::query("SELECT 1").execute(pool);
+        timeout(Duration::from_secs(8), async {
+            tokio::try_join!(ask(), ask())
+        })
+        .await
+        .expect("the pool still waits for the lost server")
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn idle_connections_to_a_lost_server_are_replaced() {
+        let (_scratch, pool, lost) = relayed_pool().await;
+        drop(tokio::try_join!(pool.acquire(), pool.acquire()).unwrap());
+        while pool.num_idle() < 2 {
+            sleep(Duration::from_millis(10)).await;
+        }
+        sleep(Duration::from_millis(1_100)).await;
         lost.notify_waiters();
-        let started = Instant::now();
-        tokio::try_join!(slow(), slow()).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(8));
+        assert_answers(&pool).await;
+    }
+
+    #[tokio::test]
+    async fn connections_whose_query_was_canceled_on_a_lost_server_are_replaced() {
+        let (_scratch, pool, lost) = relayed_pool().await;
+        let (mut one, mut two) = tokio::try_join!(pool.acquire(), pool.acquire()).unwrap();
+        lost.notify_waiters();
+        let unanswered = timeout(Duration::from_millis(100), async {
+            tokio::join!(
+                sqlx::query("SELECT 1").execute(&mut *one),
+                sqlx::query("SELECT 1").execute(&mut *two)
+            )
+        });
+        assert!(unanswered.await.is_err());
+        drop((one, two));
+        assert_answers(&pool).await;
     }
 }
