@@ -1,6 +1,7 @@
 //! Title search for adding ideas, one site per request: IMDb and MyAnimeList for watch ideas, Steam and IGDB for games, BoardGameGeek for board games; the query is neither stored nor logged.
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
 use serde_json::Value;
 use solace_api_types::lists::{ListKind, ListSearchResult, ListSearchSource};
@@ -10,6 +11,7 @@ use super::bgg::{self, Bgg};
 use super::igdb::{self, Igdb};
 use super::preview::{TITLE_MAX, clean, non_empty, thumbnail};
 use super::watch::{IMDB_ID, IMDB_SEARCH, MAL_SEARCH, json, mal_url};
+use crate::error::AppError;
 use crate::integrations::safe_fetch::SafeFetch;
 
 const STEAM_SEARCH: &str = "https://store.steampowered.com/api/storesearch/";
@@ -26,14 +28,14 @@ const IMDB_TYPES: [(&str, &str); 5] = [
 /// A result and the poster still to shrink for it.
 type Found = (ListSearchResult, Option<String>);
 
-/// Searches one site, so each answers on its own; a site that fails returns nothing.
+/// Searches one site, so each answers on its own; a site that fails returns nothing, except BoardGameGeek, whose refusal is an error so no device keeps it as an answer.
 pub async fn search(
     fetch: &SafeFetch,
     igdb: Option<&Igdb>,
     bgg: Option<&Bgg>,
     query: &str,
     source: ListSearchSource,
-) -> Vec<ListSearchResult> {
+) -> Result<Vec<ListSearchResult>, AppError> {
     let keyword: String = query.trim().chars().take(100).collect();
     let encoded = utf8_percent_encode(&keyword, NON_ALPHANUMERIC).to_string();
     let get =
@@ -56,13 +58,19 @@ pub async fn search(
         },
         ListSearchSource::Bgg => match bgg {
             Some(bgg) => {
-                let games = bgg.search(fetch, &keyword).await;
+                let games = bgg.search(fetch, &keyword).await.ok_or_else(|| {
+                    // Not a 503, which clients read as Solace itself being unreachable.
+                    AppError::Upstream {
+                        status: StatusCode::FAILED_DEPENDENCY,
+                        message: "BoardGameGeek is not available right now.".into(),
+                    }
+                })?;
                 Some(games.into_iter().map(bgg::search_result).collect())
             }
             None => None,
         },
     };
-    with_thumbnails(fetch, found.unwrap_or_default()).await
+    Ok(with_thumbnails(fetch, found.unwrap_or_default()).await)
 }
 
 async fn with_thumbnails(fetch: &SafeFetch, found: Vec<Found>) -> Vec<ListSearchResult> {

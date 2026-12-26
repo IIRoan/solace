@@ -186,6 +186,21 @@ describe("list ideas", () => {
     expect(keep).toHaveBeenCalledWith([OTHER_ID, ID], [wire(OTHER_ID, later, edited)]);
   });
 
+  it("asks again for the rest of a board too large for one answer", async () => {
+    const { post, service } = setup();
+    const sealed = (id: string) => item(id, null, `sealed(list-item:v1:${id}):${JSON.stringify(content)}`);
+    const keep = jest.fn(async () => undefined);
+    post
+      .mockImplementationOnce(async () => ({ ids: null, items: [sealed(ID)], share: null }) as never)
+      .mockImplementationOnce(async () => ({ ids: [ID, OTHER_ID], items: [sealed(OTHER_ID)], share: null }) as never);
+
+    const board = await service.listListIdeas(undefined, { read: async () => [], keep });
+
+    expect(post).toHaveBeenLastCalledWith("/api/lists/sync", { known: [{ id: ID, updatedAt: at.toISOString() }] });
+    expect(board.ideas.map(({ id }) => id)).toEqual([ID, OTHER_ID]);
+    expect(keep).toHaveBeenCalledWith([ID, OTHER_ID], [ID, OTHER_ID].map((id) => expect.objectContaining({ id })));
+  });
+
   it("downloads its own ideas again while the kept copy still needs an earlier account key", async () => {
     const { post, serve, service } = setup();
     const kept = (id: string, shareId: string | null, version: number) => ({

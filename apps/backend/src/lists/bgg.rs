@@ -3,29 +3,41 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use regex_lite::Regex;
-use reqwest::Method;
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
+use reqwest::{Method, StatusCode};
 use resvg::usvg::roxmltree::{Document, Node};
 use solace_api_types::lists::{ListKind, ListLinkPreview, ListLinkSource, ListSearchResult};
+use tokio::sync::Mutex;
+use tokio::time::Instant;
 
 use super::preview::{
     DESCRIPTION_MAX, FETCH_TIMEOUT, TITLE_MAX, clean, decode_entities, non_empty, pattern,
 };
 use super::search::plain;
 use crate::integrations::safe_fetch::{SafeFetch, SafeRequest};
+use crate::riftbound::cache::TtlCache;
 
 const API_URL: &str = "https://boardgamegeek.com/xmlapi2";
 const SITE: &str = "BoardGameGeek";
 /// The most games one `thing` request answers for.
 const LOOKUP_MAX: usize = 20;
-/// A search names no popularity, so this many of the closest names are looked up and ranked by how often they were rated.
+/// A search names no popularity, so up to this many of the closest names are looked up, until a list is full, and ranked by how often they were rated.
 const POOL: usize = 3 * LOOKUP_MAX;
 const RESULTS_MAX: usize = 6;
 /// A short word matches thousands of games, and twenty games' details carry every edition's name.
 const XML_BYTES: usize = 4 << 20;
+/// Every account shares one token, so requests start one after another, at least this far apart.
+const REQUEST_GAP: Duration = Duration::from_secs(1);
+/// Shorter than the clients' ten seconds, which they read as Solace being unreachable.
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
+const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
+const CACHE_BYTES: usize = 2 << 20;
+/// More than a game's title, description and links take.
+const GAME_BYTES: usize = 2048;
 
 static GAME: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^/boardgame(?:expansion)?/([0-9]{1,9})(?:/|$)"));
@@ -34,10 +46,15 @@ static GAME: LazyLock<Regex> =
 pub struct Bgg {
     authorization: HeaderValue,
     api_url: String,
+    /// When the last request started; held while one runs, so only one ever does.
+    turn: Mutex<Option<Instant>>,
+    /// Answers in memory only: a search's games under its lowercase text, one game under its id.
+    searches: TtlCache<Vec<Game>>,
+    games: TtlCache<Game>,
 }
 
 /// What the API says about a game.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Game {
     id: u32,
     expansion: bool,
@@ -64,9 +81,13 @@ impl Bgg {
         Some(Self {
             authorization,
             api_url: api_url.into(),
+            turn: Mutex::new(None),
+            searches: TtlCache::new(CACHE_TTL, CACHE_BYTES),
+            games: TtlCache::new(CACHE_TTL, CACHE_BYTES),
         })
     }
 
+    /// `None` when BoardGameGeek gave no answer, which it does when asked too often.
     async fn get(&self, fetch: &SafeFetch, path: &str) -> Option<String> {
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, self.authorization.clone());
@@ -85,8 +106,14 @@ impl Bgg {
             body: None,
         };
         let url = format!("{}/{path}", self.api_url);
+        let mut last = self.turn.lock().await;
+        if let Some(last) = *last {
+            tokio::time::sleep_until(last + REQUEST_GAP).await;
+        }
+        *last = Some(Instant::now());
         let response = fetch.fetch(&url, &request).await.ok()?;
-        if !response.status.is_success() {
+        // 202 only says the answer is still being made.
+        if response.status != StatusCode::OK {
             tracing::debug!(
                 status = response.status.as_u16(),
                 "BoardGameGeek request refused"
@@ -96,51 +123,72 @@ impl Bgg {
         String::from_utf8(response.body).ok()
     }
 
-    async fn games(&self, fetch: &SafeFetch, ids: &[u32]) -> Vec<Game> {
-        if ids.is_empty() {
-            return Vec::new();
+    async fn games(&self, fetch: &SafeFetch, ids: &[u32]) -> Option<Vec<Game>> {
+        let mut games = Vec::new();
+        let mut missing = Vec::new();
+        for id in ids.iter().map(u32::to_string) {
+            match self.games.get(&id) {
+                Some(game) => games.push(game),
+                None => missing.push(id),
+            }
         }
-        let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
-        let path = format!("thing?stats=1&id={}", ids.join(","));
-        let body = self.get(fetch, &path).await;
-        body.as_deref().map(read_games).unwrap_or_default()
+        if !missing.is_empty() {
+            let path = format!("thing?stats=1&id={}", missing.join(","));
+            for game in read_games(&self.get(fetch, &path).await?) {
+                self.games
+                    .insert(game.id.to_string(), GAME_BYTES, game.clone());
+                games.push(game);
+            }
+        }
+        Some(games)
     }
 
-    async fn names(&self, fetch: &SafeFetch, kind: &str, keyword: &str) -> Vec<Name> {
+    async fn names(&self, fetch: &SafeFetch, kind: &str, keyword: &str) -> Option<Vec<Name>> {
         let term = utf8_percent_encode(keyword, NON_ALPHANUMERIC);
         let path = format!("search?type={kind}&query={term}");
-        let body = self.get(fetch, &path).await;
-        body.as_deref().map(read_names).unwrap_or_default()
+        self.get(fetch, &path).await.as_deref().map(read_names)
     }
 
-    /// Games matching `keyword`: exact names first, then titles holding it before games only another edition's name matched, each the most rated first.
-    pub async fn search(&self, fetch: &SafeFetch, keyword: &str) -> Vec<Game> {
+    /// Games matching `keyword`: exact names first, then titles holding it before games only another edition's name matched, each the most rated first; `None` when BoardGameGeek did not answer in time.
+    pub async fn search(&self, fetch: &SafeFetch, keyword: &str) -> Option<Vec<Game>> {
+        let key = keyword.to_lowercase();
+        if let Some(games) = self.searches.get(&key) {
+            return Some(games);
+        }
+        let search = self.look_up(fetch, keyword);
+        let games = tokio::time::timeout(SEARCH_TIMEOUT, search).await.ok()??;
+        let weight = key.len() + GAME_BYTES * games.len();
+        self.searches.insert(key, weight, games.clone());
+        Some(games)
+    }
+
+    async fn look_up(&self, fetch: &SafeFetch, keyword: &str) -> Option<Vec<Game>> {
         let wanted = plain(keyword);
         // The search lists expansions as games too, and only their own search tells them apart.
-        let (names, expansions) = tokio::join!(
-            self.names(fetch, "boardgame", keyword),
-            self.names(fetch, "boardgameexpansion", keyword),
-        );
+        let names = self.names(fetch, "boardgame", keyword).await?;
+        let expansions = self.names(fetch, "boardgameexpansion", keyword).await?;
         let matches = closest(names, &expansions, &wanted);
         let ids: Vec<u32> = matches.iter().map(|(id, _)| *id).collect();
-        let mut batches = ids.chunks(LOOKUP_MAX);
-        let mut batch = || self.games(fetch, batches.next().unwrap_or_default());
-        let (mut games, second, third) = tokio::join!(batch(), batch(), batch());
-        games.extend(second);
-        games.extend(third);
-        games.retain(|game| !game.expansion);
+        let mut games: Vec<Game> = Vec::new();
+        for batch in ids.chunks(LOOKUP_MAX) {
+            games.extend(self.games(fetch, batch).await?);
+            games.retain(|game| !game.expansion);
+            if games.len() >= RESULTS_MAX {
+                break;
+            }
+        }
         games.sort_by_key(|game| {
             let exact = matches.contains(&(game.id, true));
             let titled = plain(&game.title).contains(&wanted);
             (!exact, !titled, Reverse(game.ratings))
         });
         games.truncate(RESULTS_MAX);
-        games
+        Some(games)
     }
 
     /// The game or expansion a boardgamegeek.com link names.
     pub async fn game(&self, fetch: &SafeFetch, id: u32) -> Option<Game> {
-        let games = self.games(fetch, &[id]).await;
+        let games = self.games(fetch, &[id]).await?;
         games.into_iter().find(|game| game.id == id)
     }
 }
@@ -344,6 +392,9 @@ pub fn link_preview(game: Game) -> (ListLinkPreview, Option<String>) {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use axum::Router;
     use axum::extract::RawQuery;
     use axum::http::{HeaderMap as Headers, StatusCode};
@@ -541,7 +592,12 @@ mod tests {
         let bgg = Bgg::at("example-token", &base).unwrap();
         let fetch = safe_fetch(public_lookup());
 
-        let games = bgg.search(&fetch, "example & co").await;
+        let started = Instant::now();
+        let games = bgg.search(&fetch, "example & co").await.unwrap();
+        assert!(
+            started.elapsed() >= REQUEST_GAP * 2,
+            "one request at a time"
+        );
         let ids: Vec<u32> = games.iter().map(|game| game.id).collect();
         assert_eq!(ids, [4, 2, 1, 5]);
         let (row, cover) = search_result(games.into_iter().next().unwrap());
@@ -560,8 +616,36 @@ mod tests {
         );
 
         let refused = Bgg::at("old-token", &base).unwrap();
-        assert!(refused.search(&fetch, "example & co").await.is_empty());
+        assert_eq!(refused.search(&fetch, "example & co").await, None);
         assert!(Bgg::new("broken\ntoken").is_none());
+    }
+
+    #[tokio::test]
+    async fn answers_are_reused_and_a_refusal_is_no_empty_answer() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = asked.clone();
+        let app = Router::new().route(
+            "/xmlapi2/thing",
+            route(move |RawQuery(query): RawQuery| async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+                if query.as_deref() == Some("stats=1&id=7") {
+                    items(&[thing(7, "boardgame", "Example Habitat", 900)]).into_response()
+                } else {
+                    StatusCode::ACCEPTED.into_response()
+                }
+            }),
+        );
+        let base = format!("http://bgg.test:{}/xmlapi2", serve(app).await);
+        let bgg = Bgg::at("example-token", &base).unwrap();
+        let fetch = safe_fetch(public_lookup());
+        for _ in 0..2 {
+            assert_eq!(bgg.game(&fetch, 7).await.unwrap().title, "Example Habitat");
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(bgg.games(&fetch, &[7, 8]).await, None);
+        bgg.searches.insert("example".into(), 1, Vec::new());
+        assert_eq!(bgg.search(&fetch, "Example").await, Some(Vec::new()));
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

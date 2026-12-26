@@ -29,8 +29,9 @@ pub struct ListItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ListItemList {
-    /// Every idea the caller sees, in board order; ideas missing here are gone.
-    pub ids: Vec<ListItemId>,
+    /// Every idea the caller sees, in board order; ideas missing here are gone. Null while more ideas are left than one answer holds: ask again, naming those in `items` too.
+    #[schema(required = true)]
+    pub ids: Option<Vec<ListItemId>>,
     /// Only the ideas the request did not already hold at their current `updated_at`.
     pub items: Vec<ListItem>,
     /// The shared list this account belongs to; null when it shares none.

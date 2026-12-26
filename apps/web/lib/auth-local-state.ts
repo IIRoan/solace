@@ -17,6 +17,7 @@ import {
   listRecoverableE2eeDevices,
 } from "@/lib/e2ee-storage";
 import { setNewAccount } from "@/lib/new-account";
+import { SEALED_LISTS_DATABASE_NAME } from "@/lib/lists-sealed-store";
 import { clearLocalMailSettings } from "@/lib/mail/mail-settings-storage";
 import { clearMailLinkHandoff } from "@/lib/mail/mail-link-handoff";
 import { clearMailTrustAnchors } from "@/lib/mail/mail-trust-anchor-storage";
@@ -73,10 +74,11 @@ export function clearSolaceClientAuthArtifacts(deviceIds?: string[]): Promise<vo
   resetE2eeBootstrap();
   clearLocalMailSettings();
   clearMailLinkHandoff();
-  // The device key, the mail vault key and the search index would otherwise stay on disk after sign-out.
+  // The device key, the mail vault key, the sealed Lists ideas and the search index would otherwise stay on disk after sign-out.
   localWipe = settleWithinLimit([
     deleteRecoverableE2eeDevices(deviceIds),
     deleteDatabase(MAIL_VAULT_DATABASE_NAME),
+    deleteDatabase(SEALED_LISTS_DATABASE_NAME),
     clearLocalSearchIndexDatabase(),
     clearMailTrustAnchors(),
   ]);
