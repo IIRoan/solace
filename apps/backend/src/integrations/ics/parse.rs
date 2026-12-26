@@ -1,6 +1,6 @@
 //! Feed and invitation parsing: `parseICSFile` (`@workspace/calendar-ics/parse-ics` behind `lib/ics-parser.ts`) and the sync comparisons.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex_lite::Regex;
@@ -32,8 +32,11 @@ static BLANK_RUNS: LazyLock<Regex> = LazyLock::new(|| pattern(r"\n{3,}"));
 /// `IcsParseResult`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParseResult {
-    pub complete: bool,
+    /// Whether the file held a readable VCALENDAR.
+    pub calendar: bool,
     pub events: Vec<ParsedEvent>,
+    /// The UIDs of events left out because they could not be read; `None` stands for one without a UID.
+    pub unreadable: HashSet<Option<String>>,
     pub errors: Vec<String>,
     pub method: &'static str,
     pub calendar_name: Option<String>,
@@ -101,8 +104,9 @@ async fn parse_async(
 /// `parseICSFile` in `lib/ics-parser.ts`: the package parser, with Google's invite boilerplate removed from descriptions.
 pub fn parse(content: &str, user_timezone: &str) -> ParseResult {
     let mut result = ParseResult {
-        complete: false,
+        calendar: false,
         events: Vec::new(),
+        unreadable: HashSet::new(),
         errors: Vec::new(),
         method: super::calendar_method(content),
         calendar_name: None,
@@ -118,7 +122,7 @@ pub fn parse(content: &str, user_timezone: &str) -> ParseResult {
             return result;
         }
     };
-    result.complete = root
+    result.calendar = root
         .values()
         .filter_map(Val::as_obj)
         .any(|entry| entry.kind() == Some("VCALENDAR"));
@@ -165,8 +169,11 @@ pub fn parse(content: &str, user_timezone: &str) -> ParseResult {
                         }
                     }
                 }
-                Ok(None) => result.complete = false,
+                Ok(None) => {
+                    result.unreadable.insert(text_value(candidate.get("uid")));
+                }
                 Err(message) => {
+                    result.unreadable.insert(text_value(candidate.get("uid")));
                     let uid = candidate
                         .get("uid")
                         .filter(|uid| uid.truthy())
@@ -446,7 +453,7 @@ fn participants(event: &Obj) -> Option<Vec<Participant>> {
     (!found.is_empty()).then_some(found)
 }
 
-/// `parseVEvent`: `None` when the UID, SUMMARY or DTSTART is missing or unreadable.
+/// `parseVEvent`: `None` when the UID or DTSTART is missing or unreadable; an untitled event is named as a file import names it.
 fn parse_event(
     event: &Obj,
     user_timezone: &str,
@@ -455,9 +462,7 @@ fn parse_event(
     let Some(source_uid) = text_value(event.get("uid")) else {
         return Ok(None);
     };
-    let Some(title) = text_value(event.get("summary")) else {
-        return Ok(None);
-    };
+    let title = text_value(event.get("summary")).unwrap_or_else(|| "Untitled event".into());
     let Some(mut start) = date_value(event.get("start")) else {
         return Ok(None);
     };
@@ -1021,6 +1026,50 @@ mod tests {
             event(&result, "revised").recurrence.is_some(),
             "the newer rule wins"
         );
+        assert_eq!(
+            result.unreadable,
+            HashSet::from([Some("broken".to_owned())])
+        );
+    }
+
+    #[test]
+    fn an_untitled_event_is_read_and_one_without_a_start_or_uid_is_reported() {
+        let result = parse(
+            &feed(&[
+                "BEGIN:VEVENT",
+                "UID:missing",
+                "DTSTART:20240101T080000Z",
+                "END:VEVENT",
+                "BEGIN:VEVENT",
+                "UID:blank",
+                "DTSTART:20240101T080000Z",
+                "SUMMARY;LANGUAGE=en-US:",
+                "END:VEVENT",
+                "BEGIN:VEVENT",
+                "UID:undated",
+                "SUMMARY:Undated",
+                "END:VEVENT",
+                "BEGIN:VEVENT",
+                "DTSTART:20240101T080000Z",
+                "SUMMARY:Without a UID",
+                "END:VEVENT",
+            ]),
+            "UTC",
+        );
+        let titles: Vec<(&str, &str)> = result
+            .events
+            .iter()
+            .map(|event| (event.uid.as_str(), event.title.as_str()))
+            .collect();
+        assert_eq!(
+            titles,
+            [("missing", "Untitled event"), ("blank", "Untitled event")]
+        );
+        assert_eq!(
+            result.unreadable,
+            HashSet::from([None, Some("undated".to_owned())])
+        );
+        assert!(result.calendar && result.errors.is_empty());
     }
 
     #[test]
