@@ -147,7 +147,7 @@ const jmapEmailMessageSchema = z.object({
   "header:X-SimpleLogin-Unsub-Behaviour:asText": jmapOptional(z.string().optional()),
   "header:List-Unsubscribe:asURLs": jmapOptional(z.array(z.string()).optional()),
   "header:List-Unsubscribe-Post:asText": jmapOptional(z.string().optional()),
-  "header:Authentication-Results:asText:all": jmapHeaderValuesSchema.optional(),
+  "header:Authentication-Results:asRaw:all": jmapHeaderValuesSchema.optional(),
   "header:Received": jmapHeaderValuesSchema.optional(),
   "header:DKIM-Signature": jmapHeaderValuesSchema.optional(),
 });

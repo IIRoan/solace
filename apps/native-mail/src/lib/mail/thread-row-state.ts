@@ -1,7 +1,6 @@
 import type { MailConversation } from "./conversation-thread";
-import { hasDecryptedFile } from "@workspace/calendar-core";
+import type { KnownMailFiles } from "@workspace/calendar-core";
 import { messageHasVisibleAttachments } from "./message-security";
-import type { JmapAttachment } from "./types";
 
 export interface MailThreadRowState {
   unreadCount: number;
@@ -15,7 +14,7 @@ export function getThreadRowState(
   row: MailConversation,
   primaryMessageIds: Set<string>,
   selectedIds: Set<string>,
-  decryptedAttachments: Record<string, JmapAttachment[]> = {},
+  knownFiles?: KnownMailFiles,
 ): MailThreadRowState {
   const unreadCount = row.messages.filter(
     (entry) => primaryMessageIds.has(entry.id) && !entry.keywords?.["$seen"],
@@ -30,7 +29,7 @@ export function getThreadRowState(
   return {
     unreadCount,
     hasAttachments: row.messages.some((entry) =>
-      messageHasVisibleAttachments(entry, hasDecryptedFile(decryptedAttachments[entry.id])),
+      messageHasVisibleAttachments(entry, knownFiles?.get(entry.id)),
     ),
     selectableIds,
     selected:
