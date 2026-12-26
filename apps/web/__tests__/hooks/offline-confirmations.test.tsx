@@ -27,28 +27,33 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const addresses = { list: async () => [], remove: () => mockOffline() } as unknown as MaskedAddressesClient; // Only what a delete uses.
 
-const actions: Record<string, () => () => Promise<unknown>> = {
-  "deleting a calendar": () => {
-    const { deleteCalendar } = useCalendarData({ timezone: "UTC" });
-    return () => deleteCalendar("calendar-1");
-  },
-  "resetting the settings": () => useSettingsState().resetSettings,
-  "removing the recovery kit": () => useRecoveryKit().remove.mutateAsync,
-  "deleting a masked address": () => {
-    const { remove } = useMaskedAddresses(addresses, ["masked"]);
-    return () => remove("address-1");
-  },
-};
+function useDeleteCalendar() {
+  const { deleteCalendar } = useCalendarData({ timezone: "UTC" });
+  return () => deleteCalendar("calendar-1");
+}
+const useResetSettings = () => useSettingsState().resetSettings;
+const useRemoveKit = () => useRecoveryKit().remove.mutateAsync;
+function useDeleteAddress() {
+  const { remove } = useMaskedAddresses(addresses, ["masked"]);
+  return () => remove("address-1");
+}
+
+const ACTIONS: [string, () => () => Promise<unknown>][] = [
+  ["deleting a calendar", useDeleteCalendar],
+  ["resetting the settings", useResetSettings],
+  ["removing the recovery kit", useRemoveKit],
+  ["deleting a masked address", useDeleteAddress],
+];
 
 afterEach(() => onlineManager.setOnline(true));
 
-it.each(Object.keys(actions))("%s fails at once while the browser is offline", async (name) => {
+it.each(ACTIONS)("%s fails at once while the browser is offline", async (_name, useAction) => {
   onlineManager.setOnline(false);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const root = createRoot(document.createElement("div"));
   let run: () => Promise<unknown> = async () => undefined;
   function Harness() {
-    const action = actions[name]();
+    const action = useAction();
     React.useEffect(() => {
       run = action;
     });
