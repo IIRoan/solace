@@ -284,6 +284,8 @@ export function AuthProvider({
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
   const pendingAuthPasswordRef = useRef<string | null>(null);
   const sessionLoadIdRef = useRef(0);
+  /** Until the app has its passkey-verified session, the one it uses lacks the step-up a first passkey asks for. */
+  const isAddingPasskeyRef = useRef(false);
   const hasLiveSessionRef = useRef(false);
   const authCapabilities = useMemo(() => {
     const passkeyBridgeBaseUrl = resolvePasskeyBridgeBaseUrl();
@@ -542,6 +544,7 @@ export function AuthProvider({
 
   useEffect(() => {
     registerPasskeyStepUpRequired(() => {
+      if (isAddingPasskeyRef.current) return;
       dispatch({ type: "step-up", required: true });
     });
     return () => {
@@ -855,7 +858,7 @@ export function AuthProvider({
     let inflight = false;
     async function refresh() {
       if (
-        inflight || cancelled || !hasLiveSessionRef.current ||
+        inflight || cancelled || isAddingPasskeyRef.current || !hasLiveSessionRef.current ||
         AppState.currentState !== "active"
       ) return;
       inflight = true;
@@ -975,15 +978,29 @@ export function AuthProvider({
     }
 
     if (authCapabilities.passkeyMode === "browser-bridge") {
-      await registerBrowserPasskey(
-        authClient,
-        getDefaultPasskeyName(Platform.OS),
-      );
+      const replacedToken = session?.token;
+      isAddingPasskeyRef.current = true;
+      try {
+        const account = await registerBrowserPasskey(
+          authClient,
+          getDefaultPasskeyName(Platform.OS),
+        );
+        // A session check still under way asked about the session replaced here.
+        sessionLoadIdRef.current += 1;
+        await finalizeAuthenticatedSession(account, "Passkey setup");
+      } finally {
+        isAddingPasskeyRef.current = false;
+      }
+      if (replacedToken) {
+        await authClient
+          .revokeSession({ token: replacedToken })
+          .catch(() => undefined);
+      }
       return;
     }
 
     throw new Error("Unable to finish passkey setup.");
-  }, [authCapabilities]);
+  }, [authCapabilities, finalizeAuthenticatedSession, session?.token]);
 
   const deletePasskey = useCallback(async (id: string) => {
     await deleteStoredPasskey(authClient, id);

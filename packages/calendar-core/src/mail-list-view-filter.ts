@@ -1,3 +1,5 @@
+import type { JmapBodyStructure } from "./mail-jmap-types";
+import { messageHasVisibleAttachments } from "./mail-message-bodies";
 import { getZonedDayUtcBounds, resolveTimezone, utcToPickerDate } from "./timezone";
 
 export type MailListViewFilter = "all" | "unread" | "read" | "attachments";
@@ -10,15 +12,26 @@ export const MAIL_LIST_VIEW_FILTERS: { value: MailListViewFilter; label: string 
 ];
 
 type FilterableMailMessage = {
+  id: string;
   keywords?: Record<string, boolean>;
   hasAttachment?: boolean;
-  attachments?: readonly unknown[];
+  attachments?: { name?: string | null; type?: string | null }[];
+  bodyStructure?: JmapBodyStructure;
 };
+
+/** Whether each encrypted message this device has read holds a file, by message id; undefined when it did not open. */
+export type KnownMailFiles = ReadonlyMap<string, boolean | undefined>;
+
+/** Encrypted mail stays in an attachment filter until this device has read that it holds no file. */
+export function mayHoldMailFile(message: Omit<FilterableMailMessage, "keywords">, files?: KnownMailFiles): boolean {
+  return messageHasVisibleAttachments(message, files?.get(message.id) ?? true);
+}
 
 export function applyMailListViewFilter<T extends FilterableMailMessage>(
   messages: T[],
   filter: MailListViewFilter,
   labelId: string | null,
+  files?: KnownMailFiles,
 ): T[] {
   let next = messages;
   if (filter === "unread") {
@@ -26,10 +39,7 @@ export function applyMailListViewFilter<T extends FilterableMailMessage>(
   } else if (filter === "read") {
     next = next.filter((message) => message.keywords?.["$seen"] === true);
   } else if (filter === "attachments") {
-    next = next.filter(
-      (message) =>
-        message.hasAttachment === true || (message.attachments?.length ?? 0) > 0,
-    );
+    next = next.filter((message) => mayHoldMailFile(message, files));
   }
   if (labelId) {
     const key = `label:${labelId}`;
@@ -105,7 +115,7 @@ export function getMailListAgeCutoff(
 export function applyMailListFilters<T extends DatedFilterableMailMessage>(
   messages: T[],
   filters: MailListFilters,
-  options: { now: Date; timezone?: string | null },
+  options: { now: Date; timezone?: string | null; files?: KnownMailFiles },
 ): T[] {
   if (countActiveMailListFilters(filters) === 0) return messages;
   const timezone = resolveTimezone(options.timezone);
@@ -117,13 +127,7 @@ export function applyMailListFilters<T extends DatedFilterableMailMessage>(
     if (filters.readState === "unread" && keywords?.["$seen"]) return false;
     if (filters.readState === "read" && keywords?.["$seen"] !== true) return false;
     if (filters.starred && keywords?.["$flagged"] !== true) return false;
-    if (
-      filters.attachments &&
-      message.hasAttachment !== true &&
-      (message.attachments?.length ?? 0) === 0
-    ) {
-      return false;
-    }
+    if (filters.attachments && !mayHoldMailFile(message, options.files)) return false;
     if (cutoff) {
       const receivedAtMs = message.receivedAt ? Date.parse(message.receivedAt) : Number.NaN;
       if (Number.isNaN(receivedAtMs) || (cutoff.before ? receivedAtMs >= cutoff.instant : receivedAtMs < cutoff.instant)) return false;

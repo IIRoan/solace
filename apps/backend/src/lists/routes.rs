@@ -7,10 +7,10 @@ use solace_api_types::SuccessMessage;
 use solace_api_types::lists::{
     CreateListItemRequest, CreateListShareInviteRequest, CreateListShareRequest,
     JoinListShareRequest, ListItem, ListItemList, ListItemSyncRequest, ListLinkPreview,
-    ListLinkPreviewRequest, ListPlaceMap, ListPlaceMapRequest, ListPlaceSearchRequest,
-    ListPlaceSearchResults, ListSearchRequest, ListSearchResults, ListShare, ListShareInvite,
-    ListShareInviteCreated, ListWhereToWatch, ListWhereToWatchRequest, ListsAccess,
-    UpdateListItemRequest, UpdateListShareSettingsRequest,
+    ListLinkPreviewRequest, ListMapColorScheme, ListPlaceMap, ListPlaceMapRequest,
+    ListPlaceSearchRequest, ListPlaceSearchResults, ListSearchRequest, ListSearchResults,
+    ListSearchSource, ListShare, ListShareInvite, ListShareInviteCreated, ListWhereToWatch,
+    ListWhereToWatchRequest, ListsAccess, UpdateListItemRequest, UpdateListShareSettingsRequest,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -102,7 +102,7 @@ request_schema!(ListLinkPreviewRequest => zod::object([
 
 request_schema!(ListSearchRequest => zod::object([
     ("query", zod::string().trim().min(2).max(100)),
-    ("source", zod::enumeration(&["imdb", "myanimelist", "steam", "igdb", "bgg"])),
+    ("source", zod::enumeration(ListSearchSource::VALUES)),
 ])
 .strict());
 
@@ -114,7 +114,7 @@ request_schema!(ListPlaceSearchRequest => zod::object([
 request_schema!(ListPlaceMapRequest => zod::object([
     ("latitude", zod::number().gte(-90.0).lte(90.0)),
     ("longitude", zod::number().gte(-180.0).lte(180.0)),
-    ("colorScheme", zod::enumeration(&["light", "dark"])),
+    ("colorScheme", zod::enumeration(ListMapColorScheme::VALUES)),
 ])
 .strict());
 

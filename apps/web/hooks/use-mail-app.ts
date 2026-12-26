@@ -28,6 +28,7 @@ import {
   UNKNOWN_SUBMISSION_WITHOUT_DRAFT,
   EarlierVersionSentError,
   refusedRecipientsNotice,
+  type MailSendHold,
   type SentJmapMessage,
   completeMailSendAttempt,
   getConversationForMessage,
@@ -58,6 +59,7 @@ import {
   resolveMailReadState,
   type JmapAttachmentInput,
   type OutgoingMimeAttachment,
+  mailTextPreview,
   resolveAttachmentPreviewKind,
   appendMailboxMessages,
   formatQuotedMailDate,
@@ -72,10 +74,8 @@ import {
   resolveOutgoingComposeBodies,
   htmlHasUnhydratedInlinePlaceholders,
   mailFoldersKey,
-  isSealedMailboxName,
-  openMailboxNames,
 } from "@workspace/calendar-core";
-import { noteDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
+import { noteMailFiles } from "@workspace/calendar-client/use-mail-files";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
 import { toast } from "@workspace/ui/lib/toast";
@@ -108,7 +108,7 @@ import {
   ensureMailOpenPrefetch,
 } from "@/lib/mail/mail-open-prefetch";
 import { deleteStoredDerivedVaultKey } from "@/lib/mail/derived-vault-key-storage";
-import { getMailboxNameCipher } from "@/lib/mail/mailbox-name-cipher";
+import { readFolders, readMailSync, type MailChanges, type MailSyncStates } from "@/lib/mail/mail-sync";
 import {
   loadMailVaultBackup,
   openMailVaultBackup,
@@ -140,6 +140,7 @@ import {
 } from "@/lib/mail/mail-mailbox-roles";
 import { mailQueryKeys, type MailMailboxMessagesCache } from "@/lib/mail/mail-query-keys";
 import { getMailComposeBridge, settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
+import type { ComposeDraft } from "@/components/mail/mail-compose-types";
 import { assertMailVerificationContext, captureMailVerificationContext, resolveMailSenderVerification } from "@/lib/mail/mail-sender-verification";
 import { decryptMessageForCompose } from "@/lib/mail/decrypt-message-for-compose";
 import { useReadableMailParts } from "@/hooks/use-readable-mail-parts";
@@ -160,7 +161,7 @@ import {
 import type { InlineImageUpload } from "@/components/mail/rich-text-editor";
 import { readMailComposeSettings } from "@/lib/mail/compose-settings";
 import { resolveQuickReply } from "@/lib/mail/quick-reply";
-import { getEmbeddedImagesSizeError, selfCopyWithEmbeddedImages } from "@workspace/calendar-core";
+import { getEmbeddedImagesSizeError, hasDecryptedFile, selfCopyWithEmbeddedImages } from "@workspace/calendar-core";
 import { announceHeldSend } from "@/lib/mail/held-send-toast";
 import { prepareOutgoingImageFiles } from "@/lib/mail/strip-image-metadata";
 import { MAILBOX_MESSAGES_PAGE_SIZE } from "@/lib/mail/mail-pagination";
@@ -179,10 +180,9 @@ import type {
   MailAttachment,
   MailDemoConfig,
   MailSignatureVerificationState,
-  MailSyncResponse,
 } from "@/lib/mail/types";
-import { parseMailSyncResponse } from "@/lib/mail/types";
 import {
+  buildAttachmentPreviewBlob,
   createAttachmentBlobLoader,
   buildTextAttachmentPreview,
   describeSubmittedMessage,
@@ -296,6 +296,17 @@ async function fetchThreadMessages(
   });
 }
 
+const SYNC_LIMIT_MS = 30_000;
+
+/** Fails a sync whose request hangs, so the next one can run; what the late one still reads is dropped. */
+function withinSyncLimit(sync: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  const signal = AbortSignal.timeout(SYNC_LIMIT_MS);
+  const expired = new Promise<never>((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  return Promise.race([sync(signal), expired]);
+}
+
 const EMPTY_THREAD_MESSAGES: JmapEmailMessage[] = [];
 const SENT_THREAD_PREFETCH_LIMIT = 50;
 
@@ -392,7 +403,9 @@ export function useMailApp() {
     setSelectedMessageId,
   });
   const { activeMailbox } = mailMoves;
-  const syncQueueRef = useRef(Promise.resolve());
+  const syncQueueRef = useRef<{ last: Promise<void>; waiting: Promise<void> | null }>({ last: Promise.resolve(), waiting: null });
+  /** How far this window has read; a mailbox opened again starts over. */
+  const syncedRef = useRef<{ session: ActiveMailboxState["session"]; states: MailSyncStates } | null>(null);
   const keywordReconciliation = useMailKeywordReconciliation({
     accountId: activeMailbox
       ? getPrimaryMailAccountId(activeMailbox.session)
@@ -1145,7 +1158,7 @@ export function useMailApp() {
             html: shown.html,
             attachments: attachments ?? [],
           });
-          noteDecryptedMailFiles(queryClient, selectedMessage.id, attachments);
+          noteMailFiles(queryClient, new Map([[selectedMessage.id, hasDecryptedFile(attachments)]]));
         }
         setSelectedMessageDecryptedHtml(shown.html);
         setSelectedMessagePlaintext(shown.text);
@@ -1575,6 +1588,7 @@ export function useMailApp() {
       if (!isCurrent()) return;
       setSignInFailed(true);
       log.error("Mail sign-in failed", error);
+      if (isOnConnectionCard("mail") || isOnConnectionCard("api")) return;
       toast.error(mailErrorMessage(error, "Could not open the mailbox."));
     }).finally(() => {
       if (!isCurrent()) return;
@@ -1591,13 +1605,36 @@ export function useMailApp() {
       (!mailboxStatus && mailboxStatusError !== null));
 
   // Once the missing answers are in, the mailbox opens by itself.
-  const retryOpenMailbox = () => {
-    Promise.all([
+  const retryOpenMailbox = async () => {
+    await Promise.all([
       config ? null : refetchConfig(),
       mailboxStatus ? null : refetchMailboxStatus(),
       config && mailboxStatus ? handleSignIn() : null,
     ]).catch((error: unknown) => log.error("Mail sign-in failed", error));
   };
+
+  const reopenAfterOutage = useEffectEvent(async () => {
+    if (mailboxOpenFailed) await retryOpenMailbox();
+  });
+  useEffect(() => {
+    const stops = [
+      onServiceRecovered("mail", () => reopenAfterOutage()),
+      onServiceRecovered("api", () => reopenAfterOutage()),
+    ];
+    return () => stops.forEach((stop) => stop());
+  }, []);
+
+  /** Checks the mail server while no mailbox, and so no client, is open. */
+  const mailboxProbe =
+    config && accountUserId
+      ? {
+          probeReachability: async () => {
+            const { client, discoveryPromise } = ensureMailOpenPrefetch({ userId: accountUserId, config });
+            await discoveryPromise;
+            await client.probeReachability();
+          },
+        }
+      : null;
 
   const autoOpenMailbox = useEffectEvent(() => handleSignIn());
 
@@ -1690,6 +1727,48 @@ export function useMailApp() {
       log.error("Inline image upload failed", error);
       toast.error(`Failed to upload ${original.name}`);
       return null;
+    });
+  };
+
+  /** Says the message went out, or offers Undo while it is held, which reopens it in the composer. */
+  const announceSend = (input: {
+    mailbox: ActiveMailboxState;
+    draftsMailboxId: string;
+    hold: MailSendHold | undefined;
+    sendResult: SentJmapMessage;
+    sentMessage: string;
+    draft: ComposeDraft;
+  }) => {
+    const { mailbox, draftsMailboxId, hold, sentMessage } = input;
+    if (!isMailSendHeld(hold, Date.now())) {
+      toast(sentMessage);
+      return;
+    }
+    if ("until" in hold) {
+      queryClient.invalidateQueries({ queryKey: mailQueryKeys.scheduledSends(session?.user?.id ?? null) }).catch(() => undefined);
+    }
+    const { submissionId } = input.sendResult;
+    let copyEmailId = input.sendResult.emailId;
+    announceHeldSend({
+      hold,
+      submissionId,
+      sentMessage,
+      timezone: resolveTimezone(settings?.timezone),
+      timeFormat,
+      cancel: async () => {
+        copyEmailId = copyEmailId || (await mailbox.client.findScheduledCopy(mailbox.session, submissionId));
+        return mailbox.client.cancelHeldSubmission(mailbox.session, { submissionId, copyEmailId, draftsMailboxId });
+      },
+      hasCopy: () => Boolean(copyEmailId),
+      moveToDrafts: () =>
+        mailbox.client.moveCanceledSendToDrafts(mailbox.session, { copyEmailId, draftsMailboxId }),
+      onCanceled: () => {
+        getMailComposeBridge()?.restoreDraft(input.draft, copyEmailId || null);
+        // The conversation shows the message as sent until its thread is read again.
+        setOptimisticConversationMessages([]);
+        if (input.sendResult.threadId) loadConversationThread(input.sendResult.threadId);
+        queryClient.invalidateQueries({ queryKey: mailQueryKeys.scheduledSends(session?.user?.id ?? null) }).catch(() => undefined);
+      },
     });
   };
 
@@ -1994,35 +2073,7 @@ export function useMailApp() {
       completeMailSendAttempt(getPrimaryMailAccountId(mailbox.session), `compose:${composeSessionId}`);
       announceRefusedRecipients(sendResult);
       const sentMessage = encrypted ? "Encrypted message sent." : signedMimeMessage ? "Signed message sent." : "Message sent.";
-      const announceSent = () => {
-        if (!isMailSendHeld(hold, Date.now())) {
-          toast(sentMessage);
-          return;
-        }
-        if ("until" in hold) {
-          queryClient.invalidateQueries({ queryKey: mailQueryKeys.scheduledSends(session?.user?.id ?? null) }).catch(() => undefined);
-        }
-        const { submissionId } = sendResult;
-        let copyEmailId = sendResult.emailId;
-        announceHeldSend({
-          hold,
-          submissionId,
-          sentMessage,
-          timezone: resolveTimezone(settings?.timezone),
-          timeFormat,
-          cancel: async () => {
-            copyEmailId = copyEmailId || (await mailbox.client.findScheduledCopy(mailbox.session, submissionId));
-            return mailbox.client.cancelHeldSubmission(mailbox.session, { submissionId, copyEmailId, draftsMailboxId });
-          },
-          hasCopy: () => Boolean(copyEmailId),
-          moveToDrafts: () =>
-            mailbox.client.moveCanceledSendToDrafts(mailbox.session, { copyEmailId, draftsMailboxId }),
-          onCanceled: () => {
-            getMailComposeBridge()?.restoreDraft(draft, copyEmailId || null);
-            queryClient.invalidateQueries({ queryKey: mailQueryKeys.scheduledSends(session?.user?.id ?? null) }).catch(() => undefined);
-          },
-        });
-      };
+      const announceSent = () => announceSend({ mailbox, draftsMailboxId, hold, sendResult, sentMessage, draft });
       if (!isMailSendScopeOpen(`compose:${composeSessionId}`) || getMailComposeBridge()?.getComposeSessionId() !== composeSessionId) {
         announceSent();
         return;
@@ -2406,11 +2457,20 @@ export function useMailApp() {
           : undefined;
       const content = { activeMailbox: mailbox, plaintext: `${replyText}${quotedBody}`, mimeAttachments };
       const willEncrypt = shouldEncryptOutgoingMail(recipients, internalDomain);
-      const outgoing = hasUnansweredMailSend(sendScope) ? await describeSubmittedMessage(content, willEncrypt) : await resolveOutgoingMessageBody({
+      const composeSettings = readMailComposeSettings();
+      const unanswered = hasUnansweredMailSend(sendScope);
+      const { hold } = resolveMailSendHold({
+        undoSendSeconds: composeSettings.undoSendSeconds,
+        policy: mailbox.mailServerPolicy,
+        hasExternalRecipients: !willEncrypt,
+        now: Date.now(),
+        unanswered,
+      });
+      const outgoing = unanswered ? await describeSubmittedMessage(content, willEncrypt) : await resolveOutgoingMessageBody({
         ...content,
         recipients,
         internalDomain,
-        sign: readMailComposeSettings().signOutgoingMail,
+        sign: composeSettings.signOutgoingMail,
       });
       const {
         textBody,
@@ -2475,11 +2535,33 @@ export function useMailApp() {
         sentCopyCiphertext,
         inReplyTo: replyContext.inReplyTo,
         references: replyContext.references,
+        hold,
       });
       completeMailSendAttempt(getPrimaryMailAccountId(mailbox.session), sendScope);
       announceRefusedRecipients(sendResult);
+      const announceSent = () => announceSend({
+        mailbox,
+        draftsMailboxId,
+        hold,
+        sendResult,
+        sentMessage: encrypted ? "Encrypted reply sent." : "Reply sent.",
+        draft: {
+          to: recipients.join(", "),
+          cc: "",
+          bcc: "",
+          subject: prefixSubject(subject, "Re:"),
+          body: content.plaintext,
+          htmlBody: "",
+          plainTextMode: true,
+          attachments: files,
+          replyContext: { ...replyContext, sourceMessage: selectedMessage },
+          identityId,
+          draftId: null,
+          composeMode: "reply",
+        },
+      });
       if (quickReplyScopeRef.current?.scope !== sendScope || !isMailSendScopeOpen(sendScope)) {
-        toast(encrypted ? "Encrypted reply sent." : "Reply sent.");
+        announceSent();
         return false;
       }
       const effectiveThreadId =
@@ -2501,7 +2583,7 @@ export function useMailApp() {
         loadConversationThread(effectiveThreadId);
       }
       quickReplyScopeRef.current = null;
-      toast(encrypted ? "Encrypted reply sent." : "Reply sent.");
+      announceSent();
       return true;
     };
     return sendReply().catch((error: unknown) => {
@@ -2562,25 +2644,23 @@ export function useMailApp() {
     }
     const showPreview = async () => {
       const { blob, filename } = await loadAttachmentBlob(attachment, activeMailboxRef.current);
-      const normalizedType =
-        blob.type || attachment.type || "application/octet-stream";
-
       if (previewKind === "text") {
-        const text = (await blob.text()).slice(0, 200000);
+        const text = mailTextPreview(await blob.text());
         replaceAttachmentPreview({
           kind: "text",
           name: filename,
-          type: normalizedType,
+          type: attachment.type || blob.type,
           text,
         });
         return;
       }
 
-      const url = URL.createObjectURL(blob);
+      const shown = await buildAttachmentPreviewBlob(previewKind, blob);
+      const url = URL.createObjectURL(shown);
       replaceAttachmentPreview({
         kind: previewKind,
         name: filename,
-        type: normalizedType,
+        type: shown.type,
         url,
       });
     };
@@ -2604,19 +2684,17 @@ export function useMailApp() {
     }
 
     const { blob } = await loadAttachmentBlob(attachment, activeMailboxRef.current);
-    const normalizedType =
-      blob.type || attachment.type || "application/octet-stream";
-
     let preview: MailAttachmentHoverPreview;
     if (previewKind === "text") {
-      preview = await buildTextAttachmentPreview(blob, normalizedType);
+      preview = await buildTextAttachmentPreview(blob, attachment.type || blob.type);
     } else {
-      const url = URL.createObjectURL(blob);
+      const shown = await buildAttachmentPreviewBlob(previewKind, blob);
+      const url = URL.createObjectURL(shown);
       attachmentHoverPreviewUrlsRef.current.add(url);
       preview = {
         kind: previewKind,
         url,
-        type: normalizedType,
+        type: shown.type,
       };
     }
 
@@ -3087,15 +3165,14 @@ export function useMailApp() {
     }
   };
 
-  const handleRealtimeSync = (result: MailSyncResponse) => {
-    const calendarImport = result.calendarImport;
+  const applyMailChanges = (accountId: string, result: MailChanges) => {
     const keywordGuard = keywordReconciliation.guardSnapshot(
-      result.accountId,
+      accountId,
       result.email.records,
     );
     const email = {
       ...result.email,
-      records: mailMoves.trustedRecords(result.accountId, result.email.records),
+      records: mailMoves.trustedRecords(accountId, result.email.records),
     };
 
     /** The mailbox with this snapshot merged in; unchanged when the snapshot is for another account. */
@@ -3107,7 +3184,7 @@ export function useMailApp() {
       }
 
       const currentAccountId = getPrimaryMailAccountId(current.session);
-      if (currentAccountId !== result.accountId) {
+      if (currentAccountId !== accountId) {
         return current;
       }
 
@@ -3141,107 +3218,112 @@ export function useMailApp() {
     const latest = activeMailboxRef.current;
     const merged = applySync(latest);
     setActiveMailbox(applySync);
-    if (
-      merged &&
-      merged !== latest &&
-      selectedMessageId &&
-      !merged.messages.some((message) => message.id === selectedMessageId)
-    ) {
-      setSelectedMessageId((current) =>
-        current === selectedMessageId ? null : current,
-      );
-    }
-
-    const importedCount =
-      (calendarImport?.eventsCreated ?? 0) +
-      (calendarImport?.eventsUpdated ?? 0) +
-      (calendarImport?.eventsDeleted ?? 0);
-    if (importedCount > 0) {
-      toast.success(
-        importedCount === 1
-          ? "Calendar updated from an email invite."
-          : `Calendar updated from ${importedCount} email invite changes.`,
-      );
+    if (merged && latest) {
+      const gone = new Set([...latest.messages.map(({ id }) => id), ...email.destroyed]);
+      for (const { id } of merged.messages) gone.delete(id);
+      setSelectedMessageId((current) => (current && gone.has(current) ? null : current));
     }
   };
 
-  /** A sync carries folder names as the server stores them, so they are opened before the list shows them. */
-  const applySyncResult = async (result: MailSyncResponse) => {
-    const { records } = result.mailbox;
-    if (!records.some(({ name }) => isSealedMailboxName(name))) {
-      handleRealtimeSync(result);
-      return;
-    }
-    const cipher = await getMailboxNameCipher().catch(() => null);
-    const opened = await openMailboxNames(records, cipher).catch(() => openMailboxNames(records, null));
-    handleRealtimeSync({ ...result, mailbox: { ...result.mailbox, records: opened } });
-  };
-
-  /** One after another, because opening a name takes time and a newer sync must not be applied before an older one. */
-  const handleSyncResult = (result: MailSyncResponse): Promise<void> => {
-    const applied = syncQueueRef.current.then(() => applySyncResult(result));
-    syncQueueRef.current = applied.catch(() => undefined);
-    return applied;
-  };
-
-  const handleManualRefresh = async () => {
-    if (!activeMailbox?.selectedMailboxId || isRefreshing) return;
-    const mailboxId = activeMailbox.selectedMailboxId;
-    const accountId = getPrimaryMailAccountId(activeMailbox.session);
+  /** Reads the first page of a folder again, or every row `sync` holds, and merges it into the list while that folder is open. */
+  const refreshFolder = async (
+    mailbox: ActiveMailboxState,
+    mailboxId: string,
+    sync?: { held: MailMailboxMessagesCache; signal: AbortSignal },
+  ) => {
+    const accountId = getPrimaryMailAccountId(mailbox.session);
     const isStillOpen = (
       current: ActiveMailboxState | null,
     ): current is ActiveMailboxState =>
       current !== null &&
       current.selectedMailboxId === mailboxId &&
       getPrimaryMailAccountId(current.session) === accountId;
-    const refresh = async () => {
-      const mailbox = await refreshActiveMailboxPolicy(activeMailbox, { force: true });
-      if (!isStillOpen(activeMailboxRef.current)) return;
-      const pageSize = resolveMailboxMessagesPageSize(
-        mailbox.mailServerPolicy,
-        MAILBOX_MESSAGES_PAGE_SIZE,
-      );
-      const started = activeMailboxRef.current?.messages ?? mailbox.messages;
-      const read = keywordReconciliation.beginRead();
-      const page = await mailMoves
-        .readSettled(() =>
-          mailbox.client.getMailboxMessages(mailbox.session, mailboxId, {
-            limit: pageSize,
-            position: 0,
-          }),
-        )
-        .catch((error: unknown) => {
-          keywordReconciliation.endRead(read, []);
-          throw error;
-        });
-      if (!page) {
+    if (!isStillOpen(activeMailboxRef.current)) return;
+    const pageSize = resolveMailboxMessagesPageSize(
+      mailbox.mailServerPolicy,
+      MAILBOX_MESSAGES_PAGE_SIZE,
+    );
+    const started = activeMailboxRef.current?.messages ?? mailbox.messages;
+    const read = keywordReconciliation.beginRead();
+    const page = await mailMoves
+      .readSettled(() =>
+        refreshHeldMailboxPage(mailbox.client, mailbox.session, mailboxId, sync?.held, pageSize),
+      )
+      .catch((error: unknown) => {
         keywordReconciliation.endRead(read, []);
-        return;
-      }
-      const { messages: refreshed, hasMore } = page;
-      const keywordGuard = keywordReconciliation.endRead(
-        read,
-        refreshed.map((message) => message.id),
-      );
-      // The page was requested a while ago, so it is merged into the list as it is now and only while this mailbox is still open.
-      const mergeInto = (current: JmapEmailMessage[]): MailMailboxMessagesCache => ({
-        ...listFromPage(page),
-        messages: mergeRefreshedIntoCurrentMessages({ started, current, refreshed, hasMore, keywordGuard }),
+        throw error;
       });
-      const latest = activeMailboxRef.current;
-      if (isStillOpen(latest)) {
-        seedMailMessageCache(queryClient, mailboxId, mergeInto(latest.messages));
-        listRefreshesRef.current += 1;
-        setLoadMoreFailed(false);
-        setActiveMailbox((current) =>
-          isStillOpen(current) ? { ...current, ...mergeInto(current.messages) } : current,
-        );
-      }
+    if (!page || sync?.signal.aborted) {
+      keywordReconciliation.endRead(read, []);
+      return;
+    }
+    const { messages: refreshed, hasMore } = page;
+    const keywordGuard = keywordReconciliation.endRead(
+      read,
+      refreshed.map((message) => message.id),
+    );
+    // The page was requested a while ago, so it is merged into the list as it is now and only while this mailbox is still open.
+    const mergeInto = (current: JmapEmailMessage[]): MailMailboxMessagesCache => ({
+      ...listFromPage(page),
+      messages: mergeRefreshedIntoCurrentMessages({ started, current, refreshed, hasMore, keywordGuard }),
+    });
+    const latest = activeMailboxRef.current;
+    if (isStillOpen(latest)) {
+      seedMailMessageCache(queryClient, mailboxId, mergeInto(latest.messages));
+      listRefreshesRef.current += 1;
+      setLoadMoreFailed(false);
+      setActiveMailbox((current) =>
+        isStillOpen(current) ? { ...current, ...mergeInto(current.messages) } : current,
+      );
+    }
+  };
 
-      if (accountId) {
-        const result = await mailDemoApiService.syncAccount(accountId);
-        await handleSyncResult(parseMailSyncResponse(result));
+  const syncOnce = async (signal: AbortSignal) => {
+    const mailbox = activeMailboxRef.current;
+    const accountId = mailbox ? getPrimaryMailAccountId(mailbox.session) : null;
+    if (!mailbox || !accountId) return;
+    const { client, session } = mailbox;
+    const isOpen = () => !signal.aborted && activeMailboxRef.current?.session === session;
+    const since = syncedRef.current?.session === session ? syncedRef.current.states : null;
+    const { states, changes } = await readMailSync(client, session, since);
+    if (!isOpen()) return;
+    if (changes) applyMailChanges(accountId, changes);
+    else {
+      const held = activeMailboxRef.current?.mailboxes ?? [];
+      const mailboxes = await readFolders(client, session);
+      if (!isOpen()) return;
+      const stored = new Set(mailboxes.map(({ id }) => id));
+      const destroyed = held.flatMap(({ id }) => (stored.has(id) ? [] : [id]));
+      applyMailChanges(accountId, { email: { records: [], destroyed: [] }, mailbox: { records: mailboxes, destroyed } });
+      const shown = activeMailboxRef.current;
+      if (shown?.selectedMailboxId && stored.has(shown.selectedMailboxId)) {
+        await refreshFolder(mailbox, shown.selectedMailboxId, { held: shown, signal });
       }
+      if (!isOpen()) return;
+    }
+    // Only what is on screen counts as read, so a sync that failed is asked for again in full.
+    syncedRef.current = { session, states };
+  };
+
+  /** One sync after another; calls made while one waits share it. */
+  const syncMail = (): Promise<void> => {
+    const queue = syncQueueRef.current;
+    if (queue.waiting) return queue.waiting;
+    const next = queue.last.then(() => {
+      queue.waiting = null;
+      return withinSyncLimit(syncOnce);
+    });
+    queue.waiting = next;
+    queue.last = next.catch(() => undefined);
+    return next;
+  };
+
+  const handleManualRefresh = async () => {
+    if (!activeMailbox?.selectedMailboxId || isRefreshing) return;
+    const mailboxId = activeMailbox.selectedMailboxId;
+    const refresh = async () => {
+      await refreshFolder(await refreshActiveMailboxPolicy(activeMailbox, { force: true }), mailboxId);
+      await syncMail();
     };
     setIsRefreshing(true);
     await refresh().catch((error: unknown) => {
@@ -3257,7 +3339,7 @@ export function useMailApp() {
   useMailRealtime({
     accountId: realtimeAccountId,
     enabled: Boolean(activeMailbox && session?.user),
-    onSync: handleSyncResult,
+    onChange: syncMail,
   });
 
   const handleDisconnect = async () => {
@@ -3310,15 +3392,6 @@ export function useMailApp() {
   useUnsavedWorkCheck(
     () => composeSendInFlightRef.current || quickReplySendInFlightRef.current || mailMoves.isMoving(),
   );
-  const isMovingMail = useEffectEvent(() => mailMoves.isMoving());
-  useEffect(() => {
-    // Moved mail is off the screen at once, so nothing shows that the server has not heard of it yet.
-    const askBeforeLeaving = (event: BeforeUnloadEvent) => {
-      if (isMovingMail()) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", askBeforeLeaving);
-    return () => window.removeEventListener("beforeunload", askBeforeLeaving);
-  }, []);
 
   const handleSignOut = async () => {
     const finishNavigation = beginAuthNavigation("/");
@@ -3563,6 +3636,7 @@ export function useMailApp() {
     mailboxOpenFailed,
     mailboxOpenFailureDetail:
       configError instanceof UntrustedMailDomainError ? configError.message : undefined,
+    mailboxProbe,
     retryOpenMailbox,
     activeMailbox: encryptionUnlocked ? activeMailbox : null,
     composeMailPolicy,
@@ -3582,7 +3656,7 @@ export function useMailApp() {
     retryMessageBody,
     loadConversationThread,
     setSelectedConversationMessageId: handleSelectConversationMessageId,
-    selectedMessagePlaintext,
+    selectedMessagePlaintext: readableParts.text ?? selectedMessagePlaintext,
     selectedMessageDecryptedHtml: readableParts.html ?? selectedMessageDecryptedHtml,
     selectedMessageDecryptedAttachments: selectedMessageDecryptedAttachments ?? readableParts.attachments,
     attachmentPreview,

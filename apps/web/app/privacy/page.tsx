@@ -279,7 +279,8 @@ export default function PrivacyPage() {
             caches. Device encryption keys are removed only after Solace confirms
             that the password-protected key backup holds them. An optional on-device search index is
             encrypted; Solace does not persist its query cache as a separate
-            unencrypted store.
+            unencrypted store. Lists ideas kept on your device stay encrypted
+            and are deleted when you sign out.
           </p>
           <p className="mt-3">
             Notifications are optional and can be changed in app preferences or

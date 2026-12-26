@@ -47,6 +47,8 @@ export type TitleIndexDocument = {
   to?: string;
   /** Decrypted message text excerpt; an empty string means indexed with nothing to match. */
   body?: string;
+  /** Whether the message holds a file, read together with its body. */
+  hasFile?: boolean;
   encryptionStatus: UnifiedSearchEncryptionStatus;
 };
 

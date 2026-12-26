@@ -12,6 +12,7 @@ import { createLogger } from "@workspace/logger";
 import { LogoMark, ThemeToggle } from "@workspace/ui/components/layout";
 import { Button } from "@workspace/ui/components/ui/button";
 import { AuthNotice } from "@/components/auth-notice";
+import { useBridgeAccount } from "@/hooks/use-bridge-account";
 import {
   runNativePasskeyBridgeAction,
   type NativePasskeyBridgeActionInput,
@@ -280,7 +281,11 @@ export function NativePasskeyBridgeContent() {
   const canStart =
     Boolean(callbackURL) &&
     isValidCallback &&
-    (mode === "register" || Boolean(bridgeToken));
+    Boolean(bridgeToken);
+  const account = useBridgeAccount(
+    isMounted && mode === "register" && canStart ? bridgeToken : null,
+  );
+  const shownError = error ?? account.error?.message;
   const autoStartSignIn =
     isMounted && mode === "sign-in" && canStart && callbackURL;
 
@@ -373,7 +378,8 @@ export function NativePasskeyBridgeContent() {
           message: result.message,
           callbackUrl: summarizeUrl(callbackURL),
         });
-        setNotice(result.message);
+        // The hand-off token is used up, so another try starts in the app.
+        redirectToApp({ error: result.message });
         return;
       }
 
@@ -416,12 +422,12 @@ export function NativePasskeyBridgeContent() {
             {notice ? <AuthNotice>{notice}</AuthNotice> : null}
           </div>
 
-          {error ? (
+          {shownError ? (
             <div
               className="mb-5 rounded-lg border border-destructive/20 bg-destructive/10 p-3"
               role="alert"
             >
-              <p className="text-sm text-destructive">{error}</p>
+              <p className="text-sm text-destructive">{shownError}</p>
             </div>
           ) : null}
 
@@ -434,10 +440,14 @@ export function NativePasskeyBridgeContent() {
             </div>
           ) : null}
 
-          {mode === "register" && isMounted && isValidCallback ? (
+          {account.data ? (
             <div className="mb-6 rounded-lg border border-border/50 bg-muted/30 p-3">
               <p className="text-sm text-muted-foreground">
-                This passkey will be saved as “{passkeyName}”.
+                This passkey will be saved as “{passkeyName}” for{" "}
+                <span className="font-medium break-words text-foreground">
+                  {account.data.email}
+                </span>
+                .
               </p>
             </div>
           ) : null}
@@ -454,7 +464,7 @@ export function NativePasskeyBridgeContent() {
           ) : (
             <Button
               type="button"
-              disabled={!isMounted || !canStart}
+              disabled={canStart && !account.data}
               onClick={handleContinue}
               className="h-11 w-full rounded-lg font-medium"
             >

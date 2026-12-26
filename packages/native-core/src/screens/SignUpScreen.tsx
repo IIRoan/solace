@@ -17,6 +17,7 @@ import {
 import { Feather } from "@expo/vector-icons";
 import { Link, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { MAX_PASSWORD_LENGTH } from "@workspace/calendar-client/auth-key-fetch";
 import { getErrorMessage } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
@@ -63,6 +64,9 @@ function validateDesiredEmail(email: string): string | null {
 function validatePassword(password: string): string | null {
   if (!password) return "Password is required";
   if (password.length < 8) return "Password must be at least 8 characters";
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return `Password must be at most ${MAX_PASSWORD_LENGTH} characters`;
+  }
   return null;
 }
 
