@@ -33,6 +33,7 @@ import { useSettings } from "@/hooks/use-settings";
 import { useUnlockedUserId } from "@/hooks/use-unlocked-user-id";
 import { useSession } from "@/lib/auth-client";
 import { calendarApiService } from "@/lib/calendar-api-service";
+import { sealedListStore } from "@/lib/lists-sealed-store";
 
 export const LISTS_PATH = "/lists";
 
@@ -46,7 +47,12 @@ function notify(message: string, kind: "success" | "error", undo?: () => void) {
 
 function useListsPlatform(): ListsPlatform {
   const { refetchSettings } = useSettings();
-  return { api: calendarApiService, notify, refreshSettings: () => void refetchSettings().catch(() => undefined) };
+  return {
+    api: calendarApiService,
+    notify,
+    refreshSettings: () => void refetchSettings().catch(() => undefined),
+    sealedStore: sealedListStore,
+  };
 }
 
 /** Access needs only the session, so it is asked while the keys are still unlocking. */

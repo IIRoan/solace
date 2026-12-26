@@ -108,6 +108,20 @@ describe("Lists searches one after another", () => {
     expect(titles()).toEqual(["cozy sticker game the board game"]);
   });
 
+  it("says when a site did not answer, and asks it again the next time", async () => {
+    api.searchListTitles.mockImplementation(async (_query, source) => {
+      if (source === "bgg") throw new Error("refused");
+      return [];
+    });
+    await search("apex");
+    expect(shown.titles.message).toBe("Nothing matches so far, but not every site answered.");
+
+    api.searchListTitles.mockImplementation(async (query, source) => (source === "bgg" ? [title(query)] : []));
+    await search("cozy");
+    await search("apex");
+    expect(titles()).toEqual(["apex the board game"]);
+  });
+
   it("does not ask the sites again for a search made a moment ago", async () => {
     await search("apex legends");
     await search("cozy sticker game");

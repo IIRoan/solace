@@ -27,6 +27,8 @@ static UNTIL: LazyLock<Regex> = LazyLock::new(|| pattern(r"UNTIL=(\d{8})(T\d{6})
 static UNTIL_DATE_TIME: LazyLock<Regex> = LazyLock::new(|| pattern(r"UNTIL=\d{8}T\d{6}Z?"));
 static UNTIL_LOCAL: LazyLock<Regex> = LazyLock::new(|| pattern(r"UNTIL=\d{8}T\d{6}"));
 
+/// Set among a series' overrides when the RECURRENCE-ID of one could not be read.
+pub const UNREADABLE_OVERRIDE: &str = "\u{0}unreadable-override";
 /// Set on a component whose RRULE could not be read, so only that event fails instead of the whole feed.
 pub const RRULE_ERROR: &str = "\u{0}rrule-error";
 
@@ -1024,6 +1026,7 @@ fn store_override(
     copy: Obj,
 ) -> Result<(), String> {
     let Some(Val::Date(date)) = recurrence_id else {
+        recurrences.set(UNREADABLE_OVERRIDE, Val::Bool(true));
         return Ok(());
     };
     let day = date_key(date)?;

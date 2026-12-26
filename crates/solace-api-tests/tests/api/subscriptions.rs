@@ -2548,6 +2548,94 @@ async fn broken_feeds_preserve_the_mirror_and_validators_but_valid_empty_calenda
 }
 
 #[tokio::test]
+async fn an_unreadable_event_neither_stops_a_feed_nor_deletes_what_was_stored() {
+    let server = FeedServer::start().await;
+    let calendar = |events: &[&str]| {
+        let events: String = events
+            .iter()
+            .map(|event| {
+                format!("BEGIN:VEVENT\r\nDTSTART:20261214T090000Z\r\n{event}\r\nEND:VEVENT\r\n")
+            })
+            .collect();
+        format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{events}END:VCALENDAR\r\n")
+    };
+    let moved = "UID:rule@example.com\r\nRECURRENCE-ID:20261221T090000Z\r\nSUMMARY:Moved";
+    *server.answer.lock().unwrap() = (
+        200,
+        calendar(&[
+            "UID:untitled@example.com",
+            "UID:rule@example.com\r\nSUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY",
+            moved,
+            "UID:gone@example.com\r\nSUMMARY:Gone",
+        ]),
+        "first".into(),
+    );
+    let app = TestApp::spawn_with_feed().await;
+    let mut user = app.user().await;
+    let (id, _) = subscribe(&mut user, &server).await;
+    let stored = async |db: &sqlx::PgPool| -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT id, title FROM calendar_event WHERE subscription_id = $1 ORDER BY title",
+        )
+        .bind(&id)
+        .fetch_all(db)
+        .await
+        .unwrap()
+    };
+    let first = stored(&app.db).await;
+    let titles = |rows: &[(String, String)]| -> Vec<String> {
+        rows.iter().map(|(_, title)| title.clone()).collect()
+    };
+    assert_eq!(
+        titles(&first),
+        ["Gone", "Moved", "Untitled event", "Weekly"]
+    );
+
+    let path = format!("/api/subscriptions/{id}/sync");
+    let broken_rule = "UID:rule@example.com\r\nSUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY;BYDAY=XX";
+    for (events, expected) in [
+        // An event without a UID could be any stored one, so nothing is deleted.
+        (
+            vec![
+                "UID:untitled@example.com\r\nSUMMARY:Named",
+                broken_rule,
+                "SUMMARY:No UID",
+            ],
+            vec!["Gone", "Moved", "Named", "Weekly"],
+        ),
+        (
+            vec!["UID:untitled@example.com\r\nSUMMARY:Named", broken_rule],
+            vec!["Moved", "Named", "Weekly"],
+        ),
+        (
+            vec![
+                "UID:untitled@example.com\r\nSUMMARY:Named",
+                "UID:rule@example.com\r\nSUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY",
+                "UID:rule@example.com\r\nRECURRENCE-ID:soon\r\nSUMMARY:Moved",
+            ],
+            vec!["Moved", "Named", "Weekly"],
+        ),
+        (
+            vec!["UID:untitled@example.com\r\nSUMMARY:Named"],
+            vec!["Named"],
+        ),
+    ] {
+        *server.answer.lock().unwrap() = (200, calendar(&events), "next".into());
+        ok(user
+            .post(&path, json!({"url": server.url}))
+            .await
+            .expect_status(200));
+        let rows = stored(&app.db).await;
+        assert_eq!(titles(&rows), expected);
+        assert!(
+            rows.iter()
+                .all(|(id, _)| first.iter().any(|(known, _)| known == id)),
+            "stored events keep their rows"
+        );
+    }
+}
+
+#[tokio::test]
 async fn concurrent_syncs_never_mirror_one_uid_twice() {
     let server = FeedServer::start().await;
     let app = TestApp::spawn_with_feed().await;

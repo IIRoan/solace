@@ -138,7 +138,8 @@ function useSiteSearch(api: Pick<ListsApi, "searchListTitles">, query: string | 
   const lookup = useOpaqueLookup(query);
   const search = useQuery({
     queryKey: listSearchQueryKey(lookup, source),
-    queryFn: () => (query ? api.searchListTitles(query, source) : Promise.resolve([])),
+    // The signal drops a search the typing went past, so the API stops asking the site.
+    queryFn: ({ signal }) => (query ? api.searchListTitles(query, source, signal) : Promise.resolve([])),
     enabled: query !== null,
     placeholderData: (previous) => previous,
     staleTime: 5 * 60_000,
@@ -183,7 +184,9 @@ export function useListSearch(api: Pick<ListsApi, "searchListTitles">, text: str
   if (typed !== null && !searching && results.length === 0) {
     message = answers.every(({ search }) => search.isError)
       ? "Search is not available right now."
-      : "No shows, anime or games match.";
+      : answers.some(({ search }) => search.isError)
+        ? "Nothing matches so far, but not every site answered."
+        : "No shows, anime or games match.";
   }
   return { results, searching, message };
 }

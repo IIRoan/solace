@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use axum::http::StatusCode;
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     AccessMode, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
     IsolationLevel, QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
@@ -87,7 +88,10 @@ fn visible(user: &RouteUser, member: Option<&share::Member>) -> Condition {
     }
 }
 
-/// Pictures make a board megabytes, so only ideas the device lacks at their current version are read and sent sealed.
+/// Ciphertext one answer holds; a board of pictures can be many times this.
+const SYNC_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+
+/// Pictures make a board megabytes, so only ideas the device lacks at their current version are read and sent sealed, as many as the budget holds.
 pub async fn sync(
     state: &AppState,
     user: &RouteUser,
@@ -107,21 +111,32 @@ pub async fn sync(
         .into_iter()
         .map(|version| (version.id, version.updated_at))
         .collect();
-    let versions: Vec<(String, PrimitiveDateTime)> = list_item::Entity::find()
+    let versions: Vec<(String, PrimitiveDateTime, i32)> = list_item::Entity::find()
         .select_only()
         .column(list_item::Column::Id)
         .column(list_item::Column::UpdatedAt)
+        .expr(Expr::cust("octet_length(encrypted_content)"))
         .filter(visible(user, member.as_ref()))
         .order_by_asc(list_item::Column::CreatedAt)
         .order_by_asc(list_item::Column::Id)
         .into_tuple()
         .all(&transaction)
         .await?;
-    let changed: Vec<&String> = versions
-        .iter()
-        .filter(|(id, updated_at)| known.get(id) != Some(&instant::iso(*updated_at).0))
-        .map(|(id, _)| id)
-        .collect();
+    let mut bytes = 0;
+    let mut changed: Vec<&String> = Vec::new();
+    let mut complete = true;
+    for (id, updated_at, size) in &versions {
+        if known.get(id) == Some(&instant::iso(*updated_at).0) {
+            continue;
+        }
+        bytes += usize::try_from(*size).unwrap_or_default();
+        // The first idea always goes, so every answer brings the device further.
+        if bytes > SYNC_BUDGET_BYTES && !changed.is_empty() {
+            complete = false;
+            break;
+        }
+        changed.push(id);
+    }
     let items = if changed.is_empty() {
         Vec::new()
     } else {
@@ -139,7 +154,7 @@ pub async fn sync(
     };
     transaction.commit().await?;
     Ok(ListItemList {
-        ids: versions.into_iter().map(|(id, _)| id.into()).collect(),
+        ids: complete.then(|| versions.into_iter().map(|(id, ..)| id.into()).collect()),
         items: items.into_iter().map(dto).collect(),
         share,
     })
@@ -315,7 +330,7 @@ pub async fn search(
         query,
         source,
     )
-    .await;
+    .await?;
     Ok(ListSearchResults { results })
 }
 

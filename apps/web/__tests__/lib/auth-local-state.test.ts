@@ -118,7 +118,7 @@ describe("auth-local-state", () => {
     expect(mockClearMailLinkHandoff).toHaveBeenCalledTimes(1);
   });
 
-  it("deletes recoverable device keys, the mail vault key and the search index from disk", async () => {
+  it("deletes recoverable device keys, the mail vault key, sealed ideas and the search index from disk", async () => {
     const deleteDatabase = jest.fn((_name: string) => ({}));
     Object.defineProperty(globalThis, "indexedDB", {
       value: { deleteDatabase },
@@ -130,6 +130,7 @@ describe("auth-local-state", () => {
     // The device-key database keeps keys no password envelope is known to hold.
     expect(deleteDatabase.mock.calls.map(([name]) => name)).toEqual([
       "solace-mail",
+      "solace-lists",
     ]);
     expect(mockDeleteRecoverableE2eeDevices).toHaveBeenCalledTimes(1);
     expect(mockClearLocalSearchIndexDatabase).toHaveBeenCalledTimes(1);
