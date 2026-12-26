@@ -1,6 +1,7 @@
 //! The reminder email: generic by design (time and lead only, never title, location or description).
 
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use solace_server::email::{Message, escape_html};
 use solace_server::mail::webhook::REMINDER_MESSAGE_ID_PREFIX;
 
@@ -14,7 +15,8 @@ const LOGO_URL: &str = "https://solace.onl/favicon-192x192.png";
 /// "Your event starts in 1h 5m" and its shorter forms.
 fn reminder_text(minutes: i64) -> String {
     match (minutes / 60, minutes % 60) {
-        _ if minutes <= 0 => "Your event is starting now".into(),
+        _ if minutes < 0 => "Your event has started".into(),
+        (0, 0) => "Your event is starting now".into(),
         (0, 1) => "Your event starts in 1 minute".into(),
         (0, rest) => format!("Your event starts in {rest} minutes"),
         (1, 0) => "Your event starts in 1 hour".into(),
@@ -36,6 +38,20 @@ fn duration(start: Timestamp, end: Timestamp, all_day: bool) -> String {
     }
 }
 
+/// The zone the event's dates read in: an all-day event keeps the dates it was saved with, like `getAllDayEventTimezone` in `calendar-core`.
+fn display_zone(reminder: &Reminder) -> TimeZone {
+    let utc_time = |at: Timestamp| at.to_zoned(TimeZone::UTC).strftime("%T").to_string();
+    if !reminder.all_day {
+        zone(&reminder.timezone)
+    } else if utc_time(reminder.start) == "00:00:00"
+        && matches!(utc_time(reminder.end).as_str(), "00:00:00" | "23:59:59")
+    {
+        TimeZone::UTC
+    } else {
+        zone(&reminder.event_timezone)
+    }
+}
+
 /// The values the template and the plain-text part show.
 pub struct Content {
     pub event_id: String,
@@ -51,10 +67,12 @@ pub struct Content {
 }
 
 pub fn content(reminder: &Reminder, minutes: i64, event_id: &str, settings: &Settings) -> Content {
-    let tz = zone(&reminder.timezone);
+    let tz = display_zone(reminder);
     let start = reminder.start.to_zoned(tz.clone());
     let end = reminder.end.to_zoned(tz);
-    let clock = |at: &jiff::Zoned| at.strftime("%-I:%M %p").to_string();
+    let twelve_hour = reminder.time_format == "12h";
+    let clock_format = if twelve_hour { "%-I:%M %p" } else { "%H:%M" };
+    let clock = |at: &jiff::Zoned| at.strftime(clock_format).to_string();
     let event_date = start.strftime("%A, %b %-d").to_string();
     let event_time = match () {
         _ if reminder.all_day => "All day".to_owned(),
@@ -180,6 +198,8 @@ mod tests {
             all_day,
             user_email: "ann@example.com".into(),
             timezone: timezone.into(),
+            event_timezone: timezone.into(),
+            time_format: "12h".into(),
         }
     }
 
@@ -189,6 +209,7 @@ mod tests {
 
     #[test]
     fn lead_times_read_naturally() {
+        assert_eq!(reminder_text(-1), "Your event has started");
         assert_eq!(reminder_text(0), "Your event is starting now");
         assert_eq!(reminder_text(1), "Your event starts in 1 minute");
         assert_eq!(reminder_text(60), "Your event starts in 1 hour");
@@ -291,6 +312,41 @@ mod tests {
             "You have an all-day event on Wednesday, Jul 15. Open Solace to view the details."
         );
         assert_eq!(all_day.time_until, "Your event is starting now");
+    }
+
+    #[test]
+    fn an_all_day_event_keeps_its_own_date() {
+        let date = |start, end, event_timezone: &str| {
+            let mut all_day = reminder(start, end, "America/New_York", true);
+            all_day.event_timezone = event_timezone.into();
+            content(&all_day, 10, "evt1", &settings()).event_date
+        };
+        for end in ["2026-07-15T23:59:59Z", "2026-07-16T00:00:00Z"] {
+            assert_eq!(
+                date("2026-07-15T00:00:00Z", end, "America/New_York"),
+                "Wednesday, Jul 15"
+            );
+        }
+        assert_eq!(
+            date(
+                "2026-07-14T22:00:00Z",
+                "2026-07-15T21:59:59Z",
+                "Europe/Amsterdam"
+            ),
+            "Wednesday, Jul 15"
+        );
+    }
+
+    #[test]
+    fn the_clock_follows_the_accounts_time_format() {
+        let mut timed = reminder("2026-07-15T13:30:00Z", "2026-07-15T14:15:00Z", "UTC", false);
+        timed.time_format = "24h".into();
+        let timed = content(&timed, 30, "evt1", &settings());
+        assert_eq!(timed.event_time, "13:30 – 14:15");
+        assert_eq!(
+            timed.summary,
+            "You have an event at 13:30. Open Solace to view the details."
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ use crate::invitations::rsvp_reply::{self, Reply};
 use crate::invitations::{
     resolve_accepted_invitation_target_calendar, resolve_invitation_staging_calendar,
 };
+use crate::recurring::queries::delete_series;
 use crate::state::AppState;
 
 /// Organizers match replies by UID, so a sealed event still gets a readable subject.
@@ -97,7 +98,7 @@ pub async fn respond(
             let staging = resolve_invitation_staging_calendar(&transaction, &user.id).await?;
             queries::stage_declined(&transaction, &event.id, &staging.id, instant::now()).await?;
         } else {
-            queries::delete(&transaction, &user.id, vec![event.id.clone()]).await?;
+            delete_series(&transaction, &user.id, &event.id).await?;
         }
         None
     } else {

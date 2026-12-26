@@ -50,7 +50,7 @@ it("runs, undoes and runs SimpleLogin again using distinct real transport attemp
     identities: [{ id: "identity", email: "owner@solace.test" }], pickerIdentities: [], encryptedAtRest: false, mailServerPolicy: resolveMailServerPolicy({}),
     mailboxes: [{ id: "drafts", name: "Drafts", role: "drafts" }, { id: "sent", name: "Sent", role: "sent" }],
   };
-  const message: JmapEmailMessage = { id: "opaque-forward", to: [{ email: "alias@example.test" }], "header:Delivered-To:asAddresses:all": [[{ email: "owner@solace.test" }]], "header:X-Solace-SimpleLogin:asText": "forward", "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "alias@example.test" }], "header:X-SimpleLogin-Unsub-Behaviour:asText": "alias-disable", "header:List-Unsubscribe:asURLs": ["mailto:unsubscribe@simplelogin.co?subject=un.WzIsIDEzNzQzNjAyXQ.token_-x"] };
+  const message: JmapEmailMessage = { id: "opaque-forward", to: [{ email: "alias@example.test" }], "header:Delivered-To:asAddresses:all": [[{ email: "owner@solace.test" }]], "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"], "header:X-Solace-SimpleLogin:asText": "forward", "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "alias@example.test" }], "header:X-SimpleLogin-Unsub-Behaviour:asText": "alias-disable", "header:List-Unsubscribe:asURLs": ["mailto:unsubscribe@simplelogin.co?subject=un.WzIsIDEzNzQzNjAyXQ.token_-x"] };
   let run: ReturnType<typeof useSimpleLoginAliasAction>["mutateAsync"] = async () => { throw new Error("Hook was not mounted"); };
   function Probe() { run = useSimpleLoginAliasAction(runtime).mutateAsync; return null; }
   const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });

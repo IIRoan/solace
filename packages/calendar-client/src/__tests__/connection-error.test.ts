@@ -1,5 +1,6 @@
 import { afterEach, expect, it, jest } from "@jest/globals";
 
+import { AccountApiService } from "../account-api-service";
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
 
@@ -17,4 +18,14 @@ it.each([
     message: "Couldn't reach Solace. Check your connection and try again.",
     statusCode: 0,
   });
+});
+
+it.each([
+  ["deleting a calendar", (client: HttpClient) => new CalendarApiService(client).deleteCalendarAdvanced("calendar-1")],
+  ["resetting settings", (client: HttpClient) => new CalendarApiService(client).resetUserSettings()],
+  ["removing the recovery kit", (client: HttpClient) => new AccountApiService(client).deleteRecoveryKit()],
+])("asks once when %s gets no answer, so its confirmation can close", async (_action, run) => {
+  const request = jest.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+  await expect(run(new HttpClient({ baseURL: "https://api.solace.test", retryDelay: 1 }))).rejects.toBeDefined();
+  expect(request).toHaveBeenCalledTimes(1);
 });

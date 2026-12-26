@@ -137,6 +137,20 @@ describe("useEventDeletePrompt", () => {
     expect(prompt.scopePrompt.open).toBe(false);
   });
 
+  it("says an invitation is declined before it deletes all its dates", async () => {
+    const attendee = { id: "p-1", eventId: "series-1", userId: "user-1", email: "me@solace.test", role: "attendee", status: "accepted" } as const;
+    const invited = { ...occurrence, externalId: "uid-1", participants: [attendee] } as CalendarEvent;
+    act(() => prompt.requestDelete(invited));
+    act(() => prompt.scopePrompt.onSelect("all"));
+
+    expect(deleteRecurringEvent).not.toHaveBeenCalled();
+    expect(prompt.scopePrompt.open).toBe(false);
+    expect(prompt.confirmPrompt).toMatchObject({ open: true, title: "Decline “Standup”?", confirmLabel: "Decline and remove" });
+
+    await act(async () => prompt.confirmPrompt.onConfirm());
+    expect(deleteRecurringEvent).toHaveBeenCalledWith({ event: invited, scope: "all" });
+  });
+
   it("offers Undo when the delete left a trash entry, and restores from it", async () => {
     deleteEvent.mockResolvedValueOnce("trash-1");
     jest.mocked(calendarApiService.restoreTrashedEvent).mockResolvedValue({

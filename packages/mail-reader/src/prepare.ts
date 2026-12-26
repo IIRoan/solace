@@ -23,7 +23,7 @@ export const MAIL_ROOT_ATTRIBUTE = "data-solace-mail";
 
 const RESERVED_ATTRIBUTE = /^data-solace-/i;
 const COLOR_VALUE = /^(?:#[0-9a-f]{3,8}|[a-z]+|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\))$/i;
-const BACKGROUND_ATTRIBUTE_SELECTOR = "table[background], td[background], th[background], tr[background]";
+const HIDDEN_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i;
 const UNLINKED_TEXT = "a, button, option, script, select, style, textarea, title";
 const LINK_TEXT_MAX_LENGTH = 512;
 const LINK_TITLE_MAX_LENGTH = 200;
@@ -58,10 +58,11 @@ function isStaticSpacer(src: string): boolean {
 }
 
 function isTrackingPixel(img: Element, src: string): boolean {
-  const width = pixelSize(img, "width");
-  const height = pixelSize(img, "height");
-  const tiny = (width !== null && width > 0 && width <= 2) || (height !== null && height > 0 && height <= 2);
-  return tiny && !isStaticSpacer(src);
+  const sizes = [pixelSize(img, "width"), pixelSize(img, "height")];
+  const tiny = sizes.some((size) => size !== null && size > 0 && size <= 2);
+  // A hidden or zero-size picture with a class or id can be one a media query shows on phones.
+  const hidden = (sizes.includes(0) || HIDDEN_STYLE.test(img.getAttribute("style") ?? "")) && !img.className && !img.id && isRemoteUrl(src);
+  return (tiny || hidden) && !isStaticSpacer(src);
 }
 
 /** Reads the raw message only for what sanitizing would lose: head styles, the body's own look and the color-scheme meta. */
@@ -169,7 +170,7 @@ export function prepareMailReader(input: MailReaderInput & { rewriteLink?: MailL
     }
   }
 
-  for (const element of root.querySelectorAll(BACKGROUND_ATTRIBUTE_SELECTOR)) {
+  for (const element of root.querySelectorAll("[background]")) {
     const value = element.getAttribute("background") ?? "";
     const knownHost = blockTrackingPixels ? matchKnownTracker(value) : null;
     if (knownHost) {

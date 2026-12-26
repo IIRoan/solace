@@ -1,6 +1,6 @@
 import {
-  containsArmoredPgpMessage,
   hasMailKeyFileHint,
+  isArmoredPgpText,
   PGP_PUBLIC_KEY_BEGIN,
   isCompleteArmoredPgpMessage,
 } from "./mail-pgp-layers";
@@ -50,11 +50,11 @@ function firstBodyValue(message: JmapMessageBody): string | null {
   return Object.values(message.bodyValues ?? {}).find((entry) => entry.value)?.value ?? null;
 }
 
-/** Inline PGP is the first text part; armor further down is quoted text the reader shows as it is. */
+/** Inline PGP is the whole first text part; armor beside other text is part of a readable mail. */
 function readArmoredBody(message: JmapMessageBody): string | null {
   const [first] = readBodyParts(message.textBody, "text/plain", message.bodyValues);
   const value = first?.value ?? (message.htmlBody?.length ? null : firstBodyValue(message));
-  return containsArmoredPgpMessage(value) ? value : null;
+  return isArmoredPgpText(value) ? value : null;
 }
 
 function htmlToText(value: string): string {
@@ -185,6 +185,11 @@ type ListedFile = Pick<JmapAttachment, "name" | "type" | "shownInline" | "unlist
 /** Whether decrypted mail holds a file worth a paperclip; a picture its HTML shows in place, such as a logo, is none. */
 export function hasDecryptedFile(attachments: readonly ListedFile[] | null | undefined): boolean {
   return attachments?.some((file) => !file.shownInline && !file.unlisted && !isPgpAttachment(file)) ?? false;
+}
+
+/** Mail that opened but could not be parsed may hold a file, so it counts as if it does. */
+export function decryptedMailHasFile(mail: { rawMimeFallback?: boolean; attachments?: readonly ListedFile[] | null }): boolean {
+  return mail.rawMimeFallback === true || hasDecryptedFile(mail.attachments);
 }
 
 /** A sealed draft no editor may open: one it cannot read, or one that is only files, which would be saved over empty. */

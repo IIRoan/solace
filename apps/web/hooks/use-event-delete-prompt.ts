@@ -5,6 +5,7 @@ import { createLogger } from "@workspace/logger";
 import {
   getErrorMessage,
   getEventDeleteConfirmCopy,
+  isAttendeeImportedInvitationEvent,
   isCancelledCalendarEvent,
   type RecurrenceDeleteScope,
 } from "@workspace/calendar-core";
@@ -27,6 +28,8 @@ export function useEventDeletePrompt(
 ) {
   const [target, setTarget] = useState<CalendarEvent | null>(null);
   const [open, setOpen] = useState(false);
+  // Deleting dates of an invitation can decline it, which mails the organizer, so the chosen scope is confirmed.
+  const [declineScope, setDeclineScope] = useState<RecurrenceDeleteScope>();
   const showTrashUndo = useEventTrashUndo();
   const asksScope =
     target !== null &&
@@ -35,6 +38,7 @@ export function useEventDeletePrompt(
 
   const requestDelete = (event: CalendarEvent) => {
     setTarget(event);
+    setDeclineScope(undefined);
     setOpen(true);
   };
 
@@ -81,19 +85,22 @@ export function useEventDeletePrompt(
   return {
     requestDelete,
     confirmPrompt: {
-      open: open && !asksScope,
+      open: open && (!asksScope || declineScope !== undefined),
       onOpenChange,
       ...(target
-        ? getEventDeleteConfirmCopy(target)
+        ? getEventDeleteConfirmCopy(target, declineScope)
         : { title: "", description: "", confirmLabel: "" }),
-      onConfirm: confirmDelete,
+      onConfirm: declineScope ? () => deleteWithScope(declineScope) : confirmDelete,
     },
     scopePrompt: {
-      open: open && asksScope,
+      open: open && asksScope && declineScope === undefined,
       onOpenChange,
       action: "delete" as const,
       eventTitle,
-      onSelect: deleteWithScope,
+      onSelect:
+        target && isAttendeeImportedInvitationEvent(target)
+          ? setDeclineScope
+          : deleteWithScope,
     },
   };
 }

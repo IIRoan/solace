@@ -498,6 +498,8 @@ export function useCalendarData(
   });
 
   const deleteCalendarMutation = useMutation({
+    // Offline it fails at once, so its confirmation never waits for the connection to return.
+    networkMode: "always",
     mutationFn: ({
       id,
       action,

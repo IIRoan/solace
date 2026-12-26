@@ -53,6 +53,6 @@ export class AccountApiService {
   }
 
   deleteRecoveryKit(): Promise<ApiResponse<"SuccessMessage">> {
-    return this.client.delete("/api/e2ee/recovery-kit");
+    return this.client.delete("/api/e2ee/recovery-kit", { retries: 0 });
   }
 }

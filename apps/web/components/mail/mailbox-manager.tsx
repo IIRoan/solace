@@ -15,6 +15,7 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
+import { mailErrorMessage } from "@workspace/calendar-core";
 import { cn } from "@workspace/ui/lib/utils";
 import type { JmapMailbox } from "@/lib/mail/types";
 import {
@@ -218,7 +219,9 @@ function MailboxForm({
         patch({ saving: false });
         onBack();
       })
-      .catch(() => patch({ saving: false, failure: failureMessage }));
+      .catch((error: unknown) =>
+        patch({ saving: false, failure: mailErrorMessage(error, failureMessage) }),
+      );
   };
 
   const submit = () => {

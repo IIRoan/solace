@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  Alert,
   Pressable,
   StyleSheet,
   Text,
@@ -9,11 +10,12 @@ import {
   type ViewStyle,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
-import { MAIL_LABEL_CUSTOM_DEFAULT_COLOR } from "@workspace/calendar-core";
+import { mailErrorMessage, MAIL_LABEL_CUSTOM_DEFAULT_COLOR } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import type { LabelDef } from "@/lib/mail/types";
 import { LABEL_COLOR_OPTIONS } from "@/lib/mail/use-labels";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { useToast } from "@workspace/native-core/providers/ToastProvider";
 import { SheetNavButton } from "@workspace/native-core/components/sheet";
 import { MailSheetList } from "./MailSheetList";
 import {
@@ -27,8 +29,8 @@ interface MailLabelsSheetProps {
   labels: LabelDef[];
   messageKeywords: Record<string, boolean> | undefined;
   onToggleLabel: (labelId: string, assigned: boolean) => void;
-  onCreateLabel: (name: string, color: string) => void;
-  onDeleteLabel: (labelId: string) => void;
+  onCreateLabel: (name: string, color: string) => Promise<void>;
+  onDeleteLabel: (labelId: string) => Promise<void>;
   onBack: () => void;
 }
 
@@ -43,14 +45,36 @@ export function MailLabelsSheet({
   const { theme } = useTheme();
   const { styles, dividerInset } = createStyles(theme);
   const type = mailTypography(theme);
+  const { toast } = useToast();
+  const [creating, setCreating] = useState(false);
   const [newLabelName, setNewLabelName] = useState("");
   const [newLabelColor, setNewLabelColor] = useState<string>(MAIL_LABEL_CUSTOM_DEFAULT_COLOR);
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
     const name = newLabelName.trim();
-    if (!name) return;
-    onCreateLabel(name, newLabelColor);
-    setNewLabelName("");
+    if (!name || creating) return;
+    setCreating(true);
+    try {
+      await onCreateLabel(name, newLabelColor);
+      setNewLabelName("");
+    } catch (error) {
+      toast(mailErrorMessage(error, "Failed to create label"), "error");
+    }
+    setCreating(false);
+  };
+
+  const handleDelete = (label: LabelDef) => {
+    Alert.alert("Delete label?", `Remove “${label.name}” from this account?`, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () =>
+          onDeleteLabel(label.id).catch((error: unknown) =>
+            toast(mailErrorMessage(error, "Failed to delete label"), "error"),
+          ),
+      },
+    ]);
   };
 
   return (
@@ -90,7 +114,7 @@ export function MailLabelsSheet({
         ) : null}
 
         <Pressable
-          onPress={handleCreate}
+          onPress={() => void handleCreate()}
           style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
           accessibilityRole="button"
           accessibilityLabel="Create new label"
@@ -104,7 +128,8 @@ export function MailLabelsSheet({
               placeholderTextColor={theme.colors.mutedForeground}
               style={styles.input}
               returnKeyType="done"
-              onSubmitEditing={handleCreate}
+              editable={!creating}
+              onSubmitEditing={() => void handleCreate()}
             />
             <View style={styles.colorRow}>
               {LABEL_COLOR_OPTIONS.map((opt) => (
@@ -138,7 +163,7 @@ export function MailLabelsSheet({
             {labels.map((label) => (
               <Pressable
                 key={label.id}
-                onPress={() => onDeleteLabel(label.id)}
+                onPress={() => handleDelete(label)}
                 style={({ pressed }) => [styles.manageChip, pressed && styles.rowPressed]}
                 accessibilityRole="button"
                 accessibilityLabel={`Delete label ${label.name}`}
