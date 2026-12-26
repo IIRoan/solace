@@ -3,7 +3,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngExt;
-use sea_orm::{ConnectionTrait, QuerySelect};
+use sea_orm::{ColumnTrait, ConnectionTrait, QueryFilter, QuerySelect};
 use solace_api_types::account::{
     ClaimInviteRequest, CreateInviteRequest, Invite, InviteClaimRefused, InviteClaimResult,
     InviteClaimed, InviteInvalid, InviteList, InviteStatus, InviteValid, InviteValidation,
@@ -212,6 +212,15 @@ pub async fn claim(
     };
     if address_taken(state, &chosen).await? {
         return Ok(refuse("That email address is already in use."));
+    }
+    let held = queries::claimed_since(&chosen, claim_window_start())
+        .filter(invite::Column::Id.ne(&found.id))
+        .one(&state.db)
+        .await?;
+    if held.is_some() {
+        return Ok(refuse(
+            "Someone else is signing up with that email address. Choose another one.",
+        ));
     }
     if !queries::claim(&state.db, &found.id, &chosen).await? {
         return Ok(refuse("This invite is no longer available."));

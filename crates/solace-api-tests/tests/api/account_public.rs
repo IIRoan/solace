@@ -352,6 +352,21 @@ async fn an_invite_can_be_claimed_again_until_it_is_used() {
 }
 
 #[tokio::test]
+async fn an_address_is_held_for_one_invite_at_a_time() {
+    let app = TestApp::spawn().await;
+    let (mine, other) = (app.invite_token().await, app.invite_token().await);
+    let email = format!("held{}@{}", hex(4), app.env.mail_domain);
+    assert_eq!(claim(&app, &mine, &email).await["success"], json!(true));
+    assert_eq!(claim(&app, &other, &email).await["success"], json!(false));
+    sqlx::query("UPDATE invite SET claimed_at = now() - interval '16 minutes' WHERE token = $1")
+        .bind(&mine)
+        .execute(&app.db)
+        .await
+        .expect("age claim");
+    assert_eq!(claim(&app, &other, &email).await["success"], json!(true));
+}
+
+#[tokio::test]
 async fn one_invite_creates_one_account_even_with_two_sign_ups_at_once() {
     let app = TestApp::spawn().await;
     let token = app.invite_token().await;
