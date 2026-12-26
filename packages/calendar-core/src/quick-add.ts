@@ -121,7 +121,7 @@ const toMinutes = (time: ClockTime) => time.hours * 60 + time.minutes;
 function resolveRange(
   startRaw: RawTime,
   endRaw: RawTime,
-  shiftStart: (clock: ClockTime) => ClockTime,
+  shiftStart: (start: ClockTime, end: ClockTime) => ClockTime,
 ): [ClockTime, ClockTime] | null {
   const end = resolveTime(endRaw);
   let start = resolveTime(startRaw);
@@ -130,7 +130,7 @@ function resolveRange(
     const inherited = resolveTime(startRaw, endRaw.meridiem);
     if (inherited && toMinutes(inherited) <= toMinutes(end)) start = inherited;
   }
-  start = shiftStart(start);
+  start = shiftStart(start, end);
   const after = (clock: ClockTime) => (toMinutes(clock) - toMinutes(start) + 1440) % 1440 || 1440;
   if (!endRaw.meridiem && end.hours <= 12 && toMinutes(end) <= toMinutes(start)) {
     const sibling = { hours: (end.hours + 12) % 24, minutes: end.minutes };
@@ -210,11 +210,13 @@ export function parseQuickAdd(input: string, options: QuickAddOptions): QuickAdd
     (match[1] ?? "").toLowerCase(),
   );
   const tonight = relativeDay === "tonight";
-  // Tonight without am or pm runs from 5 in the evening through 12 and on to 4 at night.
-  const evening = (clock: ClockTime) =>
-    tonight && !clock.meridiem && clock.hours > 4 && clock.hours <= 12
+  // Tonight without am or pm runs from 5 in the evening through 12 and on to 4 at night, unless a range from 1 to 4 ends in the evening.
+  const evening = (clock: ClockTime, end?: ClockTime) => {
+    const earliest = end && end.hours > 4 && end.hours < 12 ? 1 : 5;
+    return tonight && !clock.meridiem && clock.hours >= earliest && clock.hours <= 12
       ? { hours: (clock.hours + 12) % 24, minutes: clock.minutes }
       : clock;
+  };
   const day = relativeDay
     ? addDays(today, relativeDay === "tomorrow" || relativeDay === "tmrw" ? 1 : 0)
     : claimCalendarDay(input, spans, today);
