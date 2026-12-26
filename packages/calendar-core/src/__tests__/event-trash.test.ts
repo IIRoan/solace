@@ -76,9 +76,15 @@ describe("getEventDeleteConfirmCopy", () => {
     expect(description(detached, "this_and_future")).toBe("You can’t undo this.");
   });
 
-  it("deletes one occurrence or the rest of a series for good", () => {
+  it("deletes one occurrence or the rest of a series for good, and from the first one on all of it", () => {
+    const second = { ...series, id: "event-1_2099-03-09T08:00:00.000Z", parentEventId: "event-1", isRecurringInstance: true };
     expect(description(series, "this_only")).toBe("You can’t undo this.");
-    expect(description(series, "this_and_future")).toBe("You can’t undo this.");
+    expect(description(second, "this_and_future")).toBe("You can’t undo this.");
+    expect(description(series, "this_and_future")).toBe("It moves to Trash for 30 days.");
+    expect(getEventDeleteConfirmCopy({ ...invitation, ...series }, "this_and_future").confirmLabel).toBe("Decline and remove");
+    expect(description({ ...invitation, ...second }, "this_and_future")).toBe(
+      "You can’t undo this. If no other dates are left, the invitation is declined.",
+    );
   });
 
   it("declines and removes an attendee's invitation for good", () => {
@@ -90,8 +96,8 @@ describe("getEventDeleteConfirmCopy", () => {
     expect(getEventDeleteConfirmCopy({ ...invitation, isCancelled: true }).confirmLabel).toBe(
       "Remove event",
     );
-    expect(description({ ...invitation, recurrence: "RRULE:FREQ=WEEKLY" }, "all")).toBe(
-      "You can’t undo this.",
+    expect(getEventDeleteConfirmCopy({ ...invitation, recurrence: "RRULE:FREQ=WEEKLY" }, "all").confirmLabel).toBe(
+      "Decline and remove",
     );
   });
 

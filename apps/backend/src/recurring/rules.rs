@@ -3,7 +3,7 @@
 use serde_json::Value;
 use solace_api_types::recurring::RecurrenceRuleInput;
 
-use crate::events::recurrence::{Rule, at_series_time, parse_rule};
+use crate::events::recurrence::{Rule, at_series_time, count_from, parse_rule};
 use crate::http::zod::js_number_string;
 use crate::instant;
 use crate::integrations::ics::Frequency;
@@ -110,6 +110,15 @@ pub fn split_rule(recurrence: Option<&str>, start_ms: i64, split_ms: i64) -> Opt
     let until = at_series_time(&rule, start_ms, split_ms, -1).ok()?;
     object.insert("until".into(), js_date_json(until as f64));
     Some(json.to_string())
+}
+
+/// The stored rule for the half that begins at `split_ms`: its COUNT leaves out the occurrences before that.
+pub fn later_rule(recurrence: &str, start_ms: i64, split_ms: i64) -> Option<String> {
+    let mut rule = parse_rule(recurrence)?;
+    if let Some(left) = count_from(start_ms, &rule, split_ms).ok()? {
+        rule.raw["count"] = left.into();
+    }
+    Some(rule.raw.to_string())
 }
 
 #[cfg(test)]

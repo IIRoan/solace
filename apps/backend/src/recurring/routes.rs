@@ -82,7 +82,7 @@ request_schema!(EditRecurringRequest => zod::object([
         ("end", zod::string().optional()),
         ("allDay", zod::boolean().optional()),
         ("color", calendar_color_schema().optional()),
-        ("reminder", zod::number().optional()),
+        ("reminder", zod::number().int().gte(0.0).lte(43200.0).optional()),
         ("recurrence", zod::string().optional()),
         ("calendarId", zod::string().optional()),
         ("categoryId", zod::string().optional()),

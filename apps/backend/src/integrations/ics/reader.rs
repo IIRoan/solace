@@ -100,7 +100,7 @@ impl Val {
         }
     }
 
-    fn finite(value: Option<&Val>) -> f64 {
+    pub(super) fn finite(value: Option<&Val>) -> f64 {
         match value {
             Some(Val::Num(number)) if number.is_finite() => *number,
             _ => 0.0,

@@ -132,10 +132,9 @@ pub struct RecurringUpdates {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub color: Option<String>,
-    /// Any number; stored truncated to whole minutes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    pub reminder: Option<f64>,
+    pub reminder: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub recurrence: Option<String>,

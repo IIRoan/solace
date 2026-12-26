@@ -65,10 +65,11 @@ let container: HTMLDivElement;
 let root: Root;
 let prompt: Prompt;
 const deleteEvent = jest.fn(async (_id: string): Promise<string | null> => null);
+const onDeleted = jest.fn();
 const deleteRecurringEvent = jest.fn(async (_input: unknown): Promise<string | null> => null);
 
 function Harness({ onReady }: { onReady: (value: Prompt) => void }) {
-  const value = useEventDeletePrompt({ deleteEvent, deleteRecurringEvent });
+  const value = useEventDeletePrompt({ deleteEvent, deleteRecurringEvent }, onDeleted);
   React.useEffect(() => {
     onReady(value);
   }, [value, onReady]);
@@ -121,20 +122,51 @@ describe("useEventDeletePrompt", () => {
     expect(deleteEvent).not.toHaveBeenCalled();
   });
 
-  it("asks which occurrences to delete for a recurring event", async () => {
+  it("says when a delete is under way and reports only one that succeeded", async () => {
+    let fail: (error: Error) => void = () => {};
+    deleteEvent.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+    act(() => prompt.requestDelete(single));
+    act(() => prompt.confirmPrompt.onConfirm());
+    expect(prompt.pending).toBe(true);
+
+    await act(async () => fail(new Error("offline")));
+    expect(prompt.pending).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith("Failed to delete event", expect.anything());
+    expect(onDeleted).not.toHaveBeenCalled();
+
+    act(() => prompt.requestDelete(single));
+    await act(async () => prompt.confirmPrompt.onConfirm());
+    expect(onDeleted).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["this_only", "this_and_future", "all"] as const)("asks which occurrences to delete for a recurring event (%s)", async (scope) => {
     act(() => prompt.requestDelete(occurrence));
 
     expect(prompt.scopePrompt.open).toBe(true);
     expect(prompt.confirmPrompt.open).toBe(false);
 
-    await act(async () => prompt.scopePrompt.onSelect("this_and_future"));
+    await act(async () => prompt.scopePrompt.onSelect(scope));
 
     expect(deleteRecurringEvent).toHaveBeenCalledWith({
       event: occurrence,
-      scope: "this_and_future",
+      scope,
     });
     expect(deleteEvent).not.toHaveBeenCalled();
     expect(prompt.scopePrompt.open).toBe(false);
+  });
+
+  it("says an invitation is declined before it deletes all its dates", async () => {
+    const attendee = { id: "p-1", eventId: "series-1", userId: "user-1", email: "me@solace.test", role: "attendee", status: "accepted" } as const;
+    const invited = { ...occurrence, externalId: "uid-1", participants: [attendee] } as CalendarEvent;
+    act(() => prompt.requestDelete(invited));
+    act(() => prompt.scopePrompt.onSelect("all"));
+
+    expect(deleteRecurringEvent).not.toHaveBeenCalled();
+    expect(prompt.scopePrompt.open).toBe(false);
+    expect(prompt.confirmPrompt).toMatchObject({ open: true, title: "Decline “Standup”?", confirmLabel: "Decline and remove" });
+
+    await act(async () => prompt.confirmPrompt.onConfirm());
+    expect(deleteRecurringEvent).toHaveBeenCalledWith({ event: invited, scope: "all" });
   });
 
   it("offers Undo when the delete left a trash entry, and restores from it", async () => {

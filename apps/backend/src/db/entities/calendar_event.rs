@@ -64,6 +64,8 @@ pub struct Model {
     pub stalwart_uid: Option<String>,
     pub stalwart_synced_at: Option<TimeDateTime>,
     pub is_cancelled: bool,
+    pub invitation_sequence: Option<i64>,
+    pub invitation_stamp: Option<TimeDateTime>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

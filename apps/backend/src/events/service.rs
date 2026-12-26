@@ -14,6 +14,7 @@ use super::encryption::{
     BOUND_EVENT_CONTENT_VERSION, InvitationContentSource, clear_plaintext, require_bound_content,
     resolve_invitation_content, set_ciphertext,
 };
+use super::recurrence::{in_zone, zoned_rule};
 use super::view::{self, Relations};
 use super::{constraints, listing, queries, recurrence};
 use super::{participants, rsvp, trash};
@@ -32,6 +33,7 @@ use crate::integrations::ics::export;
 use crate::invitations::request;
 use crate::notifications::calculator;
 use crate::notifications::job_payload::should_schedule_event_reminder;
+use crate::recurring::queries::delete_series;
 use crate::settings::queries as settings;
 use crate::state::AppState;
 use crate::telemetry::redact_pii;
@@ -435,7 +437,11 @@ pub async fn create(
         calendar_id: Set(request.calendar_id.0.clone()),
         category_id: Set(category_id),
         reminder: Set(reminder),
-        recurrence: Set(request.recurrence.clone().filter(|r| !r.is_empty())),
+        recurrence: Set(request
+            .recurrence
+            .clone()
+            .filter(|r| !r.is_empty())
+            .map(|rule| in_zone(rule, &timezone))),
         user_id: Set(user.id.clone()),
         external_id: Set(Some(uid.clone())),
         stalwart_event_id: Set(None),
@@ -603,6 +609,10 @@ pub async fn update(
         None => existing.reminder,
     };
     let seen = existing.updated_at;
+    let moves = existing.calendar_id != final_calendar.id;
+    // A series that gets another zone takes its rule along, whether or not the edit names one.
+    let rezoned = (existing.timezone != timezone).then(|| existing.recurrence.clone());
+    let was = existing.timezone.clone();
     let mut row = existing.into_active_model();
     if has_encrypted {
         clear_plaintext(&mut row);
@@ -637,11 +647,16 @@ pub async fn update(
     if request.reminder.is_some() {
         row.reminder = Set(reminder_value);
     }
-    if let Some(recurrence) = &request.recurrence {
-        if let Some(rule) = recurrence.as_deref().filter(|r| !r.is_empty()) {
-            assert_recurrence(rule)?;
-        }
-        row.recurrence = Set(recurrence.clone().filter(|r| !r.is_empty()));
+    if let Some(Some(rule)) = request.recurrence.as_ref()
+        && !rule.is_empty()
+    {
+        assert_recurrence(rule)?;
+    }
+    if let Some(recurrence) = request.recurrence.clone().or(rezoned) {
+        let start = instant::unix_millis(final_start);
+        row.recurrence = Set(recurrence
+            .filter(|r| !r.is_empty())
+            .map(|rule| zoned_rule(rule, &was, start, &timezone)));
     }
     if let Some(content) = &request.encrypted_content {
         set_ciphertext(&mut row, content.clone(), request.encryption_key_version);
@@ -649,6 +664,11 @@ pub async fn update(
     row.updated_at = Set(instant::now());
     // One transaction, so the reminders and guests are always those of the event as it was last saved.
     let transaction = state.db.begin().await?;
+    if moves {
+        calendars::lock_owner(&transaction, &user.id).await?;
+        let series = vec![id.clone()];
+        queries::move_occurrences(&transaction, &user.id, series, &final_calendar.id).await?;
+    }
     let updated = queries::update_if_unchanged(&transaction, row, &id, seen)
         .await?
         .ok_or_else(|| {
@@ -796,13 +816,10 @@ pub async fn delete(
     }
     let transaction = state.db.begin().await?;
     let trash_id = if attendee_invitation {
-        let deleted_reminders = queries::delete_reminders(&transaction, vec![id.clone()]).await?;
+        calendars::lock_owner(&transaction, &user.id).await?;
+        queries::lock(&transaction, &user.id, &id).await?;
         queries::delete_notification_logs(&transaction, Some(&user.id), vec![id.clone()]).await?;
-        queries::delete(&transaction, &user.id, vec![id.clone()]).await?;
-        tracing::info!(
-            deleted_reminders,
-            "Deleted notifications for a deleted event"
-        );
+        delete_series(&transaction, &user.id, &id).await?;
         None
     } else {
         trash::trash_events(&transaction, &user.id, std::slice::from_ref(&id))

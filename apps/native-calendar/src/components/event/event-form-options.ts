@@ -139,8 +139,9 @@ export function eventFormRequest(
       fields.categoryId,
       context.initialCategoryId,
     ),
+    // The days picked here are those of this zone; a rule that names another keeps it.
     recurrence: fields.recurrenceRule
-      ? JSON.stringify(fields.recurrenceRule)
+      ? JSON.stringify({ timezone: context.timezone, ...fields.recurrenceRule })
       : null,
     // The legacy single field mirrors the earliest reminder for older clients.
     reminder: fields.reminders[0] ?? 0,

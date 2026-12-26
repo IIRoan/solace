@@ -26,16 +26,16 @@ use crate::events::encryption::{
     clear_plaintext, require_bound_content, resolve_invitation_content, set_ciphertext,
 };
 use crate::events::recurrence::{
-    RecurrenceError, Rule, day_of, follow_occurrences, occurs_at, parse_rule, reaches,
-    validate_rule,
+    RecurrenceError, Rule, at_series_time, day_of, follow_occurrences, generate_instances,
+    occurs_at, parse_rule, reaches, validate_rule, zoned_rule,
 };
 use crate::events::service::{
     assert_editable, assert_recurrence, assert_writable, copy_reminders, invitation_event,
-    is_attendee_invitation, own_calendar, own_category, parse_instant, refuse_plaintext,
-    refuse_synced, reschedule_reminders,
+    own_calendar, own_category, parse_instant, refuse_plaintext, refuse_synced,
+    reschedule_reminders,
 };
 use crate::events::view::{Relations, event_dto};
-use crate::events::{participants, queries as events, trash};
+use crate::events::{participants, queries as events, service as single};
 use crate::http::zod::non_blank;
 use crate::instant;
 use crate::invitations::request;
@@ -163,15 +163,6 @@ fn js_date(text: Option<&str>) -> Option<Option<i64>> {
         .map(instant::parse_js_date)
 }
 
-/// Whole minutes in the `Int` column; Prisma truncated a fraction and refused anything wider.
-fn reminder(minutes: f64) -> Result<i32, AppError> {
-    let minutes = minutes.trunc();
-    if minutes < f64::from(i32::MIN) || minutes > f64::from(i32::MAX) {
-        return Err(AppError::internal("reminder out of range"));
-    }
-    Ok(minutes as i32)
-}
-
 /// An empty id clears the category, matching single-event updates.
 fn clearable_category(id: &str) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
@@ -262,10 +253,7 @@ fn child_row(
         .clone()
         .unwrap_or_else(|| existing.timezone.clone()));
     row.color = Set(updates.color.clone().or_else(|| existing.color.clone()));
-    row.reminder = Set(match updates.reminder {
-        Some(minutes) => Some(reminder(minutes)?),
-        None => existing.reminder,
-    });
+    row.reminder = Set(updates.reminder.or(existing.reminder));
     row.recurrence = Set(recurrence);
     row.calendar_id = Set(updates
         .calendar_id
@@ -299,14 +287,7 @@ fn series_update(
         row.color = Set(Some(color.clone()));
     }
     if let Some(minutes) = updates.reminder {
-        row.reminder = Set(Some(reminder(minutes)?));
-    }
-    if let Some(recurrence) = &updates.recurrence {
-        let rule = rule_or_none(recurrence);
-        if rule.is_none() {
-            row.parent_event_id = Set(None);
-        }
-        row.recurrence = Set(rule);
+        row.reminder = Set(Some(minutes));
     }
     if let Some(calendar_id) = &updates.calendar_id {
         row.calendar_id = Set(calendar_id.0.clone());
@@ -324,7 +305,24 @@ fn series_update(
     if let Some(end) = js_date(updates.end.as_deref()) {
         row.end = Set(column(end)?);
     }
+    if let Some(recurrence) = &updates.recurrence {
+        row.recurrence = Set(rule_or_none(recurrence));
+        if recurrence.is_empty() {
+            row.parent_event_id = Set(None);
+        }
+    }
+    if updates.recurrence.is_some() || *row.timezone.as_ref() != existing.timezone {
+        take_zone(&mut row, &existing.timezone);
+    }
     Ok(row)
+}
+
+/// The rule goes with its series to the zone that one has now, from `was`.
+fn take_zone(row: &mut calendar_event::ActiveModel, was: &str) {
+    if let Some(rule) = row.recurrence.as_ref().clone() {
+        let start = instant::unix_millis(*row.start.as_ref());
+        row.recurrence = Set(Some(zoned_rule(rule, was, start, row.timezone.as_ref())));
+    }
 }
 
 /// `editSeries`.
@@ -334,7 +332,15 @@ pub async fn edit(
     id: &str,
     request: &EditRecurringRequest,
 ) -> Result<Event, AppError> {
-    let existing = series(state, &user.id, id).await?;
+    let existing = match (series(state, &user.id, id).await, &request.new_event_id) {
+        // A split sent again after its answer was lost: the half it made took the place of the whole series.
+        (Err(AppError::EventNotFound), Some(half))
+            if events::find(&state.db, &user.id, &half.0).await?.is_some() =>
+        {
+            return Err(just_changed());
+        }
+        (found, _) => found?,
+    };
     assert_editable(&user.id, &existing.row, &existing.participants)?;
     let updates = &request.updates;
     require_bound_content(new_ciphertext(updates), updates.encryption_key_version)?;
@@ -374,10 +380,6 @@ pub async fn edit(
         RecurrenceScope::ThisAndFuture => {
             let date = column(occurrence_date(occurrence, "this_and_future", "edit")?)?;
             let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
-            let recurrence = updates.recurrence.as_ref().map_or_else(
-                || current.row.recurrence.clone(),
-                |chosen| rule_or_none(chosen),
-            );
             let own = match &request.detached_event_id {
                 Some(own) => {
                     let own = detached(&transaction, &current.row, date, &own.0).await?;
@@ -404,22 +406,36 @@ pub async fn edit(
             // An occurrence with a row of its own is what the user edited, so the half takes over from that.
             let source = own_series.as_ref().unwrap_or(&current);
             let start = instant::unix_millis(own.as_ref().map_or(date, |(_, row)| row.start));
+            let recurrence = match &updates.recurrence {
+                Some(chosen) => rule_or_none(chosen),
+                None => later_rule(&current.row, date),
+            };
             let repeats = recurrence.is_some();
             let mut row = child_row(&source.row, updates, id, child_id, recurrence, Some(start))?;
-            if !repeats {
+            take_zone(&mut row, &current.row.timezone);
+            let replaces = leaves_nothing(&transaction, &current.row, date).await?;
+            if !repeats || replaces {
                 row.parent_event_id = Set(None);
             }
             split(&transaction, &current.row, date).await?;
             let future = events::insert(&transaction, row).await?;
-            if let Some((exception, row)) = own {
-                copy_reminders(&transaction, &row.id, &future).await?;
-                remove_detached(&transaction, exception, row).await?;
+            match own {
+                Some((exception, row)) => {
+                    copy_reminders(&transaction, &row.id, &future).await?;
+                    remove_detached(&transaction, exception, row).await?;
+                }
+                None if replaces => copy_reminders(&transaction, id, &future).await?,
+                None => {}
             }
             hand_over_exceptions(&transaction, &current.row, &future, date).await?;
             if !repeats {
                 queries::release_occurrences(&transaction, &future).await?;
             }
             let guests = store_guests(&transaction, user, &future, updates, Some(source)).await?;
+            if replaces {
+                queries::release_occurrences(&transaction, &current.row).await?;
+                queries::delete_series(&transaction, &user.id, id).await?;
+            }
             transaction.commit().await?;
             respond(state, future, guests, targets).await
         }
@@ -434,6 +450,10 @@ pub async fn edit(
                     return respond(state, current, None, targets).await;
                 }
                 return Err(changed);
+            }
+            if let Some(calendar) = &updates.calendar_id {
+                let series = vec![id.to_owned()];
+                events::move_occurrences(&transaction, &user.id, series, &calendar.0).await?;
             }
             let updated = events::update(&transaction, row).await?;
             if updates.start.is_some() || updates.end.is_some() {
@@ -643,6 +663,43 @@ fn has_not_ended(
     stored_rule(series).map_or(Ok(true), |rule| {
         reaches(start, &rule, date).map_err(unexpandable)
     })
+}
+
+/// Whether ending the series before `date` leaves nothing of it: no occurrence, and none with a row of its own.
+async fn leaves_nothing<C: ConnectionTrait>(
+    db: &C,
+    series: &calendar_event::Model,
+    date: PrimitiveDateTime,
+) -> Result<bool, AppError> {
+    let Some(rule) = stored_rule(series) else {
+        return Ok(false);
+    };
+    let (start, date) = (
+        instant::unix_millis(series.start),
+        instant::unix_millis(date),
+    );
+    let day = |instant| day_of(&rule, instant).map_err(unexpandable);
+    let mut hidden = Vec::new();
+    for row in events::exceptions(db, vec![series.id.clone()]).await? {
+        let excepted = instant::unix_millis(row.exception_date);
+        if row.modified_event_id.is_some() && day(excepted)? < day(date)? {
+            return Ok(false);
+        }
+        hidden.push(excepted);
+    }
+    let last = at_series_time(&rule, start, date, -1).map_err(unexpandable)?;
+    let left = generate_instances(start, Some(rule), start, last, &hidden);
+    Ok(left.map_err(unexpandable)?.is_empty())
+}
+
+/// The stored rule for the half that begins at `date`; one that cannot be read is kept as it is.
+fn later_rule(series: &calendar_event::Model, date: PrimitiveDateTime) -> Option<String> {
+    let (start, date) = (
+        instant::unix_millis(series.start),
+        instant::unix_millis(date),
+    );
+    let rule = series.recurrence.as_ref()?;
+    rules::later_rule(rule, start, date).or_else(|| Some(rule.clone()))
 }
 
 fn unexpandable(_: RecurrenceError) -> AppError {
@@ -870,6 +927,11 @@ async fn reattach<C: ConnectionTrait>(
     }
 }
 
+const DELETED_ALL: (&str, RecurringDeleteAction) = (
+    "Entire recurring series deleted successfully",
+    RecurringDeleteAction::DeleteAll,
+);
+
 /// `deleteSeries`.
 pub async fn delete(
     state: &AppState,
@@ -910,46 +972,41 @@ pub async fn delete(
         RecurrenceScope::ThisAndFuture => {
             let date = column(occurrence_date(occurrence, "this_and_future", "delete")?)?;
             let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
+            let mut own_row = None;
             let is_there = if let Some(own) = &query.detached_event_id {
                 let is_there = has_not_ended(&current.row, date)?;
-                if let Some((exception, row)) =
-                    detached(&transaction, &current.row, date, own).await?
+                own_row = detached(&transaction, &current.row, date, own).await?;
+                // Only a delete sent again after its answer was lost finds the row gone and the series ended.
+                if own_row.is_none()
+                    && (is_there || events::find(&transaction, &user.id, own).await?.is_some())
                 {
-                    remove_detached(&transaction, exception, row).await?;
-                } else if is_there || events::find(&transaction, &user.id, own).await?.is_some() {
-                    // Only a delete sent again after its answer was lost finds the row gone and the series ended.
                     return Err(just_changed());
                 }
                 is_there
             } else {
                 has_occurrence(&current.row, date)?
             };
-            if is_there {
-                split(&transaction, &current.row, date).await?;
+            if is_there && leaves_nothing(&transaction, &current.row, date).await? {
+                transaction.rollback().await?;
+                trash_id = single::delete(state, user, id).await?.trash_id;
+                DELETED_ALL
+            } else {
+                if let Some((exception, row)) = own_row {
+                    remove_detached(&transaction, exception, row).await?;
+                }
+                if is_there {
+                    split(&transaction, &current.row, date).await?;
+                }
+                transaction.commit().await?;
+                (
+                    "Future occurrences deleted successfully",
+                    RecurringDeleteAction::DeleteFuture,
+                )
             }
-            transaction.commit().await?;
-            (
-                "Future occurrences deleted successfully",
-                RecurringDeleteAction::DeleteFuture,
-            )
         }
         RecurrenceScope::All => {
-            let transaction = state.db.begin().await?;
-            if is_attendee_invitation(&user.id, &existing.row, &existing.participants) {
-                calendars::lock_owner(&transaction, &user.id).await?;
-                queries::lock_series(&transaction, &user.id, id).await?;
-                queries::delete_series(&transaction, &user.id, id).await?;
-            } else {
-                trash_id = trash::trash_events(&transaction, &user.id, &[id.to_owned()])
-                    .await?
-                    .into_iter()
-                    .next();
-            }
-            transaction.commit().await?;
-            (
-                "Entire recurring series deleted successfully",
-                RecurringDeleteAction::DeleteAll,
-            )
+            trash_id = single::delete(state, user, id).await?.trash_id;
+            DELETED_ALL
         }
     };
     Ok(RecurringDeleted {
@@ -957,7 +1014,7 @@ pub async fn delete(
         message: message.into(),
         deleted_event_id: id.to_owned().into(),
         action,
-        trash_id: trash_id.map(Into::into),
+        trash_id,
     })
 }
 
@@ -1007,12 +1064,5 @@ mod tests {
             validated(&RecurrenceRuleInput::Rule(rule)),
             json!({"valid": false, "errors": ["Failed to parse recurrence rule"], "description": null})
         );
-    }
-
-    #[test]
-    fn reminders_truncate_to_whole_minutes() {
-        assert_eq!(reminder(1.5).unwrap(), 1);
-        assert_eq!(reminder(-1.5).unwrap(), -1);
-        assert!(reminder(1e10).is_err());
     }
 }

@@ -163,7 +163,7 @@ pub async fn mark_exception_deleted<C: ConnectionTrait>(
     row.update(db).await.map(|_| ())
 }
 
-/// The series row, its exceptions and its direct children (detached occurrences and split halves).
+/// The series row, its exceptions and the occurrences with rows of their own, all of whose reminders cascade; the half a split made is a series of its own.
 pub async fn delete_series<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
@@ -176,6 +176,7 @@ pub async fn delete_series<C: ConnectionTrait>(
     calendar_event::Entity::delete_many()
         .filter(calendar_event::Column::ParentEventId.eq(id))
         .filter(calendar_event::Column::UserId.eq(user_id))
+        .filter(calendar_event::Column::Recurrence.is_null())
         .exec(db)
         .await?;
     calendar_event::Entity::delete_many()

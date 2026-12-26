@@ -15,7 +15,6 @@ import { createRoot, type Root } from "react-dom/client";
 
 jest.mock("@/lib/calendar-api-service", () => ({
   calendarApiService: {
-    deleteRecurringEvent: jest.fn(),
     getEventNotifications: jest.fn(),
     updateEventNotifications: jest.fn(),
     validateRecurrence: jest.fn(),
@@ -1000,26 +999,6 @@ describe("useEventForm reminder hydration", () => {
       );
     });
 
-    it.each(["this_only", "this_and_future", "all"] as const)(
-      "deletes with the %s scope",
-      async (scope) => {
-        const calendarData = {
-          deleteRecurringEvent: jest.fn<UseCalendarDataReturn["deleteRecurringEvent"]>(async () => null),
-        };
-
-        await act(async () => {
-          await latestFormRef.current!.handleRecurringDelete(
-            calendarData,
-            scope,
-          );
-        });
-
-        expect(calendarData.deleteRecurringEvent).toHaveBeenCalledWith({
-          event: expect.objectContaining({ id: occurrence.id }),
-          scope,
-        });
-      },
-    );
   });
 
   describe("event categories", () => {
@@ -1138,6 +1117,22 @@ describe("useEventForm reminder hydration", () => {
       expect(calendarData.createEvent).toHaveBeenCalledWith(
         expect.objectContaining({ categoryId: "cat-2" }),
       );
+    });
+
+    it("names the zone its days were picked in", async () => {
+      act(() => {
+        latestFormRef.current!.setEventTitle("Shift");
+        latestFormRef.current!.setEventCalendarId("cal-1");
+        latestFormRef.current!.setIsRecurring(true);
+        latestFormRef.current!.setRecurrenceRule({ frequency: "weekly", interval: 1, byWeekDay: [1] });
+      });
+      mockValidateRecurrence.mockResolvedValue({ valid: true, errors: [] } as any);
+      const calendarData = makeCalendarData();
+      await act(async () => {
+        await latestFormRef.current!.handleEventSave(calendarData);
+      });
+      const [sent] = calendarData.createEvent.mock.calls[0]! as any;
+      expect(JSON.parse(sent.recurrence)).toEqual({ frequency: "weekly", interval: 1, byWeekDay: [1], timezone: "UTC" });
     });
 
     it("omits the category on create when none is picked", async () => {

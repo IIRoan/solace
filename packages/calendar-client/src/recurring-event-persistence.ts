@@ -1,4 +1,7 @@
 import {
+  formatInstantCalendarDayKey,
+  isEventNotFoundError,
+  isFirstOccurrence,
   isSameRecurrenceRule,
   landsWithSeries,
   RecurrenceEngine,
@@ -38,8 +41,10 @@ export interface DeleteRecurringEventInput {
 
 export async function persistRecurringEventEdit(
   api: RecurringEventApi,
-  { event, scope, updates, newEventId, undoes }: EditRecurringEventInput,
+  { event, scope: chosenScope, updates, newEventId, undoes }: EditRecurringEventInput,
 ): Promise<SavedRecurringEvent> {
+  // From its first occurrence on that is the whole series, which keeps its id for whatever refers to it.
+  const scope = chosenScope === "this_and_future" && isFirstOccurrence(event) ? "all" : chosenScope;
   const undone = undoes && {
     ...undoes,
     target: resolveRecurringEventTarget(undoes.event),
@@ -64,7 +69,10 @@ export async function persistRecurringEventEdit(
   // Editors send the rule they loaded; left as it was, the stored one counts, which another device can have ended.
   // An occurrence with a row of its own has no rule, and the native form sends that as an empty one.
   const isUnchanged = sent && event.recurrence ? isSameRecurrenceRule(sent, event.recurrence) : !sent && !event.recurrence;
-  if (isUnchanged) delete recurringUpdates.recurrence;
+  // The days of a stored rule without a zone can show a day off; the form's own zone settles them for the whole series.
+  const settlesZone = scope === "all" && !!sent && !zoneOf(event.recurrence) && !!zoneOf(sent);
+  if (isUnchanged && !settlesZone) delete recurringUpdates.recurrence;
+  else if (sent) recurringUpdates.recurrence = ruleInFormZone(sent, event.start, updates.timezone);
   const { start, end, ...rest } = recurringUpdates;
   if (scope === "this_only") {
     return api.editRecurringEvent(target.parentEventId, {
@@ -75,7 +83,11 @@ export async function persistRecurringEventEdit(
     });
   }
   if (scope === "this_and_future") {
-    const series = await api.getEvent(target.parentEventId);
+    // An earlier try whose answer was lost can have replaced the series; the server then says so for `newEventId`.
+    const series = await api.getEvent(target.parentEventId).catch((error: unknown) => {
+      if (newEventId && isEventNotFoundError(error)) return event;
+      throw error;
+    });
     const { detachedEventId } = target;
     const date = detachedEventId ? originalDate(series, detachedEventId) : target.occurrenceDate;
     // An earlier try whose answer was lost ended the series here, and the half must not end with it.
@@ -86,6 +98,7 @@ export async function persistRecurringEventEdit(
           from: date,
           to: start ?? new Date(event.start).toISOString(),
           seriesStart: series.start,
+          timezone: updates.timezone,
         })
       : {};
     return api.editRecurringEvent(target.parentEventId, {
@@ -109,7 +122,8 @@ export async function persistRecurringEventEdit(
   const series = await api.getEvent(target.parentEventId);
   const times = shiftRecurringSeriesTimes({
     series,
-    occurrence: event,
+    // The row itself gets the times as they are, so saving again after a lost answer moves it no further.
+    occurrence: isFirstOccurrence(event) ? series : event,
     next: { start, end },
     timezone: updates.timezone ?? series.timezone,
     retimed,
@@ -119,6 +133,7 @@ export async function persistRecurringEventEdit(
     movedRule(series, rest.recurrence, {
       from: series.start,
       to: times.start,
+      timezone: updates.timezone,
       // An occurrence with a row of its own gets its new times by itself.
       dropped: start && !target.detachedEventId ? { from: event.start, to: start } : undefined,
     });
@@ -147,6 +162,18 @@ function endsBefore({ recurrence }: Pick<CalendarEvent, "recurrence">, date: str
   return !!until && until < new Date(date);
 }
 
+function zoneOf(recurrence: string | null | undefined): string | undefined {
+  return recurrence ? RecurrenceEngine.parseRecurrenceRule(recurrence)?.timezone : undefined;
+}
+
+/** A form changes the rule it loaded on the days it shows, so one of an event on the same day in both zones names the days of the form's. */
+function ruleInFormZone(rule: string, start: Date | string, timezone: string | undefined): string {
+  const zone = zoneOf(rule);
+  if (!zone || !timezone || zone === timezone) return rule;
+  const [inRule, inForm] = [zone, timezone].map((name) => formatInstantCalendarDayKey(new Date(start), name));
+  return inRule === inForm ? JSON.stringify({ ...JSON.parse(rule), timezone }) : rule;
+}
+
 const DAYS_CANNOT_FOLLOW =
   "The days this event repeats on can't all move that way. Open the event and choose its new days instead.";
 
@@ -162,19 +189,23 @@ function ruleBefore(
 
 /** A rule that names its weekday or date would leave the series behind on the old one; a rule chosen in this edit stays as chosen. */
 function movedRule(
-  series: Pick<CalendarEvent, "recurrence">,
+  series: Pick<CalendarEvent, "recurrence" | "timezone">,
   chosen: string | undefined,
-  { from, to, dropped, seriesStart }: {
+  { from, to, dropped, seriesStart, timezone }: {
     from: Date | string;
     to?: string;
     dropped?: { from: Date | string; to: string };
     seriesStart?: Date | string;
+    timezone?: string;
   },
 ): { recurrence?: string } {
   if (!to || !series.recurrence) return {};
   if (chosen !== undefined && !isSameRecurrenceRule(chosen, series.recurrence)) return {};
-  const recurrence = shiftRecurrenceRule(series.recurrence, from, to, seriesStart);
-  if (recurrence === null || (dropped && !landsWithSeries(series.recurrence, to, dropped.from, dropped.to))) {
+  const rule = chosen ?? series.recurrence;
+  // A rule in the zone of its event goes along to the zone this edit gives it, as on the server.
+  const followsZone = zoneOf(rule) === series.timezone;
+  const recurrence = shiftRecurrenceRule(rule, from, to, seriesStart, followsZone ? timezone : undefined);
+  if (recurrence === null || (dropped && !landsWithSeries(rule, to, dropped.from, dropped.to))) {
     throw new Error(DAYS_CANNOT_FOLLOW);
   }
   return recurrence === series.recurrence ? {} : { recurrence };

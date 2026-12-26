@@ -39,15 +39,12 @@ afterEach(() => {
   container.remove();
 });
 
-const setShowRecurringDeleteModal = jest.fn();
-const onDelete = jest.fn();
 
 function renderHeader(event: Record<string, unknown>, canEditEvent = true) {
   const eventForm = {
     canDuplicate: true,
     selectedEvent: { id: "event-1", userId: "user-1", isSynced: false, ...event },
     setEventViewMode: jest.fn(),
-    setShowRecurringDeleteModal,
     // Only the fields the header reads.
   } as unknown as EventEditorFormState;
   act(() =>
@@ -58,7 +55,7 @@ function renderHeader(event: Record<string, unknown>, canEditEvent = true) {
         canEditEvent={canEditEvent}
         eventForm={eventForm}
         onClose={() => {}}
-        onDelete={onDelete}
+        onDelete={() => {}}
         onDownloadIcs={() => {}}
       />,
     ),
@@ -96,13 +93,6 @@ describe("EventEditorReadHeader", () => {
 
   it("offers no edit for an event whose content did not open", () => {
     expect(renderHeader({ contentUnavailable: true })).not.toContain("Edit");
-  });
-
-  it("asks which occurrences to delete for a series", () => {
-    renderHeader({ recurrence: { freq: "WEEKLY" } });
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Delete"]')?.click());
-    expect(setShowRecurringDeleteModal).toHaveBeenCalledWith(true);
-    expect(onDelete).not.toHaveBeenCalled();
   });
 });
 
