@@ -633,6 +633,21 @@ describe("mail-crypto", () => {
       expect(mockUpsertAccountVaultBackup).not.toHaveBeenCalled();
     });
 
+    it("saves labels after the cache was cleared, also when an earlier save never ended", async () => {
+      mockSuccessfulVaultLoad(3);
+      await ensureVaultLoaded();
+      mockUpsertAccountVaultBackup.mockReturnValueOnce(new Promise(() => undefined));
+      saveVaultLabels(() => []).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(mockUpsertAccountVaultBackup).toHaveBeenCalledTimes(1);
+      clearVaultCache();
+      mockSuccessfulVaultLoad(3);
+      await ensureVaultLoaded();
+      mockUpsertAccountVaultBackup.mockResolvedValue({});
+      await saveVaultLabels(() => [{ id: "work", name: "Work", color: "blue" }]);
+      expect(getVaultLabels().map(({ id }) => id)).toEqual(["work"]);
+    });
+
     it("invalidates the opened vault when the cache is cleared", async () => {
       mockSuccessfulVaultLoad();
       const opened = await ensureVaultLoaded();

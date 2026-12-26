@@ -120,6 +120,8 @@ export function clearVaultCache(): void {
   cachedVault = null;
   vaultScope = null;
   vaultLoadingPromise = null;
+  // A save that never ends must not hold back those of the next session.
+  lastLabelSave = Promise.resolve();
   releaseVaultUnlock();
 }
 
