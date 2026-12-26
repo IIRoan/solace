@@ -217,7 +217,7 @@ function JoinLink({ joinCode }: { joinCode: string | null }) {
   );
 }
 
-/** Sharing as one status line with its action; links and joining open under it, while stopping confirms in the toaster. */
+/** Sharing as one status line with its action; links and joining open under it, while stopping confirms in a dialog. */
 export function ListsSharing({ share, joinCode }: { share: ListShareView | null; joinCode: string | null }) {
   const { invite, end } = useListSharing();
   const partner = listSharePartner(share);
@@ -230,13 +230,11 @@ export function ListsSharing({ share, joinCode }: { share: ListShareView | null;
   const partnerLabel = partner ? partner.name || partner.email : null;
   const askStopSharing = () =>
     confirmActionToast({
-      id: "confirm-stop-list-sharing",
       title: partnerLabel ? `Stop sharing with ${partnerLabel}?` : "Stop sharing?",
       description: partnerLabel
         ? "You each keep your own copy of every idea."
         : "Your ideas stay yours.",
       confirmLabel: "Stop sharing",
-      destructive: true,
       onConfirm: () => end.mutate(),
     });
   return (

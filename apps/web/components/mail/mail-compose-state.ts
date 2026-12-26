@@ -16,6 +16,8 @@ export type MailComposeState = {
   /** A signature picked in compose; undefined follows the identity's default and null is none. */
   signatureChoice?: string | null;
   composeReplyContext: MailReplyContext | null;
+  /** A picked send time only arms the Schedule button; nothing is scheduled until the user presses it. */
+  scheduledSendAt: string | null;
   selectedIdentityId: string | null;
   draftId: string | null;
   draftSaveStatus: DraftSaveStatus;
@@ -37,6 +39,7 @@ export const initialMailComposeState: MailComposeState = {
   composeMode: "new",
   quotedAttachments: [],
   composeReplyContext: null,
+  scheduledSendAt: null,
   selectedIdentityId: null,
   draftId: null,
   draftSaveStatus: "idle",
@@ -96,6 +99,7 @@ export function mailComposeReducer(
         composeMode: "new",
         quotedAttachments: [],
         signatureChoice: undefined,
+        scheduledSendAt: null,
         draftId: null,
         draftSaveStatus: "idle",
         selectedIdentityId: action.selectedIdentityId,

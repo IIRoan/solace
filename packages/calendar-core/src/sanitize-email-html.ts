@@ -68,6 +68,7 @@ export function isSafeEmailUrl(tag: string, attr: string, rawValue: string, read
 export function decodeCssEscapes(css: string): string {
   return css
     .replace(/\/\*[\s\S]*?(?:\*\/|$)/g, "")
+    .replace(/\\(?:\r\n|[\n\r\f])/g, "")
     .replace(/\\([0-9a-f]{1,6})\s?/gi, (_m, hex: string) => {
       const code = Number.parseInt(hex, 16);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";

@@ -2468,8 +2468,8 @@ export interface components {
         };
         ListItemId: string;
         ListItemList: {
-            /** @description Every idea the caller sees, in board order; ideas missing here are gone. */
-            ids: components["schemas"]["ListItemId"][];
+            /** @description Every idea the caller sees, in board order; ideas missing here are gone. Null while more ideas are left than one answer holds: ask again, naming those in `items` too. */
+            ids: components["schemas"]["ListItemId"][] | null;
             /** @description Only the ideas the request did not already hold at their current `updated_at`. */
             items: components["schemas"]["ListItem"][];
             share: components["schemas"]["ListShare"] | null;
@@ -2835,8 +2835,6 @@ export interface components {
             maxRequestSizeBytes?: number | null;
             /** Format: int32 */
             queryMaxResults?: number | null;
-            /** Format: int64 */
-            uploadTtlMs?: number | null;
         };
         MailSettings: {
             encryptedContent: string;

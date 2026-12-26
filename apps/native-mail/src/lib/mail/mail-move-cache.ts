@@ -1,4 +1,5 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import { cancelMailMessageReads } from "@workspace/calendar-client/mail-query-coordination";
 import {
   collectMailboxRestores,
   type MailMailboxRestore,
@@ -102,6 +103,22 @@ export function beginOptimisticMove(
   };
 }
 
+/** Next pages that moves interrupted, read on once the last of those moves has settled. */
+const interruptedPages = new WeakMap<QueryClient, (() => Promise<void>)[]>();
+
+/** Stops list reads under way, whose older answer would undo what a move or its Undo is about to show; settling reads them again. */
+export async function stopListReads(queryClient: QueryClient): Promise<void> {
+  const queryKey = QUERY_KEYS.mailMessagesAll();
+  const reads = queryClient
+    .getQueryCache()
+    .findAll({ queryKey, predicate: ({ state }) => state.fetchStatus !== "idle" });
+  const hasNextPage = reads.some(({ state }) => state.fetchMeta?.fetchMore);
+  const resume = await cancelMailMessageReads(queryClient, [queryKey]);
+  for (const query of reads) query.invalidate();
+  if (hasNextPage)
+    interruptedPages.set(queryClient, [...(interruptedPages.get(queryClient) ?? []), resume]);
+}
+
 /** Puts back only this move's messages, so a failure never revives mail moved after it. */
 export function rollbackOptimisticMove(
   queryClient: QueryClient,
@@ -146,6 +163,11 @@ export async function invalidateMoveLists(
     refetchStale(QUERY_KEYS.mailMessagesAll()),
     ...(snapshot.targetMailboxId === null ? [] : details.map(refetchStale)),
   ]);
+  // Another move that began during that read stopped it, and reads the pages on itself.
+  if (queryClient.isMutating({ mutationKey: MAIL_MOVE_MUTATION_KEY }) > 1) return;
+  const pages = interruptedPages.get(queryClient) ?? [];
+  interruptedPages.delete(queryClient);
+  for (const resume of pages) resume().catch(() => undefined);
 }
 
 /** Puts undone messages back into the lists they left and drops them from the target list. */

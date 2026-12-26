@@ -3,17 +3,19 @@
 import { CalendarDays, ChevronDown, Clock } from "lucide-react";
 import { useId, useState, type ComponentProps } from "react";
 import {
+  firstScheduledSendTime,
   formatCalendarDayKey,
-  formatInstantCalendarDayKey,
   formatPickerDate,
   formatScheduledSendShortTime,
-  parseCalendarDayKey,
   getScheduledSendPresets,
-  parseScheduledSendInput,
   resolveMailSendHold,
   scheduledSendZoneNotice,
   scheduledSendLatest,
   shouldEncryptOutgoingMail,
+  suggestScheduledSendTime,
+  toHoldUntil,
+  utcToPickerDate,
+  wallClockToUtc,
   SCHEDULED_SEND_EXTERNAL_NOTICE,
   type TimeFormat,
 } from "@workspace/calendar-core";
@@ -26,7 +28,6 @@ import {
   PopoverTrigger,
 } from "@workspace/ui/components/ui/popover";
 import { cn } from "@workspace/ui/lib/utils";
-import { pickerTimeToWallClock, wallClockToPickerTime } from "@/lib/picker-time";
 import { PALETTE_INPUT_CLASS } from "@/components/command-palette/palette-styles";
 import { COMPOSE_MENU_CLASS, ComposeMenuHeading } from "./compose-menu";
 
@@ -98,16 +99,15 @@ function ScheduleDayField({
   weekStartsOn,
   errorId,
 }: {
-  day: string;
-  onDayChange: (day: string) => void;
-  firstDay: string;
-  lastDay: string;
+  day: Date;
+  onDayChange: (day: Date) => void;
+  firstDay: Date;
+  lastDay: Date;
   weekStartsOn: ComposeScheduling["weekStartsOn"];
   errorId?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const pickedDay = parseCalendarDayKey(day);
-  const dayLabel = pickedDay ? formatPickerDate(pickedDay, "EEE, MMM d") : "Pick a day";
+  const dayLabel = formatPickerDate(day, "EEE, MMM d");
   return (
     <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
       <span aria-hidden>Day</span>
@@ -117,7 +117,7 @@ function ScheduleDayField({
             type="button"
             aria-label={`Day, ${dayLabel}`}
             aria-describedby={errorId}
-            className={cn(PICKER_FIELD_CLASS, !pickedDay && "text-muted-foreground")}
+            className={PICKER_FIELD_CLASS}
           >
             <CalendarDays aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 truncate">{dayLabel}</span>
@@ -126,16 +126,16 @@ function ScheduleDayField({
         <PopoverContent align="start" className={cn("w-auto p-0", NESTED_PICKER_LAYER)}>
           <Calendar
             mode="single"
-            selected={pickedDay ?? undefined}
-            defaultMonth={pickedDay ?? parseCalendarDayKey(firstDay) ?? undefined}
+            selected={day}
+            defaultMonth={day}
             weekStartsOn={weekStartsOn}
             disabled={(date) => {
               const key = formatCalendarDayKey(date);
-              return key < firstDay || key > lastDay;
+              return key < formatCalendarDayKey(firstDay) || key > formatCalendarDayKey(lastDay);
             }}
             onSelect={(date) => {
               if (!date) return;
-              onDayChange(formatCalendarDayKey(date));
+              onDayChange(date);
               setOpen(false);
             }}
             initialFocus
@@ -167,25 +167,26 @@ export function ComposeSchedulePopover({
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const [day, setDay] = useState("");
-  const [time, setTime] = useState("09:00");
-  const [error, setError] = useState<string | null>(null);
   const [openedAt, setOpenedAt] = useState(() => Date.now());
+  const first = firstScheduledSendTime(openedAt, scheduling.timezone);
+  const [pickedDay, setPickedDay] = useState<Date | null>(null);
+  const [pickedTime, setPickedTime] = useState<Date | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const hasExternalRecipients =
     recipients.length > 0 && !shouldEncryptOutgoingMail(recipients, scheduling.internalDomain);
   const now = new Date(openedAt);
   const latest = scheduledSendLatest(now.getTime(), scheduling, hasExternalRecipients);
+  const day = pickedDay ?? first.day;
+  const time = pickedTime ?? suggestScheduledSendTime(day, first.time, latest, scheduling.timezone);
   const presets = getScheduledSendPresets(now, scheduling.timezone, latest);
   const scheduledLabel = scheduledSendAt
     ? formatScheduledSendShortTime(scheduledSendAt, scheduling.timezone, scheduling.timeFormat)
     : null;
 
-  const choose = (sendAt: string | null, now: number) => {
-    const resolved = sendAt
-      ? resolveMailSendHold({ sendAt, undoSendSeconds: 0, policy: scheduling, hasExternalRecipients, now })
-      : { error: "Pick a day and time." };
-    if (resolved.error || !sendAt) {
-      setError(resolved.error ?? "Pick a day and time.");
+  const choose = (sendAt: string, now: number) => {
+    const resolved = resolveMailSendHold({ sendAt, undoSendSeconds: 0, policy: scheduling, hasExternalRecipients, now });
+    if (resolved.error) {
+      setError(resolved.error);
       return;
     }
     setError(null);
@@ -200,6 +201,8 @@ export function ComposeSchedulePopover({
         setOpen(next);
         if (!next) return;
         setError(null);
+        setPickedDay(null);
+        setPickedTime(null);
         setOpenedAt(Date.now());
       }}
     >
@@ -239,9 +242,12 @@ export function ComposeSchedulePopover({
         <div className="mt-1 grid grid-cols-2 gap-2 border-t border-border px-2 pt-2">
           <ScheduleDayField
             day={day}
-            onDayChange={setDay}
-            firstDay={formatInstantCalendarDayKey(now, scheduling.timezone)}
-            lastDay={formatInstantCalendarDayKey(new Date(latest), scheduling.timezone)}
+            onDayChange={(picked) => {
+              setPickedDay(picked);
+              setError(null);
+            }}
+            firstDay={utcToPickerDate(now, scheduling.timezone)}
+            lastDay={utcToPickerDate(new Date(latest), scheduling.timezone)}
             weekStartsOn={scheduling.weekStartsOn}
             errorId={error ? `${id}-error` : undefined}
           />
@@ -250,8 +256,11 @@ export function ComposeSchedulePopover({
             <ShadcnAutocomleteTimePicker
               inline
               label="Time"
-              value={wallClockToPickerTime(time)}
-              onChange={(date) => setTime(pickerTimeToWallClock(date))}
+              value={time}
+              onChange={(picked) => {
+                setPickedTime(picked);
+                setError(null);
+              }}
               timeFormat={scheduling.timeFormat}
               className={PICKER_FIELD_CLASS}
               contentClassName={NESTED_PICKER_LAYER}
@@ -275,7 +284,7 @@ export function ComposeSchedulePopover({
             className="h-7 text-xs aria-disabled:opacity-50"
             aria-disabled={disabled || undefined}
             onClick={() => {
-              if (!disabled) choose(parseScheduledSendInput(day, time, scheduling.timezone), Date.now());
+              if (!disabled) choose(toHoldUntil(wallClockToUtc(day, time.getHours(), time.getMinutes(), scheduling.timezone)), Date.now());
             }}
           >
             Set time

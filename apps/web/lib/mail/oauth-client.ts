@@ -1,6 +1,6 @@
 import type { MailOAuthConfig } from "./types";
 import { createMailAccessTokenManager } from "@workspace/calendar-client";
-import { encryptionProtocolHeaders, MailServerError } from "@workspace/calendar-core";
+import { encryptionProtocolHeaders, MailServerError, trackUnreachable } from "@workspace/calendar-core";
 
 type StoredMailOAuthTokens = {
   accessToken: string;
@@ -51,11 +51,12 @@ async function fetchMailTokenFromServer(
   mailTokenEndpoint: string,
 ): Promise<StoredMailOAuthTokens> {
   // repo-rules-allow client-api-boundary: Solace mail-token endpoint; @workspace/calendar-client does not expose it.
-  const response = await fetch(mailTokenEndpoint, {
+  const request = fetch(mailTokenEndpoint, {
     method: "GET",
     credentials: "include",
     headers: encryptionProtocolHeaders(),
   });
+  const response = await trackUnreachable("mail", request);
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok || payload === null) {
     throw new MailServerError(

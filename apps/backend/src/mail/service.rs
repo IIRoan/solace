@@ -23,17 +23,22 @@ use crate::http::zod::js_trim;
 use crate::instant;
 use crate::integrations::stalwart::admin::{Admin, AdminError, managed_marker};
 use crate::integrations::stalwart::limits;
+use crate::push_devices::token_hash;
+use crate::riftbound::cache::TtlCache;
 use crate::state::AppState;
 use crate::telemetry;
 
 const MAIL_TOKEN_EXPIRY_SKEW_MS: i64 = 60_000;
 const SERVER_LIMITS_TTL: Duration = Duration::from_secs(60);
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_TOKEN_LIFETIME_SECONDS: u64 = 3600;
+const REFUSED_TOKENS_KEPT: usize = 10_000;
 
 /// Per-process mail state, bounded by the number of users and accounts.
 pub struct MailCache {
     tokens: Mutex<TokenCache>,
     bridge_passwords: Mutex<HashSet<String>>,
+    refused: TtlCache<()>,
     limits: tokio::sync::Mutex<Option<(Instant, Option<MailServerLimits>)>>,
     oauth_redirect: tokio::sync::OnceCell<()>,
     pub(super) maintenance_slots: tokio::sync::Semaphore,
@@ -45,6 +50,10 @@ impl Default for MailCache {
         Self {
             tokens: Mutex::default(),
             bridge_passwords: Mutex::default(),
+            refused: TtlCache::new(
+                Duration::from_secs(DEFAULT_TOKEN_LIFETIME_SECONDS),
+                REFUSED_TOKENS_KEPT,
+            ),
             limits: tokio::sync::Mutex::default(),
             oauth_redirect: tokio::sync::OnceCell::new(),
             maintenance_slots: tokio::sync::Semaphore::new(1),
@@ -194,6 +203,50 @@ pub async fn invalidate_rejected_access_token(state: &AppState, user_id: &str, r
     }
 }
 
+/// Remembers a bearer Stalwart refused, as a hash and for as long as one can live, so it is not tried there again.
+pub fn remember_refused_token(state: &AppState, token: &str) {
+    state.mail_cache.refused.insert(token_hash(token), 1, ());
+}
+
+pub fn is_refused_token(state: &AppState, token: &str) -> bool {
+    state.mail_cache.refused.get(&token_hash(token)).is_some()
+}
+
+/// Ends every bearer handed out for the user's mailbox: Stalwart refuses them once the bridge password is set again, even to the same value.
+pub async fn revoke_access(state: &AppState, user_id: &str) {
+    // On its own task, so a client that hangs up does not stop it halfway.
+    let (state, user_id) = (state.clone(), user_id.to_owned());
+    let _ = tokio::spawn(async move { revoke_bearers(&state, &user_id).await }).await;
+}
+
+async fn revoke_bearers(state: &AppState, user_id: &str) {
+    let revoked = tokio::time::timeout(REVOKE_TIMEOUT, async {
+        let Some(mailbox) = queries::entry_by_user(&state.db, user_id)
+            .await?
+            .filter(|mailbox| !mailbox.stalwart_account_id.is_empty())
+        else {
+            return Ok(());
+        };
+        let secret = bridge::secret(
+            state.config.mail_bridge_hmac_key.as_deref(),
+            user_id,
+            &mailbox.email,
+        )
+        .map_err(AppError::internal)?;
+        Admin::new(state)
+            .set_account_password(&mailbox.stalwart_account_id, &secret)
+            .await
+            .map_err(upstream)
+    })
+    .await
+    .unwrap_or_else(|_| Err(unavailable("Stalwart did not answer in time.")));
+    invalidate_access_token(state, user_id);
+    // The sessions are gone already, so the bearers left over end within the hour.
+    if let Err(error) = revoked {
+        tracing::error!(error = %telemetry::redact_pii(&error.to_string()), "Could not revoke mail access tokens");
+    }
+}
+
 /// `issueAccessTokenForUser`: logs in with the derived bridge secret, setting it as the account password only after a refused login.
 async fn issue_access_token(
     state: &AppState,
@@ -223,7 +276,7 @@ async fn issue_access_token(
         .oauth_redirect
         .get_or_try_init(|| admin.ensure_oauth_redirect(bridge::CLIENT_ID, &redirect_uri))
         .await
-        .map_err(upstream)?;
+        .map_err(token_failure)?;
     // Resetting the password on every mint would revoke the bearers other processes still hold.
     let login = admin
         .issue_oauth_access_token(
@@ -241,7 +294,9 @@ async fn issue_access_token(
                 account_id = mailbox.stalwart_account_id,
                 "Stalwart bridge authentication rejected; configuring account password and retrying once"
             );
-            ensure_bridge_password(state, &admin, &mailbox.stalwart_account_id, &secret).await?;
+            ensure_bridge_password(state, &admin, &mailbox.stalwart_account_id, &secret)
+                .await
+                .map_err(token_failure)?;
             admin
                 .issue_oauth_access_token(
                     &mailbox.email,
@@ -251,12 +306,14 @@ async fn issue_access_token(
                     bridge::pkce(),
                 )
                 .await
-                .map_err(upstream)?
+                .map_err(token_failure)?
         }
-        Err(error) => return Err(upstream(error)),
+        Err(error) => return Err(token_failure(error)),
     };
     if queries::vault(&state.db, &mailbox.id).await?.is_some() {
-        reconcile_activation(&admin, user_id, &mailbox, &token.access_token).await?;
+        reconcile_activation(&admin, user_id, &mailbox, &token.access_token)
+            .await
+            .map_err(token_failure)?;
     }
     let expires_in = token.expires_in.unwrap_or(DEFAULT_TOKEN_LIFETIME_SECONDS);
     let now = u64::try_from(instant::unix_millis(instant::now()) / 1000).unwrap_or_default();
@@ -272,7 +329,7 @@ pub(super) async fn ensure_bridge_password(
     admin: &Admin<'_>,
     account_id: &str,
     secret: &str,
-) -> Result<(), AppError> {
+) -> Result<(), AdminError> {
     let passwords = || {
         state
             .mail_cache
@@ -283,10 +340,7 @@ pub(super) async fn ensure_bridge_password(
     if passwords().contains(account_id) {
         return Ok(());
     }
-    admin
-        .set_account_password(account_id, secret)
-        .await
-        .map_err(upstream)?;
+    admin.set_account_password(account_id, secret).await?;
     passwords().insert(account_id.to_owned());
     tracing::debug!(
         account_id,
@@ -303,6 +357,19 @@ fn unavailable(message: impl Into<String>) -> AppError {
     AppError::Upstream {
         status: StatusCode::SERVICE_UNAVAILABLE,
         message: message.into(),
+    }
+}
+
+/// Clients wait out a 503, so a mailbox the mail server refuses answers 400 instead.
+fn token_failure(error: AdminError) -> AppError {
+    let status = match error {
+        AdminError::Http(_) | AdminError::NotJson => StatusCode::SERVICE_UNAVAILABLE,
+        AdminError::Status(status) if status >= 500 => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    AppError::Upstream {
+        status,
+        message: error.to_string(),
     }
 }
 
@@ -423,7 +490,9 @@ async fn bootstrap_locked(
         let token = owner_token(state, &admin, &mailbox.email, &secret)
             .await
             .map_err(upstream)?;
-        reconcile_activation(&admin, &user.id, mailbox, &token.access_token).await?;
+        reconcile_activation(&admin, &user.id, mailbox, &token.access_token)
+            .await
+            .map_err(upstream)?;
         return Err(AppError::field(
             "A mailbox has already been provisioned for this account.",
             "email",
@@ -749,12 +818,11 @@ pub(super) async fn reconcile_activation(
     user_id: &str,
     mailbox: &mail_directory_entry::Model,
     token: &str,
-) -> Result<(), AppError> {
+) -> Result<(), AdminError> {
     let marker = managed_marker(user_id);
     if !admin
         .needs_activation(&mailbox.stalwart_account_id, &marker)
-        .await
-        .map_err(upstream)?
+        .await?
     {
         return Ok(());
     }
@@ -762,17 +830,14 @@ pub(super) async fn reconcile_activation(
         .stalwart_public_key_id
         .as_deref()
         .filter(|id| !id.is_empty())
-        .ok_or_else(|| unavailable("Staged mailbox has no committed public key."))?;
+        .ok_or_else(|| AdminError::Failed("Staged mailbox has no committed public key.".into()))?;
     admin
         .with_owner_token(token)
         .verify_encryption_at_rest(&mailbox.stalwart_account_id, key_id)
-        .await
-        .map_err(upstream)?;
+        .await?;
     admin
         .activate_account(&mailbox.stalwart_account_id, &marker)
         .await
-        .map_err(upstream)?;
-    Ok(())
 }
 
 async fn create(
@@ -1748,6 +1813,37 @@ pub mod tests {
                 .any(|r| r.first_method() == "x:OAuthClient/set"),
             "a registered callback is left alone"
         );
+    }
+
+    #[test]
+    fn only_an_outage_answers_a_token_request_with_503() {
+        let status = |error| match token_failure(error) {
+            AppError::Upstream { status, .. } => status.as_u16(),
+            other => panic!("{other}"),
+        };
+        let answer = |kind| json!({"methodResponses": [["error", {"type": kind}, "c1"]]});
+        let failed = |kind| {
+            crate::integrations::stalwart::admin::method_result(&answer(kind), "x:Account/get")
+                .unwrap_err()
+        };
+        for outage in [
+            AdminError::NotJson,
+            AdminError::Status(502),
+            failed("serverUnavailable"),
+        ] {
+            assert_eq!(status(outage), 503);
+        }
+        for refusal in [
+            AdminError::LoginRejected,
+            AdminError::OwnerAuthRefused,
+            AdminError::PolicyDrift,
+            AdminError::ExpiredKey,
+            AdminError::Status(403),
+            AdminError::Failed("refused".into()),
+            failed("forbidden"),
+        ] {
+            assert_eq!(status(refusal), 400);
+        }
     }
 
     #[tokio::test]

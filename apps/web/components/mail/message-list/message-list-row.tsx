@@ -121,7 +121,7 @@ function buildMessageListRowView({
     timeFormat,
     timezone,
     scheduledSendAtById,
-    decryptedFileIds,
+    decryptedFiles,
     mailboxActions,
   } = presentation;
   const scheduledAt = scheduledSendAtById?.get(message.id);
@@ -133,7 +133,7 @@ function buildMessageListRowView({
     row.messages.filter((entry) => primaryIds.has(entry.id) && !entry.keywords?.["$seen"])
       .length === 0;
   const threaded = display.threadExpandEnabled && row.messages.length > 1;
-  const hasAttachments = row.messages.some((entry) => messageHasVisibleAttachments(entry, decryptedFileIds?.has(entry.id)));
+  const hasAttachments = row.messages.some((entry) => messageHasVisibleAttachments(entry, decryptedFiles?.get(entry.id)));
   const messageLabels = display.showLabelChips ? getAllMessageLabels(message, labels) : [];
   const isFlagged = row.messages.some((entry) => entry.keywords?.["$flagged"] === true);
   const senderLabel =

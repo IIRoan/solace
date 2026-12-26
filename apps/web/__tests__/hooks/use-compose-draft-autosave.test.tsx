@@ -199,7 +199,12 @@ describe("useComposeDraftAutosave", () => {
     let compose: ReturnType<typeof useMailCompose> | null = null;
     let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
     const queryClient = new QueryClient();
-    const unsaved = () => hasUnsavedWork(queryClient);
+    const unsaved = () => {
+      const asksBeforeLeaving = !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+      const isUnsaved = hasUnsavedWork(queryClient);
+      expect(asksBeforeLeaving).toBe(isUnsaved);
+      return isUnsaved;
+    };
     const saveAfterTyping = async () => {
       jest.advanceTimersByTime(2000);
       for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -393,7 +398,7 @@ describe("useComposeDraftAutosave", () => {
       );
     });
     await act(async () => {
-      getMailComposeBridge()?.openDraftEditor(
+      getMailComposeBridge()?.seedDraft(
         { id: "draft-1", from: [{ email: "alice@solace.onl" }], to: [{ email: "shop@example.com" }], keywords: { $draft: true, "$solace-masked-reply": true } },
         { plaintext: "Hold it", html: "<p>Hold it</p>" },
       );

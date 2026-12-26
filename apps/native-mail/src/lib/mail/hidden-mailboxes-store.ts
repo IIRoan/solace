@@ -20,3 +20,7 @@ export async function saveHiddenMailboxIds(ids: string[]): Promise<void> {
     DEVICE_ONLY,
   );
 }
+
+export async function clearHiddenMailboxIds(): Promise<void> {
+  await SecureStore.deleteItemAsync(SECURE_STORE_KEYS.HIDDEN_MAILBOX_IDS);
+}

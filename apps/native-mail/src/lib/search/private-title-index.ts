@@ -1,10 +1,12 @@
 import {
   buildMailBodyExcerpt,
   collectPrivateMailTitles,
+  createMailBodyLoader,
+  decryptedMailHasFile,
+  messageHasVisibleAttachments,
   withPrivateSearchBodyCoverage,
   type PrivateSearchCoverage,
   refreshMailBodyExcerpts,
-  runTasksWithConcurrencyLimit,
   type TitleIndexDocument,
 } from "@workspace/calendar-core";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
@@ -41,10 +43,13 @@ async function loadMailTitles(runtime: MailRuntime, isCurrent: () => boolean) {
 async function messageBodyExcerpt(
   runtime: MailRuntime,
   message: JmapEmailMessage,
-): Promise<string> {
+) {
   const encryption = classifyMessageEncryption(message);
   if (encryption === "plain") {
-    return buildMailBodyExcerpt(extractMessageBodies(message));
+    return {
+      body: buildMailBodyExcerpt(extractMessageBodies(message)),
+      hasFile: messageHasVisibleAttachments(message),
+    };
   }
 
   let decrypted: MailDecryptResult;
@@ -62,39 +67,14 @@ async function messageBodyExcerpt(
     });
     decrypted = await decryptMailMessage(message.id, armored);
   } else {
-    return "";
+    return { body: "", hasFile: messageHasVisibleAttachments(message) };
   }
-  return buildMailBodyExcerpt({
-    text: decrypted.plaintext,
-    html: decrypted.html,
-  });
-}
-
-/** Decrypts one message at a time so indexing never holds several bodies in memory. */
-function createBodyLoader(runtime: MailRuntime) {
-  return async (batch: TitleIndexDocument[]): Promise<Map<string, string>> => {
-    const ids = batch.flatMap((document) =>
-      document.messageId ? [document.messageId] : [],
-    );
-    const messages = await runtime.client.getMessagesByIds(
-      runtime.session,
-      ids,
-    );
-    const excerpts = new Map<string, string>();
-    await runTasksWithConcurrencyLimit(
-      messages.map((message) => async () => {
-        try {
-          excerpts.set(
-            `mail:${message.id}`,
-            await messageBodyExcerpt(runtime, message),
-          );
-        } catch {
-          // Left out so the pass can tell unreadable messages from a locked vault.
-        }
-      }),
-      1,
-    );
-    return excerpts;
+  return {
+    body: buildMailBodyExcerpt({
+      text: decrypted.plaintext,
+      html: decrypted.html,
+    }),
+    hasFile: decryptedMailHasFile(decrypted),
   };
 }
 
@@ -119,7 +99,10 @@ export async function rebuildNativeTitleIndex(input: {
   const { documents, pending, loaded } = await refreshMailBodyExcerpts({
     documents: titles.documents,
     previous,
-    loadBodies: createBodyLoader(input.runtime),
+    loadBodies: createMailBodyLoader(
+      (ids) => input.runtime.client.getMessagesByIds(input.runtime.session, ids),
+      (message) => messageBodyExcerpt(input.runtime, message),
+    ),
   });
   const coverage = withPrivateSearchBodyCoverage(titles.coverage, documents);
   await saveNativeTitleIndex({

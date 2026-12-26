@@ -2,16 +2,17 @@
 
 import React, { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useInfiniteQuery } from "@tanstack/react-query";
 import { Alert } from "react-native";
 import { MailServerError, type MailMailboxRestore } from "@workspace/calendar-core";
 import { activateSessionData, closeSessionData } from "@workspace/native-core/lib/session-data-lifecycle";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { MailSelectionProvider, useMailSelection, type MailSelectionContextValue } from "@/providers/MailSelectionProvider";
-import { useMailMutations } from "@/lib/mail/use-mail";
+import { useMailMutations, useUndoMailMove } from "@/lib/mail/use-mail";
 import { useMailBulkActions } from "./use-mail-bulk-actions";
 import { useMailMessageActions, type MailMessageActions } from "./use-mail-message-actions";
+import { useMailRowHandlers } from "./use-mail-row-handlers";
 
 const mockRouter = { back: jest.fn(), canGoBack: jest.fn(() => true), push: jest.fn(), replace: jest.fn() };
 const mockToast = jest.fn();
@@ -21,7 +22,7 @@ const mockResolveArchive = jest.fn<Promise<string>, []>();
 jest.mock("react-native", () => ({ Alert: { alert: jest.fn() } }));
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
 jest.mock("expo-web-browser", () => ({}));
-jest.mock("@workspace/native-core/providers/AuthProvider", () => ({}));
+jest.mock("@workspace/native-core/providers/AuthProvider", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
 jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({}));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: mockToast }) }));
 jest.mock("@workspace/native-core/lib/constants", () => ({ CALENDAR_SCHEME: "solace" }));
@@ -39,8 +40,12 @@ jest.mock("@/lib/search/local-mail-search", () => ({}));
 const moveToMailbox = jest.fn(async (): Promise<void> => undefined);
 const bulkMoveToMailbox = jest.fn(async (): Promise<void> => undefined);
 const destroyMessagesIn = jest.fn(async (): Promise<MailMailboxRestore[]> => []);
+const bulkMarkAsRead = jest.fn(async (): Promise<void> => undefined);
+const toggleFlagged = jest.fn(async (): Promise<void> => undefined);
+const restoreMessageMailboxes = jest.fn(async (): Promise<MailMailboxRestore[]> => []);
+const emptyMailbox = jest.fn(async () => ({ deletedIds: ["junk"], left: [] }));
 const runtime = {
-  client: { moveToMailbox, bulkMoveToMailbox, destroyMessagesIn },
+  client: { moveToMailbox, bulkMoveToMailbox, destroyMessagesIn, emptyMailbox, bulkMarkAsRead, toggleFlagged, restoreMessageMailboxes },
   session: {},
   mailboxes: [{ id: "inbox", role: "inbox" }, { id: "trash", role: "trash" }],
 } as unknown as MailRuntime; // Only the client calls the moves make are exercised.
@@ -48,6 +53,8 @@ const runtime = {
 let actions: MailMessageActions;
 let bulkActions: ReturnType<typeof useMailBulkActions>;
 let selection: MailSelectionContextValue;
+let rows: ReturnType<typeof useMailRowHandlers>;
+let listMutations: ReturnType<typeof useMailMutations>;
 
 function Reader({ id, folder = "inbox" }: { id: string; folder?: string }) {
   const current = useMailMessageActions({
@@ -78,6 +85,50 @@ function SelectedMail({ ids, folder, connected }: { ids: string[]; folder: strin
     showMoveToast: mockShowMoveToast,
   });
   useEffect(() => { bulkActions = current; });
+  return null;
+}
+
+function SwipedList() {
+  const mutations = useMailMutations(runtime);
+  const current = useMailRowHandlers({
+    mutations,
+    runtime,
+    mailboxId: "inbox",
+    isInTrash: false,
+    orderedMessageIds: [],
+    onToggleSelect: () => undefined,
+    onMove: () => undefined,
+    showMoveToast: mockShowMoveToast,
+  });
+  useEffect(() => { rows = current; listMutations = mutations; });
+  return null;
+}
+
+/** The inbox as the server answers it, one page per list of ids. */
+let serverPages: string[][];
+/** Answers of list reads held back until the test lets them go. */
+let heldReads: (() => void)[] | null;
+let undoMove: ReturnType<typeof useUndoMailMove>["mutate"];
+let readNextPage: () => Promise<unknown>;
+
+function Inbox() {
+  const { fetchNextPage } = useInfiniteQuery({
+    queryKey: QUERY_KEYS.mailMessages("inbox"),
+    staleTime: Infinity,
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) => {
+      const messages = (serverPages[pageParam] ?? []).map((id) => ({ id, mailboxIds: { inbox: true }, receivedAt: "2026-12-01T10:00:00Z" }));
+      if (heldReads) {
+        const held = pending<void>();
+        heldReads.push(() => held.resolve());
+        await held.promise;
+      }
+      return { messages, total: serverPages.flat().length, position: pageParam };
+    },
+    getNextPageParam: ({ position }) => (position + 1 < serverPages.length ? position + 1 : undefined),
+  });
+  const { mutate } = useUndoMailMove(runtime);
+  useEffect(() => { undoMove = mutate; readNextPage = fetchNextPage; });
   return null;
 }
 
@@ -178,6 +229,120 @@ describe("moving the open message with its real mutations", () => {
       await show(<SelectedMail ids={["a"]} folder="inbox" connected={runtime} />);
       await flush(() => bulkActions.handleBulkTrash());
       expect(bulkMoveToMailbox.mock.calls).toEqual([[runtime.session, ["a"], "trash"]]);
+    });
+  });
+
+  describe("in the list", () => {
+    beforeEach(() => act(async () => root.render(
+      <QueryClientProvider client={queryClient}><MailSelectionProvider><SwipedList /></MailSelectionProvider></QueryClientProvider>,
+    )));
+
+    it("tells the outcome of every quick swipe, not only the last", async () => {
+      const [first, second, third] = [pending<void>(), pending<void>(), pending<void>()];
+      for (const { promise } of [first, second, third]) bulkMoveToMailbox.mockReturnValueOnce(promise);
+      mockResolveArchive.mockResolvedValueOnce("archive");
+      const settled: string[] = [];
+      const swipe = (id: string, run: ((ids: string[]) => void | Promise<unknown>) | undefined) =>
+        flush(() => { Promise.resolve(run?.([id])).catch(() => undefined).finally(() => settled.push(id)); });
+      await swipe("a", rows.onTrash);
+      await swipe("b", rows.onArchive);
+      await swipe("c", rows.onTrash);
+      await flush(() => { first.reject(new MailServerError("Email/set: forbidden")); second.resolve(); third.resolve(); });
+      expect(mockToast.mock.calls).toEqual([["Failed to move message to trash.", "error"]]);
+      expect(mockShowMoveToast.mock.calls.map(([said, { messageIds }]) => [said, messageIds])).toEqual([
+        ["Archived", ["b"]],
+        ["Moved to trash", ["c"]],
+      ]);
+      expect(settled.sort()).toEqual(["a", "b", "c"]);
+    });
+
+    it.each([
+      ["read", bulkMarkAsRead, (id: string) => rows.onToggleRead([id], false)],
+      ["star", toggleFlagged, (id: string) => rows.onToggleStar(id, false)],
+    ])("says that a quick %s swipe failed, also when another followed", async (_, call, swipe) => {
+      const [first, second] = [pending<void>(), pending<void>()];
+      call.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      await flush(() => swipe("a"));
+      await flush(() => swipe("b"));
+      await flush(() => { first.reject(new MailServerError("Email/set: forbidden")); second.resolve(); });
+      expect(mockToast.mock.calls).toEqual([["Failed to update message.", "error"]]);
+    });
+
+    describe("while the list is being read again", () => {
+      const shown = () => queryClient
+        .getQueryData<{ pages: { messages: { id: string }[] }[] }>(QUERY_KEYS.mailMessages("inbox"))
+        ?.pages.map(({ messages }) => messages.map(({ id }) => id));
+      const trash = (id: string) => flush(() => { Promise.resolve(rows.onTrash?.([id])).catch(() => undefined); });
+      const answerReads = () => flush(() => {
+        const held = heldReads ?? [];
+        heldReads = null;
+        for (const answer of held) answer();
+      });
+      const showInbox = async (pages: string[][]) => {
+        serverPages = pages;
+        heldReads = null;
+        await act(async () => root.render(
+          <QueryClientProvider client={queryClient}><MailSelectionProvider><SwipedList /><Inbox /></MailSelectionProvider></QueryClientProvider>,
+        ));
+        await flush(() => undefined);
+      };
+
+      it("keeps mail in the list that Undo put back", async () => {
+        await showInbox([["a", "b"]]);
+        serverPages = [["b"]];
+        heldReads = [];
+        await trash("a");
+        expect(shown()).toEqual([["b"]]);
+        serverPages = [["a", "b"]];
+        await flush(() => undoMove(mockShowMoveToast.mock.calls[0][1]));
+        await answerReads();
+        expect(shown()).toEqual([["a", "b"]]);
+      });
+
+      it("keeps the next mail that was moved out of the list", async () => {
+        await showInbox([["a", "b", "c"]]);
+        serverPages = [["b", "c"]];
+        heldReads = [];
+        await trash("a");
+        const answer = pending<void>();
+        bulkMoveToMailbox.mockReturnValueOnce(answer.promise);
+        await trash("b");
+        await answerReads();
+        expect(shown()).toEqual([["c"]]);
+        serverPages = [["c"]];
+        await flush(() => answer.resolve());
+        expect(shown()).toEqual([["c"]]);
+      });
+
+      it("reads a next page on that quick moves interrupted", async () => {
+        await showInbox([["a", "b", "c"], ["d"]]);
+        heldReads = [];
+        await flush(() => { readNextPage().catch(() => undefined); });
+        const answers = [pending<void>(), pending<void>()];
+        for (const { promise } of answers) bulkMoveToMailbox.mockReturnValueOnce(promise);
+        await trash("a");
+        await trash("b");
+        await answerReads();
+        expect(shown()).toEqual([["c"]]);
+        serverPages = [["c"], ["d"]];
+        await flush(() => answers[0]?.resolve());
+        await flush(() => answers[1]?.resolve());
+        await flush(() => undefined);
+        expect(shown()).toEqual([["c"], ["d"]]);
+      });
+    });
+
+    it("deletes nothing from a folder while mail is still being moved", async () => {
+      const answer = pending<void>();
+      moveToMailbox.mockReturnValueOnce(answer.promise);
+      await flush(() => listMutations.moveToMailbox.mutate({ messageId: "rescued", targetMailboxId: "inbox" }));
+      const emptied: unknown[] = [];
+      const empty = () => flush(() => listMutations.emptyMailbox.mutate("trash", { onSettled: (count, error) => emptied.push(error?.message ?? count) }));
+      await empty();
+      expect(emptyMailbox).not.toHaveBeenCalled();
+      await flush(() => answer.resolve());
+      await empty();
+      expect(emptied).toEqual([expect.stringMatching(/^Nothing was deleted/), 1]);
     });
   });
 
