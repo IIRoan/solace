@@ -69,6 +69,7 @@ import {
   MAIL_MOVE_MUTATION_KEY,
   reinsertUndoneMessages,
   rollbackOptimisticMove,
+  stopListReads,
   type MailMoveSnapshot,
 } from "./mail-move-cache";
 import { hasIncompleteBody } from "./mail-offline-snapshot";
@@ -366,7 +367,10 @@ export function useUndoMailMove(
         snapshot.targetMailboxId,
       );
     },
-    onMutate: (snapshot) => reinsertUndoneMessages(queryClient, snapshot),
+    onMutate: async (snapshot) => {
+      await stopListReads(queryClient);
+      reinsertUndoneMessages(queryClient, snapshot);
+    },
     onSettled: (_data, _error, snapshot) =>
       invalidateMoveLists(queryClient, snapshot),
   });
@@ -407,7 +411,6 @@ function patchSingleMessageInCache(
   }
 }
 
-/** One message leaving its mailbox; the outcome travels with it because the reader that started it is usually gone by then. */
 /** What a move or delete reports; it travels with the mutation because a second `mutate` drops the callbacks of the first. */
 export interface MailRemovalOutcome {
   /** `left` is the mail a permanent delete left alone because it was no longer in the folder. */
@@ -495,6 +498,11 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
     },
   });
 
+  const beginMove = async (messageIds: string[], targetMailboxId: string | null) => {
+    await stopListReads(queryClient);
+    return beginOptimisticMove(queryClient, messageIds, targetMailboxId);
+  };
+
   const settleRemoval = {
     mutationKey: MAIL_MOVE_MUTATION_KEY,
     onSuccess: (left: MailMailboxRestore[] | void, input: MailRemovalOutcome, snapshot: MailMoveSnapshot | undefined) => {
@@ -516,11 +524,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
       return rt.client.moveToMailbox(rt.session, messageId, requireTrashMailboxId(rt));
     },
     onMutate: ({ messageId }) =>
-      beginOptimisticMove(
-        queryClient,
-        [messageId],
-        resolveTrashMailboxId(runtime),
-      ),
+      beginMove([messageId], resolveTrashMailboxId(runtime)),
   });
 
   const deleteMessage = useMutation({
@@ -530,7 +534,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
       return rt.client.destroyMessagesIn(rt.session, [messageId], folderId);
     },
     onMutate: ({ messageId }) =>
-      beginOptimisticMove(queryClient, [messageId], null),
+      beginMove([messageId], null),
   });
 
   const moveToMailbox = useMutation({
@@ -544,11 +548,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
       );
     },
     onMutate: (input) =>
-      beginOptimisticMove(
-        queryClient,
-        [input.messageId],
-        input.targetMailboxId,
-      ),
+      beginMove([input.messageId], input.targetMailboxId),
   });
 
   const setMessageLabel = useMutation({
@@ -639,7 +639,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
       return rt.client.bulkMoveToMailbox(rt.session, messageIds, requireTrashMailboxId(rt));
     },
     onMutate: ({ messageIds }) =>
-      beginOptimisticMove(queryClient, messageIds, resolveTrashMailboxId(runtime)),
+      beginMove(messageIds, resolveTrashMailboxId(runtime)),
   });
 
   const bulkMoveToMailbox = useMutation({
@@ -653,7 +653,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
       );
     },
     onMutate: (input) =>
-      beginOptimisticMove(queryClient, input.messageIds, input.targetMailboxId),
+      beginMove(input.messageIds, input.targetMailboxId),
   });
 
   const bulkDestroyMessages = useMutation({
@@ -663,7 +663,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
       return rt.client.destroyMessagesIn(rt.session, messageIds, folderId);
     },
     onMutate: ({ messageIds }) =>
-      beginOptimisticMove(queryClient, messageIds, null),
+      beginMove(messageIds, null),
   });
 
   const emptyMailbox = useMutation({

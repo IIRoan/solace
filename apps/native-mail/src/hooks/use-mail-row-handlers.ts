@@ -45,12 +45,12 @@ export function useMailRowHandlers({
     orderedMessageIdsRef.current = orderedMessageIds;
   }, [orderedMessageIds]);
 
-  // `mutate` is stable while the mutation result object is not; rows stay memoized across swipes.
-  const markReadMutate = mutations.bulkMarkAsRead.mutate;
-  const markUnreadMutate = mutations.bulkMarkAsUnread.mutate;
+  // `mutateAsync` is stable while the mutation result object is not, and unlike callbacks given to `mutate` it tells every quick swipe its own outcome.
+  const markReadMutate = mutations.bulkMarkAsRead.mutateAsync;
+  const markUnreadMutate = mutations.bulkMarkAsUnread.mutateAsync;
   const moveToTrashMutate = mutations.bulkMoveToTrash.mutateAsync;
   const moveToMailboxMutate = mutations.bulkMoveToMailbox.mutateAsync;
-  const toggleFlaggedMutate = mutations.toggleFlagged.mutate;
+  const toggleFlaggedMutate = mutations.toggleFlagged.mutateAsync;
 
   const handleOpenMessage = (message: JmapEmailMessage) => {
     const mailboxes = runtime?.mailboxes ?? [];
@@ -62,13 +62,13 @@ export function useMailRowHandlers({
     router.push(mailMessageRoute(message.id) as never);
   };
 
+  const tellUpdateFailed = (error: unknown) =>
+    toast(mailErrorMessage(error, "Failed to update message."), "error");
+
   const handleSwipeToggleRead = (ids: string[], read: boolean) => {
     if (ids.length === 0) return;
     const mutate = read ? markUnreadMutate : markReadMutate;
-    mutate(ids, {
-      onError: (error) =>
-        toast(mailErrorMessage(error, "Failed to update message."), "error"),
-    });
+    mutate(ids).catch(tellUpdateFailed);
   };
 
   const handleSwipeTrash = (ids: string[]) => {
@@ -100,13 +100,7 @@ export function useMailRowHandlers({
   };
 
   const handleSwipeToggleStar = (messageId: string, flagged: boolean) => {
-    toggleFlaggedMutate(
-      { messageId, flagged: !flagged },
-      {
-        onError: (error) =>
-          toast(mailErrorMessage(error, "Failed to update message."), "error"),
-      },
-    );
+    toggleFlaggedMutate({ messageId, flagged: !flagged }).catch(tellUpdateFailed);
   };
 
   const canArchive = canArchiveFromMailboxRole(
