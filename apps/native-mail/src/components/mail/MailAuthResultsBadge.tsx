@@ -5,13 +5,11 @@ import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { useMailPalette } from "@workspace/native-core/components/mail/mail-ui";
 import {
   getMailAuthNotice,
-  type MailAuthResultsFields,
   type MailSignatureNoticeInput,
-  type MailSimpleLoginFields,
 } from "@workspace/calendar-core";
 
 type MailAuthResultsBadgeProps = {
-  message: MailAuthResultsFields & MailSimpleLoginFields;
+  message: Parameters<typeof getMailAuthNotice>[0];
   security: MailSignatureNoticeInput;
 };
 

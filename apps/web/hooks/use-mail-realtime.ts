@@ -1,133 +1,113 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent } from "react";
+import { onServiceRecovered } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
+import { toast } from "@workspace/ui/lib/toast";
 import { getApiBaseUrl } from "@/lib/api-url";
 import { mailDemoApiService } from "@/lib/mail/api-service";
-import {
-  parseMailRealtimeEvent,
-  parseMailSyncResponse,
-  type MailSyncResponse,
-} from "@/lib/mail/types";
+import { parseMailRealtimeEvent } from "@/lib/mail/types";
 
 const log = createLogger("mail-realtime");
+const REOPEN_MS = { first: 5_000, longest: 300_000 };
+/** Catches a change whose signal was lost or whose read failed. */
+const SYNC_INTERVAL_MS = 60_000;
 
+function announceCalendarImport(summary: { eventsCreated: number; eventsUpdated: number; eventsDeleted: number }) {
+  const count = summary.eventsCreated + summary.eventsUpdated + summary.eventsDeleted;
+  if (count === 0) return;
+  toast.success(
+    count === 1
+      ? "Calendar updated from an email invite."
+      : `Calendar updated from ${count} email invite changes.`,
+  );
+}
+
+/** Calls `onChange` whenever mail may have changed or a change may have been missed, over a stream that reopens itself. */
 export function useMailRealtime(input: {
   accountId: string | null;
   enabled: boolean;
-  onSync: (result: MailSyncResponse) => void | Promise<void>;
-  debounceMs?: number;
+  onChange: () => Promise<void>;
 }) {
-  const onSyncRef = useRef(input.onSync);
-  const debounceTimerRef = useRef<number | null>(null);
+  const { accountId, enabled } = input;
+  const sync = useEffectEvent(() =>
+    input.onChange().catch((error: unknown) => log.warn("Mail sync failed", error)),
+  );
 
   useEffect(() => {
-    onSyncRef.current = input.onSync;
-  }, [input.onSync]);
-
-  // Single effect: runs initial sync, then opens the SSE EventSource to receive server-pushed mail.changed signals. Debounces rapid signals before calling sync. The server polls JMAP every 30 s per connected client, so no client-side polling needed.
-  useEffect(() => {
-    if (!input.enabled || !input.accountId || typeof window === "undefined") {
-      return;
-    }
-
-    const accountId = input.accountId;
-    const debounceMs = input.debounceMs ?? 750;
+    if (!enabled || !accountId) return;
     let closed = false;
+    let source: EventSource | null = null;
+    let reopenTimer: number | undefined;
+    let reopenMs = REOPEN_MS.first;
 
-    const runSync = async () => {
-      if (closed) return;
-      const result = parseMailSyncResponse(
-        await mailDemoApiService.syncAccount(accountId),
-      );
-      if (!closed) await onSyncRef.current(result);
-    };
-    let eventSource: EventSource | null = null;
-
-    const scheduleDebouncedSync = () => {
-      if (closed) return;
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-      }
-      debounceTimerRef.current = window.setTimeout(() => {
-        debounceTimerRef.current = null;
-        void runSync().catch((error) => {
-          log.warn("Realtime mail sync failed", error);
-        });
-      }, debounceMs);
-    };
-
-    // Initial sync on mount / accountId change
-    void runSync().catch((error) => {
-      log.warn("Initial mail sync failed", error);
-    });
-
-    if (typeof EventSource !== "function") {
-      return () => {
-        closed = true;
-      };
-    }
-
-    try {
-      eventSource = new EventSource(`${getApiBaseUrl()}/api/realtime/mail`, {
-        withCredentials: true,
-      });
-    } catch (error) {
-      log.warn("Failed to open mail realtime EventSource", error);
-      return () => {
-        closed = true;
-      };
-    }
-
-    const handleOpen = () => {
-      log.info("Mail realtime connected");
-    };
-
-    const handleMailChanged = (event: Event) => {
-      if (closed) return;
+    const handleMailChanged = (event: MessageEvent<string>) => {
       let payload;
-
       try {
-        payload = parseMailRealtimeEvent(
-          JSON.parse((event as MessageEvent<string>).data),
-        );
+        payload = parseMailRealtimeEvent(JSON.parse(event.data));
       } catch (error) {
         log.warn("Ignoring invalid realtime mail payload", error);
         return;
       }
-
-      if (payload.accountId !== input.accountId) return;
-      if (payload.sync) {
-        if (debounceTimerRef.current !== null) {
-          window.clearTimeout(debounceTimerRef.current);
-          debounceTimerRef.current = null;
-        }
-        void Promise.resolve(onSyncRef.current(payload.sync)).catch((error) => {
-          log.warn("Realtime mail sync apply failed", error);
-        });
-        return;
-      }
-      scheduleDebouncedSync();
+      if (payload.accountId !== accountId) return;
+      if (payload.sync) announceCalendarImport(payload.sync.calendarImport);
+      sync();
     };
 
-    eventSource.addEventListener("open", handleOpen);
-    eventSource.addEventListener("mail.changed", handleMailChanged);
-
-    eventSource.onerror = () => {
-      if (!closed) {
-        log.warn("Mail realtime connection error; browser will reconnect");
-      }
+    // The API files invitations from new mail while it answers this.
+    const fileInvitations = () => {
+      mailDemoApiService
+        .syncAccount(accountId)
+        .then(({ calendarImport }) => {
+          if (!closed) announceCalendarImport(calendarImport);
+        })
+        .catch((error: unknown) => log.warn("Invitation sync failed", error));
     };
+
+    const open = () => {
+      window.clearTimeout(reopenTimer);
+      if (typeof EventSource !== "function") return;
+      const opened = new EventSource(`${getApiBaseUrl()}/api/realtime/mail`, { withCredentials: true });
+      source = opened;
+      opened.addEventListener("open", () => {
+        reopenMs = REOPEN_MS.first;
+        fileInvitations();
+        sync();
+      });
+      opened.addEventListener("mail.changed", handleMailChanged);
+      opened.onerror = () => {
+        // The browser reconnects a dropped stream by itself, but never one the server refused.
+        if (opened.readyState !== EventSource.CLOSED) return;
+        reopenTimer = window.setTimeout(open, reopenMs);
+        reopenMs = Math.min(reopenMs * 2, REOPEN_MS.longest);
+      };
+    };
+
+    const catchUp = () => {
+      if (source?.readyState === EventSource.CLOSED) open();
+      return sync();
+    };
+    const catchUpWhenShown = () => {
+      if (document.visibilityState === "visible") catchUp();
+    };
+
+    sync();
+    open();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") sync();
+    }, SYNC_INTERVAL_MS);
+    window.addEventListener("online", catchUp);
+    document.addEventListener("visibilitychange", catchUpWhenShown);
+    const stopRecovery = onServiceRecovered("mail", catchUp);
 
     return () => {
       closed = true;
-      if (debounceTimerRef.current !== null) {
-        window.clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-      eventSource?.removeEventListener("open", handleOpen);
-      eventSource?.removeEventListener("mail.changed", handleMailChanged);
-      eventSource?.close();
+      window.clearTimeout(reopenTimer);
+      window.clearInterval(interval);
+      window.removeEventListener("online", catchUp);
+      document.removeEventListener("visibilitychange", catchUpWhenShown);
+      stopRecovery();
+      source?.close();
     };
-  }, [input.accountId, input.debounceMs, input.enabled]);
+  }, [accountId, enabled]);
 }

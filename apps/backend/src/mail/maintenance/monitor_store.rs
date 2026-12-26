@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use sea_orm::sqlx::{Connection, PgConnection, Row};
+use sea_orm::sqlx::{PgConnection, Row};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 
 use super::monitor::{Cycle, Health};
@@ -21,7 +21,7 @@ fn unavailable() -> AppError {
 pub(super) async fn try_lock(state: &AppState) -> Result<Option<Guard>, AppError> {
     let mut connection = tokio::time::timeout(
         Duration::from_secs(5),
-        PgConnection::connect(&state.config.database_url),
+        crate::db::connect_alone(&state.config.database_url),
     )
     .await
     .map_err(|_| unavailable())?

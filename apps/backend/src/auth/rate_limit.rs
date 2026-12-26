@@ -26,7 +26,7 @@ const fn rule(window: i64, max: i64) -> Option<Rule> {
 }
 
 /// Per-path rules relative to `/api/auth`; `None` disables limiting (session checks write nothing).
-const RULES: [(&str, Option<Rule>); 21] = [
+const RULES: [(&str, Option<Rule>); 22] = [
     ("/get-session", None),
     ("/sign-in/*", rule(60, 5)),
     ("/sign-up/*", rule(3600, 5)),
@@ -35,6 +35,7 @@ const RULES: [(&str, Option<Rule>); 21] = [
     ("/passkey/generate-register-options", rule(60, 10)),
     ("/passkey/verify-registration", rule(60, 10)),
     ("/one-time-token/verify", rule(60, 10)),
+    ("/passkey-bridge/account", rule(60, 10)),
     ("/request-password-reset", rule(900, 3)),
     ("/forget-password", rule(900, 3)),
     ("/reset-password", rule(900, 5)),

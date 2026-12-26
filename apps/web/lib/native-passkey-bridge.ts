@@ -1,20 +1,5 @@
 export type NativePasskeyBridgeMode = "sign-in" | "register";
 
-export const PASSKEY_BRIDGE_FRESHEN_PATH = "/passkey-bridge/freshen-session";
-
-export function getPasskeyBridgeFreshenRequest(
-  mode: NativePasskeyBridgeMode,
-): { path: string; method: "POST" } | undefined {
-  if (mode !== "register") {
-    return undefined;
-  }
-
-  return {
-    path: PASSKEY_BRIDGE_FRESHEN_PATH,
-    method: "POST",
-  };
-}
-
 export type NativePasskeyBridgeParams = {
   mode: NativePasskeyBridgeMode;
   callbackURL: string | null;
@@ -179,7 +164,6 @@ export function buildNativePasskeyCallbackURL(
   options: {
     oneTimeToken?: string;
     passkeyRegistered?: boolean;
-    passkeyVerified?: boolean;
     error?: string;
   },
 ): string {
@@ -191,10 +175,6 @@ export function buildNativePasskeyCallbackURL(
 
   if (options.passkeyRegistered) {
     url.searchParams.set("passkeyRegistered", "1");
-  }
-
-  if (options.passkeyVerified) {
-    url.searchParams.set("passkeyVerified", "1");
   }
 
   if (options.error) {

@@ -240,24 +240,11 @@ export function parseMailCalendarInviteFromIcs(
 
 export function extractMailCalendarInvite(input: {
   message?: JmapEmailMessage | null;
-  plaintext?: string | null;
   attachments?: MailAttachment[] | null;
 }): MailCalendarInvite | null {
   const subject = input.message?.subject ?? null;
-  for (const body of Object.values(input.message?.bodyValues ?? {})) {
-    const text = body?.value?.trim();
-    if (text && looksLikeCalendarPayload(text)) {
-      return parseMailCalendarInviteFromIcs(text, subject);
-    }
-  }
-
-  const plaintext = input.plaintext?.trim();
-  if (plaintext && looksLikeCalendarPayload(plaintext)) {
-    return parseMailCalendarInviteFromIcs(plaintext, subject);
-  }
-
   for (const { type, name, content } of input.attachments ?? []) {
-    // The invitation is sent to the server whole, so a file that merely contains a calendar is not one.
+    // The invitation is sent to the server whole, so text or a file that merely contains a calendar is not one.
     if (!isCalendarAttachmentMeta(type, name)) continue;
     let text: string;
     if (typeof content === "string") {

@@ -33,6 +33,13 @@ describe("mail-display-settings", () => {
     localStorage.clear();
   });
 
+  it("leaves no hidden folders behind for the next account", () => {
+    localStorage.setItem("mail:hiddenMailboxIds:v1", "[\"d\"]");
+    localStorage.setItem("mail:hiddenMailboxIds", "[\"e\"]");
+    clearLocalMailSettings();
+    expect(localStorage).toHaveLength(0);
+  });
+
   it("defaults to asking before remote content and the automatic email appearance", () => {
     expect(DEFAULT_MAIL_DISPLAY_SETTINGS.externalContentPolicy).toBe("ask");
     expect(DEFAULT_MAIL_DISPLAY_SETTINGS.emailAppearance).toBe("auto");
