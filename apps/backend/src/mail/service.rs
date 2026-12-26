@@ -297,9 +297,13 @@ pub(super) async fn ensure_bridge_password(
 }
 
 pub(super) fn upstream(error: AdminError) -> AppError {
+    unavailable(error.to_string())
+}
+
+fn unavailable(message: impl Into<String>) -> AppError {
     AppError::Upstream {
         status: StatusCode::SERVICE_UNAVAILABLE,
-        message: error.to_string(),
+        message: message.into(),
     }
 }
 
