@@ -2835,8 +2835,6 @@ export interface components {
             maxRequestSizeBytes?: number | null;
             /** Format: int32 */
             queryMaxResults?: number | null;
-            /** Format: int64 */
-            uploadTtlMs?: number | null;
         };
         MailSettings: {
             encryptedContent: string;
