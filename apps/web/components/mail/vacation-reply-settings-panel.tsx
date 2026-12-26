@@ -104,7 +104,11 @@ function VacationReplyForm({
     setSubmitted(true);
     if (validateVacationForm(form)) return;
     onSave(vacationFormToUpdate(form, timezone)).then(
-      () => toast.success("Auto-reply saved."),
+      () => {
+        // Unless something was typed since, the form follows the stored reply again.
+        setEdits((current) => (current === edits ? {} : current));
+        toast.success("Auto-reply saved.");
+      },
       (saveError: unknown) =>
         toast.error(mailErrorMessage(saveError, "Couldn't save the auto-reply.")),
     );

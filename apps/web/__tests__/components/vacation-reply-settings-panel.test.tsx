@@ -196,6 +196,39 @@ describe("VacationReplySettingsPanel", () => {
     expect(text()).toBe("Back on Monday.");
   });
 
+  it("follows the stored reply again once a save went through", async () => {
+    mockRealHook = true;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let stored: VacationResponse = { id: "singleton", isEnabled: false, textBody: "Back soon." };
+    const connection = {
+      client: {
+        getVacationResponse: async () => stored,
+        setVacationResponse: async (_session: unknown, update: VacationResponseUpdate) => {
+          stored = { id: "singleton", ...update };
+        },
+      },
+      session: { capabilities: { [VACATION_RESPONSE_CAPABILITY]: {} } },
+    } as unknown as MailConnection; // Only the fields the auto-reply reads.
+    act(() => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <VacationReplySettingsPanel goBack={() => {}} connection={connection} userId="u1" timezone="Europe/Amsterdam" />
+        </QueryClientProvider>,
+      );
+    });
+    await flush();
+    const checked = () => container.querySelector('button[role="switch"]')?.getAttribute("aria-checked");
+    act(() => container.querySelector<HTMLButtonElement>('button[role="switch"]')?.click());
+    act(() => button("Save").click());
+    await flush();
+    expect([stored.isEnabled, checked()]).toEqual([true, "true"]);
+
+    stored = { ...stored, isEnabled: false };
+    void queryClient.refetchQueries();
+    await flush();
+    expect(checked()).toBe("false");
+  });
+
   it("explains when the mail server has no auto-reply", () => {
     mockVacation.supported = false;
     render();
