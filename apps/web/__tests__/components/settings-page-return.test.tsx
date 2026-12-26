@@ -14,6 +14,9 @@ jest.mock("@workspace/ui/components/ui", () => ({ PageLoadingOverlay: () => null
 jest.mock("@/components/calendar-data-provider", () => ({
   CalendarDataProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
+jest.mock("@/components/calendar-provider-wrapper", () => ({
+  CalendarProviderWrapper: ({ children }: { children: React.ReactNode }) => children,
+}));
 jest.mock("@/components/settings/unified-settings-workspace", () => ({
   UnifiedSettingsWorkspace: ({ backHref }: { backHref: string }) => <a href={backHref}>Back</a>,
 }));

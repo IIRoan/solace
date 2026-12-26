@@ -253,6 +253,11 @@ export function useDeleteEventMutation() {
         toast("Event deleted");
         return;
       }
+      // The list date that hears of this clears its day, which would delete a restored event again.
+      if (onDeleted) {
+        toast("Event moved to Trash");
+        return;
+      }
       const target = { trashId, calendarId: event.calendarId };
       toast("Event moved to Trash", "success", {
         action: { label: "Undo", onPress: () => restore(target) },

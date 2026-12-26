@@ -2,15 +2,17 @@
 
 import { useEffect, useRef, useState } from "react";
 import { webQueryKeys } from "@/lib/query-keys";
-import { queryOptions, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { queryOptions, useQueries, useQueryClient, type QueryClient, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 import {
   EVENTS_QUERY_KEY,
   type CalendarEvent,
+  type CalendarView,
   type ApiError,
   buildPaddedCalendarMonthRanges,
   formatInstantCalendarMonthKey,
   getCalendarMonthKey,
   getPaddedCalendarMonthRange,
+  getTimezoneAwareCalendarDateRange,
   resolveTimezone,
   utcToPickerDate,
   wallClockToUtc,
@@ -29,6 +31,7 @@ interface UseCalendarEventsLoaderOptions {
   timezone?: string | null;
   /** Date shown before the calendar first moves, so its month loads at once. */
   initialDate?: Date;
+  view?: CalendarView;
 }
 
 // One padded month range per query key; view switches within the month don't refetch.
@@ -112,11 +115,10 @@ function validateAndCleanEvents(
   return cleaned;
 }
 
-function monthEventsQueryOptions(month: string | null, timezone: string, staleTime: number) {
+function monthEventsQueryOptions(month: string, timezone: string, staleTime: number) {
   return queryOptions<CalendarEvent[], ApiError>({
     queryKey: webQueryKeys.monthEvents(month, timezone),
     queryFn: async () => {
-      if (!month) return [];
       const range = monthFetchRange(month, timezone);
       const res = await calendarApiService.getEvents(range.start, range.end);
       return validateAndCleanEvents(res.events, range);
@@ -140,6 +142,16 @@ const watchCachedEvents = (queryClient: QueryClient, timezone: string, onChange:
     if (root === EVENTS_QUERY_KEY[0] && zone === timezone) onChange();
   });
 
+/** The shown months as one list; an event near a month's edge is in both. */
+function combineMonths(months: UseQueryResult<CalendarEvent[], ApiError>[]) {
+  return {
+    events: [...new Map(months.flatMap(({ data = [] }) => data.map((event) => [event.id, event] as const))).values()],
+    isPending: months.some((month) => month.isPending),
+    isLoadingError: months.some((month) => month.isLoadingError),
+    refetch: () => Promise.all(months.map((month) => month.refetch())),
+  };
+}
+
 export function useCalendarEventsLoader(
   options: UseCalendarEventsLoaderOptions = {},
 ) {
@@ -149,22 +161,35 @@ export function useCalendarEventsLoader(
     preloadMonthsAhead = 2,
     timezone,
     initialDate,
+    view = "month",
   } = options;
   const resolvedTimezone = resolveTimezone(timezone);
   const instantMonthKey = (date: Date) =>
     formatInstantCalendarMonthKey(date, resolvedTimezone);
+  const monthsIn = ({ start, end }: DateRange) =>
+    new Set([start, new Date((start.getTime() + end.getTime()) / 2), end].map(instantMonthKey));
 
   // The month is derived from an instant, so a later zone change re-reads it in the new zone.
   const [anchorDate, setAnchorDate] = useState<Date | null>(null);
   const monthAnchor = anchorDate ?? initialDate ?? null;
   const activeMonth = monthAnchor ? instantMonthKey(monthAnchor) : null;
+  // Only the agenda runs past the days a month is padded with.
+  const shownMonths =
+    monthAnchor && view === "agenda"
+      ? [...monthsIn(getTimezoneAwareCalendarDateRange({ baseDate: monthAnchor, view, timezone: resolvedTimezone }))]
+      : activeMonth
+        ? [activeMonth]
+        : [];
 
   const queryClient = useQueryClient();
-  const eventsQuery = useQuery({
-    ...monthEventsQueryOptions(activeMonth, resolvedTimezone, cacheTimeout),
-    enabled: autoRefetch && !!activeMonth,
-    // useApiRecovered reads it again after a reconnect, which would otherwise ask twice.
-    refetchOnReconnect: false,
+  const eventsQuery = useQueries({
+    queries: shownMonths.map((month) => ({
+      ...monthEventsQueryOptions(month, resolvedTimezone, cacheTimeout),
+      enabled: autoRefetch,
+      // useApiRecovered reads it again after a reconnect, which would otherwise ask twice.
+      refetchOnReconnect: false,
+    })),
+    combine: combineMonths,
   });
 
   // Prefetch adjacent months on idle.
@@ -222,13 +247,11 @@ export function useCalendarEventsLoader(
 
   /** The weeks an open mini calendar shows, which can be in another month than the calendar itself. */
   const miniCalendarRangeRef = useRef<DateRange | null>(null);
-  const monthsIn = ({ start, end }: DateRange) =>
-    new Set([start, new Date((start.getTime() + end.getTime()) / 2), end].map(instantMonthKey));
 
   /** Reads the months on screen again; the other loaded ones once they are shown. */
   const rereadShownMonths = async () => {
     const beside = miniCalendarRangeRef.current ? monthsIn(miniCalendarRangeRef.current) : new Set<string>();
-    if (activeMonth) beside.delete(activeMonth);
+    for (const month of shownMonths) beside.delete(month);
     // A month that never loaded would wait for the answer to its request from before the outage.
     await queryClient.cancelQueries({ queryKey: EVENTS_QUERY_KEY });
     await Promise.all([
@@ -268,10 +291,10 @@ export function useCalendarEventsLoader(
   };
 
   return {
-    events: eventsQuery.data ?? [],
+    events: eventsQuery.events,
     // isLoading is false for disabled queries, so the overlay would dismiss before the first month fetch starts.
     eventsLoading: !activeMonth || eventsQuery.isPending,
-    /** The month was never loaded; one that is shown stays on screen when reading it again fails. */
+    /** A month on screen was never loaded; one that was stays on screen when reading it again fails. */
     eventsFailed: eventsQuery.isLoadingError,
     subscribeToCachedEvents,
     setMonth,

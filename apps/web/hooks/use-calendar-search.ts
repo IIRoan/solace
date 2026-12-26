@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type KeyboardEvent } from "react";
 import {
+  getEventCalendarDate,
   groupEventSearchResultsByDay,
   resolveTimezone,
   type EventSearchDayItem,
@@ -76,7 +77,7 @@ export function useCalendarSearch({ onClose }: { onClose: () => void }) {
     selection.query === debouncedQuery ? Math.min(selection.index, Math.max(rowCount - 1, 0)) : 0;
 
   const openEvent = (row: CalendarSearchEventRow, inPanel: boolean) => {
-    setCurrentDate(row.start);
+    setCurrentDate(getEventCalendarDate({ ...row.result.event, start: row.start, end: row.end }, timezone));
     onClose();
     if (inPanel) openEventEditor(row.result.event, { eventViewMode: "view" });
   };

@@ -64,10 +64,7 @@ export function SubscriptionManagement({
       if (currentView === "subscriptions-edit") goBackToMain();
     },
   });
-  const syncMutation = useSyncSubscriptionMutation({
-    refetchCalendars,
-    subscriptions,
-  });
+  const syncMutation = useSyncSubscriptionMutation({ refetchCalendars });
   const updateMutation = useUpdateSubscriptionMutation({
     refetchCalendars,
     onUpdated: goBackToMain,

@@ -250,8 +250,6 @@ spec:
                   name: app-postgres-url
             - name: STALWART_BASE_URL
               value: http://stalwart-gate.railway.internal:8081
-            - name: CALENDAR_SYNC
-              value: 'true'
             - name: DATABASE_POOL_SIZE
               value: '10'
           envFrom:
@@ -391,8 +389,6 @@ spec:
                   name: app-postgres-url
             - name: STALWART_BASE_URL
               value: http://stalwart-gate.railway.internal:8081
-            - name: CALENDAR_SYNC
-              value: 'true'
             - name: DATABASE_POOL_SIZE
               value: '4'
           envFrom:

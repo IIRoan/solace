@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
+import { timezoneGroupsFor, timezoneTitle, type TimezoneEntry } from "@workspace/calendar-core";
 import { SettingsPage, useSettingsBack } from "@workspace/native-core/components/settings/SettingsPage";
 import {
   SheetGroup,
@@ -9,14 +10,6 @@ import {
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { useNativeUserSettings } from "@workspace/native-core/hooks/use-native-user-settings";
-import { TIMEZONE_GROUPS, type TimezoneEntry } from "./timezone-options";
-
-const ALL_TIMEZONES = Object.values(TIMEZONE_GROUPS).flat();
-
-const SECTION_DATA = Object.entries(TIMEZONE_GROUPS).map(([title, data]) => ({
-  title,
-  data,
-}));
 
 export function TimezoneSettingsContent() {
   const goBack = useSettingsBack();
@@ -26,6 +19,7 @@ export function TimezoneSettingsContent() {
   const { settings, updateSetting } = useNativeUserSettings();
 
   const currentTimezone = settings?.timezone;
+  const groups = useMemo(() => timezoneGroupsFor(currentTimezone), [currentTimezone]);
 
   const handleSelect = useCallback(
     (timezone: string) => {
@@ -38,26 +32,27 @@ export function TimezoneSettingsContent() {
   const filteredTimezones = useMemo(() => {
     if (!search.trim()) return null; // null = show grouped list
     const q = search.toLowerCase();
-    return ALL_TIMEZONES.filter(
+    return Object.values(groups).flat().filter(
       (tz) =>
-        tz.label.toLowerCase().includes(q) ||
+        timezoneTitle(tz).toLowerCase().includes(q) ||
         tz.value.toLowerCase().includes(q),
     );
-  }, [search]);
+  }, [groups, search]);
 
   const renderRow = (tz: TimezoneEntry) => {
     const selected = currentTimezone === tz.value;
+    const title = timezoneTitle(tz);
     return (
       <SheetItem
         key={tz.value}
         icon="globe"
-        label={tz.label}
+        label={title}
         detail={tz.value}
         checked={selected}
         onPress={() => handleSelect(tz.value)}
         accessibilityRole="radio"
         accessibilityState={{ selected }}
-        accessibilityLabel={`${tz.label} (${tz.value})`}
+        accessibilityLabel={`${title} (${tz.value})`}
       />
     );
   };
@@ -81,9 +76,9 @@ export function TimezoneSettingsContent() {
             </SheetSection>
           )
         ) : (
-          SECTION_DATA.map((section) => (
-            <SheetSection key={section.title} title={section.title}>
-              <SheetGroup>{section.data.map(renderRow)}</SheetGroup>
+          Object.entries(groups).map(([title, zones]) => (
+            <SheetSection key={title} title={title}>
+              <SheetGroup>{zones.map(renderRow)}</SheetGroup>
             </SheetSection>
           ))
         )}

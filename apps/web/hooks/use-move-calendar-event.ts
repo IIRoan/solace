@@ -82,6 +82,8 @@ export function useMoveCalendarEvent({
       start: new Date(event.start).toISOString(),
       end: new Date(event.end).toISOString(),
       allDay: event.allDay,
+      // An all-day event's instants name other days when read in another zone.
+      timezone: event.timezone ?? update.timezone,
     };
     const target = resolveRecurringEventTarget(event);
     let scope: RecurrenceEditScope | null = null;

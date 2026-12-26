@@ -89,7 +89,7 @@ pub struct CreateSubscriptionRequest {
     /// The name sealed as a calendar name; stored on the mirrored calendar.
     pub encrypted_name: String,
     pub encryption_key_version: i32,
-    /// Probed and synced once, then stored only as `encryptedUrl` when that is sent.
+    /// Probed and synced once, then stored only as `encryptedUrl`.
     pub url: String,
     pub encrypted_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,13 +126,11 @@ pub struct UpdateSubscriptionRequest {
     pub encrypted_url: Option<String>,
 }
 
-/// Body of `POST /api/subscriptions/:id/sync`; a sealed feed needs its URL, which is used once and never stored.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+/// Body of `POST /api/subscriptions/:id/sync`; the URL the client opened, used once and never stored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SyncSubscriptionRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub url: Option<String>,
+    pub url: String,
 }
 
 /// Query of `DELETE /api/subscriptions/:id`; `true` also deletes the synced events and calendar.

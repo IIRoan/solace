@@ -44,7 +44,7 @@ request_schema!(UpdateSubscriptionRequest => zod::object([
 .strict());
 
 request_schema!(SyncSubscriptionRequest => zod::object([
-    ("url", zod::string().url().optional()),
+    ("url", zod::string().url()),
 ])
 .strict());
 
@@ -119,17 +119,16 @@ pub async fn delete(
     ))
 }
 
-/// Syncs a feed now, paused or not; a sealed feed's URL comes in the body. A failed fetch is recorded and answered as an error.
-#[utoipa::path(post, path = "/api/subscriptions/{id}/sync", operation_id = "syncSubscription", tag = "Calendar Subscriptions", params(("id" = String, Path)), request_body = Option<SyncSubscriptionRequest>, responses((status = 200, body = SubscriptionSyncResult)))]
+/// Syncs a feed now, paused or not, from the URL in the body. A failed fetch is recorded and answered as an error.
+#[utoipa::path(post, path = "/api/subscriptions/{id}/sync", operation_id = "syncSubscription", tag = "Calendar Subscriptions", params(("id" = String, Path)), request_body = SyncSubscriptionRequest, responses((status = 200, body = SubscriptionSyncResult)))]
 #[tracing::instrument(skip_all)]
 pub async fn sync(
     State(state): State<AppState>,
     user: RouteUser,
     Path(id): Path<String>,
-    body: Option<ValidJson<SyncSubscriptionRequest>>,
+    ValidJson(body): ValidJson<SyncSubscriptionRequest>,
 ) -> Result<Json<SubscriptionSyncResult>, AppError> {
-    let url = body.and_then(|ValidJson(body)| body.url);
-    Ok(Json(service::sync(&state, &user, &id, url).await?))
+    Ok(Json(service::sync(&state, &user, &id, &body.url).await?))
 }
 
 /// Imports client-encrypted events into an owned calendar.

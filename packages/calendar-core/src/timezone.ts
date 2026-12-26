@@ -416,6 +416,15 @@ export function getZonedDayUtcBounds(
   return { start, end };
 }
 
+/** Whether a timed event touches a day's bounds; one without length counts at its instant, also at midnight. */
+export function timedEventOverlapsBounds(
+  start: Date,
+  end: Date,
+  bounds: { start: Date; end: Date },
+): boolean {
+  return start < bounds.end && (end > start ? end > bounds.start : start >= bounds.start);
+}
+
 export function eventOverlapsZonedCalendarDay(
   eventStart: Date,
   eventEnd: Date,
@@ -437,12 +446,11 @@ export function eventOverlapsZonedCalendarDay(
     return dayTime >= firstTime && dayTime <= lastTime;
   }
 
-  const { start: dayStart, end: dayEnd } = getZonedDayUtcBounds(
-    calendarDay,
-    timezone,
+  return timedEventOverlapsBounds(
+    eventStart,
+    eventEnd,
+    getZonedDayUtcBounds(calendarDay, timezone),
   );
-
-  return eventStart < dayEnd && eventEnd > dayStart;
 }
 
 export function formatCalendarDayKey(calendarDay: Date): string {

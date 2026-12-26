@@ -177,9 +177,11 @@ describe("useDeleteEventMutation", () => {
     expect(onDeleted).not.toHaveBeenCalled();
     expect(shown()).toEqual(event);
 
-    mockApi.deleteEvent.mockResolvedValue({ success: true, message: "" });
+    mockApi.deleteEvent.mockResolvedValue({ success: true, message: "", trashId: "trash-1" });
     await act(async () => probe.remove.mutateAsync({ event, onDeleted }));
     expect(onDeleted).toHaveBeenCalledTimes(1);
+    // The date's own sync would delete a restored event again.
+    expect(mockToast).toHaveBeenLastCalledWith("Event moved to Trash");
   });
 });
 

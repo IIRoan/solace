@@ -220,7 +220,7 @@ export function ListsBoard({
   kind: string | null;
   sections: readonly ListSection[];
   selectedId: string | null;
-  update: Pick<ReturnType<typeof useListIdeas>["update"], "mutate">;
+  update: Pick<ReturnType<typeof useListIdeas>["update"], "mutate" | "mutateAsync">;
   onOpen: (id: string) => void;
   onDelete: (idea: ListIdea) => void;
   onShowAll: () => void;

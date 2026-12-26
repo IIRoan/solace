@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import type { UserSettings } from "@workspace/calendar-core";
 import { stopEventPropagation } from "@/lib/event-propagation";
 import {
-  getAllTimezonePickerOptions,
   getTimezonePickerGroups,
   getTimezonePickerLabel,
 } from "./constants";
@@ -40,8 +39,8 @@ export function TimeRegionSettings({
   currentView,
 }: TimeRegionSettingsProps) {
   const [timezoneSearch, setTimezoneSearch] = useState("");
-  const timezoneGroups = getTimezonePickerGroups();
-  const allTimezones = getAllTimezonePickerOptions();
+  const timezoneGroups = getTimezonePickerGroups(localSettings.timezone);
+  const allTimezones = timezoneGroups.flatMap(([, timezones]) => timezones);
   const selectedTimezoneLabel = getTimezonePickerLabel(localSettings.timezone);
   const normalizedQuery = timezoneSearch.trim().toLowerCase();
   const filteredTimezones = normalizedQuery
@@ -123,7 +122,7 @@ export function TimeRegionSettings({
             )
           )
         ) : (
-          Object.entries(timezoneGroups).map(([groupName, timezones]) => (
+          timezoneGroups.map(([groupName, timezones]) => (
             <PaletteSection key={groupName} label={groupName}>
               {timezones.map((tz) => renderTimezoneRow(tz))}
             </PaletteSection>

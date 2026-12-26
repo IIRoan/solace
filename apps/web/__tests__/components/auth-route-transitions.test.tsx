@@ -170,7 +170,7 @@ jest.mock("@workspace/ui/components", () => ({
   MobileCalendarWrapper: () => null,
 }));
 jest.mock("@workspace/ui/components/calendar", () => ({
-  useCalendarContext: jest.fn(),
+  useCalendarContext: () => ({}),
 }));
 jest.mock("@/components/command-palette-context", () => ({
   CommandPaletteProvider: MockContainer,

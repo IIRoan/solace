@@ -65,6 +65,7 @@ export * from "./html-text";
 export * from "./color-utils";
 export * from "./date-utils";
 export * from "./timezone";
+export * from "./timezone-options";
 export * from "./time-format";
 export * from "./event-countdown";
 export * from "./event-participant-status";

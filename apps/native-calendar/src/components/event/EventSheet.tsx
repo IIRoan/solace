@@ -265,7 +265,8 @@ export function EventSheet({
       deleteEvent({
         event,
         scope,
-        onDeleted: mode?.type === "edit" ? mode.onDeleted : undefined,
+        // The rest of the series is still there after one occurrence went.
+        onDeleted: mode?.type === "edit" && scope !== "this_only" ? mode.onDeleted : undefined,
       });
     },
     [queryClient, event, eventId, openedAt, mode, deleteEvent, finishSheet, toast],

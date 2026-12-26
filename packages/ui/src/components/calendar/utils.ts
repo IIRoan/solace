@@ -18,6 +18,7 @@ import {
   isSameCalendarDayInTimezone,
   isSamePickerDay,
   resolveTimezone,
+  timedEventOverlapsBounds,
 } from "@workspace/calendar-core";
 
 import type { CalendarEvent } from "./types";
@@ -320,7 +321,7 @@ export function getMonthDayBuckets(
 
   const buckets = new Map<string, MonthDayBuckets>();
   for (const day of days) {
-    const { start: dayStart, end: dayEnd } = getDayBounds(day);
+    const bounds = getDayBounds(day);
     const dayTime = startOfDay(day).getTime();
     const starting: EventSpan[] = [];
     const spanning: EventSpan[] = [];
@@ -338,8 +339,8 @@ export function getMonthDayBuckets(
       if (
         span.multiDay &&
         !isSamePickerDay(day, span.firstDay) &&
-        span.intervalStart < dayEnd &&
-        span.intervalEnd > dayStart
+        span.intervalStart < bounds.end &&
+        span.intervalEnd > bounds.start
       ) {
         spanning.push(span);
       }
@@ -347,7 +348,7 @@ export function getMonthDayBuckets(
       const overlapsDay =
         span.event.allDay === true
           ? dayTime >= span.firstDayTime && dayTime <= span.lastDayTime
-          : span.start < dayEnd && span.end > dayStart;
+          : timedEventOverlapsBounds(span.start, span.end, bounds);
       if (overlapsDay) allEvents.push(span.event);
     }
 

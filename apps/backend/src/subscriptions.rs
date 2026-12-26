@@ -3,7 +3,6 @@
 mod holidays;
 mod queries;
 pub mod routes;
-pub mod scheduler;
 pub mod service;
 
 pub use routes::routes;

@@ -87,8 +87,7 @@ async fn serve(env: &TestEnv, port: u16, app_port: u16) -> anyhow::Result<()> {
     let app_url = format!("http://localhost:{app_port}");
     vars.insert("FRONTEND_URL", app_url.clone());
     vars.insert("PASSKEY_ORIGIN", app_url);
-    let mut config = Config::from_lookup(|name| vars.get(name).cloned())?;
-    config.calendar_sync = false;
+    let config = Config::from_lookup(|name| vars.get(name).cloned())?;
     let db = solace_server::db::connect(&database_url, 8).await?;
     let state = AppState::new(config, db)?;
     println!("Disposable E2E API ready on loopback port {port}");

@@ -1,12 +1,14 @@
 import { describe, expect, it } from "@jest/globals";
 
 import {
-  getAllTimezonePickerOptions,
+  getTimezonePickerGroups,
   getTimezonePickerLabel,
 } from "@/components/command-palette/constants";
 
 describe("command palette timezone options", () => {
   const summerDate = new Date("2026-06-16T12:00:00.000Z");
+  const optionsFor = (current: string) =>
+    getTimezonePickerGroups(current, summerDate).flatMap(([, options]) => options);
 
   it("includes abbreviation and offset in labels", () => {
     const label = getTimezonePickerLabel("Europe/Amsterdam", summerDate);
@@ -17,7 +19,7 @@ describe("command palette timezone options", () => {
   });
 
   it("exposes enough grouped options for the settings picker", () => {
-    const options = getAllTimezonePickerOptions(summerDate);
+    const options = optionsFor("Europe/Amsterdam");
 
     expect(options.length).toBeGreaterThan(50);
     expect(
@@ -25,11 +27,9 @@ describe("command palette timezone options", () => {
     ).toBe(true);
   });
 
-  it("only offers zones Intl accepts", () => {
-    for (const { value } of getAllTimezonePickerOptions(summerDate)) {
-      expect(
-        () => new Intl.DateTimeFormat("en-US", { timeZone: value }),
-      ).not.toThrow();
-    }
+  it("offers and finds the account's own zone when the list lacks it", () => {
+    const own = optionsFor("America/Halifax").find(({ value }) => value === "America/Halifax");
+    expect(own?.label).toMatch(/^Halifax · /);
+    expect(own?.searchText).toContain("halifax");
   });
 });

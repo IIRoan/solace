@@ -9,20 +9,19 @@ const SEALED_URL_PREFIX = "sealed:";
 
 type FeedSyncFields = Pick<
   CalendarSubscription,
-  "url" | "encryptedUrl" | "isActive" | "lastSyncAt" | "syncIntervalMinutes"
+  "url" | "isActive" | "lastSyncAt" | "syncIntervalMinutes"
 >;
 
-/** The URL a sync request carries: only a sealed feed's, and only when it opened on this device. */
+/** The URL a sync request carries, only when it opened on this device. */
 export function feedSyncUrl(
-  subscription: Pick<CalendarSubscription, "url" | "encryptedUrl">,
+  subscription: Pick<CalendarSubscription, "url">,
 ): string | undefined {
-  return subscription.encryptedUrl &&
-    !subscription.url.startsWith(SEALED_URL_PREFIX)
-    ? subscription.url
-    : undefined;
+  return subscription.url.startsWith(SEALED_URL_PREFIX)
+    ? undefined
+    : subscription.url;
 }
 
-/** Mirrors the server scheduler for sealed feeds, which it no longer syncs: active, and its own interval has passed. */
+/** Active, opened on this device, and its own interval has passed. */
 export function isFeedSyncDue(subscription: FeedSyncFields, now: number): boolean {
   if (!subscription.isActive || !feedSyncUrl(subscription)) return false;
   if (!subscription.lastSyncAt) return true;

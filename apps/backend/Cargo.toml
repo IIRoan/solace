@@ -57,7 +57,7 @@ webp.workspace = true
 x509-parser.workspace = true
 
 [dev-dependencies]
-# Paused time for the subscription scheduler's timer tests.
+# Paused time for the timer tests.
 tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]

@@ -350,10 +350,13 @@ async fn fill_account(app: &TestApp, user: &mut TestUser) -> String {
     )
     .await;
     assert_eq!(
-        user.post(&format!("/api/subscriptions/{feed}/sync"), json!({}))
-            .await
-            .status
-            .as_u16(),
+        user.post(
+            &format!("/api/subscriptions/{feed}/sync"),
+            json!({"url": "http://10.0.0.1/feed.ics"})
+        )
+        .await
+        .status
+        .as_u16(),
         400,
         "the refused sync still writes a sync log"
     );

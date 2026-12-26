@@ -150,6 +150,12 @@ describe("useMoveCalendarEvent", () => {
     expect(editRecurringEvent).not.toHaveBeenCalled();
   });
 
+  it("puts an event back in the time zone it was stored in", async () => {
+    const { undo } = await drop({ ...single, timezone: "America/New_York" } as CalendarEvent);
+    await undo?.();
+    expect(updateEvent).toHaveBeenLastCalledWith(single.id, { ...before, timezone: "America/New_York" });
+  });
+
   it("asks which occurrences change and saves the cached pre-drag event", async () => {
     queryClient.setQueryData(KEY, [occurrence]);
     editRecurringEvent.mockResolvedValue(occurrence);

@@ -27,6 +27,7 @@ export { CalendarDndProvider, useCalendarDnd } from "./calendar-dnd-context";
 export {
   CalendarProvider,
   useBootstrapCalendarDate,
+  useStoredCalendarView,
   useCalendarContext,
 } from "./calendar-context";
 

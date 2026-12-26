@@ -10,7 +10,9 @@ import {
   pickerDateToAllDayUtcRange,
   resolveTimezone,
   spansMultipleCalendarDays,
+  timedEventOverlapsBounds,
   utcToPickerDate,
+  wallClockToUtc,
 } from "./timezone";
 
 export type EventDateInput = Pick<CalendarEvent, "allDay" | "timezone"> & {
@@ -34,6 +36,12 @@ export function getEventCalendarDayRange(
     resolveTimezone(timezone ?? event.timezone),
     { allDay: event.allDay === true, eventTimezone: event.timezone },
   );
+}
+
+/** The instant a calendar is moved to for showing an event: noon of the first day it stands on for the viewer. */
+export function getEventCalendarDate(event: EventDateInput, timezone?: string | null): Date {
+  const { firstDay } = getEventCalendarDayRange(event, timezone);
+  return wallClockToUtc(firstDay, 12, 0, resolveTimezone(timezone ?? event.timezone));
 }
 
 export function eventSpansMultipleCalendarDays(
@@ -144,17 +152,14 @@ export function getTimedTimelineEventsForDay<T extends EventDateInput>(
   options?: TimedTimelineEventsOptions,
 ): T[] {
   const resolvedTimezone = resolveTimezone(timezone);
-  const { start: dayStart, end: dayEnd } = getZonedDayUtcBounds(
-    day,
-    resolvedTimezone,
-  );
+  const bounds = getZonedDayUtcBounds(day, resolvedTimezone);
 
   return events.filter((event) => {
     if (event.allDay) return false;
 
     const start = new Date(event.start);
     const end = new Date(event.end);
-    if (!(start < dayEnd && end > dayStart)) return false;
+    if (!timedEventOverlapsBounds(start, end, bounds)) return false;
 
     return !(
       options?.excludeMultiDay &&

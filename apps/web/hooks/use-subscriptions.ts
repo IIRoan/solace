@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFeedSync } from "@workspace/calendar-client/use-feed-sync";
 import {
   SUBSCRIPTIONS_QUERY_KEY,
-  feedSyncUrl,
   getErrorMessage,
   EVENTS_QUERY_KEY,
   type ApiError,
@@ -79,26 +78,16 @@ export function useDeleteSubscriptionMutation(
   });
 }
 
-export function useSyncSubscriptionMutation(
-  input: SubscriptionMutationContext & {
-    subscriptions: CalendarSubscription[];
-  },
-) {
+export function useSyncSubscriptionMutation(input: SubscriptionMutationContext) {
   const queryClient = useQueryClient();
-  const { refetchCalendars, subscriptions } = input;
+  const { refetchCalendars } = input;
 
-  return useMutation<SyncSubscriptionResponse, ApiError, string>({
-    mutationFn: (id: string) => {
-      const subscription = subscriptions.find((entry) => entry.id === id);
-      return calendarApiService.syncSubscription(
-        id,
-        subscription ? feedSyncUrl(subscription) : undefined,
-      );
-    },
-    onSuccess: async (_: SyncSubscriptionResponse, id: string) => {
+  return useMutation<SyncSubscriptionResponse, ApiError, CalendarSubscription>({
+    mutationFn: (subscription) =>
+      calendarApiService.syncSubscription(subscription),
+    onSuccess: async (_, subscription) => {
       await refreshSubscriptionViews(queryClient, refetchCalendars);
-      const sub = subscriptions.find((subscription) => subscription.id === id);
-      toast.success(`Synced “${sub?.name || "subscription"}”`);
+      toast.success(`Synced “${subscription.name || "subscription"}”`);
     },
     onError: (error: ApiError) =>
       toast.error(getErrorMessage(error, "Failed to sync subscription")),

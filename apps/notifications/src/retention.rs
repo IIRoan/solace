@@ -85,6 +85,12 @@ pub fn rules() -> Vec<Rule> {
             "event_trash",
             "trashed_at < $1",
         ),
+        batch_delete(
+            "calendar_sync_log",
+            7,
+            "calendar_sync_log",
+            "started_at < $1",
+        ),
     ]
 }
 
@@ -163,6 +169,7 @@ mod tests {
                 ("list_share_invite", 0),
                 ("push_device", 180),
                 ("event_trash", 30),
+                ("calendar_sync_log", 7),
             ]
         );
     }

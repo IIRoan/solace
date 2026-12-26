@@ -5,7 +5,7 @@ import {
   useCalendarData,
   UseCalendarDataReturn,
 } from "@/hooks/use-calendar-data";
-import { useBootstrapCalendarDate } from "@workspace/ui/components/calendar";
+import { useBootstrapCalendarDate, useStoredCalendarView } from "@workspace/ui/components/calendar";
 import { useSettings } from "@/hooks/use-settings";
 
 const CalendarDataContext = createContext<UseCalendarDataReturn | undefined>(
@@ -29,11 +29,13 @@ interface CalendarDataProviderProps {
 export function CalendarDataProvider({ children }: CalendarDataProviderProps) {
   const { settings } = useSettings();
   const initialDate = useBootstrapCalendarDate();
+  const { currentView } = useStoredCalendarView(settings?.defaultView ?? "month");
   const calendarData = useCalendarData({
     autoRefetch: true,
     cacheTimeout: 10 * 60 * 1000, // 10 minutes cache
     timezone: settings?.timezone,
     initialDate,
+    view: currentView,
   });
 
   return (
