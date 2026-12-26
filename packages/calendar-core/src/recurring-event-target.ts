@@ -195,7 +195,7 @@ export function shiftRecurringSeriesTimes(input: {
   };
 }
 
-/** The rule for a series whose start moved, or for the half that begins at its occurrence `from`: the days it names and its end move as far, read in the rule's own zone like the server does; null when those days cannot all move that way. */
+/** The rule for a series whose start moved, or for the half that begins at its occurrence `from`: the days it names and its end move as far and a count leaves out what came before, read in the rule's own zone like the server does; null when those days cannot all move that way. */
 export function shiftRecurrenceRule(
   recurrence: string,
   from: Date | string,
@@ -212,7 +212,18 @@ export function shiftRecurrenceRule(
   const until = rule.until && shiftRuleEnd(rule.until, [rule, before], [{ ...rule, ...named }, after], zone);
   const sameEnd = until?.getTime() === rule.until?.getTime();
   if (sameEnd && rule === stored && Object.keys(named).length === 0) return recurrence;
-  return JSON.stringify({ ...rule, ...named, ...(sameEnd ? {} : { until }) });
+  const count = rule.count && countFrom(stored, wallClockStamp(seriesStart, zone), before);
+  return JSON.stringify({ ...rule, ...named, ...(count ? { count } : {}), ...(sameEnd ? {} : { until }) });
+}
+
+/** What a rule's COUNT leaves for the half that begins at one of its occurrences, as the API counts it. */
+function countFrom(rule: RecurrenceRule, seriesStart: number, occurrence: number): number {
+  let left = rule.count ?? 1;
+  for (const day of RecurrenceEngine.occurrenceDays(rule, seriesStart)) {
+    if (day >= dayOf(occurrence) || left <= 1) break;
+    left--;
+  }
+  return left;
 }
 
 /** A series that starts on the 31st has its February occurrence on the 28th; a half that begins there has to name the 31st to keep it. */

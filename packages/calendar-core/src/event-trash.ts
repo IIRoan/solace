@@ -56,7 +56,7 @@ export function getEventDeleteConfirmCopy(
 ): { title: string; description: string; confirmLabel: string } {
   const title = event.title || "Untitled event";
   const target = scope ? resolveRecurringEventTarget(event) : null;
-  const wholeEvent = !target || (scope === "this_only" && target.detachedEventId !== null);
+  const wholeEvent = !target || scope === "all" || (scope === "this_only" && target.detachedEventId !== null);
   const invitation = isAttendeeImportedInvitationEvent(event);
   if (wholeEvent && invitation && isCancelledCalendarEvent(event)) {
     return {
@@ -72,10 +72,9 @@ export function getEventDeleteConfirmCopy(
       confirmLabel: "Decline and remove",
     };
   }
-  const trashed = wholeEvent || (scope === "all" && !invitation);
   return {
     title: `Delete “${title}”?`,
-    description: trashed ? "It moves to Trash for 30 days." : "You can’t undo this.",
+    description: wholeEvent ? "It moves to Trash for 30 days." : "You can’t undo this.",
     confirmLabel: "Delete event",
   };
 }

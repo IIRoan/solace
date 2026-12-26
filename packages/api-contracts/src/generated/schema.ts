@@ -3258,10 +3258,7 @@ export interface components {
             invitationContent?: components["schemas"]["InvitationContent"];
             participants?: components["schemas"]["ParticipantInput"][];
             recurrence?: string;
-            /**
-             * Format: double
-             * @description Any number; stored truncated to whole minutes.
-             */
+            /** Format: int32 */
             reminder?: number;
             start?: string;
             timezone?: string;

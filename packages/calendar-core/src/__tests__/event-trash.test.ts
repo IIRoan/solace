@@ -90,8 +90,8 @@ describe("getEventDeleteConfirmCopy", () => {
     expect(getEventDeleteConfirmCopy({ ...invitation, isCancelled: true }).confirmLabel).toBe(
       "Remove event",
     );
-    expect(description({ ...invitation, recurrence: "RRULE:FREQ=WEEKLY" }, "all")).toBe(
-      "You can’t undo this.",
+    expect(getEventDeleteConfirmCopy({ ...invitation, recurrence: "RRULE:FREQ=WEEKLY" }, "all").confirmLabel).toBe(
+      "Decline and remove",
     );
   });
 

@@ -141,6 +141,17 @@ pub fn is_valid(json: &str) -> bool {
     parse_rule(json).is_some_and(|rule| validate_rule(&rule).is_empty())
 }
 
+/// The rule repeating on the wall clock of `timezone`, its event's: one that names no zone would repeat in UTC, an hour off once the clocks change.
+pub fn zoned_rule(rule: String, timezone: &str) -> String {
+    match parse_rule(&rule) {
+        Some(mut parsed) if parsed.timezone.is_none() && time_zone(timezone).is_ok() => {
+            parsed.raw["timezone"] = timezone.into();
+            parsed.raw.to_string()
+        }
+        _ => rule,
+    }
+}
+
 fn time_clip(time: f64) -> f64 {
     if !time.is_finite() || time.abs() > 8.64e15 {
         return f64::NAN;
@@ -542,14 +553,21 @@ pub fn reaches(start: i64, rule: &Rule, instant: i64) -> Result<bool, Recurrence
     if rule.until.is_some_and(|until| until < last as f64) {
         return Ok(false);
     }
+    Ok(count_from(start, rule, instant)? != Some(0))
+}
+
+/// How many occurrences a rule's COUNT leaves from the day of `instant` on, excepted ones included; `None` without a COUNT.
+pub fn count_from(start: i64, rule: &Rule, instant: i64) -> Result<Option<usize>, RecurrenceError> {
     let Some(count) = rule.count else {
-        return Ok(true);
+        return Ok(None);
     };
     let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
     let periods = Periods::new(rule, to_rule_context(start as f64, zone.as_ref())?);
     let day = day_of(rule, instant)?;
-    let mut counted = periods.occurrences().take(count.ceil() as usize);
-    Ok(counted.any(|occurrence| occurrence >= day))
+    let counted = periods.occurrences().take(count.ceil() as usize);
+    Ok(Some(
+        counted.filter(|occurrence| *occurrence >= day).count(),
+    ))
 }
 
 /// Whether a series that starts at `start` has an occurrence at this very instant, an excepted one included.

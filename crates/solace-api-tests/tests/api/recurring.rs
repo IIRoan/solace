@@ -24,7 +24,7 @@ use crate::helpers::{
 };
 use crate::notifications::{lead_ciphertext, title_ciphertext};
 
-const WEEKLY_FIVE: &str = r#"{"frequency":"weekly","interval":1,"count":5}"#;
+const WEEKLY_FIVE: &str = r#"{"frequency":"weekly","interval":1,"count":5,"timezone":"UTC"}"#;
 const NO_LONGER_REPEATS: &str = "This event no longer repeats. Open it again and retry.";
 const JUST_CHANGED: &str = "This event was just changed. Open it again and retry.";
 const SERIES_START: &str = "2099-03-02T09:00:00.000Z";
@@ -677,11 +677,17 @@ async fn this_and_future_splits_the_series() {
     .await;
     assert_eq!(
         stored_rule(&app, &series.id.0).await.as_deref(),
-        Some(r#"{"frequency":"weekly","interval":1,"until":"2099-03-15T09:00:00.000Z"}"#),
+        Some(
+            r#"{"frequency":"weekly","interval":1,"timezone":"UTC","until":"2099-03-15T09:00:00.000Z"}"#
+        ),
         "the old half ends a day before the split"
     );
     assert_eq!(future.parent_event_id.as_ref(), Some(&series.id));
-    assert_eq!(future.recurrence.as_deref(), Some(WEEKLY_FIVE));
+    assert_eq!(
+        future.recurrence.as_deref(),
+        Some(r#"{"frequency":"weekly","interval":1,"count":3,"timezone":"UTC"}"#),
+        "the old half keeps two of the five"
+    );
     assert_eq!(
         (future.start.0.as_str(), future.end.0.as_str()),
         ("2099-03-16T13:00:00.000Z", "2099-03-16T14:30:00.000Z"),
@@ -713,10 +719,8 @@ async fn this_and_future_splits_the_series() {
             "2099-03-16T13:00:00.000Z",
             "2099-03-23T13:00:00.000Z",
             "2099-03-30T13:00:00.000Z",
-            "2099-04-06T13:00:00.000Z",
-            "2099-04-13T13:00:00.000Z",
         ],
-        "the new half restarts its own count"
+        "both halves together hold the five occurrences"
     );
 
     let renamed = edit(
@@ -734,7 +738,7 @@ async fn this_and_future_splits_the_series() {
     .await;
     assert_eq!(
         renamed.recurrence.as_deref(),
-        Some(r#"{"frequency":"daily","interval":1,"count":2}"#)
+        Some(r#"{"frequency":"daily","interval":1,"count":2,"timezone":"Europe/Amsterdam"}"#)
     );
     assert_eq!(
         (renamed.start.0.as_str(), renamed.parent_event_id.as_ref()),
@@ -1154,6 +1158,16 @@ async fn edit_requests_are_validated() {
             "updates.reminder",
         ),
         (
+            json!({"editScope": "all", "updates": {"reminder": 1.5}}),
+            "Expected integer, received float",
+            "updates.reminder",
+        ),
+        (
+            json!({"editScope": "all", "updates": {"reminder": 1e10}}),
+            "Number must be less than or equal to 43200",
+            "updates.reminder",
+        ),
+        (
             json!({"editScope": "all", "updates": {"timezone": "Nowhere"}}),
             "Invalid timezone identifier",
             "updates.timezone",
@@ -1285,25 +1299,6 @@ async fn edit_requests_are_validated() {
         before
     );
     assert_eq!(exceptions(&app, &series.id.0).await, []);
-
-    let truncated = edit(
-        &mut owner,
-        &series.id.0,
-        &edit_request(
-            "all",
-            None,
-            RecurringUpdates {
-                reminder: Some(1.5),
-                ..RecurringUpdates::default()
-            },
-        ),
-    )
-    .await;
-    assert_eq!(
-        truncated.reminder,
-        Some(1),
-        "a fractional reminder is truncated"
-    );
 }
 
 #[tokio::test]
@@ -1818,7 +1813,9 @@ async fn deleting_this_and_future_ends_the_series() {
     );
     assert_eq!(
         stored_rule(&app, &series.id.0).await.as_deref(),
-        Some(r#"{"frequency":"weekly","interval":1,"until":"2099-03-22T09:00:00.000Z"}"#)
+        Some(
+            r#"{"frequency":"weekly","interval":1,"timezone":"UTC","until":"2099-03-22T09:00:00.000Z"}"#
+        )
     );
     let list = list_events(
         &mut owner,
@@ -3644,4 +3641,239 @@ async fn a_series_edited_while_its_calendar_is_emptied_keeps_the_edit() {
     }
     let events = "SELECT count(*) FROM calendar_event WHERE calendar_id = $1";
     assert_eq!(count(&app.db, events, &kept).await, 2);
+}
+
+#[tokio::test]
+async fn a_series_keeps_its_time_when_the_clocks_change() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let daily = r#"{"frequency":"daily","interval":1,"count":2}"#;
+    let zoned = r#"{"frequency":"daily","interval":1,"count":2,"timezone":"Europe/Amsterdam"}"#;
+    // Amsterdam goes from UTC+1 to UTC+2 in the night before 29 March 2099.
+    let (start, end) = (on("03-28", "09"), on("03-28", "10"));
+    let kept = [start.clone(), on("03-29", "08")];
+    let mut request = encrypted_event(&calendar, &start, &end);
+    request.timezone = Some("Europe/Amsterdam".into());
+    request.recurrence = Some(daily.into());
+    let created = create_event(&mut owner, &request).await;
+    assert_eq!(created.recurrence.as_deref(), Some(zoned));
+    assert_eq!(starts(&mut owner).await, kept);
+
+    ok(owner
+        .put(
+            &format!("/api/events/{}", created.id),
+            json!({"recurrence": daily}),
+        )
+        .await
+        .expect_status(200));
+    assert_eq!(
+        stored_rule(&app, &created.id.0).await.as_deref(),
+        Some(zoned)
+    );
+    let updates = RecurringUpdates {
+        recurrence: Some(daily.into()),
+        ..RecurringUpdates::default()
+    };
+    let edited = edit(
+        &mut owner,
+        &created.id.0,
+        &edit_request("all", None, updates),
+    )
+    .await;
+    assert_eq!(edited.recurrence.as_deref(), Some(zoned));
+
+    // An entry trashed before rules named a zone.
+    let deleted: Value = ok(owner
+        .delete(&format!("/api/events/{}", created.id))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    sqlx::query("UPDATE event_trash SET rows = jsonb_set(rows, '{events,0,recurrence}', to_jsonb($1::text))")
+        .bind(daily)
+        .execute(&app.db)
+        .await
+        .expect("trash");
+    let restore = format!(
+        "/api/events/trash/{}/restore",
+        deleted["trashId"].as_str().expect("trash id")
+    );
+    ok(owner.post(&restore, json!({})).await.expect_status(200));
+    assert_eq!(starts(&mut owner).await, kept);
+}
+
+#[tokio::test]
+async fn deleting_all_that_is_left_of_a_series_moves_it_to_the_trash() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let delete = |series: &str, scope: &str, day: &str| {
+        let date = on(day, "09");
+        format!("/api/recurring/event/{series}?deleteScope={scope}&occurrenceDate={date}")
+    };
+    for (deleted_first, detached) in [(false, false), (true, false), (true, true)] {
+        let series = weekly_series(&mut owner, &calendar).await.id.0;
+        let mut day = "03-02";
+        if deleted_first {
+            ok(owner
+                .delete(&delete(&series, "this_only", day))
+                .await
+                .expect_status(200));
+            day = "03-09";
+        }
+        let mut path = delete(&series, "this_and_future", day);
+        let mut own = None;
+        if detached {
+            let (start, end) = (on(day, "11"), on(day, "12"));
+            let row = detach(&mut owner, &series, &on(day, "09"), &start, &end).await;
+            path = format!("{path}&detachedEventId={}", row.id);
+            own = Some(row.id.0);
+        }
+        let before = starts(&mut owner).await;
+        let answer: RecurringDeleted = ok(owner
+            .delete(&path)
+            .await
+            .expect_status(200)
+            .and_then(|r| r.dto()));
+        assert_eq!(answer.action, RecurringDeleteAction::DeleteAll);
+        assert_eq!(starts(&mut owner).await, Vec::<String>::new());
+        let left = row_snapshot(&app.db, "calendar_event", &series).await;
+        assert_eq!(left, None, "no series without an occurrence stays behind");
+
+        let trash = answer.trash_id.expect("a trash entry");
+        ok(owner
+            .post(&format!("/api/events/trash/{trash}/restore"), json!({}))
+            .await
+            .expect_status(200));
+        assert_eq!(starts(&mut owner).await, before, "Undo brings it all back");
+        if let Some(own) = own {
+            assert_eq!(parent_of(&app, &own).await, Some(series.clone()));
+        }
+        ok(owner
+            .delete(&format!("/api/events/{series}"))
+            .await
+            .expect_status(200));
+    }
+}
+
+#[tokio::test]
+async fn deleting_the_rest_keeps_an_earlier_occurrence_with_a_row_of_its_own() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await.id.0;
+    let (start, end) = (on("03-02", "11"), on("03-02", "12"));
+    detach(&mut owner, &series, SERIES_START, &start, &end).await;
+    let date = on("03-09", "09");
+    let answer: RecurringDeleted = ok(owner
+        .delete(&format!(
+            "/api/recurring/event/{series}?deleteScope=this_and_future&occurrenceDate={date}"
+        ))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.dto()));
+    assert_eq!(answer.action, RecurringDeleteAction::DeleteFuture);
+    assert_eq!(starts(&mut owner).await, [start]);
+}
+
+#[tokio::test]
+async fn changing_all_that_is_left_of_a_series_replaces_it() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let series = weekly_series(&mut owner, &calendar).await.id.0;
+    let (start, end) = (on("03-16", "11"), on("03-16", "12"));
+    let own = detach(&mut owner, &series, &on("03-16", "09"), &start, &end).await;
+    let request = edit_request(
+        "this_and_future",
+        Some(SERIES_START),
+        times(&on("03-02", "13"), &on("03-02", "14")),
+    );
+    let half = edit(&mut owner, &series, &request).await;
+
+    let left = row_snapshot(&app.db, "calendar_event", &series).await;
+    assert_eq!(left, None, "no series without an occurrence stays behind");
+    assert_eq!(half.parent_event_id, None);
+    assert_eq!(parent_of(&app, &own.id.0).await, Some(half.id.0.clone()));
+    let days = ["03-02", "03-09", "03-16", "03-23", "03-30"];
+    let listed = days.map(|day| on(day, if day == "03-16" { "11" } else { "13" }));
+    assert_eq!(starts(&mut owner).await, listed);
+    assert_eq!(
+        reminders(&app, &half.id.0).await,
+        [("2099-03-02T12:50:00.000Z".to_owned(), None, None)],
+        "its reminder comes along"
+    );
+
+    let path = format!("/api/recurring/event/{series}");
+    ok(owner
+        .put(&path, to_json(&request))
+        .await
+        .expect_error(409, "Conflict", JUST_CHANGED));
+    assert_eq!(
+        starts(&mut owner).await,
+        listed,
+        "a retry stores nothing more"
+    );
+}
+
+#[tokio::test]
+async fn occurrences_with_rows_of_their_own_move_calendar_with_their_series() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let work = calendar_id(&mut owner, "Work").await;
+    let family = calendar_id(&mut owner, "Family").await;
+    let personal = calendar_id(&mut owner, "Personal").await;
+    let series = weekly_series(&mut owner, &work).await.id.0;
+    let mut rows = Vec::new();
+    for day in ["03-09", "03-16"] {
+        let (start, end) = (on(day, "11"), on(day, "12"));
+        let row = detach(&mut owner, &series, &on(day, "09"), &start, &end).await;
+        rows.push(row.id.0);
+    }
+    // The user put this one elsewhere on purpose.
+    ok(owner
+        .put(
+            &format!("/api/events/{}", rows[1]),
+            json!({"calendarId": personal}),
+        )
+        .await
+        .expect_status(200));
+    let calendar_of = async |id: &str| {
+        sqlx::query_scalar::<_, String>("SELECT calendar_id FROM calendar_event WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.db)
+            .await
+            .expect("calendar")
+    };
+    let moves = [
+        (
+            Method::PUT,
+            format!("/api/recurring/event/{series}"),
+            json!({"editScope": "all", "updates": {"calendarId": family}}),
+            &family,
+        ),
+        (
+            Method::PUT,
+            format!("/api/events/{series}"),
+            json!({"calendarId": work}),
+            &work,
+        ),
+        (
+            Method::POST,
+            "/api/events/bulk".to_owned(),
+            json!({"action": "move", "eventIds": [series], "targetCalendarId": family}),
+            &family,
+        ),
+    ];
+    for (method, path, body, target) in moves {
+        let answer = if method == Method::PUT {
+            owner.put(&path, body).await
+        } else {
+            owner.post(&path, body).await
+        };
+        ok(answer.expect_status(200));
+        assert_eq!(&calendar_of(&series).await, target, "{path}");
+        assert_eq!(&calendar_of(&rows[0]).await, target, "{path}");
+        assert_eq!(calendar_of(&rows[1]).await, personal, "{path}");
+    }
 }

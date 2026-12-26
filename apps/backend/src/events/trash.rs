@@ -14,6 +14,7 @@ use solace_api_types::events::{
     Event, ParticipantInput, ParticipantStatus, TrashedEvent, TrashedEventList,
 };
 
+use super::recurrence::zoned_rule;
 use super::{participants, queries, view};
 use crate::auth::guard::RouteUser;
 use crate::calendars::queries as calendars;
@@ -359,9 +360,15 @@ pub async fn restore(state: &AppState, user: &RouteUser, id: &str) -> Result<Eve
     let now = Value::String(instant::iso(instant::now()).0);
     for event in &mut events {
         let keep_category = text(event, "category_id").is_some_and(|id| kept.contains(id));
+        let zoned = text(event, "recurrence")
+            .zip(text(event, "timezone"))
+            .map(|(rule, zone)| (rule.to_owned(), zone.to_owned()));
         if let Some(row) = event.as_object_mut() {
             row.insert("calendar_id".into(), Value::String(target.id.clone()));
             row.insert("updated_at".into(), now.clone());
+            if let Some((rule, zone)) = zoned {
+                row.insert("recurrence".into(), Value::String(zoned_rule(rule, &zone)));
+            }
             if !keep_category {
                 row.insert("category_id".into(), Value::Null);
             }

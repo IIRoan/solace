@@ -353,6 +353,14 @@ describe("shiftRecurrenceRule", () => {
       expect(occurrences(moved, "2027-02-27")).toEqual(["2027-02-27"]);
     });
 
+    it("counts only the occurrences the old half did not have", () => {
+      const before = rule({ byWeekDay: [1], count: 5 });
+      const moved = shiftRecurrenceRule(before, at("2027-01-18"), at("2027-01-19"), at("2027-01-04")) ?? "";
+      expect(occurrences(moved, "2027-01-19")).toEqual(["2027-01-19", "2027-01-26", "2027-02-02"]);
+      const whole = shiftRecurrenceRule(before, at("2027-01-04"), at("2027-01-05")) ?? "";
+      expect(occurrences(whole, "2027-01-05")).toHaveLength(5);
+    });
+
     it("leaves the rule alone when the half begins on the day the series names", () => {
       const before = rule({ frequency: "monthly", until: "2027-05-28T23:59:59.000Z" });
       expect(shiftRecurrenceRule(before, at("2027-03-31"), at("2027-03-31"), at("2027-01-31"))).toBe(before);
