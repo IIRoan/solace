@@ -38,15 +38,16 @@ export function getTrustedAuthResultsHeader(
 type AuthClause = { method: string; result: string; properties: Map<string, string> };
 
 /** White space, a comment, a separator or a word, whose quoted parts may hold any of them. */
-const AUTH_TOKEN = /\s+|\((?:[^()\\]|\\[\s\S])*\)|;|(?:"(?:[^"\\]|\\[\s\S])*"|[^\s();"\\])+/y;
+const AUTH_TOKEN = /^(?:\s+|\((?:[^()\\]|\\[\s\S])*\)|;|(?:"(?:[^"\\]|\\[\s\S])*"|[^\s();"\\])+)/;
 
 /** The checks of one header (RFC 8601); a header that does not parse to its end says nothing. */
 function readAuthClauses(header: string): AuthClause[] {
   const segments: string[][] = [[]];
-  AUTH_TOKEN.lastIndex = 0;
-  while (AUTH_TOKEN.lastIndex < header.length) {
-    const token = AUTH_TOKEN.exec(header)?.[0];
+  let rest = header;
+  while (rest) {
+    const token = AUTH_TOKEN.exec(rest)?.[0];
     if (!token) return [];
+    rest = rest.slice(token.length);
     if (token === ";") segments.push([]);
     else if (!/^[\s(]/.test(token)) segments.at(-1)?.push(token);
   }
