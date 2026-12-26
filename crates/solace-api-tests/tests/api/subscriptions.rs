@@ -2608,6 +2608,14 @@ async fn an_unreadable_event_neither_stops_a_feed_nor_deletes_what_was_stored() 
             vec!["Moved", "Named", "Weekly"],
         ),
         (
+            vec![
+                "UID:untitled@example.com\r\nSUMMARY:Named",
+                "UID:rule@example.com\r\nSUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY",
+                "UID:rule@example.com\r\nRECURRENCE-ID:soon\r\nSUMMARY:Moved",
+            ],
+            vec!["Moved", "Named", "Weekly"],
+        ),
+        (
             vec!["UID:untitled@example.com\r\nSUMMARY:Named"],
             vec!["Named"],
         ),
