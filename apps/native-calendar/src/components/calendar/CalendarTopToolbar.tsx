@@ -27,6 +27,7 @@ interface StageToggle {
 interface ListsToolbarActions {
   hold: StageToggle;
   done: StageToggle;
+  onOpenSearch: () => void;
   onOpenSettings: () => void;
 }
 
@@ -67,11 +68,24 @@ export function CalendarTopToolbar({
           <Text
             style={[styles.titleText, styles.listsTitle]}
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.6}
             maxFontSizeMultiplier={1.4}
             accessibilityRole="header"
           >
             Lists
           </Text>
+          <Pressable
+            onPress={lists.onOpenSearch}
+            style={({ pressed }) => [
+              styles.iconButton,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Search your lists"
+          >
+            <Feather name="search" size={21} color={theme.colors.foreground} />
+          </Pressable>
           {(["hold", "done"] as const).map((stage) => (
             <StageToggleButton
               key={stage}

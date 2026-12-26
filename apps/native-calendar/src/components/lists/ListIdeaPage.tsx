@@ -210,14 +210,14 @@ export function ListMorePage({ id, onClose }: { id: string; onClose: () => void 
   );
 }
 
-/** One idea opened in the drawer: its picture or date ticket, quick actions, then a tab for each part of its kind. */
-export function ListIdeaPage({ id, onClose }: { id: string; onClose: () => void }) {
+/** One idea opened in the drawer: its picture or date ticket, quick actions, then a tab for each part of its kind; `onBack` returns to the search it was found in. */
+export function ListIdeaPage({ id, onClose, onBack }: { id: string; onClose: () => void; onBack?: () => void }) {
   const { ideas, remove, stepEpisode } = useNativeListIdeas();
   const idea = ideas.data?.find((candidate) => candidate.id === id);
 
-  if (idea?.content) return <IdeaSpotlight id={id} content={idea.content} onStep={(delta) => stepEpisode(id, delta)} onClose={onClose} />;
+  if (idea?.content) return <IdeaSpotlight id={id} content={idea.content} onStep={(delta) => stepEpisode(id, delta)} onClose={onClose} onBack={onBack} />;
   return (
-    <SheetSubPage title="Idea">
+    <SheetSubPage title="Idea" backLabel={onBack && "Back to search"}>
       {!idea ? (
         <SheetCenteredState loading={ideas.isPending} message={ideas.isPending ? "Loading…" : "This idea is gone."} />
       ) : (
@@ -1090,11 +1090,13 @@ function IdeaSpotlight({
   content,
   onStep,
   onClose,
+  onBack,
 }: {
   id: string;
   content: ListItemContent;
   onStep: EpisodeStep;
   onClose: () => void;
+  onBack?: () => void;
 }) {
   const openDateEvent = useNativeListEventSheet();
   const schedule = () => openDateEvent(id, content);
@@ -1205,7 +1207,14 @@ function IdeaSpotlight({
           {content.title}
         </Text>
       </Animated.View>
-      <FloatingButton icon="chevron-down" label="Close" onPress={onClose} style={styles.closeButton} styles={styles} theme={theme} />
+      <FloatingButton
+        icon={onBack ? "chevron-left" : "chevron-down"}
+        label={onBack ? "Back to search" : "Close"}
+        onPress={onBack ?? onClose}
+        style={styles.closeButton}
+        styles={styles}
+        theme={theme}
+      />
       <FloatingButton
         icon="more-horizontal"
         label="More"

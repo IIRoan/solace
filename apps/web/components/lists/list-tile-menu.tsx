@@ -25,6 +25,12 @@ import {
 
 type Save = (content: ListItemContent) => void;
 
+export type TileActions = {
+  onOpen: (id: string) => void;
+  onSave: (id: string, content: ListItemContent) => void;
+  onDelete: (idea: ListIdea) => void;
+};
+
 function isListStage(value: string): value is ListStage {
   return (LIST_STAGES as readonly string[]).includes(value);
 }

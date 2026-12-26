@@ -8,7 +8,6 @@ import {
   listSectionOf,
   type ListHideableStage,
   type ListIdea,
-  type ListItemContent,
   type ListSection,
   type ListStage,
 } from "@workspace/calendar-core";
@@ -19,8 +18,9 @@ import { cn } from "@workspace/ui/lib/utils";
 
 import { type ListsState, type useListIdeas } from "@/hooks/use-lists";
 
+import { BoardSearchButton, BoardSearchField, FoundIdeas, useBoardSearch, type BoardSearch } from "./board-search";
 import { ListTile } from "./list-tile";
-import { ListTileMenu } from "./list-tile-menu";
+import { ListTileMenu, type TileActions } from "./list-tile-menu";
 import { BOARD_DROP_ANIMATION, useBoardDrag } from "./use-board-drag";
 import { useStageRails } from "./use-stage-rails";
 
@@ -30,12 +30,6 @@ const EMPTY_COLUMN: Record<ListStage, string> = {
   doing: "Nothing in progress.",
   hold: "Nothing paused.",
   done: "Nothing finished yet.",
-};
-
-type TileActions = {
-  onOpen: (id: string) => void;
-  onSave: (id: string, content: ListItemContent) => void;
-  onDelete: (idea: ListIdea) => void;
 };
 
 /** A tile that can be dragged to another stage; while dragged it stays behind as a faint gap. */
@@ -175,7 +169,39 @@ function HideStageButton({ stage, hidden, count, onToggle }: { stage: ListHideab
   );
 }
 
-/** The five stages side by side, with tiles dragged between them; Ideas, the biggest pile, is a two-column mosaic. */
+/** The board's title and what hides its stages, or the search field in their place. */
+function BoardHeader({
+  sectionLabel,
+  ready,
+  search,
+  count,
+  children,
+}: {
+  sectionLabel: string | null;
+  ready: boolean;
+  search: BoardSearch;
+  count: number;
+  children: React.ReactNode;
+}) {
+  const searching = search.text !== null;
+  const searchLabel = sectionLabel ? `Search ${sectionLabel}` : "Search your lists";
+  return (
+    <header className="flex shrink-0 flex-wrap items-baseline gap-x-2.5 px-6 pt-5 pb-3">
+      <h1 className={searching ? "sr-only" : "text-[26px] leading-8 font-[650] text-foreground"}>{sectionLabel ?? "Lists"}</h1>
+      {!ready ? null : searching ? (
+        <BoardSearchField search={search} label={searchLabel} />
+      ) : (
+        <>
+          <span className="text-[14px] text-muted-foreground tabular-nums">{count === 1 ? "1 idea" : `${count} ideas`}</span>
+          <div className="ml-auto flex items-center gap-1 self-center max-md:order-last max-md:-ml-3 max-md:w-full">{children}</div>
+        </>
+      )}
+      {ready ? <BoardSearchButton search={search} label={searchLabel} /> : null}
+    </header>
+  );
+}
+
+/** The five stages side by side, with tiles dragged between them; Ideas, the biggest pile, is a two-column mosaic. A search gathers what it finds in their place. */
 export function ListsBoard({
   state,
   ideas,
@@ -185,6 +211,7 @@ export function ListsBoard({
   update,
   onOpen,
   onDelete,
+  onShowAll,
   onRetry,
   className,
 }: {
@@ -196,11 +223,14 @@ export function ListsBoard({
   update: Pick<ReturnType<typeof useListIdeas>["update"], "mutate">;
   onOpen: (id: string) => void;
   onDelete: (idea: ListIdea) => void;
+  onShowAll: () => void;
   onRetry: () => void;
   className?: string;
 }) {
   const { groups, boardRef, active, activeId, justDropped, context } = useBoardDrag(ideas, kind, sections, update);
   const sheetRef = useRef<HTMLElement>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
+  const search = useBoardSearch(ideas, kind, sections, areaRef);
   const reducedMotion = usePrefersReducedMotion();
   const open = (id: string) => {
     if (!justDropped()) onOpen(id);
@@ -208,25 +238,18 @@ export function ListsBoard({
   const actions: TileActions = { onOpen: open, onSave: (id, content) => update.mutate({ id, content }), onDelete };
   const { hidden, shown, slots, columns, toggle } = useStageRails(sheetRef, boardRef);
   const count = shown.reduce((total, stage) => total + groups[stage].length, 0);
+  const sectionLabel = kind ? listSectionOf(sections, kind).label : null;
   return (
     <section
       ref={sheetRef}
       aria-label="Lists board"
-      className={cn("flex min-h-0 min-w-0 flex-1 flex-col rounded-sheet bg-card max-md:rounded-t-[30px] max-md:rounded-b-none", className)}
+      className={cn("flex min-h-0 min-w-0 flex-1 flex-col rounded-sheet bg-card max-md:rounded-t-[30px] max-md:rounded-b-none", search.text !== null && "max-md:min-h-dvh", className)}
     >
-      <header className="flex shrink-0 flex-wrap items-baseline gap-x-2.5 px-6 pt-5 pb-3">
-        <h1 className="text-[26px] leading-8 font-[650] text-foreground">{kind ? listSectionOf(sections, kind).label : "Lists"}</h1>
-        {state === "ready" ? (
-          <>
-            <span className="text-[14px] text-muted-foreground tabular-nums">{count === 1 ? "1 idea" : `${count} ideas`}</span>
-            <div className="ml-auto flex gap-1 self-center">
-              {(["hold", "done"] as const).map((stage) => (
-                <HideStageButton key={stage} stage={stage} hidden={hidden(stage)} count={groups[stage].length} onToggle={() => toggle(stage)} />
-              ))}
-            </div>
-          </>
-        ) : null}
-      </header>
+      <BoardHeader sectionLabel={sectionLabel} ready={state === "ready"} search={search} count={count}>
+        {(["hold", "done"] as const).map((stage) => (
+          <HideStageButton key={stage} stage={stage} hidden={hidden(stage)} count={groups[stage].length} onToggle={() => toggle(stage)} />
+        ))}
+      </BoardHeader>
       {state === "unavailable" ? <BoardStatus>Lists aren&apos;t turned on for this account.</BoardStatus> : null}
       {state === "error" ? (
         <BoardStatus>
@@ -238,28 +261,32 @@ export function ListsBoard({
       ) : null}
       {state === "ready" ? (
         <DndContext {...context}>
-          <div className="@container min-h-0 flex-1 overflow-auto overscroll-contain px-6 pb-6 [scrollbar-width:thin]">
-            <div ref={boardRef} style={{ "--board-columns": columns } as React.CSSProperties} className="grid grid-cols-(--board-columns) gap-4 @max-[560px]:grid-cols-1">
-              {slots.map((slot) =>
-                "rails" in slot ? (
-                  <div key="rails" className="flex flex-col gap-2">
-                    {slot.rails.map((stage) => (
-                      <StageRail key={stage} stage={stage} count={groups[stage].length} onShow={() => toggle(stage)} />
-                    ))}
-                  </div>
-                ) : (
-                  <BoardColumn
-                    key={slot.stage}
-                    stage={slot.stage}
-                    ideas={groups[slot.stage]}
-                    draggingId={activeId}
-                    selectedId={selectedId}
-                    sections={sections}
-                    actions={actions}
-                  />
-                ),
-              )}
-            </div>
+          <div ref={areaRef} className="@container min-h-0 flex-1 overflow-auto overscroll-contain px-6 pb-6 [scrollbar-width:thin]">
+            {search.query ? (
+              <FoundIdeas search={search} sectionLabel={sectionLabel} sections={sections} selectedId={selectedId} actions={actions} onShowAll={onShowAll} />
+            ) : (
+              <div ref={boardRef} style={{ "--board-columns": columns } as React.CSSProperties} className="grid grid-cols-(--board-columns) gap-4 @max-[560px]:grid-cols-1">
+                {slots.map((slot) =>
+                  "rails" in slot ? (
+                    <div key="rails" className="flex flex-col gap-2">
+                      {slot.rails.map((stage) => (
+                        <StageRail key={stage} stage={stage} count={groups[stage].length} onShow={() => toggle(stage)} />
+                      ))}
+                    </div>
+                  ) : (
+                    <BoardColumn
+                      key={slot.stage}
+                      stage={slot.stage}
+                      ideas={groups[slot.stage]}
+                      draggingId={activeId}
+                      selectedId={selectedId}
+                      sections={sections}
+                      actions={actions}
+                    />
+                  ),
+                )}
+              </div>
+            )}
           </div>
           <DragOverlay dropAnimation={reducedMotion ? null : BOARD_DROP_ANIMATION}>
             {active ? <LiftedTile idea={active} sections={sections} /> : null}
