@@ -19,6 +19,9 @@ jest.mock("@/lib/mail/mail-sender-key", () => ({
   decryptEncryptedMessage: () => mockDecrypt(),
   hasSavedExternalSigner: async () => true,
 }));
+jest.mock("@/lib/mail/mail-crypto", () => ({
+  decryptMailMessage: async (_id: string, armored: string) => ({ plaintext: armored.includes("abc") ? "Opened text" : null }),
+}));
 jest.mock("@/lib/mail/use-mail", () => ({
   useMailRuntime: () => ({ data: { mailboxes: [], session: {}, client: { downloadBlob: mockDownload } } }),
   useMailMessage: () => ({
@@ -264,4 +267,16 @@ it("offers calendar parts in the order of the message, so both apps read the sam
     await jest.advanceTimersByTimeAsync(100);
   });
   expect(container.querySelector("output")?.dataset.calendars).toBe("part,file");
+});
+
+it("opens an encrypted message inside the text of a mail in place", async () => {
+  mockMessage = {
+    id: "synthetic-message",
+    textBody: [{ partId: "1", type: "text/plain" }],
+    bodyValues: { 1: { value: "Hello\n-----BEGIN PGP MESSAGE-----\n\nabc\n-----END PGP MESSAGE-----\nList footer" } },
+    bodyStructure: { type: "text/plain" },
+  };
+  await open(null);
+  await act(async () => jest.advanceTimersByTimeAsync(100));
+  expect(container.textContent).toContain("Hello\nOpened text\nList footer");
 });

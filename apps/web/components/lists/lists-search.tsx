@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { Check, ChevronDown, Link2, Plus, Search } from "lucide-react";
+import { Check, ChevronDown, Link2, Plus } from "lucide-react";
 import {
   BOARD_GAME_GEEK_URL,
   isBoardGameGeekLink,
@@ -361,7 +361,7 @@ export function ListsSearch({
       <Popover open={showing} modal={false} onOpenChange={setOpen}>
         <PopoverAnchor asChild>
           <div ref={anchorRef} data-field className="flex h-11 items-center gap-2 rounded-[12px] bg-muted pr-1 pl-3">
-            <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <Plus aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <input
               value={text}
               onChange={(event) => {
@@ -379,7 +379,7 @@ export function ListsSearch({
               aria-controls={showing ? listboxId : undefined}
               aria-activedescendant={showing && choices[active] ? optionId(active) : undefined}
               autoComplete="off"
-              placeholder="Search or paste a link"
+              placeholder="Add an idea or paste a link"
               maxLength={2048}
               disabled={!lists.enabled}
               className="h-full min-w-0 flex-1 border-0 bg-transparent text-[14.5px] text-foreground placeholder:text-muted-foreground max-md:text-base"

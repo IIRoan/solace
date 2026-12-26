@@ -59,7 +59,7 @@ export type CalendarShortcutActions = {
 };
 
 /** Letters type text in fields, and jump between items in selects, open menus and dialogs; Shift only reaches symbols such as ? on any layout. */
-function isShortcutBlocked(event: KeyboardEvent) {
+export function isShortcutBlocked(event: KeyboardEvent) {
   if (
     event.defaultPrevented ||
     event.metaKey ||

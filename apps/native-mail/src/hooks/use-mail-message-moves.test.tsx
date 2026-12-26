@@ -22,7 +22,7 @@ const mockResolveArchive = jest.fn<Promise<string>, []>();
 jest.mock("react-native", () => ({ Alert: { alert: jest.fn() } }));
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
 jest.mock("expo-web-browser", () => ({}));
-jest.mock("@workspace/native-core/providers/AuthProvider", () => ({}));
+jest.mock("@workspace/native-core/providers/AuthProvider", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
 jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({}));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: mockToast }) }));
 jest.mock("@workspace/native-core/lib/constants", () => ({ CALENDAR_SCHEME: "solace" }));

@@ -28,7 +28,10 @@ import {
   listGameStore,
   addListIngredient,
   addListStep,
+  findListIdeas,
   groupListIdeas,
+  listIdeaMention,
+  markListMatches,
   isBoardGameGeekLink,
   isListLink,
   listContentFromPreview,
@@ -259,6 +262,75 @@ describe("searching titles", () => {
     });
     expect(listContentFromSearchResult(game)).toMatchObject({ kind: "play", title: "Harbour Lights" });
     expect(listContentFromSearchResult(game).anime).toBeUndefined();
+  });
+});
+
+describe("finding a saved idea", () => {
+  const at = "2026-12-01T10:00:00.000Z";
+  const saved = [
+    idea("dinner", at, content({
+      kind: "date", title: "Dinner by the harbour", note: "Ask Robin about the starters", place: { name: "Café Zilver", area: "Example City" }, todos: [{ text: "Book a table", done: false }],
+    })),
+    idea("film", at, content({ title: "Night Train", note: "A detective starring in her own case hunts zombies.", source: { url: "https://example.com/1", englishTitle: "The Last Carriage" } })),
+    idea("game", at, content({ kind: "play", stage: "done", title: "Star Harvest", source: { url: "https://example.com/2", site: "BoardGameGeek", mediaType: "2–4 players", year: 2019 } })),
+    idea("pokemon", at, content({ kind: "play", title: "Pokémon Example" })),
+    idea("curry", at, content({ kind: "cook", title: "Weeknight curry", ingredients: [{ name: "Coconut milk", have: false }], steps: ["Simmer for ten minutes."] })),
+    idea("sealed", at, null),
+  ];
+  const found = (text: string) => findListIdeas(saved, null, DEFAULT_LIST_SECTIONS, text).map(({ id }) => id);
+
+  it("looks through titles and everything else an idea says", () => {
+    expect(found("harbour")).toEqual(["dinner"]);
+    expect(found("zilver")).toEqual(["dinner"]);
+    expect(found("book")).toEqual(["dinner"]);
+    expect(found("last carriage")).toEqual(["film"]);
+    expect(found("zombie")).toEqual(["film"]);
+    expect(found("board 2019")).toEqual(["game"]);
+    expect(found("board game")).toEqual(["game"]);
+    expect(found("coconut")).toEqual(["curry"]);
+    expect(found("simmer")).toEqual(["curry"]);
+  });
+
+  it("needs every word typed, in any order and with or without accents, capitals and spaces", () => {
+    expect(found("robin DINNER")).toEqual(["dinner"]);
+    expect(found("dinner coconut")).toEqual([]);
+    expect(found("pokemon")).toEqual(["pokemon"]);
+    expect(found("cafe")).toEqual(["dinner"]);
+    expect(found("starharvest")).toEqual(["game"]);
+    expect(found("rvest")).toEqual(["game"]);
+  });
+
+  it("puts ideas named so first and keeps a short word from matching half a description", () => {
+    expect(found("star")).toEqual(["game"]);
+    expect(findListIdeas([idea("note", at, content({ title: "Other", note: "One star" })), ...saved], null, DEFAULT_LIST_SECTIONS, "star").map(({ id }) => id)).toEqual(["game", "note"]);
+  });
+
+  it("says where an idea not named so holds the words, starting just before them", () => {
+    const mention = (id: string, text: string) => {
+      const match = saved.find((candidate) => candidate.id === id)?.content;
+      return match ? listIdeaMention(match, text) : null;
+    };
+    expect(mention("dinner", "harbour")).toBeNull();
+    expect(mention("dinner", "zilver")).toEqual({ label: "Place", text: "Café Zilver, Example City" });
+    expect(mention("dinner", "dinner table")).toEqual({ label: "To do", text: "Book a table" });
+    expect(mention("game", "board game")).toEqual({ label: "Details", text: "BoardGameGeek · 2019 · 2–4 players" });
+    expect(mention("film", "zombies")).toEqual({ label: "Description", text: "…own case hunts zombies." });
+    expect(listIdeaMention(content({ title: "Walk", note: "Map: https://example.com/one-long-unbroken-address/harbour for tonight" }), "harbour")?.text).toBe("…https://example.com/one-long-unbroken-address/harbour for tonight");
+    expect(mention("film", "nothing")).toBeNull();
+  });
+
+  it("marks what was typed in a title or text, accents and joined names included", () => {
+    const marked = (text: string, query: string) => markListMatches(text, query).map((piece, index) => (index % 2 ? `[${piece}]` : piece)).join("");
+    expect(marked("Café Zilver", "cafe zil")).toBe("[Café] [Zil]ver");
+    expect(marked("Star Harvest", "rvest")).toBe("Star Ha[rvest]");
+    expect(marked("Star Harvest", "s")).toBe("[S]tar Harvest");
+    expect(marked("8 BoardGameGeek · 2019", "board game")).toBe("8 [BoardGame]Geek · 2019");
+    expect(marked("Night Train", "")).toBe("Night Train");
+  });
+
+  it("finds nothing until a word is typed, and never an idea that does not open", () => {
+    expect(found(" ! ")).toEqual([]);
+    expect(found("sealed")).toEqual([]);
   });
 });
 

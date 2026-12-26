@@ -49,6 +49,14 @@ async function openPopulatedBoard(page: Page) {
   await waitForWorkspace(page);
   const board = page.getByRole("region", { name: "Lists board" });
   for (const title of ideas) await expect(board.getByText(title, { exact: true })).toBeVisible();
+  await board.getByRole("button", { name: "Search your lists", exact: true }).click();
+  const search = board.getByRole("textbox", { name: "Search your lists", exact: true });
+  await search.fill("picnic");
+  const found = board.getByRole("list", { name: "Found ideas" }).getByRole("listitem");
+  await expect(found).toHaveCount(1);
+  await expect(found).toContainText("Playwright picnic");
+  await search.press("Escape");
+  for (const title of ideas) await expect(board.getByText(title, { exact: true })).toBeVisible();
   await button(page, "Lists settings").click();
   await expect(button(page, "Stop sharing")).toBeVisible();
 }
@@ -98,7 +106,10 @@ test("shared section edits merge after a conflict without downloading unchanged 
     expect(await refresh.json()).toMatchObject({ ids: known.map(({ id }) => id), items: [] });
 
     for (const member of [page, peer]) {
+      const reloaded = member.waitForRequest((request) => request.url() === sync && request.method() === "POST");
       await openPopulatedBoard(member);
+      const { known: kept } = (await reloaded).postDataJSON() as { known: typeof known };
+      expect(kept.map(({ id }) => id).sort()).toEqual(known.map(({ id }) => id).sort());
       await expect(section(member, "Playwright films")).toBeVisible();
       await expect(section(member, "Playwright recipes")).toBeVisible();
     }

@@ -17,7 +17,7 @@ use solace_server::telemetry::redact_pii;
 use time::PrimitiveDateTime;
 
 use crate::apns::{self, Apns, Device, Notification};
-use crate::jobs::{self, Job, MAX_ATTEMPTS, PushDevice};
+use crate::jobs::{self, Job, PushDevice};
 use crate::reminder;
 use crate::retention;
 use crate::schedule;
@@ -114,6 +114,11 @@ impl Worker {
         }
     }
 
+    /// Both channels are set up; without one its jobs would be skipped for good.
+    pub fn can_deliver(&self) -> bool {
+        self.mailer.is_some() && self.apns.is_some()
+    }
+
     pub fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
     }
@@ -205,14 +210,15 @@ impl Worker {
     }
 
     async fn dispatch(&self, job: &Job) -> Result<(), Undelivered> {
-        if job.kind() == "event_reminder"
-            && !TEST_EVENT_IDS.contains(&job.event_id())
-            && !jobs::reminder_current(&self.db, job).await?
-        {
-            jobs::mark_skipped(&self.db, &job.id).await?;
-            return Err(Undelivered::Skipped);
+        let mut upcoming = false;
+        if job.kind() == "event_reminder" && !TEST_EVENT_IDS.contains(&job.event_id()) {
+            let Some(starts_later) = jobs::reminder_upcoming(&self.db, job).await? else {
+                jobs::mark_skipped(&self.db, &job.id).await?;
+                return Err(Undelivered::Skipped);
+            };
+            upcoming = starts_later;
         }
-        if job.attempts >= MAX_ATTEMPTS {
+        if job.out_of_attempts(upcoming) {
             return self.skip(job, "max delivery attempts exceeded").await;
         }
         match job.channel.as_str() {
@@ -227,7 +233,7 @@ impl Worker {
         if job.channel == "push"
             && job.payload.email_fallback
             && jobs::delivered_devices(&self.db, &job.id).await?.is_empty()
-            && jobs::reminder_current(&self.db, job).await?
+            && jobs::reminder_upcoming(&self.db, job).await?.is_some()
         {
             let mut tx = self.db.begin().await?;
             jobs::mark_skipped(&mut *tx, &job.id).await?;
@@ -250,7 +256,9 @@ impl Worker {
         if reminder.user_email.is_empty() {
             return Err(Undelivered::Failed("user email is required".into()));
         }
-        let minutes = job.minutes_before();
+        // What is left now, rounded up: a late or retried mail must not repeat the lead it was scheduled with.
+        let minutes =
+            (reminder.start.as_second() - Timestamp::now().as_second() + 59).div_euclid(60);
         let content = reminder::content(&reminder, minutes, event_id, &self.settings);
         let message = reminder::message(&content, &mailer.config.from);
         let id = match mailer::send(
@@ -266,6 +274,14 @@ impl Worker {
             Err(MailerError::RecipientRefused) => {
                 return self
                     .skip(job, "the mail server refused the recipient")
+                    .await;
+            }
+            Err(MailerError::Unanswered) if job.attempts >= jobs::MAX_ATTEMPTS => {
+                return self
+                    .skip(
+                        job,
+                        "the mail server never answered, so it may have gone out",
+                    )
                     .await;
             }
             Err(error) => {
@@ -317,21 +333,23 @@ impl Worker {
                 notification
             }
             "event_reminder" => {
-                let (title, lead) = if event_id.is_empty() || test {
-                    (String::new(), String::new())
+                let now = Timestamp::now().as_second();
+                if event_id.is_empty() || test {
+                    apns::event_reminder(event_id, "", "", now)
                 } else {
                     let reminder = jobs::load_reminder(&self.db, event_id, &job.user_id).await?;
-                    let lead =
-                        jobs::load_lead(&self.db, event_id, &job.user_id, job.minutes_before())
-                            .await?;
-                    (reminder.encrypted_title, lead)
-                };
-                // The scheduled instant, not now: a late or retried push must not show the event later than it starts.
-                let due_at = job
-                    .payload
-                    .due_at
-                    .unwrap_or_else(|| jiff::Timestamp::now().as_second());
-                apns::event_reminder(event_id, &title, &lead, due_at)
+                    let minutes = job.minutes_before();
+                    let start = reminder.start.as_second();
+                    // The extension would show an all-day event's midnight, and "Starting now" for a zero lead however late.
+                    let lead = if reminder.all_day || (minutes == 0 && now >= start + 60) {
+                        String::new()
+                    } else {
+                        jobs::load_lead(&self.db, event_id, &job.user_id, minutes).await?
+                    };
+                    // Counted back from the start, which the extension shows as this plus the lead, however late the push is.
+                    let due_at = start - minutes * 60;
+                    apns::event_reminder(event_id, &reminder.encrypted_title, &lead, due_at)
+                }
             }
             _ => return self.skip(job, "unknown kind").await,
         };
@@ -340,37 +358,40 @@ impl Worker {
         let mut sent = 0;
         for device in &devices {
             match self.send_to_device(apns, device, &notification).await {
-                Ok(()) => {
+                Ok(true) => {
                     jobs::record_push_delivery(&self.db, &job.id, &device.token_hash).await?;
                     sent += 1;
                 }
+                Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(bundle = %device.bundle_id, environment = %device.environment, error = %redact_pii(&error.to_string()), "APNs delivery failed");
                     last_error = Some(error);
                 }
             }
         }
-        if sent < devices.len() {
+        if let Some(error) = last_error {
             tracing::warn!(
                 kind,
                 sent,
                 devices = devices.len(),
                 "Push only partly delivered"
             );
-            return Err(Undelivered::Failed(last_error.unwrap_or_else(|| {
-                format!("APNs delivered to {sent}/{} devices", devices.len())
-            })));
+            return Err(Undelivered::Failed(error));
+        }
+        if sent == 0 && delivered.is_empty() {
+            return self.skip(job, "no device takes pushes any more").await;
         }
         tracing::info!(kind, sent, "Push delivered");
         Ok(())
     }
 
+    /// False when APNs refused the device for good, which deletes it: the app registers again when it opens.
     async fn send_to_device(
         &self,
         apns: &Apns,
         device: &PushDevice,
         notification: &Notification,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let target = Device {
             token: &device.token,
             bundle_id: &device.bundle_id,
@@ -380,11 +401,12 @@ impl Worker {
             .send_preferring(&target, notification)
             .await
             .map_err(|error| error.to_string())?;
-        if delivery.unregistered {
+        if delivery.gone {
+            tracing::info!(bundle = %device.bundle_id, reason = %delivery.reason, "APNs refused the device for good");
             if let Err(error) = jobs::delete_push_device(&self.db, &device.token_hash).await {
-                tracing::warn!(error = %redact_pii(&error.to_string()), "Failed to delete an unregistered device");
+                tracing::warn!(error = %redact_pii(&error.to_string()), "Failed to delete a device APNs refused");
             }
-            return Err("APNs rejected an unregistered token".into());
+            return Ok(false);
         }
         if delivery.status >= 400 {
             return Err(match delivery.reason.as_str() {
@@ -399,7 +421,7 @@ impl Worker {
             tracing::warn!(error = %redact_pii(&error.to_string()), "Failed to store the device's APNs environment");
         }
         tracing::info!(kind = notification.kind.as_str(), %environment, status = delivery.status, bundle = %device.bundle_id, "APNs accepted push");
-        Ok(())
+        Ok(true)
     }
 
     /// The hourly cleanup; a run still going when the next is due makes that one skip.
@@ -513,10 +535,11 @@ impl Worker {
         let mut last_error = None;
         for device in &devices {
             match self.send_to_device(apns, device, &notification).await {
-                Ok(()) => {
+                Ok(true) => {
                     sent += 1;
                     tracing::info!(bundle = %device.bundle_id, "Test push accepted");
                 }
+                Ok(false) => last_error = Some("APNs refused the device for good".into()),
                 Err(error) => last_error = Some(error),
             }
         }
@@ -541,6 +564,8 @@ pub async fn send_test_email(settings: &Settings, recipient: &str) -> Result<(),
         all_day: false,
         user_email: recipient.into(),
         timezone: "Europe/Amsterdam".into(),
+        event_timezone: "Europe/Amsterdam".into(),
+        time_format: "24h".into(),
     };
     let content = reminder::content(&sample, 30, "manual-test-event", settings);
     let mut message = reminder::message(&content, &config.from);

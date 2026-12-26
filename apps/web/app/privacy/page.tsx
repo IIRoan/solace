@@ -279,7 +279,8 @@ export default function PrivacyPage() {
             caches. Device encryption keys are removed only after Solace confirms
             that the password-protected key backup holds them. An optional on-device search index is
             encrypted; Solace does not persist its query cache as a separate
-            unencrypted store.
+            unencrypted store. Lists ideas kept on your device stay encrypted
+            and are deleted when you sign out.
           </p>
           <p className="mt-3">
             Notifications are optional and can be changed in app preferences or
@@ -583,12 +584,13 @@ function PrivacySubprocessors() {
         GitHub; Solace does not send it any account data.
       </p>
       <p className="mt-3">
-        Lists searches while you type: when you pause, the text in its search
-        field goes to IMDb, MyAnimeList, Steam, IGDB and BoardGameGeek through
-        Solace, also when you are writing an idea of your own. Place search
-        sends your query and the principal city of your time zone to Apple Maps;
-        map previews send the selected coordinates. Where-to-watch lookups send
-        the title and your chosen country to JustWatch. These providers see
+        When you add to Lists, Solace searches while you type: when you pause,
+        the text in the add field goes to IMDb, MyAnimeList, Steam, IGDB and
+        BoardGameGeek through Solace, also when you are writing an idea of your
+        own. Searching the ideas you already saved happens on your device. Place
+        search sends your query and the principal city of your time zone to Apple
+        Maps; map previews send the selected coordinates. Where-to-watch lookups
+        send the title and your chosen country to JustWatch. These providers see
         Solace&apos;s requests; Solace does not store or log those searches.
       </p>
     </section>

@@ -20,6 +20,7 @@ async fn mailer_uses_the_configured_private_gate() {
         .unwrap();
     let worker = Worker::new(db, settings);
     let mailer = worker.mailer.as_ref().unwrap();
+    assert!(!worker.can_deliver(), "APNs is not set up");
     assert_eq!(
         mailer
             .gate
@@ -134,7 +135,7 @@ async fn accepted_devices_are_not_retried_and_never_trigger_fallback() {
     })
     .await;
     worker.apns = Some(apns);
-    for _ in 0..MAX_ATTEMPTS {
+    for _ in 0..jobs::MAX_ATTEMPTS {
         worker.tick().await;
         exec(
             &worker.db,
@@ -164,11 +165,16 @@ async fn accepted_devices_are_not_retried_and_never_trigger_fallback() {
     );
 }
 
-/// One tick with a due reminder email whose recipient Stalwart refuses with `reply`: the job's status and attempts.
-async fn refused_reminder_email(reply: &'static str) -> (String, i32) {
+/// `delivered` for a mail server that never answers the send.
+const SILENT: &str = "silent";
+
+/// Gives `worker` a mailer whose server answers `reply` for the recipient.
+async fn answer_mail(
+    worker: &mut Worker,
+    delivered: &'static str,
+    reply: &'static str,
+) -> solace_server::integrations::stalwart::fake::FakeStalwart {
     use solace_server::integrations::stalwart::fake::{FakeStalwart, Reply};
-    let (_scratch, mut worker) = offline_worker().await;
-    due_reminder(&worker.db).await;
     let fake = FakeStalwart::start(move |request| {
         if request.path == "/jmap/session" {
             return Reply::json(json!({"primaryAccounts": {"urn:ietf:params:jmap:mail": "acc"}}));
@@ -179,11 +185,12 @@ async fn refused_reminder_email(reply: &'static str) -> (String, i32) {
                 ["Identity/get", {"list": [{"id": "i", "email": "noreply@solace.test"}]}, "i"],
             ]}));
         }
+        assert_ne!(delivered, SILENT, "a panic drops the connection");
         Reply::json(json!({"methodResponses": [
             ["Email/set", {"created": {"draft1": {"id": "e1"}}}, "c1"],
             ["EmailSubmission/set", {"created": {"s1": {"id": "sub1", "undoStatus": "final"}}}, "c2"],
             ["Email/set", {"destroyed": ["e1"]}, "c2"],
-            ["EmailSubmission/get", {"list": [{"id": "sub1", "deliveryStatus": {"ann@solace.test": {"delivered": "no", "smtpReply": reply}}}]}, "c3"],
+            ["EmailSubmission/get", {"list": [{"id": "sub1", "deliveryStatus": {"ann@solace.test": {"delivered": delivered, "smtpReply": reply}}}]}, "c3"],
         ]}))
     })
     .await;
@@ -197,6 +204,14 @@ async fn refused_reminder_email(reply: &'static str) -> (String, i32) {
         },
         gate: fake.gate.clone(),
     });
+    fake
+}
+
+/// One tick with a due reminder email whose recipient Stalwart refuses with `reply`: the job's status and attempts.
+async fn refused_reminder_email(reply: &'static str) -> (String, i32) {
+    let (_scratch, mut worker) = offline_worker().await;
+    due_reminder(&worker.db).await;
+    let _fake = answer_mail(&mut worker, "no", reply).await;
     worker.tick().await;
     sqlx::query_as("SELECT status, attempts FROM notification_job")
         .fetch_one(&worker.db)
@@ -210,6 +225,151 @@ async fn a_reminder_email_is_retried_only_while_its_recipient_may_be_accepted() 
     assert_eq!(gone, ("skipped".into(), 1));
     let limited = refused_reminder_email("452 4.4.5 Rate limit exceeded, try again later.").await;
     assert_eq!(limited, ("pending".into(), 1));
+}
+
+/// The status of the due reminder's email job after its eighth attempt, once `event` changed its event.
+async fn status_after_eight_attempts(
+    event: &'static str,
+    delivered: &'static str,
+    reply: &'static str,
+) -> String {
+    let (_scratch, mut worker) = offline_worker().await;
+    due_reminder(&worker.db).await;
+    exec(&worker.db, event).await;
+    schedule::claim_due(&worker.db, utc_now()).await.unwrap();
+    exec(&worker.db, "UPDATE notification_job SET attempts = 7").await;
+    let _fake = answer_mail(&mut worker, delivered, reply).await;
+    worker.tick().await;
+    sqlx::query_scalar("SELECT status FROM notification_job")
+        .fetch_one(&worker.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn after_eight_attempts_only_a_mail_that_was_not_sent_is_retried_until_the_start() {
+    const LIMITED: &str = "452 4.4.5 Rate limit exceeded, try again later.";
+    let upcoming = "SELECT 1";
+    // Made ten minutes ago for an event that started since, so its one-day lead had already passed.
+    let under_way = "WITH started AS (UPDATE calendar_event SET start = timezone('UTC', NOW()) - interval '5 minutes')
+         UPDATE event_notification SET minutes_before = 1440";
+    for (event, delivered, status) in [
+        (upcoming, "no", "pending"),
+        (upcoming, SILENT, "skipped"),
+        (under_way, "no", "skipped"),
+    ] {
+        assert_eq!(
+            status_after_eight_attempts(event, delivered, LIMITED).await,
+            status,
+            "{event} {delivered}"
+        );
+    }
+}
+
+/// What one tick mails for the due reminder once `event` changed its event.
+async fn mailed_after(event: &'static str) -> String {
+    let (_scratch, mut worker) = offline_worker().await;
+    due_reminder(&worker.db).await;
+    exec(&worker.db, event).await;
+    let fake = answer_mail(&mut worker, "queued", "250 2.1.5 Queued").await;
+    worker.tick().await;
+    fake.requests()
+        .iter()
+        .map(|request| request.body.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn reminder_mail_says_how_long_is_left_and_stops_when_the_event_is_over() {
+    let soon = mailed_after(
+        "UPDATE calendar_event SET start = timezone('UTC', NOW()) + interval '9 minutes'",
+    )
+    .await;
+    assert!(soon.contains("Your event starts in 9 minutes"), "{soon}");
+    let under_way = mailed_after(
+        "UPDATE calendar_event SET start = timezone('UTC', NOW()) - interval '20 minutes'",
+    )
+    .await;
+    assert!(under_way.contains("Your event has started"), "{under_way}");
+    let over = mailed_after(
+        r#"UPDATE calendar_event SET start = timezone('UTC', NOW()) - interval '2 hours', "end" = timezone('UTC', NOW()) - interval '1 hour'"#,
+    )
+    .await;
+    assert_eq!(over, "");
+}
+
+/// The push one tick sends for the due reminder, its lead sealed, once `event` changed its event.
+async fn pushed_after(event: &'static str) -> Value {
+    use solace_server::integrations::stalwart::fake::Reply;
+    let (_scratch, mut worker) = offline_worker().await;
+    due_reminder(&worker.db).await;
+    exec(
+        &worker.db,
+        "UPDATE event_notification SET encrypted_lead = 'sealed'",
+    )
+    .await;
+    exec(&worker.db, event).await;
+    exec(&worker.db, "INSERT INTO push_device (id, user_id, platform, bundle_id, environment, token, token_hash, updated_at) VALUES ('d1','u1','ios','onl.solace.calendar','production','tok','h1',NOW())").await;
+    let (fake, apns) = crate::apns::tests::apns_answering(|_| Reply::status(200)).await;
+    worker.apns = Some(apns);
+    worker.tick().await;
+    fake.requests()[0].json()
+}
+
+#[tokio::test]
+async fn a_push_counts_back_from_the_start_and_names_no_midnight() {
+    let overdue = pushed_after(
+        "UPDATE calendar_event SET start = to_timestamp(floor(extract(epoch FROM NOW())) + 540) AT TIME ZONE 'UTC'",
+    )
+    .await;
+    assert_eq!(overdue["encl"], "sealed");
+    let start = overdue["due"].as_i64().unwrap() + 15 * 60;
+    let away = start - Timestamp::now().as_second();
+    assert!((480..=540).contains(&away), "{away} s until the start");
+    let all_day = pushed_after("UPDATE calendar_event SET all_day = TRUE").await;
+    assert_eq!(all_day.get("encl"), None);
+    assert_eq!(
+        all_day["aps"]["alert"]["body"],
+        "You have an upcoming event"
+    );
+}
+
+#[tokio::test]
+async fn a_device_apple_refuses_for_good_is_removed_and_the_email_goes_out_at_once() {
+    use solace_server::integrations::stalwart::fake::Reply;
+    for reason in ["BadDeviceToken", "DeviceTokenNotForTopic"] {
+        let (_scratch, mut worker) = offline_worker().await;
+        due_reminder(&worker.db).await;
+        exec(&worker.db, "INSERT INTO push_device (id, user_id, platform, bundle_id, environment, token, token_hash, updated_at) VALUES ('d1','u1','ios','onl.solace.calendar','production','tok','h1',NOW())").await;
+        exec(&worker.db, "INSERT INTO mail_directory_entry (id,user_id,email,local_part,domain,stalwart_account_id,stalwart_domain_id,public_key_armored,public_key_fingerprint,updated_at) VALUES ('m1','u1','ann@solace.test','ann','solace.test','a','d','k','f',NOW())").await;
+        let (_fake, apns) = crate::apns::tests::apns_answering(move |_| {
+            Reply::status_json(400, json!({"reason": reason}))
+        })
+        .await;
+        worker.apns = Some(apns);
+        let mail = answer_mail(&mut worker, "queued", "250 2.1.5 Queued").await;
+        worker.tick().await;
+        let devices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM push_device")
+            .fetch_one(&worker.db)
+            .await
+            .unwrap();
+        assert_eq!(devices, 0, "{reason}");
+        assert!(!mail.requests().is_empty(), "{reason}");
+        let mut statuses: Vec<_> = jobs_of(&worker.db)
+            .await
+            .into_iter()
+            .map(|job| (job.0, job.1))
+            .collect();
+        statuses.sort();
+        assert_eq!(
+            statuses,
+            [
+                ("email".into(), "sent".into()),
+                ("push".into(), "skipped".into())
+            ],
+            "{reason}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -264,19 +424,28 @@ async fn a_removed_or_replaced_schedule_cancels_retries_and_fallback() {
     due_reminder(&worker.db).await;
     schedule::claim_due(&worker.db, utc_now()).await.unwrap();
     let job = jobs::claim_pending(&worker.db, 1).await.unwrap().remove(0);
-    assert!(jobs::reminder_current(&worker.db, &job).await.unwrap());
+    assert_eq!(
+        jobs::reminder_upcoming(&worker.db, &job).await.unwrap(),
+        Some(true)
+    );
     exec(
         &worker.db,
         "UPDATE event_notification SET notification_time = notification_time + interval '1 minute'",
     )
     .await;
-    assert!(!jobs::reminder_current(&worker.db, &job).await.unwrap());
+    assert_eq!(
+        jobs::reminder_upcoming(&worker.db, &job).await.unwrap(),
+        None
+    );
     assert!(matches!(
         worker.dispatch(&job).await,
         Err(Undelivered::Skipped)
     ));
     exec(&worker.db, "DELETE FROM event_notification").await;
-    assert!(!jobs::reminder_current(&worker.db, &job).await.unwrap());
+    assert_eq!(
+        jobs::reminder_upcoming(&worker.db, &job).await.unwrap(),
+        None
+    );
     assert_eq!(jobs_of(&worker.db).await.len(), 1);
 }
 
