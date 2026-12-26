@@ -10,13 +10,14 @@ import { calendarApiService } from "@workspace/native-core/lib/api";
 import { authClient, clearAuthSessionCache, readAuthSessionCache } from "@workspace/native-core/lib/auth-client";
 import { getAuthCapabilities } from "@workspace/native-core/lib/auth-capabilities";
 import { getSessionCookie, readSessionTokenFromJar, waitForSessionCookie } from "@workspace/native-core/lib/session-cookie";
-import { signInWithBrowserPasskey } from "@workspace/native-core/lib/passkey-browser-bridge";
+import { registerBrowserPasskey, signInWithBrowserPasskey } from "@workspace/native-core/lib/passkey-browser-bridge";
 import { unregisterNativePushDevice } from "@workspace/native-core/lib/push-notifications";
 import { clearNotificationExtensionSecrets } from "@workspace/native-core/lib/notification-extension-store";
 import {
   getFallbackSessionToken,
   setFallbackSessionToken,
 } from "@workspace/native-core/lib/session-token-fallback";
+import { triggerPasskeyStepUpRequired } from "@workspace/native-core/lib/passkey-step-up-required";
 import { triggerSessionClear } from "@workspace/native-core/lib/session-clear";
 import { AuthProvider, useAuth } from "./AuthProvider";
 import { queryClient } from "./QueryProvider";
@@ -65,6 +66,7 @@ jest.mock("@workspace/native-core/lib/auth-client", () => ({
       email: jest.fn(),
     },
     signOut: jest.fn(),
+    revokeSession: jest.fn(),
     passkey: {
       addPasskey: jest.fn(),
     },
@@ -1261,6 +1263,32 @@ describe("AuthProvider", () => {
     });
 
     expect(getAuth().isAuthenticated).toBe(true);
+  });
+
+  it("replaces its session with the passkey-verified one after adding a passkey", async () => {
+    mockGetAuthCapabilities.mockReturnValue({
+      supportsPasskeys: true,
+      passkeyMode: "browser-bridge",
+      passkeyMessage: null,
+    });
+    mockGetSession.mockResolvedValue(createAuthResult());
+    jest.mocked(authClient.revokeSession).mockResolvedValue({ data: { status: true }, error: null });
+    await renderProvider();
+    expect(getAuth().isAuthenticated).toBe(true);
+
+    const verified = createSessionData();
+    verified.session.token = "verified-token";
+    jest.mocked(registerBrowserPasskey).mockImplementation(async () => {
+      // The passkey exists before the app has the session that proves it.
+      act(() => triggerPasskeyStepUpRequired());
+      expect(getAuth().requiresPasskeyStepUp).toBe(false);
+      return verified;
+    });
+    await act(() => getAuth().registerPasskey());
+
+    expect(getAuth().session?.token).toBe("verified-token");
+    expect(getAuth().isAuthenticated).toBe(true);
+    expect(authClient.revokeSession).toHaveBeenCalledWith({ token: "session-token" });
   });
 
   it("keeps the password session when passkey verification is cancelled", async () => {

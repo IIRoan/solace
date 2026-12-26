@@ -1,3 +1,4 @@
+import * as z from "@workspace/calendar-core/zod";
 import { authClient } from "@/lib/auth-client";
 import {
   buildNativePasskeyCallbackURL,
@@ -23,9 +24,48 @@ export type NativePasskeyBridgeActionResult =
   | { status: "error"; message: string };
 
 type AuthClientFetchResult = {
-  data: { token?: string; user?: { id?: string } } | null;
+  data: { token?: string } | null;
   error: { message?: string } | null;
 };
+
+const bridgeAccountSchema = z.object({ id: z.string(), email: z.string() });
+
+/** The account an app's hand-off token belongs to; asking neither uses the token up nor signs this browser in. */
+export async function fetchBridgeAccount(token: string) {
+  const { data, error } = (await authClient.$fetch("/passkey-bridge/account", {
+    method: "POST",
+    body: { token },
+    throw: false,
+  })) as { data: unknown; error: { message?: string } | null };
+  if (!data) {
+    throw new Error(error?.message ?? "Unable to start passkey verification.");
+  }
+  return bridgeAccountSchema.parse(data);
+}
+
+/** Hands this browser's new session back to the app that opened the page. */
+async function handSessionToApp(
+  callbackURL: string,
+  outcome: { passkeyRegistered: true } | { passkeyVerified: true },
+): Promise<NativePasskeyBridgeActionResult> {
+  const { data, error } = (await authClient.$fetch("/one-time-token/generate", {
+    method: "GET",
+    throw: false,
+  })) as AuthClientFetchResult;
+  if (!data?.token) {
+    return {
+      status: "error",
+      message: error?.message ?? "Unable to return to the app. Try again.",
+    };
+  }
+  return {
+    status: "redirect",
+    url: buildNativePasskeyCallbackURL(callbackURL, {
+      oneTimeToken: data.token,
+      ...outcome,
+    }),
+  };
+}
 
 function resolvePasskeyClientError(
   error: unknown,
@@ -113,21 +153,20 @@ export async function runNativePasskeyBridgeAction(
         };
       }
 
-      const registration = await authClient.passkey.addPasskey({
-        name: input.passkeyName,
-        authenticatorAttachment: "platform",
-      });
+      const registration = await authClient.passkey
+        .addPasskey({
+          name: input.passkeyName,
+          authenticatorAttachment: "platform",
+        })
+        .catch((error: unknown) => ({ error }));
 
       if (registration.error) {
+        // Only the app's own session is left when no passkey was made.
+        await authClient.signOut().catch(() => undefined);
         return resolvePasskeyClientError(registration.error, input);
       }
 
-      return {
-        status: "redirect",
-        url: buildNativePasskeyCallbackURL(input.callbackURL, {
-          passkeyRegistered: true,
-        }),
-      };
+      return handSessionToApp(input.callbackURL, { passkeyRegistered: true });
     }
 
     if (!input.bridgeToken) {
@@ -138,21 +177,7 @@ export async function runNativePasskeyBridgeAction(
       };
     }
 
-    const bridgeSession = (await authClient.$fetch("/one-time-token/verify", {
-      method: "POST",
-      body: { token: input.bridgeToken },
-      throw: false,
-    })) as AuthClientFetchResult;
-
-    if (!bridgeSession.data) {
-      return {
-        status: "error",
-        message:
-          bridgeSession.error?.message ??
-          "Unable to start passkey verification.",
-      };
-    }
-
+    const bridgeAccount = await fetchBridgeAccount(input.bridgeToken);
     const signInResult = await authClient.signIn.passkey();
 
     if (signInResult.error) {
@@ -160,32 +185,11 @@ export async function runNativePasskeyBridgeAction(
     }
 
     // A hand-off token for one account must never come back as a session for whoever owns the passkey.
-    const bridgeUserId = bridgeSession.data.user?.id;
-    if (!bridgeUserId || signInResult.data.user.id !== bridgeUserId) {
+    if (signInResult.data.user.id !== bridgeAccount.id) {
       return { status: "error", message: input.failureMessage };
     }
 
-    const tokenResult = (await authClient.$fetch("/one-time-token/generate", {
-      method: "GET",
-      throw: false,
-    })) as AuthClientFetchResult;
-
-    if (!tokenResult.data?.token) {
-      return {
-        status: "error",
-        message:
-          tokenResult.error?.message ??
-          "Unable to finish passkey verification.",
-      };
-    }
-
-    return {
-      status: "redirect",
-      url: buildNativePasskeyCallbackURL(input.callbackURL, {
-        oneTimeToken: tokenResult.data.token,
-        passkeyVerified: true,
-      }),
-    };
+    return handSessionToApp(input.callbackURL, { passkeyVerified: true });
   } catch (caughtError) {
     return resolvePasskeyClientError(caughtError, input);
   }

@@ -8,6 +8,7 @@ use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use solace_api_types::auth::OneTimeToken;
 
@@ -70,6 +71,25 @@ pub async fn generate(State(state): State<AppState>, headers: HeaderMap) -> Resp
     }
     .await;
     hooks::with_cookies(outcome, cookies)
+}
+
+/// Names the account a token belongs to, without using the token up or signing the browser in.
+pub async fn account(State(state): State<AppState>, AuthBody(body): AuthBody) -> Response {
+    let outcome = async {
+        let body: VerifyBody = validate(&VERIFY, body.as_ref(), "body")?;
+        let token = store::find_verification(&state.db, &identifier(&body.token))
+            .await?
+            .ok_or_else(|| bad_request("Invalid token"))?
+            .value;
+        match store::find_session_with_user(&state.db, &token).await? {
+            Some((session, Some(user))) if session.expires_at >= instant::now() => {
+                Ok(json(&json!({"id": user.id, "email": user.email})))
+            }
+            _ => Err(bad_request("Session not found")),
+        }
+    }
+    .await;
+    hooks::with_cookies(outcome, Vec::new())
 }
 
 pub async fn verify(

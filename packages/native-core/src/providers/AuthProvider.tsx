@@ -284,6 +284,8 @@ export function AuthProvider({
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
   const pendingAuthPasswordRef = useRef<string | null>(null);
   const sessionLoadIdRef = useRef(0);
+  /** Until the app has the browser's session, its own one lacks the step-up a first passkey asks for. */
+  const isAddingPasskeyRef = useRef(false);
   const hasLiveSessionRef = useRef(false);
   const authCapabilities = useMemo(() => {
     const passkeyBridgeBaseUrl = resolvePasskeyBridgeBaseUrl();
@@ -542,6 +544,7 @@ export function AuthProvider({
 
   useEffect(() => {
     registerPasskeyStepUpRequired(() => {
+      if (isAddingPasskeyRef.current) return;
       dispatch({ type: "step-up", required: true });
     });
     return () => {
@@ -975,15 +978,29 @@ export function AuthProvider({
     }
 
     if (authCapabilities.passkeyMode === "browser-bridge") {
-      await registerBrowserPasskey(
-        authClient,
-        getDefaultPasskeyName(Platform.OS),
-      );
+      const replacedToken = session?.token;
+      isAddingPasskeyRef.current = true;
+      try {
+        const verified = await registerBrowserPasskey(
+          authClient,
+          getDefaultPasskeyName(Platform.OS),
+        );
+        // A session check still under way asked about the session replaced here.
+        sessionLoadIdRef.current += 1;
+        await finalizeAuthenticatedSession(verified, "Passkey setup");
+      } finally {
+        isAddingPasskeyRef.current = false;
+      }
+      if (replacedToken) {
+        await authClient
+          .revokeSession({ token: replacedToken })
+          .catch(() => undefined);
+      }
       return;
     }
 
     throw new Error("Unable to finish passkey setup.");
-  }, [authCapabilities]);
+  }, [authCapabilities, finalizeAuthenticatedSession, session?.token]);
 
   const deletePasskey = useCallback(async (id: string) => {
     await deleteStoredPasskey(authClient, id);

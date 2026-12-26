@@ -7,7 +7,7 @@ import {
   signInWithBrowserPasskey,
 } from "./passkey-browser-bridge";
 import type { PasskeyRouteClient } from "./passkey-auth";
-import { persistRenewedSessionCookie } from "./session-cookie";
+import { persistRenewedSessionCookie, rememberSessionTokenFromJar } from "./session-cookie";
 
 const mockLog = jest.fn();
 jest.mock("@workspace/logger", () => ({
@@ -24,6 +24,7 @@ jest.mock("expo-linking", () => ({
 jest.mock("./session-cookie", () => ({
   getSessionCookie: () => "better-auth.session_token=fixture-token",
   persistRenewedSessionCookie: jest.fn(async () => undefined),
+  rememberSessionTokenFromJar: jest.fn(async () => undefined),
 }));
 
 function createNoopSubscription() {
@@ -166,17 +167,18 @@ describe("passkey browser bridge", () => {
     expect(received?.get("set-cookie")).toContain("fixture-signed");
   });
 
-  it("registers a passkey through the browser bridge", async () => {
+  it("takes over the browser's session after it registered a passkey", async () => {
+    const session = { session: { token: "verified-token" }, user: { id: "user-1" } };
     const routeClient = createRouteClient([
-      {
-        data: { token: "setup-ott" },
-        error: null,
-      },
+      { data: { token: "setup-ott" }, error: null },
+      { data: session, error: null },
+      { data: { ok: true }, error: null },
     ]);
+    jest.mocked(rememberSessionTokenFromJar).mockClear();
 
     const openAuthSessionAsync = jest.fn(async () => ({
       type: "success",
-      url: "solace://settings?passkeyRegistered=1",
+      url: "solace://settings?oneTimeToken=back-ott&passkeyRegistered=1",
     }));
 
     await expect(
@@ -186,9 +188,16 @@ describe("passkey browser bridge", () => {
         addUrlListener: jest.fn(() => createNoopSubscription()),
         openAuthSessionAsync,
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual(session);
 
-    expect(JSON.stringify(mockLog.mock.calls)).not.toMatch(/This device|setup-ott|solace:\/\/settings/);
+    expect(routeClient.$fetch.mock.calls.map(([path, options]) => [path, options.body])).toEqual([
+      ["/one-time-token/generate", undefined],
+      ["/one-time-token/verify", { token: "back-ott" }],
+      ["/passkey-bridge/complete-step-up", {}],
+    ]);
+    expect(rememberSessionTokenFromJar).toHaveBeenCalledTimes(1);
+
+    expect(JSON.stringify(mockLog.mock.calls)).not.toMatch(/This device|setup-ott|back-ott|solace:\/\/settings/);
     expect(routeClient.$fetch).toHaveBeenCalledWith(
       "/one-time-token/generate",
       {

@@ -2,7 +2,11 @@ import * as Linking from "expo-linking";
 import { createLogger } from "@workspace/logger";
 import type { PasskeyRouteClient } from "./passkey-auth";
 import { AUTH_SIGN_IN_ROUTE, SETTINGS_ROUTE } from "./auth-routing";
-import { getSessionCookie, persistRenewedSessionCookie } from "./session-cookie";
+import {
+  getSessionCookie,
+  persistRenewedSessionCookie,
+  rememberSessionTokenFromJar,
+} from "./session-cookie";
 import { API_BASE_URL, APP_BASE_URL } from "./constants";
 
 export type BrowserPasskeyMode = "sign-in" | "register";
@@ -163,17 +167,17 @@ export async function signInWithBrowserPasskey(
     );
   }
 
-  const verified = await verifyOneTimeToken(client, parsed.oneTimeToken);
-  await completePasskeyStepUpCookie(client);
+  const verified = await takeBrowserSession(client, parsed.oneTimeToken);
   log.ok("Browser passkey verification completed");
   return verified;
 }
 
+/** Resolves to the passkey-verified session that replaces the app's own. */
 export async function registerBrowserPasskey(
   client: PasskeyRouteClient,
   passkeyName: string,
   dependencies = getDefaultDependencies(),
-): Promise<void> {
+): Promise<unknown> {
   if (!isPasskeyBridgeOriginSecure(dependencies.appBaseUrl)) {
     const message = getInsecurePasskeyBridgeMessage(dependencies.appBaseUrl);
     log.error("Refusing insecure passkey registration bridge");
@@ -215,13 +219,15 @@ export async function registerBrowserPasskey(
     throw new Error(parsed.error);
   }
 
-  if (!parsed.passkeyRegistered) {
+  if (!parsed.passkeyRegistered || !parsed.oneTimeToken) {
     throw new Error(
       "Passkey setup did not finish correctly. Please try again.",
     );
   }
 
+  const session = await takeBrowserSession(client, parsed.oneTimeToken);
   log.ok("Browser passkey registration completed");
+  return session;
 }
 
 function getDefaultDependencies(): BrowserPasskeyDependencies {
@@ -234,7 +240,10 @@ function getDefaultDependencies(): BrowserPasskeyDependencies {
       }),
     openAuthSessionAsync: async (startUrl: string, callbackUrl: string) => {
       const Browser = await import("expo-web-browser");
-      return Browser.openAuthSessionAsync(startUrl, callbackUrl);
+      // Safari keeps none of the bridge's cookies, so the session lives in the app alone.
+      return Browser.openAuthSessionAsync(startUrl, callbackUrl, {
+        preferEphemeralSession: true,
+      });
     },
   };
 }
@@ -368,6 +377,17 @@ async function completePasskeyStepUpCookie(
       result.error?.message ?? "Unable to finish passkey verification.",
     );
   }
+}
+
+/** Makes the browser's session, passkey step-up included, the app's own. */
+async function takeBrowserSession(
+  client: PasskeyRouteClient,
+  oneTimeToken: string,
+): Promise<unknown> {
+  const verified = await verifyOneTimeToken(client, oneTimeToken);
+  await completePasskeyStepUpCookie(client);
+  await rememberSessionTokenFromJar();
+  return verified;
 }
 
 async function verifyOneTimeToken(
