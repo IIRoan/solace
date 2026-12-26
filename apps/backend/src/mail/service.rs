@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use axum::http::StatusCode;
 use regex_lite::Regex;
 use sea_orm::{DbErr, SqlErr, TransactionTrait};
-use sha2::{Digest, Sha256};
 use solace_api_types::mail::{
     MailAccessToken, MailAccountId, MailAccountStatus, MailBootstrapRequest, MailConfig,
     MailDirectoryKey, MailKeySource, MailKeyTrust, MailOAuthConfig, MailServerLimits, MailSignup,
@@ -24,6 +23,8 @@ use crate::http::zod::js_trim;
 use crate::instant;
 use crate::integrations::stalwart::admin::{Admin, AdminError, managed_marker};
 use crate::integrations::stalwart::limits;
+use crate::push_devices::token_hash;
+use crate::riftbound::cache::TtlCache;
 use crate::state::AppState;
 use crate::telemetry;
 
@@ -37,7 +38,7 @@ const REFUSED_TOKENS_KEPT: usize = 10_000;
 pub struct MailCache {
     tokens: Mutex<TokenCache>,
     bridge_passwords: Mutex<HashSet<String>>,
-    refused: Mutex<HashMap<[u8; 32], Instant>>,
+    refused: TtlCache<()>,
     limits: tokio::sync::Mutex<Option<(Instant, Option<MailServerLimits>)>>,
     oauth_redirect: tokio::sync::OnceCell<()>,
     pub(super) maintenance_slots: tokio::sync::Semaphore,
@@ -49,7 +50,10 @@ impl Default for MailCache {
         Self {
             tokens: Mutex::default(),
             bridge_passwords: Mutex::default(),
-            refused: Mutex::default(),
+            refused: TtlCache::new(
+                Duration::from_secs(DEFAULT_TOKEN_LIFETIME_SECONDS),
+                REFUSED_TOKENS_KEPT,
+            ),
             limits: tokio::sync::Mutex::default(),
             oauth_redirect: tokio::sync::OnceCell::new(),
             maintenance_slots: tokio::sync::Semaphore::new(1),
@@ -201,30 +205,11 @@ pub async fn invalidate_rejected_access_token(state: &AppState, user_id: &str, r
 
 /// Remembers a bearer Stalwart refused, as a hash and for as long as one can live, so it is not tried there again.
 pub fn remember_refused_token(state: &AppState, token: &str) {
-    let now = Instant::now();
-    let mut refused = state
-        .mail_cache
-        .refused
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    refused.retain(|_, until| *until > now);
-    if refused.len() < REFUSED_TOKENS_KEPT {
-        refused.insert(
-            Sha256::digest(token.as_bytes()).into(),
-            now + Duration::from_secs(DEFAULT_TOKEN_LIFETIME_SECONDS),
-        );
-    }
+    state.mail_cache.refused.insert(token_hash(token), 1, ());
 }
 
 pub fn is_refused_token(state: &AppState, token: &str) -> bool {
-    let hash: [u8; 32] = Sha256::digest(token.as_bytes()).into();
-    state
-        .mail_cache
-        .refused
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&hash)
-        .is_some_and(|until| *until > Instant::now())
+    state.mail_cache.refused.get(&token_hash(token)).is_some()
 }
 
 /// Ends every bearer handed out for the user's mailbox: Stalwart refuses them once the bridge password is set again, even to the same value.
