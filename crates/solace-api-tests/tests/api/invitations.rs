@@ -2309,6 +2309,7 @@ fn version(ics: &str, hour: &str, sequence: u32, stamp: &str) -> String {
 async fn an_older_mail_never_undoes_a_newer_one() {
     let app = TestApp::spawn().await;
     let mut attendee = app.user().await;
+    calendar_id(&mut attendee, "Work").await;
     let guest = attendee.email.clone();
     let uid = format!("versions-{}", hex(6));
     let file = |method: &str| request_ics(&uid, method, "boss@example.com", &guest);
@@ -2333,6 +2334,11 @@ async fn an_older_mail_never_undoes_a_newer_one() {
     assert_eq!(open(&cancelled).await, (0, at("09", false)));
     assert_eq!(open(&moved).await, (1, at("14", false)));
     assert_eq!(open(&first).await, (0, at("14", false)));
+    // This mail changes nothing people see, but a cancellation from before it is still older.
+    let same = version(&file("REQUEST"), "14", 4, tuesday);
+    let late = version(&file("CANCEL"), "14", 3, tuesday);
+    open(&same).await;
+    assert_eq!(open(&late).await, (0, at("14", false)));
 
     let event_id = lookup(&mut attendee, &uid).await.expect("copy").id.0;
     let mut accept = import_request(first, Some(InvitationImportStatus::Accepted));

@@ -102,6 +102,25 @@ pub async fn lock_copies<C: ConnectionTrait>(
     events::lock_series(db, user_id, copies).await
 }
 
+/// Notes which mail a copy was last read from, which is no change of the event itself.
+pub async fn set_version<C: ConnectionTrait>(
+    db: &C,
+    event_id: &str,
+    sequence: i64,
+    stamp: Option<time::PrimitiveDateTime>,
+) -> Result<(), sea_orm::DbErr> {
+    calendar_event::Entity::update_many()
+        .col_expr(
+            calendar_event::Column::InvitationSequence,
+            Expr::value(sequence),
+        )
+        .col_expr(calendar_event::Column::InvitationStamp, Expr::value(stamp))
+        .filter(calendar_event::Column::Id.eq(event_id))
+        .exec(db)
+        .await
+        .map(|_| ())
+}
+
 /// The attendee's own answer on the copy, matching the address case-insensitively.
 pub async fn set_status_by_email<C: ConnectionTrait>(
     db: &C,

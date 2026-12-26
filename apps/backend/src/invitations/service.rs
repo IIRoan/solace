@@ -418,6 +418,7 @@ async fn cancel(state: &AppState, user_id: &str, parsed: &[ParsedEvent]) -> Resu
         // The organizer invited again after this cancellation.
         let Some(event) = named.filter(|event| version_order(&copy, event) != Some(Ordering::Less))
         else {
+            tracing::info!(event_id = %copy.id, "Skipped a cancellation older than its copy");
             continue;
         };
         let mut row: calendar_event::ActiveModel = copy.into();
@@ -685,12 +686,16 @@ async fn change_copy(
 ) -> Result<bool, AppError> {
     let order = version_order(existing, parsed);
     if order == Some(Ordering::Less) {
+        tracing::info!(event_id = %existing.id, "Skipped an invitation mail older than its copy");
         return match options.status {
             Some(_) => Err(AppError::validation(
                 "This invitation was changed since. Answer it from the newest mail about it.",
             )),
             None => Ok(false),
         };
+    }
+    if order != Some(Ordering::Equal) {
+        queries::set_version(db, &existing.id, parsed.sequence, parsed.stamp).await?;
     }
     // Opening the mail again never undoes an answer; only a change by the organizer asks for a new one.
     let answered = existing.calendar_id != target.calendar.id && !changed_since(existing, parsed);
@@ -721,7 +726,6 @@ async fn change_copy(
         } else if apply_encryption {
             data.apply_content(&mut row);
         }
-        apply_version(&mut row, parsed);
         row.calendar_id = Set(target.calendar.id.clone());
         row.stalwart_account_id = Set(target.account_id.map(str::to_owned));
         row.stalwart_calendar_id = Set(target.calendar.stalwart_calendar_id.clone());
