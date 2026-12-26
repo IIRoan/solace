@@ -1,6 +1,7 @@
 import { LIST_STAGES, listSectionIdSchema } from "@workspace/calendar-core";
 
 export const LISTS_SETTINGS_PAGE = "lists-settings";
+export const LISTS_SEARCH_PAGE = "lists-search";
 export const LISTS_COUNTRY_PAGE = "lists-country";
 export const LISTS_NEW_SECTION_PAGE = "lists-section-new";
 const LIST_IDEA_PREFIX = "list-idea:";

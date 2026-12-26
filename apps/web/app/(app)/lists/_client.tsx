@@ -130,6 +130,7 @@ function ListsWorkspace({ lists }: { lists: Lists }) {
             deleteListIdea(lists, idea);
             if (idea.id === selectedId) close();
           }}
+          onShowAll={() => setKind(null)}
           onRetry={lists.retry}
         />
         {beside && detail ? <DetailBeside label={label}>{detail}</DetailBeside> : null}
