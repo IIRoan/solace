@@ -9,6 +9,5 @@ export function useBridgeAccount(token: string | null) {
     queryFn: () => fetchBridgeAccount(token ?? ""),
     enabled: Boolean(token),
     staleTime: Infinity,
-    retry: false,
   });
 }

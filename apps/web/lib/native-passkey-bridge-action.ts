@@ -67,6 +67,25 @@ async function handSessionToApp(
   };
 }
 
+/** Signs this browser in with a hand-off token, the session's passkey step-up included when it has one. */
+async function takeSession(token: string): Promise<AuthClientFetchResult> {
+  const session = (await authClient.$fetch("/one-time-token/verify", {
+    method: "POST",
+    body: { token },
+    throw: false,
+  })) as AuthClientFetchResult;
+  if (session.data) {
+    await authClient
+      .$fetch("/passkey-bridge/complete-step-up", {
+        method: "POST",
+        body: {},
+        throw: false,
+      })
+      .catch(() => undefined);
+  }
+  return session;
+}
+
 function resolvePasskeyClientError(
   error: unknown,
   input: Pick<NativePasskeyBridgeActionInput, "cancelMessage" | "failureMessage">,
@@ -97,6 +116,20 @@ export async function runNativePasskeyBridgeAction(
     return { status: "error", message: webAuthnSupportError };
   }
 
+  // Android opens this page in the user's own browser, which gets back the session it had.
+  const ownSession = (await authClient
+    .$fetch("/one-time-token/generate", { method: "GET", throw: false })
+    .catch(() => null)) as AuthClientFetchResult | null;
+  const result = await runBridge(input);
+  if (ownSession?.data?.token) {
+    await takeSession(ownSession.data.token).catch(() => undefined);
+  }
+  return result;
+}
+
+async function runBridge(
+  input: NativePasskeyBridgeActionInput,
+): Promise<NativePasskeyBridgeActionResult> {
   try {
     if (input.mode === "register") {
       if (!input.bridgeToken) {
@@ -107,11 +140,8 @@ export async function runNativePasskeyBridgeAction(
         };
       }
 
-      const bridgeSession = (await authClient.$fetch("/one-time-token/verify", {
-        method: "POST",
-        body: { token: input.bridgeToken },
-        throw: false,
-      })) as AuthClientFetchResult;
+      // The app's passkey step-up comes along, so adding another passkey passes.
+      const bridgeSession = await takeSession(input.bridgeToken);
 
       if (!bridgeSession.data) {
         return {
@@ -120,15 +150,6 @@ export async function runNativePasskeyBridgeAction(
             bridgeSession.error?.message ?? "Unable to start passkey setup.",
         };
       }
-
-      // The app's passkey step-up comes along, so adding another passkey passes; an account without one has none to take.
-      await authClient
-        .$fetch("/passkey-bridge/complete-step-up", {
-          method: "POST",
-          body: {},
-          throw: false,
-        })
-        .catch(() => undefined);
 
       const freshenRequest = getPasskeyBridgeFreshenRequest("register");
       if (!freshenRequest) {

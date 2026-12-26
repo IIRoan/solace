@@ -378,7 +378,8 @@ export function NativePasskeyBridgeContent() {
           message: result.message,
           callbackUrl: summarizeUrl(callbackURL),
         });
-        setNotice(result.message);
+        // The hand-off token is used up, so another try starts in the app.
+        redirectToApp({ error: result.message });
         return;
       }
 

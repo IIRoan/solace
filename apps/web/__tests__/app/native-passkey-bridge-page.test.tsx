@@ -76,7 +76,7 @@ let bridgeTokenCounter = 0;
 async function renderPage() {
   await act(async () => {
     root.render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <NativePasskeyBridgePage />
       </QueryClientProvider>,
     );

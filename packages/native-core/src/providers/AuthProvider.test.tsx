@@ -1276,13 +1276,15 @@ describe("AuthProvider", () => {
     await renderProvider();
     expect(getAuth().isAuthenticated).toBe(true);
 
-    const verified = createSessionData();
-    verified.session.token = "verified-token";
+    const verified = createAuthResult();
+    verified.data.session.token = "verified-token";
     jest.mocked(registerBrowserPasskey).mockImplementation(async () => {
       // The passkey exists before the app has the session that proves it.
       act(() => triggerPasskeyStepUpRequired());
       expect(getAuth().requiresPasskeyStepUp).toBe(false);
-      return verified;
+      // Read from the server, which also renews the copy an offline start opens.
+      mockGetSession.mockResolvedValue(verified);
+      return { user: { id: verified.data.user.id } };
     });
     await act(() => getAuth().registerPasskey());
 

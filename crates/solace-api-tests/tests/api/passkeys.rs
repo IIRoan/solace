@@ -1042,7 +1042,7 @@ async fn the_native_add_passkey_bridge_carries_the_app_step_up() {
         .await
         .expect_status(200));
 
-    // The app takes the browser's session, step-up included, and ends the one it had.
+    // The app takes the browser's session, step-up included, for one of its own, and ends the other two.
     let replaced = signed_cookie_token(
         &app.env.better_auth_secret,
         native.cookie(&app.session_cookie()).expect("cookie"),
@@ -1060,16 +1060,26 @@ async fn the_native_add_passkey_bridge_carries_the_app_step_up() {
         .post("/api/auth/passkey-bridge/complete-step-up", json!({}))
         .await
         .expect_status(200));
-    ok(native.get("/api/settings").await.expect_status(200));
+    let shared = signed_cookie_token(
+        &app.env.better_auth_secret,
+        native.cookie(&app.session_cookie()).expect("cookie"),
+    );
     ok(native
-        .post("/api/auth/revoke-session", json!({"token": replaced}))
+        .post("/api/auth/passkey-bridge/freshen-session", json!({}))
         .await
         .expect_status(200));
-    ok(native.get("/api/settings").await.expect_status(200));
-    assert_eq!(
+    assert_ne!(
         session_id(&mut native).await,
         session_id(&mut browser).await
     );
+    for ended in [shared, replaced] {
+        ok(native
+            .post("/api/auth/revoke-session", json!({"token": ended}))
+            .await
+            .expect_status(200));
+    }
+    ok(native.get("/api/settings").await.expect_status(200));
+    expect_unauthorized(&ok(browser.get("/api/settings").await));
 
     // A password-only app session hands over no step-up.
     let mut password_app = app.expo("solace");

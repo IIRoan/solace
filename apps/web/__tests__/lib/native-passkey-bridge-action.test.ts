@@ -12,6 +12,14 @@ const mockAuthClient = authClient as unknown as {
 };
 const account = { data: { id: "user-1", email: "avery@solace.test" }, error: null };
 
+/** Answers the first hand-off request as a browser nobody is signed in to. */
+function ownSession(path: unknown) {
+  const asked = mockAuthClient.$fetch.mock.calls.filter(([called]) => called === "/one-time-token/generate");
+  return path === "/one-time-token/generate" && asked.length === 1
+    ? { data: null, error: { message: "Unauthorized" } }
+    : null;
+}
+
 describe("runNativePasskeyBridgeAction", () => {
   beforeEach(() => {
     Object.defineProperty(window, "isSecureContext", {
@@ -61,7 +69,7 @@ describe("runNativePasskeyBridgeAction", () => {
     mockAuthClient.$fetch.mockImplementation(async (path: unknown) =>
       path === "/passkey-bridge/account"
         ? account
-        : { data: { token: "fresh-token" }, error: null },
+        : ownSession(path) ?? { data: { token: "fresh-token" }, error: null },
     );
     mockAuthClient.signIn.passkey.mockResolvedValue({
       data: { session: {}, user: { id: passkeyUser } },
@@ -79,6 +87,7 @@ describe("runNativePasskeyBridgeAction", () => {
 
     expect(result.status).toBe(status);
     expect(mockAuthClient.$fetch.mock.calls.map(([path]) => path)).toEqual([
+      "/one-time-token/generate",
       "/passkey-bridge/account",
       ...(status === "redirect" ? ["/one-time-token/generate"] : []),
     ]);
@@ -112,7 +121,7 @@ describe("runNativePasskeyBridgeAction", () => {
     mockAuthClient.$fetch.mockImplementation(async (path: unknown) =>
       path === "/passkey-bridge/complete-step-up"
         ? { data: null, error: { status: 403, message: "Passkey verification required." } }
-        : { data: { token: "back-token" }, error: null },
+        : ownSession(path) ?? { data: { token: "back-token" }, error: null },
     );
     mockAuthClient.passkey.addPasskey.mockResolvedValue({ data: {}, error: null });
 
@@ -131,6 +140,7 @@ describe("runNativePasskeyBridgeAction", () => {
     });
     expect(mockAuthClient.signOut).not.toHaveBeenCalled();
     expect(mockAuthClient.$fetch.mock.calls.map(([path]) => path)).toEqual([
+      "/one-time-token/generate",
       "/one-time-token/verify",
       "/passkey-bridge/complete-step-up",
       "/passkey-bridge/freshen-session",
@@ -139,7 +149,7 @@ describe("runNativePasskeyBridgeAction", () => {
   });
 
   it("leaves no session in the browser when no passkey was made", async () => {
-    mockAuthClient.$fetch.mockResolvedValue({ data: { ok: true }, error: null });
+    mockAuthClient.$fetch.mockImplementation(async (path: unknown) => ownSession(path) ?? { data: { ok: true }, error: null });
     mockAuthClient.passkey.addPasskey.mockResolvedValue({
       data: null,
       error: Object.assign(new Error("Not allowed"), { name: "NotAllowedError" }),
@@ -156,5 +166,37 @@ describe("runNativePasskeyBridgeAction", () => {
 
     expect(result).toEqual({ status: "cancelled", message: "Passkey setup was cancelled." });
     expect(mockAuthClient.signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["was cancelled", { data: null, error: Object.assign(new Error("Not allowed"), { name: "NotAllowedError" }) }, "cancelled"],
+    ["was added", { data: {}, error: null }, "redirect"],
+  ])("gives a signed-in browser its own session back once the passkey %s", async (_case, registration, status) => {
+    let used: unknown;
+    const steps: string[] = [];
+    mockAuthClient.$fetch.mockImplementation(async (path: unknown, options: unknown) => {
+      steps.push(String(path));
+      if (path === "/one-time-token/verify") used = (options as { body: { token: string } }).body.token;
+      return { data: { token: steps.length === 1 ? "browsers-own" : "back-token" }, error: null };
+    });
+    mockAuthClient.signOut.mockImplementation(async () => { steps.push("sign-out"); });
+    mockAuthClient.passkey.addPasskey.mockResolvedValue(registration);
+
+    const result = await runNativePasskeyBridgeAction({
+      mode: "register",
+      callbackURL: "solace://settings",
+      bridgeToken: "bridge-token",
+      passkeyName: "This device",
+      cancelMessage: "Passkey setup was cancelled.",
+      failureMessage: "Unable to add a passkey.",
+    });
+
+    expect(result.status).toBe(status);
+    expect(used).toBe("browsers-own");
+    expect(steps.slice(-3)).toEqual([
+      status === "cancelled" ? "sign-out" : "/one-time-token/generate",
+      "/one-time-token/verify",
+      "/passkey-bridge/complete-step-up",
+    ]);
   });
 });
