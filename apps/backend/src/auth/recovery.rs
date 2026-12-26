@@ -17,6 +17,7 @@ use crate::e2ee::recovery::{self, Completed, Reset};
 use crate::e2ee::service;
 use crate::http::extract::RequestSchema;
 use crate::http::zod;
+use crate::mail;
 use crate::request_schema;
 use crate::state::AppState;
 
@@ -101,6 +102,7 @@ pub async fn complete(
             .map_err(|_| ApiError::internal())?
         {
             Completed::Done(user) => {
+                mail::service::revoke_access(&state, &user.id).await;
                 recovery::notify_recovered(&state, &user).await;
                 // Every session just ended, this browser's included.
                 Ok(hooks::Reply::new(

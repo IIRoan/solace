@@ -12,12 +12,30 @@ use crate::helpers::{
     Mode, TestApp, TestUser, auth_error, auth_key, count, expect_unauthorized, hex, ok,
     set_cookies_named, signed_cookie_token, wrong_key,
 };
+use crate::mail_support::{access_token, mailbox};
+use crate::recovery_kit::password_envelope;
 
 const INVITE_REQUIRED: &str =
     "An invite is required to create an account. Please use your invite token before signing up.";
 
 fn push_registration(token: &str) -> serde_json::Value {
     json!({"token": token, "platform": "ios", "bundleId": "onl.solace.calendar", "environment": "sandbox"})
+}
+
+/// What Stalwart itself answers a mail token with.
+async fn bearer_status(app: &TestApp, bearer: &str) -> u16 {
+    let mut request = reqwest::Client::new()
+        .get(format!("{}/jmap/session", app.env.stalwart_url))
+        .bearer_auth(bearer);
+    if let Some(key) = &app.env.stalwart_gate_key {
+        request = request.header("X-Solace-Gate", key);
+    }
+    request
+        .send()
+        .await
+        .expect("Stalwart session")
+        .status()
+        .as_u16()
 }
 
 #[tokio::test]
@@ -140,6 +158,42 @@ async fn sign_up_creates_the_user_credential_session_and_accepts_the_invite() {
         approved.is_some(),
         "an accepted invite approves the mailbox"
     );
+}
+
+#[tokio::test]
+async fn a_sign_up_that_cannot_use_its_invite_leaves_no_account() {
+    let app = TestApp::spawn().await;
+    let mut agent = app.anonymous();
+    let token = app.invite_token().await;
+    let email = format!("u{}@{}", hex(6), app.env.mail_domain);
+    ok(agent
+        .post(
+            "/api/account/invite/claim",
+            json!({"token": token, "chosenEmail": email}),
+        )
+        .await
+        .expect_status(200));
+    let trigger = format!("invite_accept_{}", hex(8));
+    sqlx::raw_sql(&format!("CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.token = '{token}' AND NEW.status = 'accepted' THEN RAISE EXCEPTION 'synthetic failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER {trigger} BEFORE UPDATE ON invite FOR EACH ROW EXECUTE FUNCTION {trigger}();")).execute(&app.db).await.expect("trigger");
+    let request = json!({"email": email, "password": auth_key("solace-test-password", &email), "name": "Retry"});
+    ok(agent
+        .post("/api/auth/sign-up/email", request.clone())
+        .await
+        .expect_status(500));
+    let accounts = "SELECT count(*) FROM \"user\" WHERE email = $1";
+    assert_eq!(count(&app.db, accounts, &email).await, 0);
+    sqlx::raw_sql(&format!(
+        "DROP TRIGGER {trigger} ON invite; DROP FUNCTION {trigger}();"
+    ))
+    .execute(&app.db)
+    .await
+    .expect("drop trigger");
+
+    ok(agent
+        .post("/api/auth/sign-up/email", request)
+        .await
+        .expect_status(200));
+    assert_eq!(count(&app.db, accounts, &email).await, 1);
 }
 
 #[tokio::test]
@@ -716,6 +770,49 @@ async fn signing_out_elsewhere_stops_pushes_to_the_other_devices() {
         .expect_status(200));
     assert_eq!(count(&app.db, devices, &user.id).await, 0);
     assert_eq!(count(&app.db, devices, &other.id).await, 1);
+}
+
+/// Every route that ends an account's sessions also ends its pushes and the mail tokens handed out before it.
+#[tokio::test]
+async fn ending_sessions_ends_mail_tokens_and_pushes() {
+    let app = TestApp::spawn().await;
+    let mut owner = mailbox(&app).await;
+    let user = &mut owner.user;
+    let devices = "SELECT count(*) FROM push_device WHERE user_id = $1";
+    let here = format!("push-here-{}", hex(16));
+    let new_password = auth_key(&format!("solace-test-{}", hex(8)), &user.email);
+    let ending = [
+        (
+            "/api/auth/revoke-other-sessions",
+            json!({"pushToken": here}),
+            1,
+        ),
+        (
+            "/api/auth/change-password",
+            json!({"email": user.email, "currentPassword": user.password, "newPassword": new_password, "revokeOtherSessions": true, "pushToken": here, "passwordEnvelope": password_envelope()}),
+            1,
+        ),
+        ("/api/auth/revoke-sessions", json!({}), 0),
+    ];
+    for (path, body, kept) in ending {
+        for token in [here.clone(), format!("push-lost-{}", hex(16))] {
+            ok(user
+                .put("/api/push/devices", push_registration(&token))
+                .await
+                .expect_status(200));
+        }
+        let bearer = access_token(user).await.access_token;
+        assert_eq!(bearer_status(&app, &bearer).await, 200, "{path}");
+
+        ok(user.post(path, body).await.expect_status(200));
+
+        assert_eq!(bearer_status(&app, &bearer).await, 401, "{path}");
+        assert_eq!(count(&app.db, devices, &user.id).await, kept, "{path}");
+        if kept == 1 {
+            let renewed = access_token(user).await.access_token;
+            assert_eq!(bearer_status(&app, &renewed).await, 200, "{path}");
+        }
+    }
 }
 
 /// Someone holding only the password must not be able to sign the owner's devices out.

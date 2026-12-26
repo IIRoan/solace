@@ -51,7 +51,7 @@ async fn create_kit(user: &mut TestUser) -> String {
     key
 }
 
-fn password_envelope() -> Value {
+pub(crate) fn password_envelope() -> Value {
     json!({
         "keyVersion": 2,
         "kdfAlgorithm": "Argon2id",
@@ -762,6 +762,13 @@ async fn completing_a_recovery_resets_the_password_ends_sessions_and_consumes_th
         )
         .await
         .expect_status(200));
+    ok(user
+        .put(
+            "/api/push/devices",
+            json!({"token": format!("push-lost-{}", hex(16)), "platform": "ios", "bundleId": "onl.solace.calendar", "environment": "sandbox"}),
+        )
+        .await
+        .expect_status(200));
     let new_password = format!("solace-test-{}", hex(8));
     let mut agent = app.anonymous();
 
@@ -814,15 +821,10 @@ async fn completing_a_recovery_resets_the_password_ends_sessions_and_consumes_th
     for agent in [&mut user.agent, &mut other_device] {
         expect_unauthorized(&ok(agent.get("/api/settings").await));
     }
-    assert_eq!(
-        count(
-            &app.db,
-            "SELECT count(*) FROM user_recovery_kit WHERE user_id = $1",
-            &user.id
-        )
-        .await,
-        0
-    );
+    for table in ["user_recovery_kit", "push_device"] {
+        let rows = format!("SELECT count(*) FROM {table} WHERE user_id = $1");
+        assert_eq!(count(&app.db, &rows, &user.id).await, 0, "{table}");
+    }
     auth_error(
         &start(&mut agent, &user.email, &key).await,
         401,

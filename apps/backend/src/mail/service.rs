@@ -28,6 +28,7 @@ use crate::telemetry;
 
 const MAIL_TOKEN_EXPIRY_SKEW_MS: i64 = 60_000;
 const SERVER_LIMITS_TTL: Duration = Duration::from_secs(60);
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_TOKEN_LIFETIME_SECONDS: u64 = 3600;
 
 /// Per-process mail state, bounded by the number of users and accounts.
@@ -191,6 +192,35 @@ pub async fn invalidate_rejected_access_token(state: &AppState, user_id: &str, r
         {
             *cached = None;
         }
+    }
+}
+
+/// Ends every bearer handed out for the user's mailbox: Stalwart refuses them once the bridge password is set again, even to the same value.
+pub async fn revoke_access(state: &AppState, user_id: &str) {
+    let revoked = tokio::time::timeout(REVOKE_TIMEOUT, async {
+        let Some(mailbox) = queries::entry_by_user(&state.db, user_id)
+            .await?
+            .filter(|mailbox| !mailbox.stalwart_account_id.is_empty())
+        else {
+            return Ok(());
+        };
+        let secret = bridge::secret(
+            state.config.mail_bridge_hmac_key.as_deref(),
+            user_id,
+            &mailbox.email,
+        )
+        .map_err(AppError::internal)?;
+        Admin::new(state)
+            .set_account_password(&mailbox.stalwart_account_id, &secret)
+            .await
+            .map_err(upstream)
+    })
+    .await
+    .unwrap_or_else(|_| Err(unavailable("Stalwart did not answer in time.")));
+    invalidate_access_token(state, user_id);
+    // The sessions are gone already, so the bearers left over end within the hour.
+    if let Err(error) = revoked {
+        tracing::error!(error = %telemetry::redact_pii(&error.to_string()), "Could not revoke mail access tokens");
     }
 }
 

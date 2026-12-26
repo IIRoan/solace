@@ -1017,6 +1017,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stream_ends_soon_after_its_session() {
+        use sea_orm::ConnectionTrait;
+        let database = ScratchDatabase::create().await;
+        let fake = stalwart(|method, _| unchanged(method)).await;
+        let state = ready(&database, &fake, true).await;
+        state
+            .db
+            .execute_unprepared(&format!(
+                "INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at) \
+                 VALUES ('s-1', 'stream-session', '{OWNER}', now() + interval '1 day', now(), now())"
+            ))
+            .await
+            .unwrap();
+        let (sender, mut events) = mpsc::unbounded_channel();
+        let _subscription = subscribe(
+            &state,
+            "sub-1".into(),
+            vec!["acct-1".into()],
+            &owner(),
+            sender.clone(),
+        );
+        let watch = tokio::spawn(routes::end_with_session(
+            state.clone(),
+            "stream-session".into(),
+            "sub-1".into(),
+            sender,
+            Duration::from_millis(20),
+        ));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!watch.is_finished(), "a live session keeps its stream");
+
+        crate::auth::store::delete_session(&state.db, "stream-session")
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            watch.await.unwrap();
+            while events.recv().await.is_some() {}
+        })
+        .await
+        .expect("the stream ends");
+        stop(&state);
+    }
+
+    #[tokio::test]
     async fn opted_in_offline_receipts_coalesce_without_consuming_the_subscribers_delta() {
         let database = ScratchDatabase::create().await;
         let fake = stalwart(new_mail).await;
