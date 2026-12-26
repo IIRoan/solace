@@ -429,7 +429,7 @@ describe("EventEditor", () => {
   });
 
   it("says a series is declined before it deletes an invitation to it", async () => {
-    const deleteRecurringEvent = jest.fn(async () => ({}));
+    const deleteRecurringEvent = jest.fn(async (_input: unknown) => ({}));
     mockUseSharedCalendarData.mockReturnValue({
       calendars: [...calendars],
       deleteRecurringEvent,
