@@ -451,7 +451,7 @@ const mockPaneRenders = { list: 0, reader: 0 };
 jest.mock("@/components/mail/message-list", () => ({
   MessageList: ({
     messages,
-    decryptedFileIds,
+    decryptedFiles,
     onSelect,
     onToggleFlagged,
     onMarkAsRead,
@@ -468,7 +468,7 @@ jest.mock("@/components/mail/message-list", () => ({
       subject?: string;
       keywords?: Record<string, boolean>;
     }[];
-    decryptedFileIds?: ReadonlySet<string>;
+    decryptedFiles?: ReadonlyMap<string, boolean>;
     senderListActionFor?: (message: { id: string }) => (() => void) | undefined;
     onSelect?: (id: string) => void;
     onToggleFlagged?: (id: string) => void;
@@ -491,7 +491,7 @@ jest.mock("@/components/mail/message-list", () => ({
             key={m.id}
             data-message-row={m.id}
             data-unread={m.keywords?.$seen ? "false" : "true"}
-            data-file={decryptedFileIds?.has(m.id)}
+            data-file={decryptedFiles?.get(m.id) ?? false}
             data-starred={m.keywords?.$flagged ? "true" : "false"}
           >
             <button type="button" onClick={() => onSelect?.(m.id)}>
@@ -568,8 +568,11 @@ jest.mock("@/components/mail/message-reader", () => ({
         {onReviewSigner ? <button type="button" onClick={onReviewSigner}>Review key</button> : null}
         <button type="button" aria-label="Close message" onClick={onClose} />
         <div>{message.subject}</div>
-        <button type="button" aria-label="Preview image" onClick={() => onPreviewAttachment?.({ name: "synthetic.png", type: "image/png", content: new Uint8Array([1, 2, 3]) })}>
+        <button type="button" aria-label="Preview image" onClick={() => onPreviewAttachment?.({ name: "synthetic.png", type: "image/png", content: new TextEncoder().encode("GIF89a") })}>
           Preview image
+        </button>
+        <button type="button" aria-label="Preview other file" onClick={() => onPreviewAttachment?.({ name: "photo.png", type: "image/svg+xml", content: "<svg xmlns='http://www.w3.org/2000/svg'/>" })}>
+          Preview other file
         </button>
         <ul data-testid="conversation-strip">
           {conversationMessages.map((entry: any) => (
@@ -1434,10 +1437,21 @@ describe("MailApp", () => {
     const previousCreate = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
     const previousRevoke = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
     let nextUrlId = 0;
-    const create = jest.fn(() => `blob:synthetic-${++nextUrlId}`);
+    const create = jest.fn((_file: Blob) => `blob:synthetic-${++nextUrlId}`);
     const revoke = jest.fn();
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: create });
     Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revoke });
+    // jsdom has no Blob.arrayBuffer.
+    Object.defineProperty(Blob.prototype, "arrayBuffer", {
+      configurable: true,
+      value(this: Blob) {
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.readAsArrayBuffer(this);
+        });
+      },
+    });
     const click = async (label: string) => {
       const target = container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
       if (!target) throw new Error(`Missing ${label}`);
@@ -1450,17 +1464,25 @@ describe("MailApp", () => {
       if (!message) throw new Error("Missing message");
       await act(async () => message.click());
       await click("Preview image");
-      expect(container.querySelector('[data-testid="attachment-preview"]')?.textContent).toContain("synthetic.png");
+      await waitForExpectation(() =>
+        expect(container.querySelector('[data-testid="attachment-preview"]')?.textContent).toContain("synthetic.png"),
+      );
       expect(revoke).not.toHaveBeenCalled();
+      expect(create.mock.calls.map(([file]) => file.type)).toEqual(["image/gif"]);
+      await click("Preview other file");
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(create).toHaveBeenCalledTimes(1);
       await click("Preview image");
-      expect(revoke.mock.calls).toEqual([["blob:synthetic-1"]]);
+      await waitForExpectation(() => expect(revoke.mock.calls).toEqual([["blob:synthetic-1"]]));
       await click("Close attachment preview");
       expect(revoke.mock.calls).toEqual([["blob:synthetic-1"], ["blob:synthetic-2"]]);
       await click("Preview image");
+      await waitForExpectation(() => expect(create).toHaveBeenCalledTimes(3));
       await act(async () => root.render(<div />));
       expect(revoke.mock.calls).toEqual([["blob:synthetic-1"], ["blob:synthetic-2"], ["blob:synthetic-3"]]);
     } finally {
       await act(async () => root.render(<div />));
+      Reflect.deleteProperty(Blob.prototype, "arrayBuffer");
       if (previousCreate) Object.defineProperty(URL, "createObjectURL", previousCreate);
       else Reflect.deleteProperty(URL, "createObjectURL");
       if (previousRevoke) Object.defineProperty(URL, "revokeObjectURL", previousRevoke);
@@ -4388,7 +4410,7 @@ describe("MailApp", () => {
 it("shares an attachment download only for that session and retries failures", async () => {
   const load = createAttachmentBlobLoader();
   const attachment = { blobId: "blob", name: "test.txt" };
-  const downloadBlob = jest.fn(async () => new Blob(["hello"]));
+  const downloadBlob = jest.fn(async () => new Blob(["hello"], { type: "image/svg+xml" }));
   const mailbox = {
     session: { apiUrl: "http://localhost/jmap", accounts: {}, primaryAccounts: {} },
     client: { downloadBlob },
@@ -4397,7 +4419,7 @@ it("shares an attachment download only for that session and retries failures", a
   await expect(load(attachment, mailbox)).rejects.toThrow("offline");
   const hover = load(attachment, mailbox);
   expect(load(attachment, mailbox)).toBe(hover);
-  await hover;
+  expect((await hover).blob.type).toBe("application/octet-stream");
   await load(attachment, mailbox);
   expect(downloadBlob).toHaveBeenCalledTimes(2);
   await load(attachment, { ...mailbox, session: { ...mailbox.session } });

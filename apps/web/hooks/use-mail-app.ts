@@ -74,7 +74,7 @@ import {
   htmlHasUnhydratedInlinePlaceholders,
   mailFoldersKey,
 } from "@workspace/calendar-core";
-import { noteDecryptedMailFiles } from "@/hooks/use-decrypted-mail-files";
+import { noteMailFiles } from "@workspace/calendar-client/use-mail-files";
 import { useSettings } from "@/hooks/use-settings";
 import { useUserTimeFormat } from "@/hooks/use-user-time-format";
 import { toast } from "@workspace/ui/lib/toast";
@@ -160,7 +160,7 @@ import {
 import type { InlineImageUpload } from "@/components/mail/rich-text-editor";
 import { readMailComposeSettings } from "@/lib/mail/compose-settings";
 import { resolveQuickReply } from "@/lib/mail/quick-reply";
-import { getEmbeddedImagesSizeError, selfCopyWithEmbeddedImages } from "@workspace/calendar-core";
+import { getEmbeddedImagesSizeError, hasDecryptedFile, selfCopyWithEmbeddedImages } from "@workspace/calendar-core";
 import { announceHeldSend } from "@/lib/mail/held-send-toast";
 import { prepareOutgoingImageFiles } from "@/lib/mail/strip-image-metadata";
 import { MAILBOX_MESSAGES_PAGE_SIZE } from "@/lib/mail/mail-pagination";
@@ -181,6 +181,7 @@ import type {
   MailSignatureVerificationState,
 } from "@/lib/mail/types";
 import {
+  buildAttachmentPreviewBlob,
   createAttachmentBlobLoader,
   buildTextAttachmentPreview,
   describeSubmittedMessage,
@@ -1154,7 +1155,7 @@ export function useMailApp() {
             html: shown.html,
             attachments: attachments ?? [],
           });
-          noteDecryptedMailFiles(queryClient, selectedMessage.id, attachments);
+          noteMailFiles(queryClient, new Map([[selectedMessage.id, hasDecryptedFile(attachments)]]));
         }
         setSelectedMessageDecryptedHtml(shown.html);
         setSelectedMessagePlaintext(shown.text);
@@ -2640,25 +2641,23 @@ export function useMailApp() {
     }
     const showPreview = async () => {
       const { blob, filename } = await loadAttachmentBlob(attachment, activeMailboxRef.current);
-      const normalizedType =
-        blob.type || attachment.type || "application/octet-stream";
-
       if (previewKind === "text") {
         const text = (await blob.text()).slice(0, 200000);
         replaceAttachmentPreview({
           kind: "text",
           name: filename,
-          type: normalizedType,
+          type: attachment.type || blob.type,
           text,
         });
         return;
       }
 
-      const url = URL.createObjectURL(blob);
+      const shown = await buildAttachmentPreviewBlob(previewKind, blob);
+      const url = URL.createObjectURL(shown);
       replaceAttachmentPreview({
         kind: previewKind,
         name: filename,
-        type: normalizedType,
+        type: shown.type,
         url,
       });
     };
@@ -2682,19 +2681,17 @@ export function useMailApp() {
     }
 
     const { blob } = await loadAttachmentBlob(attachment, activeMailboxRef.current);
-    const normalizedType =
-      blob.type || attachment.type || "application/octet-stream";
-
     let preview: MailAttachmentHoverPreview;
     if (previewKind === "text") {
-      preview = await buildTextAttachmentPreview(blob, normalizedType);
+      preview = await buildTextAttachmentPreview(blob, attachment.type || blob.type);
     } else {
-      const url = URL.createObjectURL(blob);
+      const shown = await buildAttachmentPreviewBlob(previewKind, blob);
+      const url = URL.createObjectURL(shown);
       attachmentHoverPreviewUrlsRef.current.add(url);
       preview = {
         kind: previewKind,
         url,
-        type: normalizedType,
+        type: shown.type,
       };
     }
 
@@ -3666,7 +3663,7 @@ export function useMailApp() {
     retryMessageBody,
     loadConversationThread,
     setSelectedConversationMessageId: handleSelectConversationMessageId,
-    selectedMessagePlaintext,
+    selectedMessagePlaintext: readableParts.text ?? selectedMessagePlaintext,
     selectedMessageDecryptedHtml: readableParts.html ?? selectedMessageDecryptedHtml,
     selectedMessageDecryptedAttachments: selectedMessageDecryptedAttachments ?? readableParts.attachments,
     attachmentPreview,
