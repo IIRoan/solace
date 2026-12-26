@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   canCurrentUserDeleteEvent,
   canCurrentUserEditEvent,
+  type RecurrenceEditScope,
   type UserSettings,
   getInvitationResponseStatus,
 } from "@workspace/calendar-core";
@@ -34,6 +35,7 @@ import { EventConfirmDialog } from "./event-editor/event-confirm-dialog";
 import { EventEditorView } from "./event-editor/event-editor-view";
 import type { EventEditorInvitationResponseStatus } from "./event-editor/types";
 import { useDiscardGuard } from "./event-editor/use-discard-guard";
+import { useEffectEvent as useLatest } from "./event-editor/use-effect-event";
 
 interface EventEditorProps {
   open: boolean;
@@ -58,6 +60,30 @@ export type EventEditorCloseHandle = {
   requestLeave: (run: () => void) => void;
 };
 
+function describeLeaving(stored: boolean, saving: boolean) {
+  if (saving) {
+    return {
+      title: "Close while it’s saving?",
+      description: "The event is still being saved. If that fails, what you typed is lost.",
+      cancelLabel: "Keep open",
+      confirmLabel: "Close anyway",
+    };
+  }
+  return stored
+    ? {
+        title: "Discard your changes?",
+        description: "Your edits to this event haven’t been saved.",
+        cancelLabel: "Keep editing",
+        confirmLabel: "Discard changes",
+      }
+    : {
+        title: "Discard this event?",
+        description: "The event hasn’t been saved yet.",
+        cancelLabel: "Keep editing",
+        confirmLabel: "Discard event",
+      };
+}
+
 export function EventEditor({
   open,
   onOpenChange,
@@ -81,7 +107,6 @@ export function EventEditor({
     calendars,
     localSettings,
     onEventSaved,
-    onClose: () => onOpenChange(false),
   });
   const {
     eventAllDay,
@@ -106,7 +131,10 @@ export function EventEditor({
   const [inviteResponsePending, setInviteResponsePending] =
     useState<EventEditorInvitationResponseStatus | null>(null);
   const [showRecurringSaveModal, setShowRecurringSaveModal] = useState(false);
-  const deletePrompt = useEventDeletePrompt(calendarData, () => {
+  // A delete or an answer can finish after another event was opened here.
+  const stillShows = useLatest((eventId: string) => selectedEvent?.id === eventId);
+  const deletePrompt = useEventDeletePrompt(calendarData, (deleted) => {
+    if (!stillShows(deleted.id)) return;
     onEventSaved?.();
     onOpenChange(false);
   });
@@ -176,37 +204,51 @@ export function EventEditor({
   const isViewMode = eventViewMode === "view" || !canEditSelectedEvent;
   const confirmsDiscard = eventForm.isDirty && !isViewMode;
   useUnsavedWorkCheck(() => open && (confirmsDiscard || eventSaving));
-  const discardGuard = useDiscardGuard(confirmsDiscard, (action) => {
-    if (action === "close") {
-      onOpenChange(false);
-    } else if (action === "back") {
-      onBack();
-    } else if (typeof action === "object") {
-      // Discarded edits go back to the stored event, so opening it again is not taken for editing it.
-      if (selectedEvent?.id && confirmsDiscard) loadEventData(selectedEvent);
-      action.run();
-    } else if (selectedEvent && eventForm.isDirty) {
-      // The read view shows the form fields, so discarded edits reload the stored event.
-      loadEventData(selectedEvent);
-    } else {
-      setEventViewMode("view");
-    }
-  });
+  const discardGuard = useDiscardGuard(
+    { confirms: confirmsDiscard, open, saving: eventSaving },
+    (action) => {
+      if (action === "close") {
+        onOpenChange(false);
+      } else if (action === "back") {
+        onBack();
+      } else if (typeof action === "object") {
+        action.run();
+      } else if (selectedEvent?.id) {
+        setEventViewMode("view");
+      } else {
+        // The event was deleted elsewhere meanwhile, so nothing is left to view.
+        onOpenChange(false);
+      }
+    },
+    () => {
+      // Either one also cuts the form loose from a save still running, which then can't touch what opens next.
+      if (selectedEvent?.id) {
+        loadEventData(selectedEvent);
+      } else if (eventSaving) {
+        resetForm();
+      }
+    },
+  );
   useImperativeHandle(closeHandleRef, () => ({
     requestClose: () => discardGuard.requestLeave("close"),
     requestLeave: (run) => discardGuard.requestLeave({ run }),
   }));
 
+  function save(scope?: RecurrenceEditScope) {
+    // saveEvent toasts every failure path itself.
+    void saveEvent(calendarData, scope, discardGuard.closeSaved).catch(() => undefined);
+  }
+
   function handleEventSave() {
-    discardGuard.cancel();
     if (selectedEvent && !canCurrentUserEditEvent(selectedEvent)) {
       toast.error("Imported invitation events are read-only for attendees.");
       return;
     }
     // A missing title or calendar reaches saveEvent, which names the fix in a toast.
-    if (eventSaving || deletePrompt.pending) {
+    if (eventSaving || (selectedEvent?.id && deletePrompt.deletingId === selectedEvent.id)) {
       return;
     }
+    discardGuard.cancel();
     // The recurring edit endpoint cannot clear a rule, so turning repeat off keeps the plain series update.
     const stopsRepeating = Boolean(selectedEvent?.recurrence) && !isRecurring;
     if (
@@ -218,12 +260,11 @@ export function EventEditor({
       setShowRecurringSaveModal(true);
       return;
     }
-    // saveEvent toasts every failure path itself.
-    void saveEvent(calendarData).catch(() => undefined);
+    save();
   }
 
   function handleEventDelete() {
-    if (!selectedEvent || eventSaving || deletePrompt.pending) return;
+    if (!selectedEvent || eventSaving || deletePrompt.deletingId !== null) return;
     if (!selectedEvent.id || !canCurrentUserDeleteEvent(selectedEvent)) {
       toast.error("Synced calendar events cannot be deleted.");
       return;
@@ -237,15 +278,20 @@ export function EventEditor({
     if (!selectedEvent?.id) {
       return;
     }
+    const answeredId = selectedEvent.id;
     // respondToEventInvitation toasts every failure path itself.
     void respondToEventInvitation({
       event: selectedEvent,
       status,
       refetchEvents: calendarData.refetchEvents,
       queryClient,
-      loadEventData,
+      loadEventData: async (answered) => {
+        if (stillShows(answeredId)) await loadEventData(answered);
+      },
       onEventSaved,
-      onClose: () => onOpenChange(false),
+      onClose: () => {
+        if (stillShows(answeredId)) onOpenChange(false);
+      },
       setPending: setInviteResponsePending,
     }).catch(() => undefined);
   }
@@ -271,7 +317,7 @@ export function EventEditor({
       badgeItem={badgeItem}
       calendars={calendars}
       categories={categories}
-      confirmsDiscard={confirmsDiscard}
+      confirmsDiscard={confirmsDiscard || eventSaving}
       dialogTitle={dialogTitle}
       eventForm={eventForm}
       flags={{
@@ -313,35 +359,25 @@ export function EventEditor({
       }
       open={open}
       recurringModal={
-        selectedEvent ? (
-          <>
-            <EventConfirmDialog
-              {...discardGuard.dialog}
-              title={selectedEvent.id ? "Discard your changes?" : "Discard this event?"}
-              description={
-                selectedEvent.id
-                  ? "Your edits to this event haven’t been saved."
-                  : "The event hasn’t been saved yet."
-              }
-              cancelLabel="Keep editing"
-              confirmLabel={selectedEvent.id ? "Discard changes" : "Discard event"}
-            />
-            <EventConfirmDialog {...deletePrompt.confirmPrompt} />
-            <RecurringScopeModal {...deletePrompt.scopePrompt} />
-            <RecurringScopeModal
-              open={showRecurringSaveModal}
-              onOpenChange={setShowRecurringSaveModal}
-              action="edit"
-              eventTitle={eventTitle}
-              // saveEvent toasts every failure path itself.
-              onSelect={(scope) => {
-                setShowRecurringSaveModal(false);
-                void saveEvent(calendarData, scope).catch(() => undefined);
-              }}
-              loading={eventSaving}
-            />
-          </>
-        ) : null
+        <>
+          <EventConfirmDialog
+            {...discardGuard.dialog}
+            {...describeLeaving(Boolean(selectedEvent?.id), eventSaving)}
+          />
+          <EventConfirmDialog {...deletePrompt.confirmPrompt} />
+          <RecurringScopeModal {...deletePrompt.scopePrompt} />
+          <RecurringScopeModal
+            open={showRecurringSaveModal}
+            onOpenChange={setShowRecurringSaveModal}
+            action="edit"
+            eventTitle={eventTitle}
+            onSelect={(scope) => {
+              setShowRecurringSaveModal(false);
+              save(scope);
+            }}
+            loading={eventSaving}
+          />
+        </>
       }
     />
   );

@@ -71,7 +71,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(import_ics))
 }
 
-/// The caller's feeds, newest first, with their calendars and sync log counts.
+/// The caller's feeds, newest first, with their calendars.
 #[utoipa::path(get, path = "/api/subscriptions", operation_id = "listSubscriptions", tag = "Calendar Subscriptions", responses((status = 200, body = Vec<CalendarSubscription>)))]
 #[tracing::instrument(skip_all)]
 pub async fn list(

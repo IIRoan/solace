@@ -3579,7 +3579,7 @@
         "tags": [
           "Calendar Subscriptions"
         ],
-        "summary": "The caller's feeds, newest first, with their calendars and sync log counts.",
+        "summary": "The caller's feeds, newest first, with their calendars.",
         "operationId": "listSubscriptions",
         "responses": {
           "200": {
@@ -4190,7 +4190,7 @@
       },
       "CalendarSubscription": {
         "type": "object",
-        "description": "A feed subscription with its mirrored calendar; only the list carries `_count`.",
+        "description": "A feed subscription with its mirrored calendar.",
         "required": [
           "id",
           "name",
@@ -4211,9 +4211,6 @@
           "calendar"
         ],
         "properties": {
-          "_count": {
-            "$ref": "#/components/schemas/SyncLogCount"
-          },
           "calendar": {
             "$ref": "#/components/schemas/SubscribedCalendar"
           },
@@ -10646,18 +10643,6 @@
           },
           "success": {
             "type": "boolean"
-          }
-        }
-      },
-      "SyncLogCount": {
-        "type": "object",
-        "required": [
-          "syncLogs"
-        ],
-        "properties": {
-          "syncLogs": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },

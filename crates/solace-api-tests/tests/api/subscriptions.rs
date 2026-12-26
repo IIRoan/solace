@@ -40,17 +40,6 @@ struct Feed {
     calendar_id: String,
 }
 
-/// `(status, error, added, updated, deleted, http status, completed, timed)` of a sync log.
-type SyncLogRow = (
-    String,
-    Option<String>,
-    i32,
-    i32,
-    i32,
-    Option<i32>,
-    bool,
-    bool,
-);
 /// `(email, display name, status, role, user id)` of a participant.
 /// A sync-only calendar and its subscription, with a URL an older client stored readable.
 async fn insert_feed(app: &TestApp, user: &TestUser, url: &str, age_minutes: i32) -> Feed {
@@ -200,19 +189,8 @@ async fn anonymous_callers_are_refused() {
         )
         .await));
 
-    assert_eq!(
-        subscription_state(&app, &feed.subscription_id).await.0,
-        "Feed"
-    );
-    assert_eq!(
-        count(
-            &app.db,
-            "SELECT count(*) FROM calendar_sync_log WHERE subscription_id = $1",
-            &feed.subscription_id
-        )
-        .await,
-        0
-    );
+    let state = subscription_state(&app, &feed.subscription_id).await;
+    assert_eq!((state.0.as_str(), state.3.as_str()), ("Feed", "pending"));
 }
 
 #[tokio::test]
@@ -625,24 +603,13 @@ async fn readable_renames_are_rejected_for_historical_and_sealed_feeds() {
 }
 
 #[tokio::test]
-async fn list_returns_own_feeds_newest_first_with_calendar_and_sync_log_count() {
+async fn list_returns_own_feeds_newest_first_with_calendar() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;
     let other = app.user().await;
     let older = insert_feed(&app, &owner, "https://example.com/older.ics", 30).await;
     let newer = insert_feed(&app, &owner, "https://example.com/newer.ics", 5).await;
     insert_feed(&app, &other, "https://example.com/other.ics", 0).await;
-    for status in ["success", "error"] {
-        sqlx::query(
-            "INSERT INTO calendar_sync_log (id, subscription_id, status) VALUES ($1, $2, $3)",
-        )
-        .bind(format!("suitelog{}", hex(8)))
-        .bind(&older.subscription_id)
-        .bind(status)
-        .execute(&app.db)
-        .await
-        .expect("insert sync log");
-    }
 
     let list: Vec<CalendarSubscription> = ok(owner
         .get("/api/subscriptions")
@@ -674,8 +641,6 @@ async fn list_returns_own_feeds_newest_first_with_calendar_and_sync_log_count() 
         (&first.last_error_message, &first.etag, &first.last_modified),
         (&None, &None, &None)
     );
-    assert_eq!(first.count.as_ref().map(|c| c.sync_logs), Some(2));
-    assert_eq!(list[0].count.as_ref().map(|c| c.sync_logs), Some(0));
     let calendar = &first.calendar;
     assert_eq!(calendar.id.0, older.calendar_id);
     assert_eq!(
@@ -749,7 +714,6 @@ async fn update_changes_the_feed_and_its_mirrored_calendar() {
         ),
         ("", "teal")
     );
-    assert_eq!(updated.count, None, "only the list carries _count");
     assert_eq!(
         subscription_state(&app, &feed.subscription_id).await,
         ("".into(), false, 60, "pending".into(), None)
@@ -955,16 +919,6 @@ async fn missing_and_foreign_feeds_are_not_found() {
         )
         .await,
         1
-    );
-    assert_eq!(
-        count(
-            &app.db,
-            "SELECT count(*) FROM calendar_sync_log WHERE subscription_id = $1",
-            &feed.subscription_id
-        )
-        .await,
-        0,
-        "a foreign sync never starts"
     );
 }
 
@@ -1209,26 +1163,15 @@ async fn sync_refuses_a_private_url_and_records_the_failure() {
         .await;
     expect_field_error(&response, PRIVATE_NETWORK, "url");
 
-    let logs: Vec<SyncLogRow> = sqlx::query_as(
-        "SELECT status, error_message, events_added, events_updated, events_deleted, http_status_code, \
-         completed_at IS NOT NULL, sync_duration_ms IS NOT NULL FROM calendar_sync_log WHERE subscription_id = $1",
-    )
-    .bind(&feed.subscription_id)
-    .fetch_all(&app.db)
-    .await
-    .expect("sync logs");
     assert_eq!(
-        logs,
-        [(
-            "error".into(),
-            Some(PRIVATE_NETWORK.into()),
-            0,
-            0,
-            0,
-            None,
-            true,
-            true
-        )]
+        count(
+            &app.db,
+            "SELECT count(*) FROM calendar_sync_log WHERE subscription_id = $1",
+            &feed.subscription_id
+        )
+        .await,
+        0,
+        "a sync leaves no history"
     );
     let state = subscription_state(&app, &feed.subscription_id).await;
     assert_eq!(
@@ -1261,7 +1204,6 @@ async fn sync_refuses_a_private_url_and_records_the_failure() {
         listed[0].last_error_message.as_deref(),
         Some(PRIVATE_NETWORK)
     );
-    assert_eq!(listed[0].count.as_ref().map(|c| c.sync_logs), Some(1));
 }
 
 #[tokio::test]
@@ -1307,15 +1249,8 @@ async fn manual_sync_also_runs_for_paused_feeds() {
     let path = format!("/api/subscriptions/{}/sync", feed.subscription_id);
     let body = json!({"url": "http://10.0.0.1/feed.ics"});
     expect_field_error(&user.post(&path, body).await, PRIVATE_NETWORK, "url");
-    assert_eq!(
-        count(
-            &app.db,
-            "SELECT count(*) FROM calendar_sync_log WHERE subscription_id = $1 AND status = 'error'",
-            &feed.subscription_id
-        )
-        .await,
-        1
-    );
+    let state = subscription_state(&app, &feed.subscription_id).await;
+    assert_eq!((state.1, state.3.as_str()), (false, "error"));
 }
 
 /// `(url, encrypted_url)` of a feed as stored.
@@ -1426,13 +1361,8 @@ async fn a_feed_syncs_only_from_the_url_in_the_request() {
         "id",
     );
     assert_eq!(
-        count(
-            &app.db,
-            "SELECT count(*) FROM calendar_sync_log WHERE subscription_id = $1",
-            &sealed.subscription_id
-        )
-        .await,
-        0,
+        subscription_state(&app, &sealed.subscription_id).await.3,
+        "pending",
         "refused requests never start a sync"
     );
 

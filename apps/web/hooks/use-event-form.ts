@@ -49,6 +49,7 @@ import { calendarApiService } from "@/lib/calendar-api-service";
 import { encryptReminderTitle } from "@/lib/e2ee-notification-title";
 import { toast } from "@workspace/ui/lib/toast";
 import {
+  onlineManager,
   useMutation,
   useQueryClient,
   type QueryClient,
@@ -170,7 +171,6 @@ interface UseEventFormProps {
   calendars: Calendar[];
   localSettings: UserSettings;
   onEventSaved?: () => void;
-  onClose: () => void;
 }
 
 interface UseEventFormReturn {
@@ -239,7 +239,24 @@ interface UseEventFormReturn {
       "createEvent" | "updateEvent" | "editRecurringEvent"
     >,
     recurringScope?: RecurrenceEditScope,
+    onSaved?: () => void,
   ) => Promise<void>;
+}
+
+/** Whether the API accepts the rule; a toast says why not. */
+async function acceptsRecurrence(recurrence: string): Promise<boolean> {
+  try {
+    // The saved string form: the API cannot describe a rule object whose `until` is still text.
+    const validation = await calendarApiService.validateRecurrence(recurrence);
+    if (!validation.valid) {
+      toast.error(`Invalid recurrence rule: ${validation.errors.join(", ")}`);
+    }
+    return validation.valid;
+  } catch (error) {
+    log.error("Failed to validate recurrence rule:", error);
+    toast.error("Failed to validate recurrence settings");
+    return false;
+  }
 }
 
 /** The event's email reminders, or null when the server sent no reminder list. */
@@ -272,7 +289,6 @@ export function useEventForm({
   calendars,
   localSettings,
   onEventSaved,
-  onClose,
 }: UseEventFormProps): UseEventFormReturn {
   const queryClient = useQueryClient();
   const { data: session } = useSession();
@@ -319,8 +335,12 @@ export function useEventForm({
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [showNotifications, setShowNotificationsState] = useState(false);
   const [loadedSnapshot, setLoadedSnapshot] = useState<string | null>(null);
-  // Bumped by every load and reset, so a late reminders fetch never lands on another event's form.
+  // Bumped by every load and reset, so a late reminders fetch or save never lands on another event's form.
   const loadGenerationRef = useRef(0);
+  const startGeneration = () => {
+    setEventSaving(false);
+    return ++loadGenerationRef.current;
+  };
   const eventReminder = getReminderFromNotifications(eventNotifications);
   const isDirty =
     loadedSnapshot !== null &&
@@ -363,6 +383,7 @@ export function useEventForm({
   };
 
   const updateNotificationsMutation = useMutation({
+    networkMode: "always",
     mutationFn: async ({
       eventId,
       data,
@@ -442,7 +463,7 @@ export function useEventForm({
             createLegacyReminderNotification,
           )
         : fallbackNotifications);
-    const generation = ++loadGenerationRef.current;
+    const generation = startGeneration();
 
     setSelectedEvent(event);
     setEventViewMode(isNewEvent ? "edit" : "view");
@@ -490,7 +511,7 @@ export function useEventForm({
   const duplicateEvent = (source: CalendarEvent) => {
     const copy = buildEventDuplicate(source, calendarsRef.current ?? []);
     if (!copy) return;
-    const generation = ++loadGenerationRef.current;
+    const generation = startGeneration();
     const loadCopy = async () => {
       const saved = await fetchEmailNotifications(queryClient, source.id).catch(
         () => null,
@@ -510,7 +531,7 @@ export function useEventForm({
     const startDate = new Date();
     const endDate = new Date();
     endDate.setHours(startDate.getHours() + 1);
-    loadGenerationRef.current++;
+    startGeneration();
 
     setSelectedEvent(null);
     setEventViewMode("view");
@@ -608,6 +629,7 @@ export function useEventForm({
       "createEvent" | "updateEvent" | "editRecurringEvent"
     >,
     recurringScope?: RecurrenceEditScope,
+    onSaved?: () => void,
   ) => {
     const validationError = validateEventData({ description: eventDescription, location: eventLocation })[0] ?? validateEventForm(
       eventTitle,
@@ -630,24 +652,6 @@ export function useEventForm({
       isRecurring && recurrenceRule
         ? JSON.stringify({ timezone, ...recurrenceRule })
         : null;
-    if (recurrence) {
-      try {
-        // The saved string form: the API cannot describe a rule object whose `until` is still text.
-        const validation = await calendarApiService.validateRecurrence(
-          recurrence,
-        );
-        if (!validation.valid) {
-          toast.error(
-            `Invalid recurrence rule: ${validation.errors.join(", ")}`,
-          );
-          return;
-        }
-      } catch (error) {
-        log.error("Failed to validate recurrence rule:", error);
-        toast.error("Failed to validate recurrence settings");
-        return;
-      }
-    }
 
     const duplicateTimes = getDuplicateNotificationTimes(eventNotifications);
 
@@ -727,8 +731,16 @@ export function useEventForm({
       participants: EventParticipantInput[];
     };
 
+    if (!onlineManager.isOnline()) {
+      // A request would wait for the connection and still go out after this form was discarded.
+      toast.error("You’re offline. Save again once you’re connected.");
+      return;
+    }
+
     setEventSaving(true);
+    const generation = loadGenerationRef.current;
     const saveEvent = async () => {
+      if (recurrence && !(await acceptsRecurrence(recurrence))) return;
       const isUpdate =
         selectedEvent?.id &&
         selectedEvent.id !== "" &&
@@ -866,8 +878,6 @@ export function useEventForm({
             return isUpdate ? oldEvents : [...oldEvents, nextEvent];
           },
         );
-
-        setSelectedEvent(nextEvent);
       }
 
       if (eventData.participants.length > 0) {
@@ -885,23 +895,23 @@ export function useEventForm({
         }
       }
 
+      if (generation !== loadGenerationRef.current) return;
       onEventSaved?.();
-
-      setTimeout(() => {
-        onClose();
-        resetForm();
-      }, 100);
+      onSaved?.();
+      resetForm();
     };
     await saveEvent().catch((error: unknown) => {
       log.error("Failed to save event:", error);
 
-      if (isEventNotFoundError(error)) {
+      if (isEventNotFoundError(error) && generation === loadGenerationRef.current) {
         setSelectedEvent(null);
         // Saving again makes a new event, which mails everyone still listed.
         setEventParticipants((guests) => guests.filter(({ invite }) => invite));
       }
       toast.error(describeEventSaveError(error));
-    }).finally(() => setEventSaving(false));
+    }).finally(() => {
+      if (generation === loadGenerationRef.current) setEventSaving(false);
+    });
   };
 
   return {

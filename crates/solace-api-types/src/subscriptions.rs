@@ -10,7 +10,7 @@ crate::text_enums!(
     SyncStatus { Pending = "pending", Success = "success", Error = "error" }
 );
 
-/// A feed subscription with its mirrored calendar; only the list carries `_count`.
+/// A feed subscription with its mirrored calendar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarSubscription {
@@ -39,9 +39,6 @@ pub struct CalendarSubscription {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub calendar: SubscribedCalendar,
-    #[serde(rename = "_count", default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub count: Option<SyncLogCount>,
 }
 
 /// The full calendar row behind a subscription, as stored.
@@ -72,12 +69,6 @@ pub struct SubscribedCalendar {
     pub user_id: UserId,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncLogCount {
-    pub sync_logs: i64,
 }
 
 /// New feeds keep their name and URL sealed; the readable URL is used only for the initial fetch.

@@ -16,6 +16,7 @@ test("the calendar reads its events again once the API answers after an outage",
   await eventSheet(page, "Create event").getByLabel("Event title").fill("Playwright outage event");
   await eventSheet(page, "Create event").getByRole("button", { name: "Save" }).click();
   await expect(eventButton(page, "Playwright outage event")).toBeVisible();
+  await expect(eventSheet(page, "Create event")).toBeHidden();
 
   // An unsaved event stays open through the outage.
   await page.getByRole("button", { name: "New event" }).click();

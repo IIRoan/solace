@@ -9,7 +9,7 @@ import {
   it,
   jest,
 } from "@jest/globals";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 
 jest.mock("@/components/calendar-data-provider", () => ({
@@ -17,7 +17,7 @@ jest.mock("@/components/calendar-data-provider", () => ({
 }));
 
 jest.mock("@/hooks/use-settings", () => ({
-  useSettings: () => ({ settings: null }),
+  useSettings: jest.fn(() => ({ settings: null })),
 }));
 
 jest.mock("@/components/command-palette/recurring-scope-modal", () => ({
@@ -31,9 +31,11 @@ jest.mock("@/components/command-palette/recurring-scope-modal", () => ({
 
 jest.mock("@/components/event-editor/event-editor-body", () => ({
   EventEditorBody: ({
+    answer,
     eventForm,
     isViewMode,
   }: {
+    answer: React.ReactNode;
     eventForm: {
       eventTitle: string;
       eventParticipants: { email: string }[];
@@ -50,6 +52,7 @@ jest.mock("@/components/event-editor/event-editor-body", () => ({
       <button type="button" onClick={() => eventForm.setEventTitle("Lunch")}>
         Type title
       </button>
+      {answer}
     </div>
   ),
 }));
@@ -74,10 +77,21 @@ jest.mock("@/components/event-editor/event-editor-footer", () => ({
 }));
 
 jest.mock("@/components/event-editor/event-editor-read-header", () => ({
-  EventEditorReadHeader: ({ onDelete }: { onDelete: () => void }) => (
-    <button type="button" onClick={onDelete}>
-      Delete
-    </button>
+  EventEditorReadHeader: ({
+    eventForm,
+    onDelete,
+  }: {
+    eventForm: { setEventViewMode: (mode: "edit") => void };
+    onDelete: () => void;
+  }) => (
+    <>
+      <button type="button" onClick={() => eventForm.setEventViewMode("edit")}>
+        Edit
+      </button>
+      <button type="button" onClick={onDelete}>
+        Delete
+      </button>
+    </>
   ),
 }));
 
@@ -113,6 +127,7 @@ jest.mock("@/lib/calendar-api-service", () => ({
     deleteRecurringEvent: jest.fn(),
     getCategories: jest.fn(async () => []),
     getEventNotifications: jest.fn(),
+    respondToInvitation: jest.fn(),
     updateEventNotifications: jest.fn(),
     validateRecurrence: jest.fn(),
   },
@@ -137,7 +152,9 @@ jest.mock("@workspace/ui/components/calendar", () => ({
 }));
 
 jest.mock("@workspace/ui/components/ui/drawer", () => ({
-  Drawer: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  Drawer: ({ children, dismissible }: { children: React.ReactNode; dismissible?: boolean }) => (
+    <div data-testid="drawer" data-dismissible={String(dismissible)}>{children}</div>
+  ),
   DrawerContent: ({
     children,
     className,
@@ -191,6 +208,8 @@ jest.mock("lucide-react", () => {
 
   return {
     ArrowLeft: Icon,
+    Check: Icon,
+    Loader2: Icon,
     Plus: Icon,
     X: Icon,
   };
@@ -205,10 +224,13 @@ jest.mock("sonner", () => ({
 
 import { toast } from "sonner";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
+import { CalendarEventPanel } from "@/components/calendar-event-panel";
+import { CommandPaletteProvider, useCommandPalette } from "@/components/command-palette-context";
 import {
   EventEditor,
   type EventEditorCloseHandle,
 } from "@/components/event-editor";
+import { useSettings } from "@/hooks/use-settings";
 import { hasUnsavedWork } from "@/hooks/use-unsaved-work";
 import { calendarApiService } from "@/lib/calendar-api-service";
 import { useIsMobile } from "@workspace/ui/hooks/use-mobile";
@@ -549,6 +571,295 @@ describe("EventEditor", () => {
     act(() => root.unmount());
     expect(hasUnsavedWork(queryClient)).toBe(false);
     root = createRoot(container);
+  });
+
+  describe("while a change is still being stored", () => {
+    const closeHandle = React.createRef<EventEditorCloseHandle>();
+    const onOpenChange = jest.fn();
+    const draft = { ...existingEvent, id: undefined, title: "" };
+    const title = () =>
+      container.querySelector<HTMLElement>('[data-testid="event-editor-body"]')?.dataset.title;
+    const show = (event: object, open = true) =>
+      act(async () => {
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <EventEditor
+              open={open}
+              onOpenChange={onOpenChange}
+              eventToEdit={event as any}
+              onBack={() => {}}
+              localSettings={localSettings as any}
+              closeHandleRef={closeHandle}
+            />
+          </QueryClientProvider>,
+        );
+        await Promise.resolve();
+      });
+    const deferred = () => {
+      let settle: { resolve: (value?: unknown) => void; reject: (error: Error) => void } | undefined;
+      const promise = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+      return { promise, resolve: (value?: unknown) => settle?.resolve(value), reject: (error: Error) => settle?.reject(error) };
+    };
+
+    it("opens what was asked for once the save is done, without asking to discard", async () => {
+      const save = deferred();
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], createEvent: () => save.promise } as any);
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      await act(async () => findButton("Save").click());
+
+      const openAnother = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(openAnother));
+      expect(findButton("Discard event")).toBeUndefined();
+      expect(openAnother).not.toHaveBeenCalled();
+
+      await act(async () => save.resolve({ ...existingEvent, id: "created", title: "Lunch" }));
+      expect(openAnother).toHaveBeenCalledTimes(1);
+      expect(onOpenChange).toHaveBeenCalledTimes(1);
+      expect(onOpenChange.mock.invocationCallOrder[0]).toBeLessThan(openAnother.mock.invocationCallOrder[0] ?? 0);
+    });
+
+    it("shows the saved event when it is asked for again during its own save", async () => {
+      const save = deferred();
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], updateEvent: () => save.promise } as any);
+      (useSettings as jest.Mock).mockReturnValue({ settings: localSettings });
+      const palette: { current: ReturnType<typeof useCommandPalette> | null } = { current: null };
+      function Host({ events }: { events: any[] }) {
+        const value = useCommandPalette();
+        React.useEffect(() => { palette.current = value; }, [value]);
+        return <CalendarEventPanel events={events} />;
+      }
+      const showCalendar = (event: object) =>
+        act(async () =>
+          root.render(
+            <QueryClientProvider client={queryClient}>
+              <CommandPaletteProvider CommandPaletteComponent={() => null}>
+                <Host events={[event]} />
+              </CommandPaletteProvider>
+            </QueryClientProvider>,
+          ),
+        );
+      await showCalendar(existingEvent);
+      await act(async () => palette.current?.openEventEditor(existingEvent as any, { eventViewMode: "edit" }));
+      await act(async () => findButton("Type title").click());
+      await act(async () => findButton("Save").click());
+
+      const stored = { ...existingEvent, title: "Lunch" };
+      await showCalendar(stored);
+      await act(async () => palette.current?.openEventEditor(stored as any));
+      const refreshed = { ...stored, updatedAt: new Date("2026-04-24T09:05:00.000Z") };
+      await showCalendar(refreshed);
+      await act(async () => save.resolve(refreshed));
+      expect(title()).toBe("Lunch");
+    });
+
+    const startSave = async (event: object, calendarData: object) => {
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], ...calendarData } as any);
+      await show(event);
+      await act(async () => findButton("Type title").click());
+      await act(async () => findButton("Save").click());
+    };
+
+    it("asks at once when it is asked again, and says the save is still running", async () => {
+      await startSave(draft, { createEvent: () => new Promise(() => {}) });
+      await act(async () => closeHandle.current?.requestClose());
+      expect(findButton("Close anyway")).toBeUndefined();
+      await act(async () => closeHandle.current?.requestClose());
+      expect(findButton("Discard event")).toBeUndefined();
+      await act(async () => findButton("Close anyway").click());
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+
+    it("closes nothing and forgets the text once a save was abandoned", async () => {
+      const save = deferred();
+      await startSave(draft, { createEvent: () => save.promise });
+      await act(async () => closeHandle.current?.requestClose());
+      await act(async () => closeHandle.current?.requestClose());
+      await act(async () => findButton("Close anyway").click());
+      expect(title()).toBe("");
+      onOpenChange.mockClear();
+
+      await act(async () => save.resolve({ ...existingEvent, id: "created", title: "Lunch" }));
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing offline, so a discarded event is not stored later", async () => {
+      const createEvent = jest.fn(() => new Promise(() => {}));
+      onlineManager.setOnline(false);
+      await startSave(draft, { createEvent });
+      onlineManager.setOnline(true);
+      expect(createEvent).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalledWith("You’re offline. Save again once you’re connected.", expect.anything());
+      expect(title()).toBe("Lunch");
+      await act(async () => findButton("Save").click());
+      expect(createEvent).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes when an edit is cancelled during its save", async () => {
+      const save = deferred();
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], updateEvent: () => save.promise } as any);
+      await show(existingEvent);
+      await act(async () => findButton("Edit").click());
+      await act(async () => findButton("Save").click());
+      await act(async () => findButton("Cancel").click());
+      await act(async () => findButton("Cancel").click());
+      await act(async () => findButton("Close anyway").click());
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      onOpenChange.mockClear();
+      const openAnother = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(openAnother));
+      expect(openAnother).toHaveBeenCalledTimes(1);
+
+      await act(async () => save.resolve(existingEvent));
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
+    it("does not bring discarded edits back on a phone", async () => {
+      mockUseIsMobile.mockReturnValue(true);
+      await show(existingEvent);
+      await act(async () => findButton("Edit").click());
+      await act(async () => findButton("Type title").click());
+      await act(async () => closeHandle.current?.requestClose());
+      await act(async () => findButton("Discard changes").click());
+      await show(existingEvent, false);
+      await show(existingEvent);
+      expect(title()).toBe("Planning");
+    });
+
+    it("stops asking once the editor closed for another reason", async () => {
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      await act(async () => closeHandle.current?.requestClose());
+      expect(findButton("Discard event")).toBeDefined();
+      await show(draft, false);
+      expect(findButton("Discard event")).toBeUndefined();
+      await show(draft);
+      expect(findButton("Discard event")).toBeUndefined();
+    });
+
+    it("leaves another event alone when an abandoned save ends", async () => {
+      const save = deferred();
+      const updateEvent = jest.fn(async () => existingEvent);
+      await startSave(draft, { createEvent: () => save.promise, updateEvent });
+      await act(async () => closeHandle.current?.requestClose());
+      await act(async () => closeHandle.current?.requestLeave(() => {}));
+      await act(async () => findButton("Close anyway").click());
+      await show(existingEvent);
+      onOpenChange.mockClear();
+
+      await act(async () => save.resolve({ ...existingEvent, id: "created", title: "Lunch" }));
+      expect(toast.success).toHaveBeenCalledWith('Event "Lunch" created');
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(title()).toBe("Planning");
+    });
+
+    it("still asks when the event turns out to be deleted elsewhere", async () => {
+      const save = deferred();
+      await startSave(draft, { createEvent: () => save.promise });
+      const openAnother = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(openAnother));
+      await act(async () => save.reject(Object.assign(new Error("gone"), { code: "EVENT_NOT_FOUND", statusCode: 404 })));
+      await act(async () => findButton("Discard event").click());
+      expect(openAnother).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes a cancelled edit whose event was deleted elsewhere", async () => {
+      const save = deferred();
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], updateEvent: () => save.promise } as any);
+      await show(existingEvent);
+      await act(async () => findButton("Edit").click());
+      await act(async () => findButton("Type title").click());
+      await act(async () => findButton("Save").click());
+      await act(async () => findButton("Cancel").click());
+      await act(async () => save.reject(Object.assign(new Error("gone"), { code: "EVENT_NOT_FOUND", statusCode: 404 })));
+      await act(async () => findButton("Discard event").click());
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+
+    it("keeps the request when Save is pressed again", async () => {
+      const save = deferred();
+      await startSave(draft, { createEvent: () => save.promise });
+      const openAnother = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(openAnother));
+      await act(async () => findButton("Save").click());
+      await act(async () => save.resolve({ ...existingEvent, id: "created", title: "Lunch" }));
+      expect(openAnother).toHaveBeenCalledTimes(1);
+    });
+
+    it("cannot be swiped away on a phone", async () => {
+      mockUseIsMobile.mockReturnValue(true);
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], createEvent: () => new Promise(() => {}) } as any);
+      const dismissible = () => container.querySelector<HTMLElement>('[data-testid="drawer"]')?.dataset.dismissible;
+      await show({ ...draft, title: "Copied" });
+      expect(dismissible()).toBe("true");
+      await act(async () => findButton("Save").click());
+      expect(dismissible()).toBe("false");
+    });
+
+    it("saves another event while a delete is running", async () => {
+      const createEvent = jest.fn(() => new Promise(() => {}));
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], createEvent, deleteEvent: () => new Promise(() => {}) } as any);
+      await show(existingEvent);
+      await act(async () => findButton("Delete").click());
+      await act(async () => findButton("Delete event").click());
+      await startSave(draft, { createEvent });
+      expect(createEvent).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks to discard when the save failed after something else was asked for", async () => {
+      const save = deferred();
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], createEvent: () => save.promise } as any);
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      await act(async () => findButton("Save").click());
+      const openAnother = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(openAnother));
+
+      await act(async () => save.reject(new Error("offline")));
+      expect(title()).toBe("Lunch");
+      expect(openAnother).not.toHaveBeenCalled();
+      expect(onOpenChange).not.toHaveBeenCalled();
+      await act(async () => findButton("Discard event").click());
+      expect(openAnother).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps an event opened during a delete", async () => {
+      const deletion = deferred();
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], deleteEvent: () => deletion.promise } as any);
+      await show(existingEvent);
+      await act(async () => findButton("Delete").click());
+      await act(async () => findButton("Delete event").click());
+
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      await act(async () => deletion.resolve());
+      expect(toast.success).toHaveBeenCalledWith('Event "Planning" deleted');
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(title()).toBe("Lunch");
+    });
+
+    it.each([
+      ["accepted", { ...existingEvent, title: "Answered" }],
+      ["removed", { deleted: true }],
+    ])("keeps an event opened while an invitation is %s", async (_outcome, result) => {
+      const answer = deferred();
+      (calendarApiService.respondToInvitation as jest.Mock).mockReturnValue(answer.promise);
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], refetchEvents: async () => undefined } as any);
+      await show({
+        ...existingEvent,
+        participants: [
+          { id: "p1", eventId: "event-1", userId: "user-1", email: "me@example.com", role: "attendee", status: "pending" },
+        ],
+      });
+      await act(async () => findButton("Going").click());
+      expect(calendarApiService.respondToInvitation).toHaveBeenCalledTimes(1);
+
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      await act(async () => answer.resolve(result));
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(title()).toBe("Lunch");
+    });
   });
 
   it("opens a new event with the guest it was asked for", async () => {

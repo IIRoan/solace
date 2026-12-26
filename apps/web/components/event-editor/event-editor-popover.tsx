@@ -113,40 +113,6 @@ export function EventEditorPopover({
     return () => document.removeEventListener("keydown", handleKeyDown, true);
   }, [open]);
 
-  React.useEffect(() => {
-    if (!open) {
-      return;
-    }
-
-    const ignoreUntil = Date.now() + 100;
-    const handleClickOutside = (event: MouseEvent) => {
-      if (Date.now() < ignoreUntil) {
-        return;
-      }
-
-      if (popoverRef.current?.contains(event.target as Node)) {
-        return;
-      }
-
-      const target = event.target as HTMLElement;
-      if (
-        target.closest("[data-radix-popper-content-wrapper]") ||
-        target.closest("[role='listbox']") ||
-        target.closest("[role='dialog']") ||
-        target.closest("[data-slot='dialog-overlay']")
-      ) {
-        return;
-      }
-
-      closePopover();
-    };
-
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [open, popoverRef]);
-
   if (!open || !position || typeof document === "undefined") {
     return null;
   }
