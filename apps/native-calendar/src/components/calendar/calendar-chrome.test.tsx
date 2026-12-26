@@ -153,6 +153,7 @@ function listsPage(change: Partial<ListsPageState>): ListsPageState {
     inputRef: { current: null },
     sheet: { root: "lists-settings", count: 0, open: false },
     openIdea: jest.fn(),
+    openSearch: jest.fn(),
     openSettings: jest.fn(),
     closeSheet: jest.fn(),
     ...change,
@@ -198,9 +199,10 @@ it("adds ideas from the bottom bar on the Lists page", () => {
   expect(lists.setMode).toHaveBeenCalledWith("calendar");
 });
 
-it("hides On hold and Done and opens Lists settings from the Lists toolbar", () => {
+it("searches, hides On hold and Done and opens Lists settings from the Lists toolbar", () => {
   const toggleHold = jest.fn();
   const toggleDone = jest.fn();
+  const onOpenSearch = jest.fn();
   const onOpenSettings = jest.fn();
   const header = (hidden: boolean) => (
     <CalendarTopToolbar
@@ -212,6 +214,7 @@ it("hides On hold and Done and opens Lists settings from the Lists toolbar", () 
       lists={{
         hold: { hidden, count: 5, toggle: toggleHold },
         done: { hidden, count: 3, toggle: toggleDone },
+        onOpenSearch,
         onOpenSettings,
       }}
     />
@@ -219,11 +222,13 @@ it("hides On hold and Done and opens Lists settings from the Lists toolbar", () 
   render(header(false));
   expect(container.textContent).toBe("Lists");
   expect(container.querySelector('button[aria-label="Calendars"]')).toBeNull();
+  press("Search your lists");
   press("Hide On hold");
   press("Hide Done");
   press("Lists settings");
   expect(toggleHold).toHaveBeenCalledTimes(1);
   expect(toggleDone).toHaveBeenCalledTimes(1);
+  expect(onOpenSearch).toHaveBeenCalledTimes(1);
   expect(onOpenSettings).toHaveBeenCalledTimes(1);
 
   render(header(true));

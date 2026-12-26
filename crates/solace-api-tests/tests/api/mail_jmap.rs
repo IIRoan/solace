@@ -321,6 +321,18 @@ async fn a_revoked_client_bearer_cannot_keep_the_same_revoked_token_cached() {
     assert_eq!(auth_source(&recovered), ("session".into(), "1".into()));
     assert_eq!(ok(recovered.value())["username"], json!(owner.user.email));
 
+    // A device keeps sending it until it runs out, and the mail server is not asked again.
+    let again = send(
+        &mut owner.user,
+        Method::GET,
+        "/api/mail/jmap/jmap/session",
+        None,
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(again.status.as_u16(), 200, "{}", again.text());
+    assert_eq!(auth_source(&again), ("session".into(), "0".into()));
+
     let fresh = access_token(&mut owner.user).await.access_token;
     assert_ne!(
         fresh, token,

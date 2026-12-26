@@ -402,7 +402,7 @@ async fn sync_sends_only_ideas_the_device_lacks_at_their_current_version() {
     )
     .await;
     assert_eq!(
-        unchanged.ids,
+        unchanged.ids.unwrap(),
         [first.id.clone(), second.id.clone(), third.id.clone()]
     );
     assert!(unchanged.items.is_empty());
@@ -428,7 +428,7 @@ async fn sync_sends_only_ideas_the_device_lacks_at_their_current_version() {
         json!([held(&first), held(&second), held(&third)]),
     )
     .await;
-    assert_eq!(changed.ids, [first.id.clone(), second.id.clone()]);
+    assert_eq!(changed.ids.unwrap(), [first.id.clone(), second.id.clone()]);
     assert_eq!(changed.items, [edited.clone()]);
     assert_eq!(
         sync(&mut user, json!([held(&second)])).await.items,
@@ -460,6 +460,33 @@ async fn sync_sends_only_ideas_the_device_lacks_at_their_current_version() {
         "Array must contain at most 10000 element(s)",
         "known",
     );
+}
+
+#[tokio::test]
+async fn a_board_over_the_budget_arrives_in_parts_that_hold_every_idea_once() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    grant(&app.db, &user).await;
+    sqlx::query(
+        "INSERT INTO list_item (id, user_id, encrypted_content, encryption_key_version, created_at, updated_at)
+         SELECT md5($1 || n), $1, repeat('x', 512 * 1024), 1, now() + n * interval '1 second', now() FROM generate_series(1, 40) n",
+    )
+    .bind(&user.id)
+    .execute(&app.db)
+    .await
+    .expect("insert ideas");
+
+    let part = board(&mut user).await;
+    assert_eq!((part.ids, part.items.len()), (None, 32));
+    let rest = sync(&mut user, part.items.iter().map(held).collect()).await;
+    let sent: Vec<_> = part
+        .items
+        .iter()
+        .chain(&rest.items)
+        .map(|item| item.id.clone())
+        .collect();
+    assert_eq!(rest.items.len(), 8);
+    assert_eq!(rest.ids, Some(sent));
 }
 
 #[tokio::test]
@@ -980,7 +1007,7 @@ async fn an_ended_list_takes_no_writes_and_goes_when_its_last_member_leaves() {
     assert_eq!(
         board(&mut owner).await,
         ListItemList {
-            ids: vec![copy.id.clone()],
+            ids: Some(vec![copy.id.clone()]),
             items: vec![copy],
             share: None,
         }
@@ -1263,7 +1290,10 @@ async fn an_ended_sync_contains_the_complete_final_board() {
     );
     let observed: ListItemList = ok(observed.and_then(|r| r.dto()));
     if observed.share.unwrap().ended {
-        assert_eq!(observed.ids, [first.id.clone(), final_item.id.clone()]);
+        assert_eq!(
+            observed.ids.unwrap(),
+            [first.id.clone(), final_item.id.clone()]
+        );
     }
     let frozen: ListItemList = ok(user
         .post("/api/lists/sync", json!({"known": []}))

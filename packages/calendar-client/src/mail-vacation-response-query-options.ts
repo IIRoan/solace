@@ -39,6 +39,9 @@ export function saveVacationResponseMutationOptions<Session>(
       const { client, session } = requireConnection(connection);
       return client.setVacationResponse(session, update);
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey, exact: true }),
+    onSuccess: (_result: void, update: VacationResponseUpdate) => {
+      queryClient.setQueryData<VacationResponse>(queryKey, { id: "singleton", ...update });
+      return queryClient.invalidateQueries({ queryKey, exact: true });
+    },
   };
 }

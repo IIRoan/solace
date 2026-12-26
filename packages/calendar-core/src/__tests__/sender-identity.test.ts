@@ -8,7 +8,7 @@ import {
   verifiedSenderLogoDomain,
 } from "../sender-identity";
 
-const AR = "header:Authentication-Results:asText:all";
+const AR = "header:Authentication-Results:asRaw:all";
 const ours = (dmarc: string) =>
   `mx.solace.test; dkim=pass header.d=bank.example; spf=pass smtp.mailfrom=bank.example; ${dmarc}`;
 const message = (from: string, headers: string[], extra: Record<string, string> = {}) => ({

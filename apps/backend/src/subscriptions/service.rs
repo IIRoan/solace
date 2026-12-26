@@ -342,14 +342,15 @@ async fn probe(state: &AppState, user_id: &str, url: &str) -> Result<Snapshot, A
     snapshot(state, user_id, response).await
 }
 
-/// A feed that parsed whole, with the validators and status of the response that carried it.
+/// A parsed feed, with the validators and status of the response that carried it.
 struct Snapshot {
     events: Vec<ParsedEvent>,
+    unreadable: HashSet<Option<String>>,
     validators: (Option<String>, Option<String>),
     http_status: i32,
 }
 
-/// Reads a successful feed response in the owner's zone; a feed with any error is refused whole.
+/// Reads a successful feed response in the owner's zone; one that is no calendar or holds only unreadable events is refused.
 async fn snapshot(
     state: &AppState,
     user_id: &str,
@@ -357,7 +358,7 @@ async fn snapshot(
 ) -> Result<Snapshot, AppError> {
     let timezone = queries::user_timezone(&state.db, user_id).await?;
     let mut parsed = parse::subscription(text(response.body), timezone).await?;
-    if !parsed.complete || !parsed.errors.is_empty() {
+    if !parsed.calendar || (parsed.events.is_empty() && !parsed.unreadable.is_empty()) {
         return Err(AppError::field("The calendar feed is invalid", "url"));
     }
     for event in &mut parsed.events {
@@ -367,6 +368,7 @@ async fn snapshot(
     }
     Ok(Snapshot {
         events: parsed.events,
+        unreadable: parsed.unreadable,
         validators: (
             header(&response.headers, ETAG),
             header(&response.headers, LAST_MODIFIED),
@@ -551,7 +553,7 @@ async fn apply(
 ) -> Result<SubscriptionSyncResult, AppError> {
     let mirror = state.db.begin().await?;
     queries::lock_feed_mirror(&mirror, &feed.id).await?;
-    let counts = reconcile(&mirror, feed, &fetched.events).await?;
+    let counts = reconcile(&mirror, feed, &fetched).await?;
     queries::record_sync(&mirror, &feed.id, None, Some(fetched.validators)).await?;
     mirror.commit().await?;
     let outcome = SyncOutcome {
@@ -618,12 +620,13 @@ pub(crate) fn stored(event: &calendar_event::Model) -> StoredEvent<'_> {
     }
 }
 
-/// Creates new feed events, updates changed ones and deletes those the feed dropped; a UID-less stored event keys on `""`.
+/// Creates new feed events, updates changed ones and deletes those the feed dropped, never one it still lists unreadably; a UID-less stored event keys on `""`.
 async fn reconcile<C: ConnectionTrait>(
     db: &C,
     feed: &calendar_subscription::Model,
-    events: &[ParsedEvent],
+    fetched: &Snapshot,
 ) -> Result<Counts, AppError> {
+    let events = &fetched.events;
     let current = queries::feed_events(db, &feed.id).await?;
     let ids = current.iter().map(|event| event.id.clone()).collect();
     let people = events_queries::participants_by_event(db, ids).await?;
@@ -655,9 +658,16 @@ async fn reconcile<C: ConnectionTrait>(
             counts.updated += 1;
         }
     }
+    // An override's unreadable RECURRENCE-ID leaves only its UID, so that keeps the whole series; without a UID it could be any event.
+    let unreadable = |uid: &str| {
+        let source = uid.split("::RECURRENCE::").next().unwrap_or(uid);
+        [None, Some(uid.to_owned()), Some(source.to_owned())]
+            .iter()
+            .any(|lost| fetched.unreadable.contains(lost))
+    };
     let dropped: Vec<String> = by_uid
         .iter()
-        .filter(|(uid, _)| !incoming.contains(uid.as_str()))
+        .filter(|(uid, _)| !incoming.contains(uid.as_str()) && !unreadable(uid))
         .map(|(_, event)| event.id.clone())
         .collect();
     if !dropped.is_empty() {

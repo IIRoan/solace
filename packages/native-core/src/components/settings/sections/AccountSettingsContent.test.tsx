@@ -15,6 +15,7 @@ let mockInSheet = true;
 jest.mock("react-native", () => ({
   Alert: { alert: (...args: Parameters<typeof mockAlert>) => mockAlert(...args) },
 }));
+jest.mock("@workspace/native-core/lib/push-notifications", () => ({}));
 jest.mock("@workspace/native-core/components/settings/SettingsPage", () => ({
   SettingsPage: ({ children }: { children?: ReactNode }) => <main>{children}</main>,
   useInSettingsSheet: () => mockInSheet,

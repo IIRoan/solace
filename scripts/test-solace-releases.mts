@@ -218,6 +218,8 @@ function frontendFixture(annotations: Record<string, string> = {}) {
   };
 }
 
+const MAIL_ONLY = { effect: "NoSchedule", key: "roan.dev/mail-only", operator: "Equal", value: "true" };
+
 function migrationFixture(status = 201) {
   const annotations: Record<string, string> = {};
   const { api, builds, backends, writes } = frontendFixture(annotations);
@@ -227,8 +229,9 @@ function migrationFixture(status = 201) {
   server.spec.template.spec = {
     containers: [{ name: "edge", image: "haproxy" }, { ...server.spec.template.spec.containers[0], env, envFrom, readinessProbe: {} }],
     affinity: { podAntiAffinity: {} }, nodeSelector: { "roan.dev/provider": "webdock" }, restartPolicy: "Always",
+    tolerations: [MAIL_ONLY, { effect: "NoExecute", key: "node.kubernetes.io/unreachable", operator: "Exists" }],
   };
-  const created: [string, { metadata: { name: string }; spec: { ttlSecondsAfterFinished: number; backoffLimit: number; template: { spec: Record<string, unknown> } } }][] = [];
+  const created: [string, { metadata: { name: string }; spec: { ttlSecondsAfterFinished: number; activeDeadlineSeconds: number; backoffLimit: number; template: { spec: Record<string, unknown> } } }][] = [];
   const create = async (path: string, body: object) => {
     created.push([path, body as (typeof created)[number][1]]);
     return status;
@@ -245,9 +248,10 @@ test("run each API revision's migrations as a Job in the API's environment", asy
   assert.equal(job.metadata.name, `solace-migrate-${revision.slice(0, 12)}`);
   assert.equal(job.spec.ttlSecondsAfterFinished, 300);
   assert.equal(job.spec.backoffLimit, 10);
+  assert.equal(job.spec.activeDeadlineSeconds, 3600);
   const pod = JSON.parse(JSON.stringify(job.spec.template.spec));
   assert.deepEqual(pod, {
-    nodeSelector: { "roan.dev/provider": "webdock" }, restartPolicy: "Never",
+    nodeSelector: { "roan.dev/provider": "webdock" }, restartPolicy: "Never", tolerations: [MAIL_ONLY],
     containers: [{ name: "migrate", image: builds.api.status.latestImage, args: ["migrate"], env, envFrom }],
   });
 });

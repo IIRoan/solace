@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import React, { act } from "react";
+import React, { act, useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
 import { resolveMailServerLimits } from "@workspace/calendar-core";
@@ -80,7 +80,7 @@ jest.mock("@/components/mail/rich-text-editor", () => {
   };
 });
 
-import { ComposeForm } from "@/components/mail/compose-dialog";
+import { ComposeDialog, ComposeForm } from "@/components/mail/compose-dialog";
 import { getMailComposeBridge } from "@/components/mail/mail-compose-bridge";
 import { MailComposeProvider, useMailCompose, useMailComposeChrome } from "@/components/mail/mail-compose-context";
 import type { ComposeScheduling } from "@/components/mail/compose-schedule-popover";
@@ -472,6 +472,7 @@ describe("ComposeForm signatures, signing and scheduling", () => {
       to: [{ email: "shop-alias@example.com" }],
       replyTo: [{ email: "reply+abc@simplelogin.co" }],
       cc: [{ email: "ben@example.com" }],
+      "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
       "header:X-Solace-SimpleLogin:asText": "forward",
       "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
     };
@@ -513,6 +514,60 @@ describe("ComposeForm signatures, signing and scheduling", () => {
     expect(container.querySelector('button[aria-label^="Scheduled for "]')).toBeTruthy();
     await act(async () => button("Schedule").click());
     expect(onSend).toHaveBeenCalledWith({ skipAttachmentCheck: false, sendAt: expect.any(String) });
+  });
+
+  it("keeps an armed send time with its message into the full editor, and drops it for the next message", () => {
+    let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
+    let fields: ReturnType<typeof useMailCompose> | null = null;
+    function Compose() {
+      const currentChrome = useMailComposeChrome();
+      const currentFields = useMailCompose();
+      useEffect(() => {
+        chrome = currentChrome;
+        fields = currentFields;
+      });
+      const props = { identities, fallbackFromEmail: "alex@solace.onl", onClose: jest.fn(), onSend, isBusy: false, scheduling };
+      return (
+        <>
+          <ComposeDialog {...props} />
+          {currentChrome.isFullCompose ? <ComposeForm key={currentChrome.composeSessionId} {...props} /> : null}
+        </>
+      );
+    }
+    act(() => root.render(null));
+    act(() =>
+      root.render(
+        <MailComposeProvider identities={identities} mailServerLimits={resolveMailServerLimits({})} quoteDateOptions={{ timeFormat: "24h" }}>
+          <Compose />
+        </MailComposeProvider>,
+      ),
+    );
+    const armed = () => document.body.querySelector('button[aria-label^="Scheduled for "]');
+    const invalid = () => document.body.querySelector('[aria-invalid="true"]');
+    const pressSend = () =>
+      act(() => Array.from(document.body.querySelectorAll("button")).find((item) => /^(Send|Schedule)$/.test(item.textContent ?? ""))?.click());
+
+    act(() => getMailComposeBridge()?.openNewCompose());
+    act(() => fields?.setScheduledSendAt("2030-01-02T07:00:00Z"));
+    pressSend();
+    expect(armed()).not.toBeNull();
+    expect(invalid()).not.toBeNull();
+
+    // New message closes this one and opens the next in one step.
+    act(() => {
+      chrome?.dismissCompose();
+      getMailComposeBridge()?.openNewCompose();
+    });
+    expect(chrome).toMatchObject({ isComposeOpen: true });
+    expect(armed()).toBeNull();
+    expect(invalid()).toBeNull();
+
+    act(() => fields?.setScheduledSendAt("2030-01-02T07:00:00Z"));
+    act(() => {
+      chrome?.setIsComposeOpen(false);
+      chrome?.setIsFullCompose(true);
+    });
+    expect(armed()).not.toBeNull();
   });
 
   it("opens Schedule send from the chevron half of the Send button", () => {

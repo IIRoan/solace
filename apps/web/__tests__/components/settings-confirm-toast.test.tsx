@@ -1,51 +1,16 @@
 /** @jest-environment jsdom */
 
-import React, { act } from "react";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  jest,
-} from "@jest/globals";
+import React, { act, useState } from "react";
+import { afterEach, beforeEach, expect, it, jest } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
-
-const mockDismiss = jest.fn();
-let renderedToast: React.ReactElement | null = null;
-
-jest.mock("@workspace/ui/lib/toast", () => ({
-  toast: {
-    custom: (
-      render: (id: string) => React.ReactElement,
-      opts?: Record<string, unknown>,
-    ) => {
-      renderedToast = render((opts?.id as string) ?? "toast-1");
-      return (opts?.id as string) ?? "toast-1";
-    },
-    dismiss: (id: string | number) => mockDismiss(id),
-    success: jest.fn(),
-    error: jest.fn(),
-  },
-}));
-
-const mockSlideFadeIn = jest.fn((..._args: unknown[]) => ({ cancel: jest.fn() }));
-let finishExit: (() => void) | null = null;
-const mockSlideFadeOut = jest.fn((..._args: unknown[]) => ({
-  addEventListener: (event: string, listener: () => void) => {
-    if (event === "finish") finishExit = listener;
-  },
-}));
-
-jest.mock("@workspace/ui/lib/motion", () => ({
-  MOTION_EASING: { reveal: "ease-out", exit: "ease-out" },
-  slideFadeIn: (...args: unknown[]) => mockSlideFadeIn(...args),
-  slideFadeOut: (...args: unknown[]) => mockSlideFadeOut(...args),
-}));
 
 jest.mock("lucide-react", () => new Proxy({}, { get: () => () => null }));
 
-import { confirmActionToast } from "@/components/settings/settings-confirm-toast";
+import {
+  ConfirmActionHost,
+  confirmActionToast,
+} from "@/components/settings/settings-confirm-toast";
+import { SettingsDialog } from "@/components/settings/settings-dialog";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -53,61 +18,120 @@ import { confirmActionToast } from "@/components/settings/settings-confirm-toast
 
 let container: HTMLDivElement;
 let root: Root;
+let resolveConfirm: () => void;
+const onConfirm = jest.fn(() => new Promise<void>((resolve) => { resolveConfirm = resolve; }));
+const onCancel = jest.fn();
 
-function findButton(text: string) {
-  return Array.from(container.querySelectorAll("button")).find(
-    (element) =>
-      element.textContent?.trim() === text ||
-      element.getAttribute("aria-label") === text,
+function Settings() {
+  const [open, setOpen] = useState(true);
+  const [listed, setListed] = useState(true);
+  return (
+    <>
+      <SettingsDialog open={open} onOpenChange={setOpen} title="Settings">
+        <button
+          type="button"
+          onClick={() =>
+            confirmActionToast({
+              id: "delete-calendar",
+              title: "Delete “Work”?",
+              description: "Its events are deleted too.",
+              confirmLabel: "Delete calendar",
+              onConfirm,
+              onCancel,
+            })
+          }
+        >
+          Delete
+        </button>
+        {listed ? (
+          <button
+            type="button"
+            onClick={() =>
+              confirmActionToast({
+                id: "delete-category",
+                title: "Delete “Trips”?",
+                confirmLabel: "Delete category",
+                onConfirm: () => setListed(false),
+              })
+            }
+          >
+            Delete Trips
+          </button>
+        ) : null}
+      </SettingsDialog>
+      <ConfirmActionHost />
+    </>
   );
 }
 
-describe("settings-confirm-toast", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    renderedToast = null;
-    finishExit = null;
-    container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
+function button(text: string) {
+  const found = Array.from(document.querySelectorAll("button")).find((item) => item.textContent === text);
+  if (!found) throw new Error(`No button ${text}`);
+  return found;
+}
+
+const dialogs = () => Array.from(document.querySelectorAll('[role="dialog"]')).map((item) => item.querySelector("h2")?.textContent);
+
+/** Radix restores focus and listens for outside presses on timers. */
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+async function press(text: string) {
+  await act(async () => {
+    button(text).focus();
+    button(text).dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+    button(text).click();
   });
+  await settle();
+}
 
-  afterEach(() => {
-    act(() => root.unmount());
-    container.remove();
-  });
+beforeEach(async () => {
+  jest.clearAllMocks();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => root.render(<Settings />));
+  await settle();
+});
 
-  it("defers entrance and waits for exit animation before dismissing a confirmation toast", async () => {
-    const onConfirm = jest.fn<() => void>();
-    const onCancel = jest.fn<() => void>();
-    confirmActionToast({
-      id: "confirm-test",
-      title: "Remove item?",
-      description: "This cannot be undone.",
-      confirmLabel: "Remove",
-      onConfirm,
-      onCancel,
-    });
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
 
-    await act(async () => {
-      root.render(renderedToast);
-    });
+it("takes the keyboard while it asks, and Cancel returns to the button in Settings", async () => {
+  await press("Delete");
+  expect(dialogs()).toEqual(["Settings", "Delete “Work”?"]);
+  const confirm = button("Delete calendar");
+  expect(confirm.closest('[aria-hidden="true"]')).toBeNull();
+  expect(confirm.closest('[role="dialog"]')?.contains(document.activeElement)).toBe(true);
+  confirm.focus();
+  expect(document.activeElement).toBe(confirm);
 
-    expect(mockSlideFadeIn).toHaveBeenCalledTimes(1);
-    expect(container.querySelector('[role="alertdialog"]')).not.toBeNull();
-    expect(document.activeElement).toBe(findButton("Cancel"));
+  await press("Cancel");
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(onConfirm).not.toHaveBeenCalled();
+  expect(dialogs()).toEqual(["Settings"]);
+  expect(document.activeElement).toBe(button("Delete"));
+});
 
-    await act(async () => {
-      findButton("Cancel")?.click();
-    });
-    expect(mockSlideFadeOut).toHaveBeenCalledTimes(1);
-    expect(mockDismiss).not.toHaveBeenCalled();
+it("stays until the action is done, and leaves Settings open", async () => {
+  await press("Delete");
+  await press("Delete calendar");
+  expect(button("Delete calendar").disabled).toBe(true);
+  act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await settle();
+  expect(dialogs()).toEqual(["Settings", "Delete “Work”?"]);
+  expect(onCancel).not.toHaveBeenCalled();
 
-    await act(async () => {
-      finishExit?.();
-    });
-    expect(onCancel).toHaveBeenCalledTimes(1);
-    expect(mockDismiss).toHaveBeenCalledWith("confirm-test");
-    expect(onConfirm).not.toHaveBeenCalled();
-  });
+  await act(async () => resolveConfirm());
+  await settle();
+  expect(dialogs()).toEqual(["Settings"]);
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the keyboard in Settings when the action removed the button that asked", async () => {
+  await press("Delete Trips");
+  await press("Delete category");
+  expect(dialogs()).toEqual(["Settings"]);
+  expect(document.activeElement?.getAttribute("role")).toBe("dialog");
 });

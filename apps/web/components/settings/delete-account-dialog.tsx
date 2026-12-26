@@ -17,7 +17,6 @@ import {
 
 type DeleteAccount = (password: string) => Promise<void>;
 
-/** A dialog and not a toast: settings is a modal dialog, whose focus trap keeps the keyboard out of the toaster. */
 export function DeleteAccountDialog({
   onConfirm,
   children,

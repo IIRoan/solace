@@ -58,8 +58,7 @@ export function VacationReplySettingsContent() {
   return (
     <SettingsPage title="Auto-reply">
       <VacationReplyForm
-        key={vacation.dataUpdatedAt}
-        initial={vacationResponseToForm(vacation.response, timezone)}
+        stored={vacationResponseToForm(vacation.response, timezone)}
         timezone={timezone}
         saving={vacation.saving}
         onSave={vacation.save}
@@ -69,12 +68,12 @@ export function VacationReplySettingsContent() {
 }
 
 function VacationReplyForm({
-  initial,
+  stored,
   timezone,
   saving,
   onSave,
 }: {
-  initial: MailVacationForm;
+  stored: MailVacationForm;
   timezone: string;
   saving: boolean;
   onSave: (update: VacationResponseUpdate) => Promise<void>;
@@ -82,16 +81,22 @@ function VacationReplyForm({
   const { theme } = useTheme();
   const styles = createStyles(theme);
   const { toast } = useToast();
-  const [form, setForm] = useState(initial);
+  const [edits, setEdits] = useState<Partial<MailVacationForm>>({});
+  // A later read of the stored reply fills in only the fields the user has not touched.
+  const form = { ...stored, ...edits };
   const [submitted, setSubmitted] = useState(false);
   const error = submitted ? validateVacationForm(form) : null;
-  const patch = (next: Partial<MailVacationForm>) => setForm((current) => ({ ...current, ...next }));
+  const patch = (next: Partial<MailVacationForm>) => setEdits((current) => ({ ...current, ...next }));
 
   const save = () => {
     setSubmitted(true);
     if (validateVacationForm(form)) return;
     onSave(vacationFormToUpdate(form, timezone)).then(
-      () => toast("Auto-reply saved", "success"),
+      () => {
+        // Unless something was typed since, the form follows the stored reply again.
+        setEdits((current) => (current === edits ? {} : current));
+        toast("Auto-reply saved", "success");
+      },
       (saveError: unknown) => toast(mailErrorMessage(saveError, "Couldn't save the auto-reply."), "error"),
     );
   };
