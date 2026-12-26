@@ -1140,6 +1140,22 @@ describe("useEventForm reminder hydration", () => {
       );
     });
 
+    it("names the zone its days were picked in", async () => {
+      act(() => {
+        latestFormRef.current!.setEventTitle("Shift");
+        latestFormRef.current!.setEventCalendarId("cal-1");
+        latestFormRef.current!.setIsRecurring(true);
+        latestFormRef.current!.setRecurrenceRule({ frequency: "weekly", interval: 1, byWeekDay: [1] });
+      });
+      mockValidateRecurrence.mockResolvedValue({ valid: true, errors: [] } as any);
+      const calendarData = makeCalendarData();
+      await act(async () => {
+        await latestFormRef.current!.handleEventSave(calendarData);
+      });
+      const [sent] = calendarData.createEvent.mock.calls[0]! as any;
+      expect(JSON.parse(sent.recurrence)).toEqual({ frequency: "weekly", interval: 1, byWeekDay: [1], timezone: "UTC" });
+    });
+
     it("omits the category on create when none is picked", async () => {
       act(() => {
         latestFormRef.current!.setEventTitle("Lunch");

@@ -3917,3 +3917,26 @@ async fn a_series_that_changes_zone_takes_its_rule_along() {
             .expect_status(200));
     }
 }
+
+#[tokio::test]
+async fn a_new_series_repeats_on_the_days_that_were_picked() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    // An all-day Saturday in Amsterdam is Friday evening in UTC, a day this rule names too.
+    let mut request = encrypted_event(
+        &calendar,
+        "2099-03-06T23:00:00.000Z",
+        "2099-03-07T22:59:59.999Z",
+    );
+    request.timezone = Some("Europe/Amsterdam".into());
+    request.recurrence =
+        Some(r#"{"frequency":"weekly","interval":1,"byWeekDay":[1,2,3,4,5],"count":6}"#.into());
+    let series = create_event(&mut owner, &request).await.id.0;
+    assert_eq!(
+        stored_rule(&app, &series).await.as_deref(),
+        Some(
+            r#"{"frequency":"weekly","interval":1,"byWeekDay":[1,2,3,4,5],"count":6,"timezone":"Europe/Amsterdam"}"#
+        )
+    );
+}

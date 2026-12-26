@@ -14,7 +14,7 @@ use super::encryption::{
     BOUND_EVENT_CONTENT_VERSION, InvitationContentSource, clear_plaintext, require_bound_content,
     resolve_invitation_content, set_ciphertext,
 };
-use super::recurrence::zoned_rule;
+use super::recurrence::{in_zone, zoned_rule};
 use super::view::{self, Relations};
 use super::{constraints, listing, queries, recurrence};
 use super::{participants, rsvp, trash};
@@ -441,7 +441,7 @@ pub async fn create(
             .recurrence
             .clone()
             .filter(|r| !r.is_empty())
-            .map(|rule| zoned_rule(rule, &timezone, instant::unix_millis(start), &timezone))),
+            .map(|rule| in_zone(rule, &timezone))),
         user_id: Set(user.id.clone()),
         external_id: Set(Some(uid.clone())),
         stalwart_event_id: Set(None),

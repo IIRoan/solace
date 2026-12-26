@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, Statement};
 
-use crate::events::zone_repair::{MOVED_RULES_SINCE, repair};
+use crate::events::zone_repair::{Saved, repair};
 use crate::instant;
 
 #[derive(DeriveMigrationName)]
@@ -14,11 +14,10 @@ impl MigrationTrait for Migration {
         let backend = db.get_database_backend();
         // A subscribed or synced series repeats as its feed says.
         let series = db
-            .query_all_raw(Statement::from_sql_and_values(
+            .query_all_raw(Statement::from_string(
                 backend,
-                r#"SELECT id, start, timezone, recurrence, updated_at < $1::timestamp AS by_editor FROM calendar_event
+                r#"SELECT id, start, timezone, recurrence, created_at, updated_at, external_id FROM calendar_event
                    WHERE recurrence IS NOT NULL AND subscription_id IS NULL AND NOT is_synced"#,
-                [MOVED_RULES_SINCE.into()],
             ))
             .await?;
         let mut repaired = 0;
@@ -27,6 +26,11 @@ impl MigrationTrait for Migration {
             let rule: String = row.try_get("", "recurrence")?;
             let timezone: String = row.try_get("", "timezone")?;
             let start = instant::unix_millis(row.try_get("", "start")?);
+            let saved = Saved::of(
+                instant::unix_millis(row.try_get("", "created_at")?),
+                instant::unix_millis(row.try_get("", "updated_at")?),
+                row.try_get::<Option<String>>("", "external_id")?.as_deref(),
+            );
             let mut exceptions = Vec::new();
             for row in db
                 .query_all_raw(Statement::from_sql_and_values(
@@ -41,13 +45,7 @@ impl MigrationTrait for Migration {
             }
             let dates: Vec<i64> = exceptions.iter().map(|(_, date)| *date).collect();
             // A series that cannot be read this way stays as it is.
-            let Ok(Some((new, moved))) = repair(
-                &rule,
-                &timezone,
-                start,
-                &dates,
-                row.try_get("", "by_editor")?,
-            ) else {
+            let Ok(Some((new, moved))) = repair(&rule, &timezone, start, &dates, saved) else {
                 continue;
             };
             let stored = db
@@ -105,11 +103,12 @@ SELECT id, '', '2099-03-02 09:00', '2099-03-02 10:00', 'calendar', 'owner', now(
 FROM (VALUES ('own', NULL), ('feed', 'subscription')) AS series (id, feed);
 INSERT INTO recurrence_exception (id, parent_event_id, exception_date, type, updated_at)
 SELECT 'x-' || id, id, '2099-04-06 09:00', 'deleted', now() FROM calendar_event;
--- Mondays made all-day: moved by a client to the Sunday that is in UTC, or named Monday, which only an older one means.
-INSERT INTO calendar_event (id, title, start, "end", calendar_id, user_id, updated_at, timezone, recurrence, is_synced)
-SELECT id, '', '2099-03-01 23:00', '2099-03-02 23:00', 'calendar', 'owner', saved::timestamp, 'Europe/Amsterdam',
+-- Mondays made all-day: moved by a client to the Sunday that is in UTC, or named Monday, which only an older one and one never saved again surely mean.
+INSERT INTO calendar_event (id, title, start, "end", calendar_id, user_id, created_at, updated_at, external_id, timezone, recurrence, is_synced)
+SELECT id, '', '2099-03-01 23:00', '2099-03-02 23:00', 'calendar', 'owner', made::timestamp, saved::timestamp, external, 'Europe/Amsterdam',
   '{{"frequency":"weekly","interval":1,"byWeekDay":[' || day || ']}}', false
-FROM (VALUES ('moved', 0, '2026-12-24'), ('named-late', 1, '2026-12-24'), ('named', 1, '2026-12-01')) AS series (id, day, saved);
+FROM (VALUES ('moved', 0, '2026-12-01', '2026-12-24', 'x'), ('named', 1, '2026-11-01', '2026-12-01', 'x'), ('named-made', 1, '2026-12-24', '2026-12-24 00:00:02', 'x'),
+  ('saved-late', 1, '2026-12-01', '2026-12-24', 'x'), ('split-half', 1, '2026-12-24', '2026-12-24', NULL)) AS series (id, day, made, saved, external);
 "#
         ))
         .await
@@ -147,7 +146,8 @@ FROM (VALUES ('moved', 0, '2026-12-24'), ('named-late', 1, '2026-12-24'), ('name
             .collect::<Vec<String>>();
         let monday = r#"{"frequency":"weekly","interval":1,"byWeekDay":[1]}"#;
         let in_zone = monday.replace('}', r#","timezone":"Europe/Amsterdam"}"#);
-        assert_eq!(days, [in_zone.as_str(), in_zone.as_str(), monday]);
+        let in_zone = in_zone.as_str();
+        assert_eq!(days, [in_zone, in_zone, in_zone, monday, monday]);
         let zoned = r#"{"frequency":"weekly","interval":1,"timezone":"Europe/Amsterdam"}"#;
         assert_eq!(
             stored,

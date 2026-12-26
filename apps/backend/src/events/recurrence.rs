@@ -143,39 +143,46 @@ pub fn is_valid(json: &str) -> bool {
 
 /// The rule as an event that starts at `start` in `timezone` stores it, on that zone's wall clock; one that names no zone repeats in UTC, and one in `was`, the zone the event had, comes along to the new one.
 pub fn zoned_rule(rule: String, was: &str, start: i64, timezone: &str) -> String {
-    let Some(mut parsed) = parse_rule(&rule) else {
+    let Some(parsed) = parse_rule(&rule) else {
         return rule;
     };
     let moves = match parsed.timezone.as_deref() {
         Some(zone) if zone == timezone || zone != was => return rule,
         Some(_) => true,
-        None => match names_only_utc_day(&parsed, start, timezone) {
-            Ok(only_utc) => only_utc,
+        None => match names_first_day(&parsed, start, timezone) {
+            Ok(named) => named == (true, false),
             Err(_) => return rule,
         },
     };
     if let Some(moved) = moves.then(|| rezoned(&parsed, start, timezone)).flatten() {
         return moved.raw.to_string();
     }
-    if parsed.timezone.is_some() {
-        return rule;
-    }
-    parsed.raw["timezone"] = timezone.into();
-    parsed.raw.to_string()
+    in_zone(rule, timezone)
 }
 
-/// Editors name the days people see, but a rule without a zone whose series was moved names those of UTC.
-pub fn names_only_utc_day(
+/// A rule as a form or a file names it for its event: one without a zone is in the event's, on the days it says.
+pub fn in_zone(rule: String, timezone: &str) -> String {
+    match parse_rule(&rule) {
+        Some(mut parsed) if parsed.timezone.is_none() => {
+            parsed.raw["timezone"] = timezone.into();
+            parsed.raw.to_string()
+        }
+        _ => rule,
+    }
+}
+
+/// Whether a rule names the day its series starts on in UTC, and the one in `timezone`: editors name the days people see, but a rule without a zone whose series was moved names those of UTC.
+pub fn names_first_day(
     rule: &Rule,
     start: i64,
     timezone: &str,
-) -> Result<bool, RecurrenceError> {
+) -> Result<(bool, bool), RecurrenceError> {
     let names = |context: f64| {
         let periods = Periods::new(rule, context);
         periods.days(0).contains(&periods.first_day)
     };
     let local = to_rule_context(start as f64, Some(&time_zone(timezone)?))?;
-    Ok(names(start as f64) && !names(local))
+    Ok((names(start as f64), names(local)))
 }
 
 /// Occurrences compared when a rule gets another zone, over ten years of a daily event.

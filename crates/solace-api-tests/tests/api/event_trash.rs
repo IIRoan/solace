@@ -280,6 +280,50 @@ async fn a_series_comes_back_with_its_exceptions_and_detached_occurrence() {
 }
 
 #[tokio::test]
+async fn a_series_from_before_rules_named_a_zone_comes_back_with_its_deleted_days() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    // All-day from Monday 2 March in Amsterdam; its Monday to Friday was shown from Tuesday to Saturday.
+    let mut request = encrypted_event(
+        &calendar,
+        "2099-03-01T23:00:00.000Z",
+        "2099-03-02T22:59:59.999Z",
+    );
+    request.timezone = Some("Europe/Amsterdam".into());
+    request.recurrence =
+        Some(r#"{"frequency":"weekly","interval":1,"byWeekDay":[1,2,3,4,5]}"#.into());
+    let series = create_event(&mut owner, &request).await.id.0;
+    sqlx::query(
+        "UPDATE calendar_event SET recurrence = $2, updated_at = '2026-12-01' WHERE id = $1",
+    )
+    .bind(&series)
+    .bind(&request.recurrence)
+    .execute(&app.db)
+    .await
+    .expect("an old rule");
+    // The Friday and the Saturday of the second week.
+    sqlx::query(
+        "INSERT INTO recurrence_exception (id, parent_event_id, exception_date, type, updated_at)
+         VALUES ('a' || $1, $1, '2099-03-12 23:00', 'deleted', now()), ('b' || $1, $1, '2099-03-13 23:00', 'deleted', now())",
+    )
+    .bind(&series)
+    .execute(&app.db)
+    .await
+    .expect("two deleted days");
+    let trash_id = delete(&mut owner, &series).await;
+    restore(&mut owner, &trash_id).await;
+    let days: Vec<String> = exceptions(&app.db, &series)
+        .await
+        .into_iter()
+        .map(|(date, ..)| date)
+        .collect();
+    assert_eq!(days.len(), 2, "{days:?}");
+    assert!(days[0].starts_with("2099-03-11"), "{days:?}");
+    assert!(days[1].starts_with("2099-03-12"), "{days:?}");
+}
+
+#[tokio::test]
 async fn a_detached_occurrence_restored_alone_relinks_to_its_series() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;

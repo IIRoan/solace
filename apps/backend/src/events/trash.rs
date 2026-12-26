@@ -14,7 +14,8 @@ use solace_api_types::events::{
     Event, ParticipantInput, ParticipantStatus, TrashedEvent, TrashedEventList,
 };
 
-use super::{participants, queries, view, zone_repair};
+use super::zone_repair::{Saved, repair};
+use super::{participants, queries, view};
 use crate::auth::guard::RouteUser;
 use crate::calendars::queries as calendars;
 use crate::db::cuid;
@@ -332,12 +333,13 @@ async fn relocate_exceptions<C: ConnectionTrait>(
 /// A series trashed before rules named a zone comes back like the ones that stayed were repaired; one that cannot be read stays as it was.
 fn repair_zone(event: &mut Value, exceptions: &mut [Value]) {
     let millis = |value: &Value, key: &str| text(value, key).and_then(instant::parse_js_date);
-    let (Some(id), Some(rule), Some(timezone), Some(start), Some(saved)) = (
+    let (Some(id), Some(rule), Some(timezone), Some(start), Some(made), Some(saved)) = (
         text(event, "id"),
         text(event, "recurrence"),
         text(event, "timezone"),
         millis(event, "start"),
-        text(event, "updated_at"),
+        millis(event, "created_at"),
+        millis(event, "updated_at"),
     ) else {
         return;
     };
@@ -349,9 +351,8 @@ fn repair_zone(event: &mut Value, exceptions: &mut [Value]) {
         .iter()
         .map(|row| millis(row, "exception_date"))
         .collect();
-    let by_editor = saved < zone_repair::MOVED_RULES_SINCE;
-    let repaired = dates
-        .and_then(|dates| zone_repair::repair(rule, timezone, start, &dates, by_editor).ok()?);
+    let saved = Saved::of(made, saved, text(event, "external_id"));
+    let repaired = dates.and_then(|dates| repair(rule, timezone, start, &dates, saved).ok()?);
     let Some((rule, dates)) = repaired else {
         return;
     };
