@@ -5,7 +5,6 @@ import { feedSyncUrl, isFeedSyncDue } from "../subscription-feed";
 const now = Date.parse("2026-11-14T12:00:00.000Z");
 const feed = (overrides: Partial<Parameters<typeof isFeedSyncDue>[0]> = {}) => ({
   url: "https://example.com/private.ics",
-  encryptedUrl: "sealed-url",
   isActive: true,
   lastSyncAt: "2026-11-14T11:40:00.000Z",
   syncIntervalMinutes: 15,
@@ -20,17 +19,15 @@ describe("isFeedSyncDue", () => {
     expect(isFeedSyncDue(feed({ syncIntervalMinutes: 10080, lastSyncAt: "2026-11-10T12:00:00.000Z" }), now)).toBe(false);
   });
 
-  it("leaves paused, readable and unopened feeds alone", () => {
+  it("leaves paused and unopened feeds alone", () => {
     expect(isFeedSyncDue(feed({ isActive: false }), now)).toBe(false);
-    expect(isFeedSyncDue(feed({ encryptedUrl: null }), now)).toBe(false);
     expect(isFeedSyncDue(feed({ url: "sealed:feed-1" }), now)).toBe(false);
   });
 });
 
 describe("feedSyncUrl", () => {
-  it("sends only a sealed feed's URL that opened on this device", () => {
+  it("sends only a URL that opened on this device", () => {
     expect(feedSyncUrl(feed())).toBe("https://example.com/private.ics");
-    expect(feedSyncUrl(feed({ encryptedUrl: null }))).toBeUndefined();
     expect(feedSyncUrl(feed({ url: "sealed:feed-1" }))).toBeUndefined();
   });
 });

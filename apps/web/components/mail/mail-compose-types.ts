@@ -56,13 +56,6 @@ export type MailComposeBridge = {
       html?: string | null;
     },
   ) => void;
-  openDraftEditor: (
-    message: JmapEmailMessage,
-    overrides?: {
-      plaintext?: string | null;
-      html?: string | null;
-    },
-  ) => void;
   isComposeDirty: () => boolean;
   /** True once the user typed beyond the seeded signature/quote; empty composes never become drafts. */
   hasUserContent: () => boolean;
@@ -70,5 +63,4 @@ export type MailComposeBridge = {
   getDraftIdRef: () => string | null;
   setDraftId: (id: string | null) => void;
   setDraftSaveStatus: (status: DraftSaveStatus) => void;
-  bumpComposeSessionId: () => void;
 };

@@ -127,8 +127,11 @@ export function useNativeListEventSheet() {
     const planned = content.planned;
     const plan = planned?.id ?? newClientEntityId();
     const eventId = await calendarApiService.listDateEventId(plan);
-    const onSaved = (event: CalendarEvent) =>
+    const onSaved = (event: CalendarEvent) => {
+      // One occurrence of a repeating date gets a row of its own, and the date stays with its series.
+      if (event.id !== eventId) return;
       keep({ id, planned: { start: new Date(event.start).toISOString(), end: new Date(event.end).toISOString(), id: plan } });
+    };
     if (planned?.id && (await linkedEvent(eventId))) {
       openEventSheet({ type: "edit", eventId, onSaved, onDeleted: () => keep({ id, planned: null }) });
       return;

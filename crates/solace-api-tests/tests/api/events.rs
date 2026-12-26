@@ -1415,7 +1415,7 @@ async fn an_update_stores_new_ciphertext_and_schedule() {
     );
     assert_eq!(
         updated.recurrence.as_deref(),
-        Some(r#"{"frequency":"daily","interval":2}"#)
+        Some(r#"{"frequency":"daily","interval":2,"timezone":"Europe/Berlin"}"#)
     );
     assert!(updated.updated_at > event.updated_at);
     assert_eq!(updated.created_at, event.created_at);

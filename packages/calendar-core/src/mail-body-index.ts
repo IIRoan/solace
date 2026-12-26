@@ -83,9 +83,30 @@ export function isBodyOnlyMatch(matchedFields: readonly string[]): boolean {
   return matchedFields.length === 1 && matchedFields[0] === "body";
 }
 
+type IndexedMailBody = { body: string; hasFile?: boolean };
+
 export type MailBodyLoader = (
   batch: TitleIndexDocument[],
-) => Promise<Map<string, string>>;
+) => Promise<Map<string, IndexedMailBody>>;
+
+/** Reads one message at a time so indexing never holds several decrypted bodies in memory. */
+export function createMailBodyLoader<Message extends { id: string }>(
+  getMessages: (ids: string[]) => Promise<Message[]>,
+  readBody: (message: Message) => Promise<IndexedMailBody>,
+): MailBodyLoader {
+  return async (batch) => {
+    const ids = batch.flatMap(({ messageId }) => (messageId ? [messageId] : []));
+    const bodies = new Map<string, IndexedMailBody>();
+    for (const message of await getMessages(ids)) {
+      try {
+        bodies.set(`mail:${message.id}`, await readBody(message));
+      } catch {
+        // Left out so the pass can tell unreadable messages from a locked vault.
+      }
+    }
+    return bodies;
+  };
+}
 
 /** Carries over recent excerpts and leaves failed reads pending for a later pass. */
 export async function refreshMailBodyExcerpts(input: {
@@ -104,10 +125,10 @@ export async function refreshMailBodyExcerpts(input: {
   const passLimit = input.passLimit ?? DEFAULT_PASS_LIMIT;
   const batchSize = input.batchSize ?? DEFAULT_BATCH_SIZE;
 
-  const previousBodies = new Map<string, string>();
+  const previousBodies = new Map<string, IndexedMailBody>();
   for (const document of input.previous) {
     if (document.source === "mail" && document.body !== undefined) {
-      previousBodies.set(document.id, document.body);
+      previousBodies.set(document.id, { body: document.body, hasFile: document.hasFile });
     }
   }
 
@@ -121,13 +142,14 @@ export async function refreshMailBodyExcerpts(input: {
       .map((document) => document.id),
   );
 
-  const bodies = new Map<string, string>();
+  const bodies = new Map<string, IndexedMailBody>();
   const missing: TitleIndexDocument[] = [];
   for (const document of input.documents) {
     if (!newestIds.has(document.id)) continue;
     const carried = previousBodies.get(document.id);
-    if (carried !== undefined) bodies.set(document.id, carried);
-    else missing.push(document);
+    if (carried) bodies.set(document.id, carried);
+    // An excerpt from before files were noted stays searchable until its message is read again.
+    if (carried?.hasFile === undefined) missing.push(document);
   }
   missing.sort((left, right) =>
     (right.timestamp ?? "").localeCompare(left.timestamp ?? ""),
@@ -141,7 +163,7 @@ export async function refreshMailBodyExcerpts(input: {
       cursor + Math.min(batchSize, passLimit - loadedCount),
     );
     cursor += batch.length;
-    let loaded: Map<string, string>;
+    let loaded: Map<string, IndexedMailBody>;
     try {
       loaded = await input.loadBodies(batch);
     } catch {
@@ -157,9 +179,8 @@ export async function refreshMailBodyExcerpts(input: {
   }
 
   const documents = input.documents.map((document) => {
-    const { body: _previousBody, ...rest } = document;
-    const body = bodies.get(document.id);
-    return body === undefined ? rest : { ...rest, body };
+    const { body: _previousBody, hasFile: _previousFile, ...rest } = document;
+    return { ...rest, ...bodies.get(document.id) };
   });
 
   return {

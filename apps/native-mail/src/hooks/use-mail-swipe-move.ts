@@ -40,17 +40,16 @@ export function useMailSwipeMove({
     if (swipeMoveIds.length === 0) return;
     const targetName =
       mailboxes.find((m) => m.id === targetMailboxId)?.name ?? "mailbox";
-    moveMutate(
-      { messageIds: swipeMoveIds, targetMailboxId },
-      {
-        onSuccess: (_data, _input, snapshot) => {
-          closeSheet();
-          showMoveToast(`Moved to ${targetName}`, snapshot);
-        },
-        onError: (error) =>
-          toast(mailErrorMessage(error, "Failed to move messages."), "error"),
+    moveMutate({
+      messageIds: swipeMoveIds,
+      targetMailboxId,
+      onRemoved: (snapshot) => {
+        closeSheet();
+        showMoveToast(`Moved to ${targetName}`, snapshot);
       },
-    );
+      onRemoveFailed: (error) =>
+        toast(mailErrorMessage(error, "Failed to move messages."), "error"),
+    });
   };
 
   return {

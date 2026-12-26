@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Public data shared by every user for a while, bounded by approximate bytes.
+/// Values every user shares for a while, bounded by their total weight, usually approximate bytes.
 pub(crate) struct TtlCache<V> {
     ttl: Duration,
     budget: usize,
@@ -38,16 +38,11 @@ impl<V: Clone> TtlCache<V> {
         let Ok(mut inner) = self.inner.lock() else {
             return;
         };
-        if let Some((_, old, _)) = inner.entries.remove(&key) {
-            inner.weight -= old;
-        }
-        if inner.weight + weight > self.budget {
-            let ttl = self.ttl;
-            inner
-                .entries
-                .retain(|_, (stored, ..)| stored.elapsed() < ttl);
-            inner.weight = inner.entries.values().map(|(_, weight, _)| weight).sum();
-        }
+        inner.entries.remove(&key);
+        inner
+            .entries
+            .retain(|_, (stored, ..)| stored.elapsed() < self.ttl);
+        inner.weight = inner.entries.values().map(|(_, weight, _)| weight).sum();
         if inner.weight + weight > self.budget {
             inner.entries.clear();
             inner.weight = 0;
@@ -61,6 +56,8 @@ impl<V: Clone> TtlCache<V> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]
@@ -74,5 +71,9 @@ mod tests {
         let expired = TtlCache::new(Duration::ZERO, 10);
         expired.insert("a".into(), 1, 1);
         assert_eq!(expired.get("a"), None);
+        expired.insert("b".into(), 1, 2);
+        let inner = expired.inner.lock().unwrap();
+        assert_eq!(inner.entries.keys().collect::<Vec<_>>(), ["b"]);
+        assert_eq!(inner.weight, 1);
     }
 }

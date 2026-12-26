@@ -1,4 +1,4 @@
-import { resolveRecurringEventTarget } from "./recurring-event-target";
+import { isFirstOccurrence, resolveRecurringEventTarget } from "./recurring-event-target";
 import { formatInUserTimezone } from "./timezone";
 import {
   isAttendeeImportedInvitationEvent,
@@ -56,7 +56,11 @@ export function getEventDeleteConfirmCopy(
 ): { title: string; description: string; confirmLabel: string } {
   const title = event.title || "Untitled event";
   const target = scope ? resolveRecurringEventTarget(event) : null;
-  const wholeEvent = !target || (scope === "this_only" && target.detachedEventId !== null);
+  const wholeEvent =
+    !target ||
+    scope === "all" ||
+    (scope === "this_and_future" && isFirstOccurrence(event)) ||
+    (scope === "this_only" && target.detachedEventId !== null);
   const invitation = isAttendeeImportedInvitationEvent(event);
   if (wholeEvent && invitation && isCancelledCalendarEvent(event)) {
     return {
@@ -72,10 +76,10 @@ export function getEventDeleteConfirmCopy(
       confirmLabel: "Decline and remove",
     };
   }
-  const trashed = wholeEvent || (scope === "all" && !invitation);
+  const lastDates = invitation && scope === "this_and_future" ? " If no other dates are left, the invitation is declined." : "";
   return {
     title: `Delete “${title}”?`,
-    description: trashed ? "It moves to Trash for 30 days." : "You can’t undo this.",
+    description: wholeEvent ? "It moves to Trash for 30 days." : `You can’t undo this.${lastDates}`,
     confirmLabel: "Delete event",
   };
 }

@@ -27,8 +27,8 @@ export function useMailVacationResponse() {
       (supported && query.isPending),
     supported,
     response: query.data ?? null,
-    loadError: query.error,
-    dataUpdatedAt: query.dataUpdatedAt,
+    // A failed re-read keeps the form open on what was loaded.
+    loadError: query.isLoadingError ? query.error : null,
     save: mutation.mutateAsync,
     saving: mutation.isPending,
   };

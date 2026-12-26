@@ -566,7 +566,9 @@ async fn owner_access_token(
         .map_err(AppError::internal)?;
     let token = match service::owner_token(state, admin, email, &secret).await {
         Err(crate::integrations::stalwart::admin::AdminError::LoginRejected) => {
-            service::ensure_bridge_password(state, admin, account_id, &secret).await?;
+            service::ensure_bridge_password(state, admin, account_id, &secret)
+                .await
+                .map_err(service::upstream)?;
             service::owner_token(state, admin, email, &secret)
                 .await
                 .map_err(service::upstream)?

@@ -44,7 +44,7 @@ export const BOARD_DROP_ANIMATION: DropAnimation = {
   sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: "0" } } }),
 };
 
-type Update = Pick<ReturnType<typeof useListIdeas>["update"], "mutate">;
+type Update = Pick<ReturnType<typeof useListIdeas>["update"], "mutateAsync">;
 
 function isStage(value: UniqueIdentifier | undefined): value is ListStage {
   return typeof value === "string" && (LIST_STAGES as readonly string[]).includes(value);
@@ -166,7 +166,11 @@ export function useBoardDrag(ideas: ListIdea[], kind: string | null, sections: r
       putBack(active.id);
       return;
     }
-    update.mutate({ id: move.id, content: withListPlace(content, move) }, { onError: () => setMove(null) });
+    // Callbacks passed to mutate are dropped when another change starts first.
+    void update
+      .mutateAsync({ id: move.id, content: withListPlace(content, move) })
+      .catch(() => undefined)
+      .finally(() => setMove((current) => (current === move ? null : current)));
   };
 
   const announcements: Announcements = {

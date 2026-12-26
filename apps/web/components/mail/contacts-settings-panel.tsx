@@ -235,13 +235,11 @@ function ContactDetailView({
           disabled={removing}
           onClick={() =>
             confirmActionToast({
-              id: `confirm-remove-contact-${contact.email}`,
               title: `Remove “${getContactDisplayLabel(contact)}”?`,
               description:
                 "Their name, phone number and notes are deleted from your contacts.",
               confirmLabel: "Remove contact",
               cancelLabel: "Keep contact",
-              destructive: true,
               onConfirm: () => {
                 setRemoving(true);
                 return onRemove()

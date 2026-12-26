@@ -17,6 +17,7 @@ import {
   CALENDAR_SEARCH_OPERATOR_HINT,
   clockTimePattern,
   formatInUserTimezone,
+  getEventCalendarDayRange,
   resolveTimezone,
   utcToPickerDate,
   type TimeFormat,
@@ -239,8 +240,8 @@ export function CommandPalette() {
       runAfterClose(() => {
         const start = new Date(result.event.start);
         if (!Number.isNaN(start.getTime()) && start.getTime() !== 0) {
-          const day = utcToPickerDate(
-            start,
+          const { firstDay: day } = getEventCalendarDayRange(
+            result.event,
             resolveTimezone(
               queryClient.getQueryData<UserSettings>(QUERY_KEYS.settings())?.timezone,
             ),

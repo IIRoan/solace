@@ -28,6 +28,7 @@ const FORWARD: JmapEmailMessage = {
   id: "m1",
   from: [{ name: "Rail Alerts", email: "reverse@simplelogin.co" }],
   keywords: {},
+  "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
   "header:X-Solace-SimpleLogin:asText": "forward",
   "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "trains@example.com" }],
   "header:X-SimpleLogin-Unsub-Behaviour:asText": "alias-disable",

@@ -1,15 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useListedMailFiles, useMailFileSearch } from "@workspace/calendar-client/use-mail-files";
 import {
   applyMailListFilters,
+  hasDecryptedFile,
+  mayHoldMailFile,
+  messageHasVisibleAttachments,
   type MailListFilters,
 } from "@workspace/calendar-core";
 import {
   getPrimaryMailboxId,
   uniqueMessagesById,
 } from "@/lib/mail/mail-helpers";
-import { buildMailboxThreadRows } from "@/lib/mail/conversation-thread";
+import { buildMailboxThreadRows, type MailConversation } from "@/lib/mail/conversation-thread";
 import { useConversationListExtras } from "@/lib/mail/use-conversation-thread";
-import { useConversationDecryptedPreviews } from "@/lib/mail/use-conversation-decrypted-previews";
+import { isNativeTitleIndexEnabled } from "@workspace/native-core/lib/search/title-index-store";
+import { loadStoredMailDocuments } from "@/lib/search/stored-mail-documents";
+import { readMailHasFile, useConversationDecryptedPreviews } from "@/lib/mail/use-conversation-decrypted-previews";
 import { useMailboxMessages } from "@/lib/mail/use-mail";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import type { JmapEmailMessage } from "@/lib/mail/types";
@@ -44,6 +51,45 @@ function companionMailboxIdFor(
   if (role === "inbox") return getPrimaryMailboxId(mailboxes, "sent");
   if (role === "sent") return getPrimaryMailboxId(mailboxes, "inbox");
   return null;
+}
+
+/** With `onlyFiles` the rows left once each encrypted mail's files are known. */
+function useRowsWithFiles(
+  runtime: MailRuntime | undefined,
+  rows: MailConversation[],
+  onlyFiles: boolean,
+) {
+  const queryClient = useQueryClient();
+  const { files, isReading } = useListedMailFiles({
+    messages: rows.flatMap((row) => row.messages),
+    enabled: onlyFiles && Boolean(runtime),
+    readIndex: async () => ((await isNativeTitleIndexEnabled()) ? (await loadStoredMailDocuments()).documents : []),
+    readFile: async (message) => {
+      if (!runtime) throw new Error("Runtime not available");
+      return readMailHasFile(queryClient, runtime, message);
+    },
+  });
+  const holdsFile = (row: MailConversation) => row.messages.some((entry) => messageHasVisibleAttachments(entry, files.get(entry.id)));
+  return {
+    rows: onlyFiles ? rows.filter((row) => row.messages.some((entry) => mayHoldMailFile(entry, files))) : rows,
+    found: onlyFiles ? rows.filter(holdsFile).length : 0,
+    files,
+    isReading,
+  };
+}
+
+/** Decrypted previews of the rows shown; mail still waiting to be read for files is left to that read. */
+function useRowPreviews(
+  runtime: MailRuntime | undefined,
+  { rows, files }: Pick<ReturnType<typeof useRowsWithFiles>, "rows" | "files">,
+  onlyFiles: boolean,
+) {
+  const { previews, attachments } = useConversationDecryptedPreviews(
+    runtime,
+    rows.flatMap(({ latestMessage }) => (onlyFiles && !files.has(latestMessage.id) ? [] : [latestMessage])),
+  );
+  const shown = Object.entries(attachments).map(([id, listed]) => [id, hasDecryptedFile(listed)] as const);
+  return { previews, knownFiles: new Map([...shown, ...files]) };
 }
 
 export function useMailboxThreadRows({
@@ -98,7 +144,7 @@ export function useMailboxThreadRows({
 
   const allThreadRows = buildMailboxThreadRows(mailboxMessages, conversationExtras);
 
-  const threadRows = listFilterActive
+  const filteredRows = listFilterActive
     ? buildMailboxThreadRows(
         applyMailListFilters(
           searchActive ? searchMessages : mailboxMessages,
@@ -117,18 +163,32 @@ export function useMailboxThreadRows({
     ),
   ).length;
 
-  const latestMessages = threadRows.map((row) => row.latestMessage);
-  const { previews: decryptedPreviews, attachments: decryptedAttachments } = useConversationDecryptedPreviews(
-    runtime,
-    latestMessages,
-  );
+  const listed = useRowsWithFiles(runtime, filteredRows, listFilters.attachments);
+  const { rows: threadRows, isReading } = listed;
+  const { previews: decryptedPreviews, knownFiles } = useRowPreviews(runtime, listed, listFilters.attachments);
 
   const activeMessagesQuery = searchActive ? searchQuery : messagesQuery;
+  const listId = searchActive ? `search ${searchRevision}` : mailboxId;
+  const fileSearch = useMailFileSearch({
+    enabled: listFilters.attachments,
+    scope: String(listId),
+    listed: searchActive ? searchMessages.length : mailboxMessages.length,
+    found: listed.found,
+    isReading,
+  });
   const pagePrefetch = useMailboxPagePrefetch(
     activeMessagesQuery,
     threadRows.length,
-    searchActive ? `search ${searchRevision}` : mailboxId,
+    listId,
+    fileSearch.isReading || fileSearch.isPaused,
   );
+  const { onEndReached } = pagePrefetch;
+  const isFilterEmpty = listFilters.attachments && threadRows.length === 0;
+  const { listed: listedCount } = fileSearch;
+  // An empty list keeps its height, so FlatList never asks for the page that may hold the first match.
+  useEffect(() => {
+    if (isFilterEmpty) onEndReached();
+  }, [activeMessagesQuery.isFetching, isFilterEmpty, listedCount, onEndReached]);
   const readerPrefetch = useMailReaderPrefetch(runtime);
   const pageViewableChanged = pagePrefetch.onViewableItemsChanged;
   // FlatList throws if these pairs change after mount; both callbacks are stable.
@@ -162,9 +222,18 @@ export function useMailboxThreadRows({
     primaryMessageIds,
     threadRows,
     decryptedPreviews,
-    decryptedAttachments,
+    knownFiles,
+    fileSearch: {
+      ...fileSearch,
+      searchOlder: () => {
+        // Asked for while still paused, the page is owed and read once the search goes on.
+        onEndReached();
+        fileSearch.searchOlder();
+      },
+    },
+    hasOlderMail: activeMessagesQuery.hasNextPage,
     unreadThreadCount,
-    onEndReached: pagePrefetch.onEndReached,
+    onEndReached,
     viewabilityConfigCallbackPairs,
     fetchingNextPage: activeMessagesQuery.isFetchingNextPage,
     listPending: messagesQuery.isPending && !messagesQuery.data,

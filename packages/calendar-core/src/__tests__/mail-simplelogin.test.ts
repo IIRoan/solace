@@ -28,6 +28,7 @@ function forwardMessage(
     cc: [] as { email: string }[],
     "header:Delivered-To:asAddresses:all": [[{ email: "me@solace.onl" }]],
     "header:X-Solace-SimpleLogin:asText": "forward",
+    "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
     "header:X-SimpleLogin-Envelope-To:asAddresses": [
       { email: "Shop.ABC@alias.example.net" },
     ],
@@ -51,6 +52,12 @@ describe("getSimpleLoginForward", () => {
         forwardMessage({ "header:X-Solace-SimpleLogin:asText": "yes" }),
       ),
     ).toBeNull();
+  });
+
+  it("takes a marked message for a forward only with SimpleLogin's own signature", () => {
+    for (const results of [[], ["mx.solace.test; dkim=pass header.d=shop.example"], ["mx.solace.test; dkim=fail header.d=simplelogin.co"]]) {
+      expect(getSimpleLoginForward(forwardMessage({ "header:Authentication-Results:asRaw:all": results }))).toBeNull();
+    }
   });
 
   it("returns the alias and a mailto disable action", () => {

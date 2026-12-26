@@ -155,7 +155,6 @@ describe("mailbox manager", () => {
         title: "Delete “Receipts”?",
         description: expect.stringContaining("permanently deleted"),
         confirmLabel: "Delete mailbox",
-        destructive: true,
       }),
     );
     const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
@@ -163,6 +162,34 @@ describe("mailbox manager", () => {
     };
     await act(async () => options.onConfirm());
     expect(onDeleteMailbox).toHaveBeenCalledWith("m1");
+  });
+
+  it("keeps the form, the typed name and the reason when a mailbox is refused", async () => {
+    const onBack = jest.fn();
+    act(() =>
+      root.render(
+        <MailboxManager
+          mailboxes={[]}
+          currentView="mailbox-create"
+          onBack={onBack}
+          onNavigateTo={jest.fn()}
+          onCreateMailbox={jest.fn(async () => {
+            throw new Error("Mailbox name is too long.");
+          })}
+          onDeleteMailbox={jest.fn(async () => undefined)}
+        />,
+      ),
+    );
+    const input = container.querySelector<HTMLInputElement>("#mailbox-name")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "Receipts");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Create").click());
+
+    expect(onBack).not.toHaveBeenCalled();
+    expect(input.value).toBe("Receipts");
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Mailbox name is too long.");
   });
 
   it("reorders mailboxes within their section with buttons and keeps focus on the moved one", async () => {
@@ -215,7 +242,7 @@ describe("mailbox manager", () => {
 });
 
 describe("contacts", () => {
-  it("asks in the toaster before removing a contact", async () => {
+  it("asks before removing a contact", async () => {
     act(() => root.render(<ContactsSettingsPanel goBack={jest.fn()} />));
 
     act(() => button("ada@example.com").click());
@@ -225,7 +252,6 @@ describe("contacts", () => {
       expect.objectContaining({
         title: "Remove “Ada”?",
         confirmLabel: "Remove contact",
-        destructive: true,
       }),
     );
     const options = mockConfirmActionToast.mock.calls[0]?.[0] as {

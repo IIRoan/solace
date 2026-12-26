@@ -12,6 +12,7 @@ import { useApiRecovered } from "@/hooks/use-api-recovered";
 import {
   type CalendarEvent,
   type Calendar,
+  type CalendarView,
   type EventCategory,
   type CreateEventRequest,
   type UpdateEventRequest,
@@ -222,6 +223,7 @@ interface UseCalendarDataOptions {
   autoRefetch?: boolean;
   timezone?: string | null;
   initialDate?: Date;
+  view?: CalendarView;
 }
 
 export interface UseCalendarDataReturn {
@@ -274,6 +276,7 @@ export function useCalendarData(
     autoRefetch = true,
     timezone,
     initialDate,
+    view,
   } = options;
 
   const queryClient = useQueryClient();
@@ -294,6 +297,7 @@ export function useCalendarData(
     preloadMonthsAhead: 2,
     timezone,
     initialDate,
+    view,
   });
 
 
@@ -494,6 +498,8 @@ export function useCalendarData(
   });
 
   const deleteCalendarMutation = useMutation({
+    // Offline it fails at once, so its confirmation never waits for the connection to return.
+    networkMode: "always",
     mutationFn: ({
       id,
       action,

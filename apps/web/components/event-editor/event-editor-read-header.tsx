@@ -11,7 +11,6 @@ import { SimpleTooltip } from "@workspace/ui/components/ui/tooltip";
 import { Copy, Download, Ellipsis, Pencil, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { isRecurringEventDeleteCandidate } from "@/lib/event-editor-view-model";
 import type { EventEditorBadgeItem, EventEditorFormState } from "./types";
 
 function HeaderAction({
@@ -66,14 +65,6 @@ export function EventEditorReadHeader({
     !isCancelled;
   const canDelete = event?.id ? canCurrentUserDeleteEvent(event) : false;
 
-  const requestDelete = () => {
-    if (!isCancelled && isRecurringEventDeleteCandidate(event)) {
-      eventForm.setShowRecurringDeleteModal(true);
-      return;
-    }
-    onDelete();
-  };
-
   return (
     <div className="flex h-[58px] shrink-0 items-center gap-0.5 pt-1 pr-4 pl-[26px] max-md:h-14 max-md:pr-2 max-md:pl-[22px]">
       <span
@@ -95,7 +86,7 @@ export function EventEditorReadHeader({
       {canDelete ? (
         <HeaderAction
           label={!canEditEvent && isCancelled ? "Remove from calendar" : "Delete"}
-          onClick={requestDelete}
+          onClick={onDelete}
         >
           <Trash2 className="size-[17px]" />
         </HeaderAction>

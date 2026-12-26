@@ -80,8 +80,6 @@ pub struct Config {
     pub stalwart_admin_gate_key: Option<String>,
     /// `main.ts` polled every linked mailbox only outside Vercel, so production never did; it stays off unless set, since it widens server-side invite ingestion.
     pub mail_receipt_polling: bool,
-    /// `CALENDAR_SYNC=false` keeps a deployment that doesn't serve the API yet from syncing feeds beside the one that does.
-    pub calendar_sync: bool,
     /// Background mail metadata reporting and staged-mailbox cleanup belong to production API replicas.
     pub mail_maintenance_enabled: bool,
     /// Base64 HMAC key for the per-user Stalwart bridge passwords; mail tokens fail without it.
@@ -185,7 +183,6 @@ impl Config {
                 var("MAIL_RECEIPT_POLLING").as_deref(),
                 Some("1" | "true")
             ),
-            calendar_sync: !matches!(var("CALENDAR_SYNC").as_deref(), Some("0" | "false")),
             mail_maintenance_enabled: match var("MAIL_MAINTENANCE_ENABLED").as_deref() {
                 Some("1" | "true") => true,
                 Some("0" | "false") => false,
@@ -458,22 +455,6 @@ mod tests {
         assert_eq!(config.passkey_origin, "https://app.example");
         assert!(!config.is_production);
         assert_eq!(config.cookie_same_site, SameSite::Lax);
-    }
-
-    #[test]
-    fn calendar_sync_runs_unless_switched_off() {
-        assert!(config(&[DB]).unwrap().calendar_sync);
-        assert!(
-            config(&[DB, ("CALENDAR_SYNC", "true")])
-                .unwrap()
-                .calendar_sync
-        );
-        assert!(
-            !config(&[DB, ("CALENDAR_SYNC", "false")])
-                .unwrap()
-                .calendar_sync
-        );
-        assert!(!config(&[DB, ("CALENDAR_SYNC", "0")]).unwrap().calendar_sync);
     }
 
     #[test]

@@ -4,22 +4,17 @@ import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { PageLoadingOverlay } from "@workspace/ui/components/ui";
 import { CalendarDataProvider } from "@/components/calendar-data-provider";
+import { CalendarProviderWrapper } from "@/components/calendar-provider-wrapper";
 import { UnifiedSettingsWorkspace } from "@/components/settings/unified-settings-workspace";
 import { resolveInitialSettingsSection } from "@/components/settings/unified-settings-nav";
 import { useSmoothRouter } from "@/hooks/use-smooth-router";
 import { CALENDAR_HOME_PATH, LOGIN_PATH } from "@/lib/app-routes";
+import { resolveAuthRedirectTarget } from "@/lib/api-url";
 import { useSession } from "@/lib/auth-client";
 import {
   completeAuthNavigation,
   isAuthNavigationPending,
 } from "@/lib/auth-navigation";
-
-function sanitizeReturnHref(raw: string | null): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) {
-    return CALENDAR_HOME_PATH;
-  }
-  return raw;
-}
 
 export function SettingsPageClient() {
   const { data: session, isPending } = useSession();
@@ -59,14 +54,18 @@ export function SettingsPageClient() {
   const initialSection = resolveInitialSettingsSection(
     searchParams.get("section"),
   );
-  const backHref = sanitizeReturnHref(searchParams.get("from"));
+  const backHref = resolveAuthRedirectTarget(
+    searchParams.get("from") ?? CALENDAR_HOME_PATH,
+  ).href;
 
   return (
     <CalendarDataProvider>
-      <UnifiedSettingsWorkspace
-        initialSection={initialSection}
-        backHref={backHref}
-      />
+      <CalendarProviderWrapper>
+        <UnifiedSettingsWorkspace
+          initialSection={initialSection}
+          backHref={backHref}
+        />
+      </CalendarProviderWrapper>
     </CalendarDataProvider>
   );
 }
