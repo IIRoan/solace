@@ -17,7 +17,7 @@ jest.mock("@/components/calendar-data-provider", () => ({
 }));
 
 jest.mock("@/hooks/use-settings", () => ({
-  useSettings: () => ({ settings: null }),
+  useSettings: jest.fn(() => ({ settings: null })),
 }));
 
 jest.mock("@/components/command-palette/recurring-scope-modal", () => ({
@@ -211,10 +211,13 @@ jest.mock("sonner", () => ({
 
 import { toast } from "sonner";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
+import { CalendarEventPanel } from "@/components/calendar-event-panel";
+import { CommandPaletteProvider, useCommandPalette } from "@/components/command-palette-context";
 import {
   EventEditor,
   type EventEditorCloseHandle,
 } from "@/components/event-editor";
+import { useSettings } from "@/hooks/use-settings";
 import { hasUnsavedWork } from "@/hooks/use-unsaved-work";
 import { calendarApiService } from "@/lib/calendar-api-service";
 import { useIsMobile } from "@workspace/ui/hooks/use-mobile";
@@ -601,6 +604,40 @@ describe("EventEditor", () => {
       expect(openAnother).toHaveBeenCalledTimes(1);
       expect(onOpenChange).toHaveBeenCalledTimes(1);
       expect(onOpenChange.mock.invocationCallOrder[0]).toBeLessThan(openAnother.mock.invocationCallOrder[0] ?? 0);
+    });
+
+    it("shows the saved event when it is asked for again during its own save", async () => {
+      const save = deferred();
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], updateEvent: () => save.promise } as any);
+      (useSettings as jest.Mock).mockReturnValue({ settings: localSettings });
+      const palette: { current: ReturnType<typeof useCommandPalette> | null } = { current: null };
+      function Host({ events }: { events: any[] }) {
+        const value = useCommandPalette();
+        React.useEffect(() => { palette.current = value; }, [value]);
+        return <CalendarEventPanel events={events} />;
+      }
+      const showCalendar = (event: object) =>
+        act(async () =>
+          root.render(
+            <QueryClientProvider client={queryClient}>
+              <CommandPaletteProvider CommandPaletteComponent={() => null}>
+                <Host events={[event]} />
+              </CommandPaletteProvider>
+            </QueryClientProvider>,
+          ),
+        );
+      await showCalendar(existingEvent);
+      await act(async () => palette.current?.openEventEditor(existingEvent as any, { eventViewMode: "edit" }));
+      await act(async () => findButton("Type title").click());
+      await act(async () => findButton("Save").click());
+
+      const stored = { ...existingEvent, title: "Lunch" };
+      await showCalendar(stored);
+      await act(async () => palette.current?.openEventEditor(stored as any));
+      const refreshed = { ...stored, updatedAt: new Date("2026-04-24T09:05:00.000Z") };
+      await showCalendar(refreshed);
+      await act(async () => save.resolve(refreshed));
+      expect(title()).toBe("Lunch");
     });
 
     it("asks to discard when the save failed after something else was asked for", async () => {

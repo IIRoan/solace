@@ -18,7 +18,8 @@ export function CalendarEventPanel({ events }: { events: readonly CalendarEvent[
     panelEvent?.id && panelViewMode !== "duplicate"
       ? events.find((event) => event.id === panelEvent.id)
       : undefined;
-  const event = latest && JSON.stringify(latest) !== JSON.stringify(known) ? latest : known;
+  // A copy, so the editor loads it even when it showed this version before.
+  const event = latest && JSON.stringify(latest) !== JSON.stringify(known) ? { ...latest } : known;
   if (shown.opened !== panelEvent || shown.event !== event) {
     setShown({ opened: panelEvent, event });
   }
