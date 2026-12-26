@@ -119,6 +119,7 @@ test("create, edit and delete events; the edit survives a reload; deletes undo a
   const confirmation = page.getByRole("dialog", { name: "Delete “Playwright deleted event” forever?" });
   await expect(confirmation).toHaveAccessibleDescription("The event is deleted for good. You can’t undo this.");
   await confirmation.getByRole("button", { name: "Delete forever" }).click();
+  await expect(confirmation).toBeHidden();
   await expect(trashRow(trash, "Playwright deleted event")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(eventButton(page, "Playwright deleted event")).toHaveCount(0);
