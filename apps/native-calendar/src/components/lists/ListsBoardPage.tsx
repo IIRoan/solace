@@ -391,10 +391,10 @@ export function ListsBoardPage({
     const place = { id: idea.id, stage: target, order: listOrderAt(others, index, at.getTime()), at: at.toISOString() };
     setMove(place);
     // Left in place, it would hide a later reorder from another device.
-    lists.update.mutate(
-      { id: idea.id, content: withListPlace(idea.content, place) },
-      { onSettled: () => setMove((current) => (current === place ? null : current)) },
-    );
+    void lists.update
+      .mutateAsync({ id: idea.id, content: withListPlace(idea.content, place) })
+      .catch(() => undefined)
+      .finally(() => setMove((current) => (current === place ? null : current)));
   };
   const stages = listShownStages(preferences);
   // A stage hidden from the toolbar falls back to Ideas.

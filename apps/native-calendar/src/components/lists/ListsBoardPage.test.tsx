@@ -10,7 +10,8 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let mockIdeas: ListIdea[] = [];
 const mockSections = DEFAULT_LIST_SECTIONS;
-const mockMutate = jest.fn<void, [object, { onSettled: () => void }]>();
+let mockSaved: () => void = () => undefined;
+const mockMutateAsync = () => new Promise<void>((resolve) => (mockSaved = resolve));
 let mockBoard: { shown: ListIdea[]; moveTo: (idea: ListIdea, stage: ListStage, index: number) => void };
 
 jest.mock("react-native", () => ({
@@ -30,7 +31,7 @@ jest.mock("@workspace/native-core/hooks/use-fade-in-after-paint", () => ({}));
 jest.mock("@workspace/native-core/hooks/use-keyboard", () => ({}));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ useTheme: () => ({ theme: mockTheme }) }));
 jest.mock("@/hooks/use-lists", () => ({
-  useNativeListIdeas: () => ({ ideas: { data: mockIdeas }, update: { mutate: mockMutate } }),
+  useNativeListIdeas: () => ({ ideas: { data: mockIdeas }, update: { mutateAsync: mockMutateAsync } }),
   useNativeListPicturesRefresh: () => undefined,
   useNativeListDateEvents: () => undefined,
   useNativeAddListIdea: () => ({}),
@@ -55,7 +56,7 @@ const idea = (id: string, order: number): ListIdea => ({
   updatedAt: new Date(0),
 });
 
-it("follows a reorder from another device once its own drop is saved", () => {
+it("follows a reorder from another device once its own drop is saved", async () => {
   const root = createRoot(document.createElement("div"));
   const show = (...ideas: ListIdea[]) => {
     mockIdeas = ideas;
@@ -66,7 +67,7 @@ it("follows a reorder from another device once its own drop is saved", () => {
   expect(show(idea("a", 1), idea("b", 2), dragged)).toEqual(["a", "b", "c"]);
   act(() => mockBoard.moveTo(dragged, "idea", 0));
   expect(mockBoard.shown.map(({ id }) => id)).toEqual(["c", "a", "b"]);
-  act(() => mockMutate.mock.calls[0]?.[1].onSettled());
+  await act(async () => mockSaved());
   expect(show(idea("a", 1), idea("b", 2), idea("c", 9))).toEqual(["a", "b", "c"]);
   act(() => root.unmount());
 });
