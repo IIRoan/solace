@@ -26,6 +26,9 @@ jest.mock("@workspace/native-core/lib/auth-client", () => ({
     changePassword: (input: unknown) => mockChangePassword(input),
   },
 }));
+jest.mock("@workspace/native-core/lib/push-notifications", () => ({
+  loadStoredPushToken: async () => "push-token",
+}));
 jest.mock("@workspace/native-core/lib/native-e2ee-provider", () => ({
   rememberDeviceEnvelopeSalt: (salt: string) =>
     mockRememberDeviceEnvelopeSalt(salt),
@@ -129,6 +132,7 @@ it("sends the envelope for the new password with the change so the server stores
     email: "ada@solace.test",
     passwordEnvelope: envelope,
     revokeOtherSessions: true,
+    pushToken: "push-token",
   });
   expect(mockUploadPasswordEnvelope).not.toHaveBeenCalled();
   expect(mockRememberDeviceEnvelopeSalt).toHaveBeenCalledWith("new-salt");

@@ -3,6 +3,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngExt;
+use sea_orm::{ColumnTrait, ConnectionTrait, QueryFilter, QuerySelect};
 use solace_api_types::account::{
     ClaimInviteRequest, CreateInviteRequest, Invite, InviteClaimRefused, InviteClaimResult,
     InviteClaimed, InviteInvalid, InviteList, InviteStatus, InviteValid, InviteValidation,
@@ -10,6 +11,7 @@ use solace_api_types::account::{
 use solace_api_types::auth::SuccessFlag;
 
 use super::queries;
+use crate::account::service::desired_address;
 use crate::addresses;
 use crate::auth::guard::RouteUser;
 use crate::auth::store;
@@ -23,6 +25,8 @@ use crate::telemetry::log_ref;
 const EXPIRY_DAYS: i64 = 7;
 /// Sign-up must follow the claim within this window.
 const CLAIM_WINDOW_MINUTES: i64 = 15;
+pub const CLAIM_REQUIRED: &str =
+    "An invite is required to create an account. Please use your invite token before signing up.";
 
 pub async fn create(
     state: &AppState,
@@ -153,7 +157,6 @@ fn unavailable_reason(model: &invite::Model) -> Option<&'static str> {
     match model.status.as_str() {
         "revoked" => Some("This invite has been revoked."),
         "accepted" => Some("This invite has already been used."),
-        "claimed" => Some("This invite has already been claimed."),
         _ if instant::now() > model.expires_at => Some("This invite has expired."),
         _ => None,
     }
@@ -185,7 +188,7 @@ pub async fn validate(state: &AppState, token: &str) -> Result<InviteValidation,
     }))
 }
 
-/// `claimInviteToken`: reserves the chosen Solace address for the sign-up that follows; one concurrent claim wins.
+/// `claimInviteToken`: reserves a free Solace address for the sign-up that follows; until then the invite can be claimed again, so a failed sign-up can be retried.
 pub async fn claim(
     state: &AppState,
     request: &ClaimInviteRequest,
@@ -202,20 +205,24 @@ pub async fn claim(
     if let Some(reason) = unavailable_reason(&found) {
         return Ok(refuse(reason));
     }
-    let chosen = addresses::normalize(&request.chosen_email);
-    if chosen.is_empty() {
-        return Ok(refuse("A Solace email is required."));
+    let domain = addresses::normalize(&state.config.stalwart_default_domain);
+    let chosen = match desired_address(&request.chosen_email, &domain) {
+        Ok(desired) => desired.normalized_email,
+        Err(invalid) => return Ok(refuse(&invalid.message)),
+    };
+    if address_taken(state, &chosen).await? {
+        return Ok(refuse("That email address is already in use."));
     }
-    if addresses::is_reserved_at_sign_up(&chosen, None) {
-        return Ok(refuse("That email address is reserved."));
+    let held = queries::claimed_since(&chosen, claim_window_start())
+        .filter(invite::Column::Id.ne(&found.id))
+        .one(&state.db)
+        .await?;
+    if held.is_some() {
+        return Ok(refuse(
+            "Someone else is signing up with that email address. Choose another one.",
+        ));
     }
-    if store::find_user_by_email(&state.db, &chosen)
-        .await?
-        .is_some()
-    {
-        return Ok(refuse("That email address already has an account."));
-    }
-    if !queries::claim_pending(&state.db, &found.id, &chosen).await? {
+    if !queries::claim(&state.db, &found.id, &chosen).await? {
         return Ok(refuse("This invite is no longer available."));
     }
     tracing::info!(invite_id = %found.id, recipient_ref = %log_ref(&chosen), "Invite claimed");
@@ -225,15 +232,11 @@ pub async fn claim(
     }))
 }
 
-async fn claimed_invite(
-    state: &AppState,
-    email: &str,
-) -> Result<Option<invite::Model>, sea_orm::DbErr> {
-    let window_start = instant::now() - instant::seconds(CLAIM_WINDOW_MINUTES * 60);
-    queries::claimed_since(&state.db, email, window_start).await
+fn claim_window_start() -> sea_orm::prelude::TimeDateTime {
+    instant::now() - instant::seconds(CLAIM_WINDOW_MINUTES * 60)
 }
 
-/// `checkSignupAllowed`: sign-up needs a claim for this address from the last fifteen minutes.
+/// `checkSignupAllowed`: sign-up needs a claim for this address from the last fifteen minutes; `accept` checks it again.
 pub async fn signup_refusal(
     state: &AppState,
     email: &str,
@@ -242,25 +245,31 @@ pub async fn signup_refusal(
     if addresses::is_reserved_at_sign_up(&normalized, None) {
         return Ok(Some("That email address is reserved."));
     }
-    Ok(claimed_invite(state, &normalized).await?.is_none().then_some(
-        "An invite is required to create an account. Please use your invite token before signing up.",
-    ))
+    Ok(queries::claimed_since(&normalized, claim_window_start())
+        .one(&state.db)
+        .await?
+        .is_none()
+        .then_some(CLAIM_REQUIRED))
 }
 
-/// `markInviteAccepted`: accepting the invite approves the account for a mailbox, so nobody approves by hand.
-pub async fn mark_accepted(
-    state: &AppState,
+/// Uses up the claim inside the sign-up transaction and approves the mailbox, so nobody approves by hand; `false` when the claim is gone.
+pub async fn accept<C: ConnectionTrait>(
+    db: &C,
     user_id: &str,
     email: &str,
-) -> Result<(), sea_orm::DbErr> {
-    let normalized = addresses::normalize(email);
-    let Some(found) = claimed_invite(state, &normalized).await? else {
-        return Ok(());
+) -> Result<bool, sea_orm::DbErr> {
+    // Locked, so no revoke or other claim gets between.
+    let Some(found) = queries::claimed_since(email, claim_window_start())
+        .lock_exclusive()
+        .one(db)
+        .await?
+    else {
+        return Ok(false);
     };
     let invite_id = found.id.clone();
-    queries::accept(&state.db, found, user_id, &normalized).await?;
-    tracing::info!(invite_id = %invite_id, recipient_ref = %log_ref(&normalized), "Invite marked accepted");
-    Ok(())
+    queries::accept(db, found, user_id).await?;
+    tracing::info!(invite_id = %invite_id, recipient_ref = %log_ref(email), "Invite accepted");
+    Ok(true)
 }
 
 /// Whether an address is free as a Solace account or mailbox, for the sign-up form.

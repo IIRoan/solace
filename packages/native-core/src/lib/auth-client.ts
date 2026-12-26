@@ -54,7 +54,7 @@ export async function clearAuthSessionCache(): Promise<void> {
   ]);
 }
 
-// Better Auth types the body without `email`, which salts both auth keys, or the envelope the API stores with the new password.
+// Better Auth types the body without `email`, which salts both auth keys, the envelope the API stores with the new password, or the push token of the device that stays signed in.
 export const authClient = baseAuthClient as typeof baseAuthClient & {
   changePassword: (opts: {
     currentPassword: string;
@@ -62,5 +62,6 @@ export const authClient = baseAuthClient as typeof baseAuthClient & {
     email: string;
     passwordEnvelope: PasswordEnvelopeRequest;
     revokeOtherSessions?: boolean;
+    pushToken?: string;
   }) => Promise<{ data: unknown; error: { message?: string } | null }>;
 };

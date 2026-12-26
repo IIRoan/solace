@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Public data shared by every user for a while, bounded by approximate bytes.
+/// Values every user shares for a while, bounded by their total weight, usually approximate bytes.
 pub(crate) struct TtlCache<V> {
     ttl: Duration,
     budget: usize,

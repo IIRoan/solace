@@ -84,23 +84,14 @@ pub async fn sign_up(
         Err(error) => return ApiError::from(error).into_response(),
     }
     let outcome = create_account(&state, &headers, body.as_ref()).await;
-    if let Ok((_, user)) = &outcome
-        && let Err(error) = invites::service::mark_accepted(&state, &user.id, &user.email).await
-    {
-        tracing::error!(error = %crate::telemetry::redact_pii(&error.to_string()), "Could not mark the invite accepted");
-    }
-    hooks::after_sign_in_or_out(
-        &state,
-        &headers,
-        hooks::with_cookies(outcome.map(|(reply, _)| reply), Vec::new()),
-    )
+    hooks::after_sign_in_or_out(&state, &headers, hooks::with_cookies(outcome, Vec::new()))
 }
 
 async fn create_account(
     state: &AppState,
     headers: &HeaderMap,
     body: Option<&Value>,
-) -> Result<(Reply, crate::db::entities::user::Model), ApiError> {
+) -> Result<Reply, ApiError> {
     let body: SignUpBody = validate(&SIGN_UP, body, "body")?;
     form_csrf(state, headers)?;
     if !addresses::is_zod_email(&body.email) {
@@ -120,18 +111,23 @@ async fn create_account(
     let transaction = state.db.begin().await?;
     let user = store::create_user(&transaction, &email, &body.name).await?;
     store::link_credential(&transaction, &user.id, &hash).await?;
+    if !invites::service::accept(&transaction, &user.id, &email).await? {
+        return Err(ApiError::message(
+            StatusCode::FORBIDDEN,
+            invites::service::CLAIM_REQUIRED,
+        ));
+    }
     transaction.commit().await?;
     let dont_remember = body.remember_me == Some(false);
     let new_session = store::create_session(&state.db, &user.id, dont_remember).await?;
     let cookies = hooks::session_cookies(state, &new_session.token, dont_remember);
-    let reply = Reply::new(
+    Ok(Reply::new(
         json(&SignUpResponse {
             token: new_session.token,
             user: session::user_dto(&user),
         }),
         cookies,
-    );
-    Ok((reply, user))
+    ))
 }
 
 pub async fn sign_in(

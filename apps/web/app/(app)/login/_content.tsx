@@ -4,6 +4,7 @@ import { useState, useEffect, useEffectEvent, useLayoutEffect, useRef, useReduce
 import { Wallpaper } from "@/components/wallpaper";
 import Link from "next/link";
 import { authClient, signIn, signUp, useSession } from "@/lib/auth-client";
+import { MAX_PASSWORD_LENGTH } from "@workspace/calendar-client/auth-key-fetch";
 import { createLogger } from "@workspace/logger";
 import { resolveAuthRedirectTarget } from "@/lib/api-url";
 import {
@@ -169,6 +170,9 @@ function getPasswordRequirements(password: string): PasswordRequirement[] {
     { label: "One lowercase letter", met: /[a-z]/.test(password) },
     { label: "One number", met: /[0-9]/.test(password) },
     { label: "One special character", met: /[^A-Za-z0-9]/.test(password) },
+    ...(password.length > MAX_PASSWORD_LENGTH
+      ? [{ label: `At most ${MAX_PASSWORD_LENGTH} characters`, met: false }]
+      : []),
   ];
 }
 

@@ -87,6 +87,10 @@ pub fn routes() -> OpenApiRouter<AppState> {
             post(passkeys::complete_step_up),
         )
         .route(
+            "/api/auth/passkey-bridge/account",
+            post(one_time_token::account),
+        )
+        .route(
             "/api/auth/one-time-token/generate",
             get(one_time_token::generate),
         )

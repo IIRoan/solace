@@ -9,6 +9,7 @@ export const webQueryKeys = {
   authStatus: (userId: string | null, sessionId: string | null) => ["auth-status", userId, sessionId] as const,
   settings: (userId: string | null) => [...SETTINGS_QUERY_KEY, userId] as const,
   passkeys: () => ["passkeys"] as const,
+  passkeyBridgeAccount: () => ["passkey-bridge", "account"] as const,
   eventTrash: () => EVENT_TRASH_QUERY_KEY,
   monthEvents: (month: string | null, timezone?: string) => {
     if (!month) return [...EVENTS_QUERY_KEY, "none"] as const;

@@ -25,6 +25,8 @@ use crate::email;
 use crate::error::AppError;
 use crate::http::extract::RequestSchema;
 use crate::http::zod::{self, Schema};
+use crate::mail;
+use crate::push_devices::token_hash;
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -35,6 +37,7 @@ struct ChangePasswordBody {
     revoke_other_sessions: Option<bool>,
     email: Option<String>,
     password_envelope: Option<PasswordEnvelopeRequest>,
+    push_token: Option<String>,
 }
 
 static CHANGE_PASSWORD: LazyLock<Schema> = LazyLock::new(|| {
@@ -47,6 +50,7 @@ static CHANGE_PASSWORD: LazyLock<Schema> = LazyLock::new(|| {
             "passwordEnvelope",
             PasswordEnvelopeRequest::schema().clone().optional(),
         ),
+        ("pushToken", zod::string().max(4096).optional()),
     ])
 });
 
@@ -146,8 +150,16 @@ pub async fn change_password(
         let envelope_stored = envelope.is_some();
         let current_token =
             (body.revoke_other_sessions == Some(true)).then_some(active.session.token.as_str());
-        match store::change_password(&state.db, credential, new_hash, envelope, current_token)
-            .await?
+        let kept_push = body.push_token.as_deref().map(token_hash);
+        match store::change_password(
+            &state.db,
+            credential,
+            new_hash,
+            envelope,
+            current_token,
+            kept_push.as_deref(),
+        )
+        .await?
         {
             store::PasswordChange::Changed => {}
             store::PasswordChange::InvalidCredential => return Err(codes::invalid_password()),
@@ -169,7 +181,12 @@ pub async fn change_password(
         }
         // Native fallback auth and the notification extension keep this session's cookie.
         let token = current_token.map(str::to_owned);
-        notify_password_updated(&state, &active.user).await;
+        let revoked = async {
+            if token.is_some() {
+                mail::service::revoke_access(&state, &active.user.id).await;
+            }
+        };
+        tokio::join!(revoked, notify_password_updated(&state, &active.user));
         let user: AuthUser = session::user_dto(&active.user);
         // Clients fall back to `PUT /api/e2ee/password` when an API that predates the envelope leaves this out.
         Ok(json(

@@ -1,8 +1,8 @@
 //! Invite and address lookups over the `invite`, `user` and `mail_directory_entry` tables.
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Select,
+    Set,
 };
 
 use crate::db::entities::{invite, mail_directory_entry, user};
@@ -101,8 +101,8 @@ pub async fn by_token_with_inviter<C: ConnectionTrait>(
         .await
 }
 
-/// Claims a still-pending invite for `email`; `false` when another claim got there first.
-pub async fn claim_pending<C: ConnectionTrait>(
+/// Claims an unused invite for `email`, replacing an earlier claim; `false` once it was used or revoked.
+pub async fn claim<C: ConnectionTrait>(
     db: &C,
     id: &str,
     email: &str,
@@ -114,41 +114,31 @@ pub async fn claim_pending<C: ConnectionTrait>(
         .col_expr(invite::Column::ClaimedAt, now.into())
         .col_expr(invite::Column::UpdatedAt, now.into())
         .filter(invite::Column::Id.eq(id))
-        .filter(invite::Column::Status.eq("pending"))
+        .filter(invite::Column::Status.is_in(["pending", "claimed"]))
         .exec(db)
         .await?;
     Ok(updated.rows_affected > 0)
 }
 
-/// An invite claimed for this address since `since`.
-pub async fn claimed_since<C: ConnectionTrait>(
-    db: &C,
-    email: &str,
-    since: sea_orm::prelude::TimeDateTime,
-) -> Result<Option<invite::Model>, sea_orm::DbErr> {
+/// The invite claimed for this address since `since`.
+pub fn claimed_since(email: &str, since: sea_orm::prelude::TimeDateTime) -> Select<invite::Entity> {
     invite::Entity::find()
         .filter(invite::Column::ClaimedForEmail.eq(email))
         .filter(invite::Column::Status.eq("claimed"))
         .filter(invite::Column::ClaimedAt.gte(since))
-        .one(db)
-        .await
 }
 
-/// Accepts the invite and approves the account's mailbox in one transaction.
-pub async fn accept(
-    db: &DatabaseConnection,
+/// Accepts the invite and approves the account's mailbox.
+pub async fn accept<C: ConnectionTrait>(
+    db: &C,
     found: invite::Model,
     user_id: &str,
-    email: &str,
 ) -> Result<(), sea_orm::DbErr> {
-    let transaction = db.begin().await?;
-    set_status(&transaction, found, "accepted").await?;
+    set_status(db, found, "accepted").await?;
     user::Entity::update_many()
         .col_expr(user::Column::MailboxApprovedAt, instant::now().into())
         .filter(user::Column::Id.eq(user_id))
-        .filter(user::Column::Email.eq(email))
-        .filter(user::Column::MailboxApprovedAt.is_null())
-        .exec(&transaction)
-        .await?;
-    transaction.commit().await
+        .exec(db)
+        .await
+        .map(|_| ())
 }

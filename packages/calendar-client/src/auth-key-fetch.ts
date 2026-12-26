@@ -18,7 +18,7 @@ const PASSWORD_ROUTES: Record<string, PasswordRoute> = {
 };
 
 const MIN_PASSWORD_LENGTH = 8;
-const MAX_PASSWORD_LENGTH = 128;
+export const MAX_PASSWORD_LENGTH = 128;
 
 function routeFor(input: string | URL | Request): PasswordRoute | null {
   const url =

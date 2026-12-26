@@ -23,17 +23,22 @@ use crate::http::zod::js_trim;
 use crate::instant;
 use crate::integrations::stalwart::admin::{Admin, AdminError, managed_marker};
 use crate::integrations::stalwart::limits;
+use crate::push_devices::token_hash;
+use crate::riftbound::cache::TtlCache;
 use crate::state::AppState;
 use crate::telemetry;
 
 const MAIL_TOKEN_EXPIRY_SKEW_MS: i64 = 60_000;
 const SERVER_LIMITS_TTL: Duration = Duration::from_secs(60);
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_TOKEN_LIFETIME_SECONDS: u64 = 3600;
+const REFUSED_TOKENS_KEPT: usize = 10_000;
 
 /// Per-process mail state, bounded by the number of users and accounts.
 pub struct MailCache {
     tokens: Mutex<TokenCache>,
     bridge_passwords: Mutex<HashSet<String>>,
+    refused: TtlCache<()>,
     limits: tokio::sync::Mutex<Option<(Instant, Option<MailServerLimits>)>>,
     oauth_redirect: tokio::sync::OnceCell<()>,
     pub(super) maintenance_slots: tokio::sync::Semaphore,
@@ -45,6 +50,10 @@ impl Default for MailCache {
         Self {
             tokens: Mutex::default(),
             bridge_passwords: Mutex::default(),
+            refused: TtlCache::new(
+                Duration::from_secs(DEFAULT_TOKEN_LIFETIME_SECONDS),
+                REFUSED_TOKENS_KEPT,
+            ),
             limits: tokio::sync::Mutex::default(),
             oauth_redirect: tokio::sync::OnceCell::new(),
             maintenance_slots: tokio::sync::Semaphore::new(1),
@@ -191,6 +200,50 @@ pub async fn invalidate_rejected_access_token(state: &AppState, user_id: &str, r
         {
             *cached = None;
         }
+    }
+}
+
+/// Remembers a bearer Stalwart refused, as a hash and for as long as one can live, so it is not tried there again.
+pub fn remember_refused_token(state: &AppState, token: &str) {
+    state.mail_cache.refused.insert(token_hash(token), 1, ());
+}
+
+pub fn is_refused_token(state: &AppState, token: &str) -> bool {
+    state.mail_cache.refused.get(&token_hash(token)).is_some()
+}
+
+/// Ends every bearer handed out for the user's mailbox: Stalwart refuses them once the bridge password is set again, even to the same value.
+pub async fn revoke_access(state: &AppState, user_id: &str) {
+    // On its own task, so a client that hangs up does not stop it halfway.
+    let (state, user_id) = (state.clone(), user_id.to_owned());
+    let _ = tokio::spawn(async move { revoke_bearers(&state, &user_id).await }).await;
+}
+
+async fn revoke_bearers(state: &AppState, user_id: &str) {
+    let revoked = tokio::time::timeout(REVOKE_TIMEOUT, async {
+        let Some(mailbox) = queries::entry_by_user(&state.db, user_id)
+            .await?
+            .filter(|mailbox| !mailbox.stalwart_account_id.is_empty())
+        else {
+            return Ok(());
+        };
+        let secret = bridge::secret(
+            state.config.mail_bridge_hmac_key.as_deref(),
+            user_id,
+            &mailbox.email,
+        )
+        .map_err(AppError::internal)?;
+        Admin::new(state)
+            .set_account_password(&mailbox.stalwart_account_id, &secret)
+            .await
+            .map_err(upstream)
+    })
+    .await
+    .unwrap_or_else(|_| Err(unavailable("Stalwart did not answer in time.")));
+    invalidate_access_token(state, user_id);
+    // The sessions are gone already, so the bearers left over end within the hour.
+    if let Err(error) = revoked {
+        tracing::error!(error = %telemetry::redact_pii(&error.to_string()), "Could not revoke mail access tokens");
     }
 }
 

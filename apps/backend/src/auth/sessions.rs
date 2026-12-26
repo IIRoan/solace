@@ -16,6 +16,7 @@ use super::session::{self, ActiveSession};
 use super::{cookies, store};
 use crate::http::zod::{self, Schema};
 use crate::instant;
+use crate::mail;
 use crate::push_devices::token_hash;
 use crate::state::AppState;
 
@@ -158,6 +159,7 @@ pub async fn revoke_session(
             .is_some_and(|s| s.user_id == active.user.id)
         {
             store::delete_session(&state.db, &body.token).await?;
+            mail::service::revoke_access(&state, &active.user.id).await;
         }
         Ok(json(&StatusFlag { status: true }))
     }
@@ -170,14 +172,14 @@ pub async fn revoke_sessions(State(state): State<AppState>, headers: HeaderMap) 
     let outcome = async {
         let active = require_session(&state, &headers, &mut cookies).await?;
         require_step_up(&state, &headers, &active).await?;
-        store::delete_user_sessions(&state.db, &active.user.id).await?;
+        store::sign_out_elsewhere(&state.db, &active.user.id, None, None).await?;
+        mail::service::revoke_access(&state, &active.user.id).await;
         Ok(json(&StatusFlag { status: true }))
     }
     .await;
     hooks::with_cookies(outcome, cookies)
 }
 
-/// Also stops pushes to the devices it signs out, which could still open a reminder's title.
 pub async fn revoke_other_sessions(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -195,10 +197,11 @@ pub async fn revoke_other_sessions(
         store::sign_out_elsewhere(
             &state.db,
             &active.user.id,
-            &active.session.token,
+            Some(&active.session.token),
             kept_push.as_deref(),
         )
         .await?;
+        mail::service::revoke_access(&state, &active.user.id).await;
         Ok(json(&StatusFlag { status: true }))
     }
     .await;

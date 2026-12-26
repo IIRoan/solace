@@ -573,6 +573,29 @@ describe("LoginForm", () => {
     expect(container.textContent).not.toContain("Creating account…");
   });
 
+  it("refuses a password the server would, before the invite is claimed", async () => {
+    await renderForm();
+    await act(async () => {
+      Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Sign up")?.click();
+    });
+    const submit = async (password: string) => {
+      await act(async () => {
+        for (const [selector, value] of [["#name", "Avery"], ["#desired-email", "avery"], ["#invite-token", "valid-invite-token"], ["#password", password]] as const) {
+          const input = container.querySelector<HTMLInputElement>(selector);
+          if (!input) throw new Error("Missing signup input");
+          setInputValue(input, value);
+        }
+        Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("Create account"))?.click();
+      });
+    };
+    await submit(`Aa1!${"x".repeat(125)}`);
+    expect(container.textContent).toContain("At most 128 characters");
+    expect(mockClaimInviteToken).not.toHaveBeenCalled();
+
+    await submit(`Aa1!${"x".repeat(124)}`);
+    expect(mockClaimInviteToken).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the availability error and skips sign-up when the Solace email is taken", async () => {
     mockCheckEmailAvailability.mockResolvedValueOnce({
       email: "avery",

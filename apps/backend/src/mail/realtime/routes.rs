@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::State;
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use http_body::Frame;
 use solace_api_types::mail::MailChangedEvent;
@@ -15,14 +15,17 @@ use tokio::sync::mpsc;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::{Subscription, subscribe};
-use crate::auth::guard::RouteUser;
+use super::{Subscription, subscribe, unsubscribe};
+use crate::auth::guard::{self, RouteUser};
+use crate::auth::store;
 use crate::error::AppError;
+use crate::instant;
 use crate::mail::sync::{self, Owner};
 use crate::state::AppState;
 use crate::telemetry::log_ref;
 
 const HEARTBEAT: Duration = Duration::from_secs(15);
+const SESSION_CHECK: Duration = Duration::from_secs(60);
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(stream))
@@ -31,7 +34,15 @@ pub fn routes() -> OpenApiRouter<AppState> {
 /// Signals that the caller's mailbox changed, with the synced deltas.
 #[utoipa::path(get, path = "/api/realtime/mail", operation_id = "streamMailEvents", tag = "Mail", responses((status = 200, content_type = "text/event-stream", body = MailChangedEvent)))]
 #[tracing::instrument(skip_all)]
-pub async fn stream(State(state): State<AppState>, user: RouteUser) -> Result<Response, AppError> {
+pub async fn stream(
+    State(state): State<AppState>,
+    user: RouteUser,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let session = guard::optional_session(&state, &headers, None)
+        .await?
+        .ok_or(AppError::Unauthenticated)?
+        .session;
     let account_ids = sync::authorized_account_ids(&state, &user.id).await?;
     let subscriber_id = uuid::Uuid::new_v4().to_string();
     let (sender, events) = mpsc::unbounded_channel();
@@ -45,7 +56,15 @@ pub async fn stream(State(state): State<AppState>, user: RouteUser) -> Result<Re
         user_id: user.id.clone(),
         email: user.email.trim().to_owned(),
     };
-    let subscription = subscribe(&state, subscriber_id, account_ids, &owner, sender);
+    let open = sender.downgrade();
+    let subscription = subscribe(&state, subscriber_id.clone(), account_ids, &owner, sender);
+    tokio::spawn(end_with_session(
+        state,
+        session.token,
+        subscriber_id,
+        open,
+        SESSION_CHECK,
+    ));
     let body = EventStream {
         greeting: Some(Bytes::from_static(b"retry: 5000\n: connected\n\n")),
         events,
@@ -65,6 +84,29 @@ pub async fn stream(State(state): State<AppState>, user: RouteUser) -> Result<Re
     );
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
     Ok(response)
+}
+
+/// Closes the stream once its session is gone; it holds no sender, which would keep the stream open through a shutdown.
+pub(super) async fn end_with_session(
+    state: AppState,
+    session_token: String,
+    subscriber_id: String,
+    open: mpsc::WeakUnboundedSender<MailChangedEvent>,
+    every: Duration,
+) {
+    loop {
+        tokio::time::sleep(every).await;
+        if open.strong_count() == 0 {
+            return;
+        }
+        // An unreachable database says nothing about the session.
+        if let Ok(found) = store::find_session(&state.db, &session_token).await
+            && found.is_none_or(|session| session.expires_at < instant::now())
+        {
+            unsubscribe(&state, &subscriber_id);
+            return;
+        }
+    }
 }
 
 /// The SSE body: the retry hint, then events and heartbeats until the client goes away and the subscription drops.

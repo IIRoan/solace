@@ -10,6 +10,7 @@ import {
   jest,
 } from "@jest/globals";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { NativePasskeyBridgeActionResult } from "@/lib/native-passkey-bridge-action";
 
 jest.mock("@workspace/logger", () => ({
@@ -44,6 +45,7 @@ jest.mock("@workspace/ui/components/ui/button", () => ({
 }));
 
 jest.mock("@/lib/native-passkey-bridge-action", () => ({
+  fetchBridgeAccount: jest.fn(),
   runNativePasskeyBridgeAction: jest.fn(
     async (): Promise<NativePasskeyBridgeActionResult> => ({
       status: "error",
@@ -52,12 +54,16 @@ jest.mock("@/lib/native-passkey-bridge-action", () => ({
   ),
 }));
 
-import { runNativePasskeyBridgeAction } from "@/lib/native-passkey-bridge-action";
+import {
+  fetchBridgeAccount,
+  runNativePasskeyBridgeAction,
+} from "@/lib/native-passkey-bridge-action";
 import NativePasskeyBridgePage from "@/app/(app)/passkey/native/page";
 
 const mockRunNativePasskeyBridgeAction = jest.mocked(
   runNativePasskeyBridgeAction,
 );
+const mockFetchBridgeAccount = jest.mocked(fetchBridgeAccount);
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -66,6 +72,17 @@ const mockRunNativePasskeyBridgeAction = jest.mocked(
 let container: HTMLDivElement;
 let root: Root;
 let bridgeTokenCounter = 0;
+
+async function renderPage() {
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <NativePasskeyBridgePage />
+      </QueryClientProvider>,
+    );
+    await Promise.resolve();
+  });
+}
 
 function setBridgeSearch(search: string) {
   window.history.replaceState({}, "", `/passkey/native${search}`);
@@ -98,10 +115,7 @@ describe("NativePasskeyBridgePage", () => {
   });
 
   it("renders the Solace auth layout instead of a generic card", async () => {
-    await act(async () => {
-      root.render(<NativePasskeyBridgePage />);
-      await Promise.resolve();
-    });
+    await renderPage();
 
     expect(container.textContent).toContain("Solace");
     expect(container.textContent).toContain("Confirm it's you");
@@ -121,10 +135,7 @@ describe("NativePasskeyBridgePage", () => {
         }),
     );
 
-    await act(async () => {
-      root.render(<NativePasskeyBridgePage />);
-      await Promise.resolve();
-    });
+    await renderPage();
 
     expect(mockRunNativePasskeyBridgeAction).toHaveBeenCalled();
     expect(container.textContent).toContain("Waiting for your passkey…");
@@ -136,15 +147,52 @@ describe("NativePasskeyBridgePage", () => {
       message: "Passkey authentication was cancelled.",
     });
 
-    await act(async () => {
-      root.render(<NativePasskeyBridgePage />);
-      await Promise.resolve();
-    });
+    await renderPage();
 
     expect(container.textContent).toContain(
       "Passkey authentication was cancelled.",
     );
     expect(container.textContent).toContain("Try again");
     expect(container.querySelector("[role='alert']")).toBeNull();
+  });
+
+  describe("adding a passkey", () => {
+    async function renderAccount() {
+      await renderPage();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    const addButton = () => {
+      const found = Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent === "Add passkey",
+      );
+      if (!found) throw new Error("Missing Add passkey");
+      return found;
+    };
+
+    beforeEach(() => {
+      setBridgeSearch(
+        `?mode=register&callbackURL=solace%3A%2F%2Fsettings&bridgeToken=token-${bridgeTokenCounter}&passkeyName=Phone`,
+      );
+    });
+
+    it("names the account and waits for a click", async () => {
+      mockFetchBridgeAccount.mockResolvedValue({ id: "user-1", email: "avery@solace.test" });
+      await renderAccount();
+
+      expect(container.textContent).toContain("avery@solace.test");
+      expect(mockRunNativePasskeyBridgeAction).not.toHaveBeenCalled();
+      await act(async () => addButton().click());
+      expect(mockRunNativePasskeyBridgeAction).toHaveBeenCalledTimes(1);
+    });
+
+    it("cannot start while the account is unknown", async () => {
+      mockFetchBridgeAccount.mockRejectedValue(new Error("Invalid token"));
+      await renderAccount();
+
+      expect(container.querySelector("[role='alert']")?.textContent).toContain("Invalid token");
+      expect(addButton().disabled).toBe(true);
+    });
   });
 });

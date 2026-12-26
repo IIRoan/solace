@@ -156,6 +156,18 @@ async fn passkey_ceremonies_allow_ten_requests_a_minute() {
 }
 
 #[tokio::test]
+async fn naming_a_bridge_account_allows_ten_requests_a_minute() {
+    let app = TestApp::spawn().await;
+    let mut agent = app.anonymous();
+    for expected in [[400; 10].as_slice(), &[429]].concat() {
+        let response = ok(agent
+            .post("/api/auth/passkey-bridge/account", json!({"token": "none"}))
+            .await);
+        assert_eq!(response.status.as_u16(), expected);
+    }
+}
+
+#[tokio::test]
 async fn account_recovery_endpoints_have_strict_budgets() {
     let app = TestApp::spawn().await;
     let email = format!("nobody-{}@solace.test", crate::helpers::hex(6));

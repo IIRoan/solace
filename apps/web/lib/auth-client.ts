@@ -32,6 +32,16 @@ export const authClient = baseAuthClient as typeof baseAuthClient & {
   }) => Promise<{ data: unknown; error: { message?: string } | null }>;
 };
 
+/** Signs in with a passkey of the account an app's hand-off token names, whoever this browser is signed in as. */
+export function signInWithBridgePasskey(token: string) {
+  return createAuthClient({
+    baseURL: getApiBaseUrl(),
+    basePath: "/api/auth",
+    fetchOptions: { headers: { "X-Solace-Bridge-Token": token } },
+    plugins: [passkeyClient()],
+  }).signIn.passkey();
+}
+
 export const signIn = baseAuthClient.signIn;
 export const signOut = baseAuthClient.signOut;
 export const signUp = baseAuthClient.signUp;

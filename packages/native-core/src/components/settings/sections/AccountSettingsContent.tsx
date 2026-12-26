@@ -26,6 +26,7 @@ import {
   SheetSection,
 } from "@workspace/native-core/components/sheet/SheetSections";
 import { authClient } from "@workspace/native-core/lib/auth-client";
+import { loadStoredPushToken } from "@workspace/native-core/lib/push-notifications";
 import { confirmSignOut } from "@workspace/native-core/lib/unsaved-work";
 import {
   getSettingsAccountActions,
@@ -119,6 +120,7 @@ export function AccountPasswordForm({ onClose }: { onClose: () => void }) {
           passwordEnvelope,
           // A changed password must also end a session someone else may hold.
           revokeOtherSessions: true,
+          pushToken: (await loadStoredPushToken().catch(() => null)) ?? undefined,
         });
         if (result.error) {
           throw new Error(

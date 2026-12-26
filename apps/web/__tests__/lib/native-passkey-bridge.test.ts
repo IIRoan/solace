@@ -4,7 +4,6 @@ import {
   getNativePasskeyBridgeCopy,
   getNativePasskeyBridgeError,
   getNativePasskeyBridgeMode,
-  getPasskeyBridgeFreshenRequest,
   getWebAuthnSupportError,
   isPasskeyAuthCancelled,
   isValidNativePasskeyCallbackURL,
@@ -75,9 +74,8 @@ describe("native passkey bridge helpers", () => {
     expect(
       buildNativePasskeyCallbackURL("solace://calendar", {
         oneTimeToken: "login-token",
-        passkeyVerified: true,
       }),
-    ).toBe("solace://calendar?oneTimeToken=login-token&passkeyVerified=1");
+    ).toBe("solace://calendar?oneTimeToken=login-token");
   });
 
   it("extracts friendly error messages", () => {
@@ -113,14 +111,6 @@ describe("native passkey bridge helpers", () => {
       }),
     ).toBe(true);
     expect(isPasskeyAuthCancelled("Passkey sign-in failed.")).toBe(false);
-  });
-
-  it("freshens the webview session only for passkey setup", () => {
-    expect(getPasskeyBridgeFreshenRequest("sign-in")).toBeUndefined();
-    expect(getPasskeyBridgeFreshenRequest("register")).toEqual({
-      path: "/passkey-bridge/freshen-session",
-      method: "POST",
-    });
   });
 
   it("reports missing WebAuthn support", () => {
