@@ -398,7 +398,7 @@ describe("useComposeDraftAutosave", () => {
       );
     });
     await act(async () => {
-      getMailComposeBridge()?.openDraftEditor(
+      getMailComposeBridge()?.seedDraft(
         { id: "draft-1", from: [{ email: "alice@solace.onl" }], to: [{ email: "shop@example.com" }], keywords: { $draft: true, "$solace-masked-reply": true } },
         { plaintext: "Hold it", html: "<p>Hold it</p>" },
       );

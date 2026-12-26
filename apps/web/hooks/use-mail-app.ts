@@ -2361,7 +2361,7 @@ export function useMailApp() {
     // A draft that was still loading never replaces what was opened meanwhile.
     if (openingDraftRef.current !== opening || bridge.getComposeSessionId() !== opening.composeSessionId) return;
     setSelectedMessageId(null);
-    bridge.openDraftEditor(draft, overrides);
+    bridge.seedDraft(draft, overrides);
   };
 
   const handleDiscardDraft = async (draftId: string) => {
@@ -3517,6 +3517,9 @@ export function useMailApp() {
       },
       change,
       accountUserId: session?.user?.id,
+    }).catch((error: unknown) => {
+      log.error("Failed to save labels", error);
+      throw error;
     });
     setActiveMailbox((cur) =>
       cur
@@ -3530,43 +3533,26 @@ export function useMailApp() {
     color: string,
   ): Promise<LabelDef> => {
     const newLabel: LabelDef = { id: crypto.randomUUID(), name, color };
-    try {
-      await saveLabelsToVault((labels) => [...labels, newLabel]);
-      return newLabel;
-    } catch (error) {
-      log.error("Failed to create label", error);
-      throw error;
-    }
+    await saveLabelsToVault((labels) => [...labels, newLabel]);
+    return newLabel;
   };
 
-  const handleDeleteLabel = async (labelId: string) => {
-    try {
-      await saveLabelsToVault((labels) =>
-        labels.filter((label) => label.id !== labelId),
-      );
-    } catch (error) {
-      log.error("Failed to delete label", error);
-      throw error;
-    }
-  };
+  const handleDeleteLabel = (labelId: string) =>
+    saveLabelsToVault((labels) =>
+      labels.filter((label) => label.id !== labelId),
+    );
 
-  const handleUpdateLabel = async (
+  const handleUpdateLabel = (
     labelId: string,
     updates: { name: string; color: string },
-  ): Promise<void> => {
-    try {
-      await saveLabelsToVault((labels) =>
-        labels.map((label) =>
-          label.id === labelId
-            ? { ...label, name: updates.name, color: updates.color }
-            : label,
-        ),
-      );
-    } catch (error) {
-      log.error("Failed to update label", error);
-      throw error;
-    }
-  };
+  ) =>
+    saveLabelsToVault((labels) =>
+      labels.map((label) =>
+        label.id === labelId
+          ? { ...label, name: updates.name, color: updates.color }
+          : label,
+      ),
+    );
 
   const composeMailPolicy =
     activeMailbox?.mailServerPolicy ??

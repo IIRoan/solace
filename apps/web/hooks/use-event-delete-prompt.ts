@@ -22,12 +22,14 @@ import { useEventTrashUndo } from "./use-event-trash";
 
 const log = createLogger("event-delete-prompt");
 
-/** Deletes from outside the editor ask exactly as the editor does: a scope for a series, a confirm otherwise. */
+/** Asks before every delete, in the editor and outside it: a scope for a series, a confirm otherwise. */
 export function useEventDeletePrompt(
   calendarData: Pick<UseCalendarDataReturn, "deleteEvent" | "deleteRecurringEvent">,
+  onDeleted?: () => void,
 ) {
   const [target, setTarget] = useState<CalendarEvent | null>(null);
   const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
   // Deleting dates of an invitation can decline it, which mails the organizer, so the chosen scope is confirmed.
   const [declineScope, setDeclineScope] = useState<RecurrenceDeleteScope>();
   const showTrashUndo = useEventTrashUndo();
@@ -46,51 +48,48 @@ export function useEventDeletePrompt(
     if (!next) setOpen(false);
   };
 
-  const confirmDelete = () => {
+  const deleteTarget = (scope?: RecurrenceDeleteScope) => {
     if (!target) return;
     const event = target;
     setOpen(false);
-    calendarData.deleteEvent(event.id).then(
-      (trashId) => {
-        if (trashId) showTrashUndo({ trashId, calendarId: event.calendarId });
-        else toast.success(`Event "${event.title}" deleted`);
-      },
-      (error: unknown) => {
-        log.error("Failed to delete event:", error);
-        toast.error("Failed to delete event");
-      },
-    );
-  };
-
-  const deleteWithScope = (scope: RecurrenceDeleteScope) => {
-    if (!target) return;
-    const event = target;
-    setOpen(false);
-    calendarData.deleteRecurringEvent({ event, scope }).then(
-      (trashId) => {
-        if (trashId) showTrashUndo({ trashId, calendarId: event.calendarId });
-        else toast.success(RECURRING_DELETE_SUCCESS_MESSAGES[scope]);
-      },
-      (error: unknown) => {
-        log.error("Failed to delete recurring event:", error);
-        toast.error(
-          getErrorMessage(error, RECURRING_DELETE_FAILURE_MESSAGES[scope]),
-        );
-      },
-    );
+    setPending(true);
+    const deletion = scope
+      ? calendarData.deleteRecurringEvent({ event, scope })
+      : calendarData.deleteEvent(event.id);
+    deletion
+      .then(
+        (trashId) => {
+          if (trashId) showTrashUndo({ trashId, calendarId: event.calendarId });
+          else
+            toast.success(
+              scope ? RECURRING_DELETE_SUCCESS_MESSAGES[scope] : `Event "${event.title}" deleted`,
+            );
+          onDeleted?.();
+        },
+        (error: unknown) => {
+          log.error("Failed to delete event:", error);
+          toast.error(
+            scope
+              ? getErrorMessage(error, RECURRING_DELETE_FAILURE_MESSAGES[scope])
+              : "Failed to delete event",
+          );
+        },
+      )
+      .finally(() => setPending(false));
   };
 
   const eventTitle = target?.title ?? "";
 
   return {
     requestDelete,
+    pending,
     confirmPrompt: {
       open: open && (!asksScope || declineScope !== undefined),
       onOpenChange,
       ...(target
         ? getEventDeleteConfirmCopy(target, declineScope)
         : { title: "", description: "", confirmLabel: "" }),
-      onConfirm: declineScope ? () => deleteWithScope(declineScope) : confirmDelete,
+      onConfirm: () => deleteTarget(declineScope),
     },
     scopePrompt: {
       open: open && asksScope && declineScope === undefined,
@@ -100,7 +99,7 @@ export function useEventDeletePrompt(
       onSelect:
         target && isAttendeeImportedInvitationEvent(target)
           ? setDeclineScope
-          : deleteWithScope,
+          : deleteTarget,
     },
   };
 }

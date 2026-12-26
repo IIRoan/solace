@@ -5,14 +5,11 @@ import { ConfirmationDialogContent, Dialog } from "@workspace/ui/components/ui/d
 import { PaletteButton } from "@/components/command-palette/palette-ui";
 
 export type ConfirmActionToastOptions = {
-  id: string;
   title: string;
   description?: string;
   confirmLabel: string;
   cancelLabel?: string;
-  destructive?: boolean;
   onConfirm: () => void | Promise<void>;
-  onCancel?: () => void;
 };
 
 type ConfirmRequest = {
@@ -49,9 +46,7 @@ export function ConfirmActionHost() {
   const { options, opener, surface } = request;
 
   const cancel = () => {
-    if (pending) return;
-    setOpen(false);
-    options.onCancel?.();
+    if (!pending) setOpen(false);
   };
 
   const confirm = () => {
@@ -81,11 +76,7 @@ export function ConfirmActionHost() {
         <PaletteButton disabled={pending} onClick={cancel}>
           {options.cancelLabel ?? "Cancel"}
         </PaletteButton>
-        <PaletteButton
-          variant={(options.destructive ?? true) ? "destructive" : "primary"}
-          loading={pending}
-          onClick={confirm}
-        >
+        <PaletteButton variant="destructive" loading={pending} onClick={confirm}>
           {options.confirmLabel}
         </PaletteButton>
       </ConfirmationDialogContent>

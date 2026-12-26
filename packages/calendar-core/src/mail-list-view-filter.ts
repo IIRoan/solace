@@ -115,7 +115,7 @@ export function getMailListAgeCutoff(
 export function applyMailListFilters<T extends DatedFilterableMailMessage>(
   messages: T[],
   filters: MailListFilters,
-  options: { now: Date; timezone?: string | null; files?: KnownMailFiles },
+  options: { now: Date; timezone?: string | null },
 ): T[] {
   if (countActiveMailListFilters(filters) === 0) return messages;
   const timezone = resolveTimezone(options.timezone);
@@ -127,7 +127,7 @@ export function applyMailListFilters<T extends DatedFilterableMailMessage>(
     if (filters.readState === "unread" && keywords?.["$seen"]) return false;
     if (filters.readState === "read" && keywords?.["$seen"] !== true) return false;
     if (filters.starred && keywords?.["$flagged"] !== true) return false;
-    if (filters.attachments && !mayHoldMailFile(message, options.files)) return false;
+    if (filters.attachments && !mayHoldMailFile(message)) return false;
     if (cutoff) {
       const receivedAtMs = message.receivedAt ? Date.parse(message.receivedAt) : Number.NaN;
       if (Number.isNaN(receivedAtMs) || (cutoff.before ? receivedAtMs >= cutoff.instant : receivedAtMs < cutoff.instant)) return false;

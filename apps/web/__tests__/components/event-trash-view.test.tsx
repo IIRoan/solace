@@ -122,7 +122,6 @@ describe("EventTrashView", () => {
       expect.objectContaining({
         title: "Delete “Dentist” forever?",
         confirmLabel: "Delete forever",
-        destructive: true,
       }),
     );
     const options = mockConfirmActionToast.mock.calls[0]?.[0] as {
@@ -143,7 +142,6 @@ describe("EventTrashView", () => {
       expect.objectContaining({
         title: "Empty the trash?",
         confirmLabel: "Empty trash",
-        destructive: true,
       }),
     );
     const options = mockConfirmActionToast.mock.calls[0]?.[0] as {

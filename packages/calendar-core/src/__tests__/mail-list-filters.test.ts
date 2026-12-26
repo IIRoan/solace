@@ -59,8 +59,6 @@ describe("applyMailListFilters", () => {
   it("keeps encrypted mail in the attachment filters until it is known to hold no file", () => {
     const sealed = ["file", "text", "unread"].map((id) => ({ id, hasAttachment: true, "header:Content-Type:asText": "multipart/encrypted" }));
     const files = new Map([["file", true], ["text", false]]);
-    const filters = { ...DEFAULT_MAIL_LIST_FILTERS, attachments: true };
-    expect(applyMailListFilters(sealed, filters, { now: new Date(), files }).map(({ id }) => id)).toEqual(["file", "unread"]);
     expect(applyMailListViewFilter(sealed, "attachments", null, files).map(({ id }) => id)).toEqual(["file", "unread"]);
   });
 
