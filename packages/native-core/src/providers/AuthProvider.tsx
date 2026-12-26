@@ -858,7 +858,7 @@ export function AuthProvider({
     let inflight = false;
     async function refresh() {
       if (
-        inflight || cancelled || !hasLiveSessionRef.current ||
+        inflight || cancelled || isAddingPasskeyRef.current || !hasLiveSessionRef.current ||
         AppState.currentState !== "active"
       ) return;
       inflight = true;

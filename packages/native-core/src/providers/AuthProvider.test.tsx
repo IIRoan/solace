@@ -1282,6 +1282,10 @@ describe("AuthProvider", () => {
       // The passkey exists before the app has the session that proves it.
       act(() => triggerPasskeyStepUpRequired());
       expect(getAuth().requiresPasskeyStepUp).toBe(false);
+      // Coming back to the front asks nothing about a session that is being replaced.
+      mockGetSession.mockClear();
+      await act(async () => jest.mocked(AppState.addEventListener).mock.calls.at(-1)?.[1]("active"));
+      expect(mockGetSession).not.toHaveBeenCalled();
       // Read from the server, which also renews the copy an offline start opens.
       mockGetSession.mockResolvedValue(verified);
       return { user: { id: verified.data.user.id } };
