@@ -6,7 +6,7 @@ import { resolveSenderLogo } from "../use-sender-logo";
 function domainFor(email: string, dmarc: string, forward = false) {
   return senderLogoDomainFor(email, {
     from: [{ email }],
-    "header:Authentication-Results:asText:all": [`mx.solace.test; dmarc=${dmarc} policy.dmarc=reject`],
+    "header:Authentication-Results:asRaw:all": [`mx.solace.test; dmarc=${dmarc} policy.dmarc=reject`],
     "header:X-Solace-SimpleLogin:asText": forward ? "forward" : null,
   });
 }
@@ -111,7 +111,7 @@ describe("Solace sender artwork", () => {
     const logo = (email: string, results: string[]) =>
       resolveSenderLogo(api, senderLogoDomainFor(email, {
         from: [{ email }],
-        "header:Authentication-Results:asText:all": results,
+        "header:Authentication-Results:asRaw:all": results,
       }));
     const pass = ["mx.solace.onl; dkim=pass header.d=solace.onl; dmarc=pass header.from=solace.onl policy.dmarc=reject"];
     expect(await logo("noreply@solace.onl", pass)).toMatch(/^data:image\/webp;base64,UklGR/);

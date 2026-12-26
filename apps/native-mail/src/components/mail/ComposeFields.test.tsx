@@ -147,6 +147,7 @@ it("shows From, and who sees it, when a reply to a SimpleLogin forward also reac
             from: [{ name: "Shop", email: "shop@example.com" }],
             replyTo: [{ email: "reply+abc@simplelogin.co" }],
             to: [{ email: "shop-alias@example.com" }],
+            "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
             "header:X-Solace-SimpleLogin:asText": "forward",
             "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
           }}

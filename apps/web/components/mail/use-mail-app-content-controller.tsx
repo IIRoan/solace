@@ -1,5 +1,7 @@
 "use client";
 
+import { useMailFileSearch } from "@workspace/calendar-client/use-mail-files";
+import { useListedMailFiles } from "@/hooks/use-conversation-decrypted-previews";
 import { useMailboxSearch } from "@/hooks/use-mailbox-search";
 import {
   hasMailSearchConditions,
@@ -23,7 +25,7 @@ import {
   type RefObject,
 } from "react";
 import { toast } from "@workspace/ui/lib/toast";
-import { canArchiveFromMailboxRole, mailErrorMessage } from "@workspace/calendar-core";
+import { canArchiveFromMailboxRole, mailErrorMessage, mayHoldMailFile, messageHasVisibleAttachments } from "@workspace/calendar-core";
 import { createLogger } from "@workspace/logger";
 import { useIsMobile } from "@workspace/ui/hooks";
 import { useMailApp } from "@/hooks/use-mail-app";
@@ -300,11 +302,21 @@ export function useMailAppContentController(
           : foundMessages
       : (activeMailbox?.messages ?? []);
 
+  const asksForFiles = searchFilters?.conditions.some((condition) => condition.hasAttachment && !condition.negated) ?? false;
+  const { files: knownFiles, isReading } = useListedMailFiles(activeMailbox, listSourceMessages, listViewFilter === "attachments" || asksForFiles);
   const filteredListMessages = applyMailListViewFilter(
-    listSourceMessages,
+    asksForFiles ? listSourceMessages.filter((message) => mayHoldMailFile(message, knownFiles)) : listSourceMessages,
     listViewFilter,
     activeLabelId,
+    knownFiles,
   );
+  const fileSearch = useMailFileSearch({
+    enabled: listViewFilter === "attachments" && !searchActive && !searchUiActive,
+    scope: `${mailboxId} ${activeLabelId}`,
+    listed: listSourceMessages.length,
+    found: filteredListMessages.filter((message) => messageHasVisibleAttachments(message, knownFiles.get(message.id))).length,
+    isReading,
+  });
 
   const messages: JmapEmailMessage[] = activeMailbox?.messages ?? [];
 
@@ -683,7 +695,10 @@ export function useMailAppContentController(
     searchCoverageText:
       searchActive && serverSearchResults?.coverage
         ? privateSearchCoverageText(serverSearchResults.coverage)
-        : null,
+        : searchActive && asksForFiles && serverSearchResults && serverSearchResults.matchCount >= serverSearchResults.limit
+          ? `Only the newest ${serverSearchResults.limit} matches were checked for attachments. Add words or dates to narrow the search.`
+          : null,
+    fileSearch,
     searchIssues: parsedSearch.issues,
     isSearchDebouncing,
     showSearchLoadingState,

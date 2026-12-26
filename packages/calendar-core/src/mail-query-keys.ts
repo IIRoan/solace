@@ -8,6 +8,11 @@ export const mailKeys = {
     [...mailKeys.all, "message", messageId] as const,
   pictures: (messageId: string) =>
     [...mailKeys.message(messageId), "pictures"] as const,
+  embeddedPgp: (messageId: string) =>
+    [...mailKeys.message(messageId), "embedded-pgp"] as const,
+  files: () => [...mailKeys.all, "files"] as const,
+  listedFiles: (messageIds: string[]) =>
+    [...mailKeys.all, "listed-files", messageIds] as const,
   threads: () => [...mailKeys.all, "threads"] as const,
   thread: (threadId: string | null) =>
     [...mailKeys.threads(), threadId] as const,

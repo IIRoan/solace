@@ -99,7 +99,7 @@ describe("resolveMessageReplyFrom", () => {
   it("never changes who answers a SimpleLogin forward", () => {
     const forward = received({
       to: [{ email: "alex+sl@solace.test" }],
-      "header:X-Solace-SimpleLogin:asText": "forward",
+      "header:X-Solace-SimpleLogin:asText": "forward", "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
     });
     expect(resolveMessageReplyFrom(identities, forward)).toEqual({ identityId: "a" });
   });
@@ -123,7 +123,7 @@ it("offers, but never picks by itself, the plus address a list or a Bcc used", (
   const listed = received({ to: [{ email: "news@list.example" }], ...sentTo("alex+news@solace.test") });
   expect(listMailSenders(identities, "a", listed).map(({ id }) => id)).toEqual(["a", "w", "a+news"]);
   expect(resolveMessageReplyFrom(identities, listed)).toEqual({ identityId: "a" });
-  const forwarded = { ...listed, "header:X-Solace-SimpleLogin:asText": "forward" };
+  const forwarded = { ...listed, "header:X-Solace-SimpleLogin:asText": "forward", "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"] };
   expect(listMailSenders(identities, "a", forwarded).map(({ id }) => id)).toEqual(["a", "w"]);
   expect(listMailSenders(identities, "a", { ...listed, ...sentTo("mira+news@solace.test") }).map(({ id }) => id)).toEqual(["a", "w"]);
 });
@@ -232,7 +232,7 @@ describe("getSenderNotice", () => {
       to: [{ email: "shop-alias@example.com" }],
       replyTo: [{ email: relayed }],
       cc: [{ email: "ben@example.com" }],
-      "header:X-Solace-SimpleLogin:asText": "forward",
+      "header:X-Solace-SimpleLogin:asText": "forward", "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
       "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
     });
     const notice = (recipients: string[], message: typeof forward | null = forward) =>
@@ -275,7 +275,7 @@ it("sends a list command from the plus address the list has, which a reply never
   expect(unsubscribeAddress(identities, listed, { type: "mailto", to: "leave@example.com", subject: "", body: "" })).toBe("alex+news@solace.test");
   expect(resolveMailCommandFrom(identities, { ...listed, ...sentTo(null) })).toEqual({ identityId: "a" });
   expect(resolveMailCommandFrom(identities, { ...listed, ...sentTo("mira+news@solace.test") })).toEqual({ identityId: "a" });
-  expect(resolveMailCommandFrom(identities, { ...listed, "header:X-Solace-SimpleLogin:asText": "forward" })).toEqual({ identityId: "a" });
+  expect(resolveMailCommandFrom(identities, { ...listed, "header:X-Solace-SimpleLogin:asText": "forward", "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"] })).toEqual({ identityId: "a" });
 });
 
 it("names the address an organiser sees when mail to a masked address is declined", () => {
@@ -295,7 +295,7 @@ it("names the address an organiser sees when mail to a masked address is decline
 
 it("warns before declining an invitation SimpleLogin forwarded, because the answer doesn't go back through the alias", () => {
   const forward = {
-    "header:X-Solace-SimpleLogin:asText": "forward",
+    "header:X-Solace-SimpleLogin:asText": "forward", "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
     "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
   };
   const toMasked = received({ to: [{ email: "shop-alias@example.com" }], ...forward, ...sentTo(MASKED) });

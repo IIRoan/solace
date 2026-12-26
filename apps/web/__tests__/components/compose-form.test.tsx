@@ -472,6 +472,7 @@ describe("ComposeForm signatures, signing and scheduling", () => {
       to: [{ email: "shop-alias@example.com" }],
       replyTo: [{ email: "reply+abc@simplelogin.co" }],
       cc: [{ email: "ben@example.com" }],
+      "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
       "header:X-Solace-SimpleLogin:asText": "forward",
       "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
     };

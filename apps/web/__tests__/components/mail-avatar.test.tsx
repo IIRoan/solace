@@ -69,7 +69,7 @@ afterEach(() => {
 
 const passedMail = {
   from: [{ email: "noreply@bank.example" }],
-  "header:Authentication-Results:asText:all": [
+  "header:Authentication-Results:asRaw:all": [
     "mx.solace.test; dmarc=pass header.from=bank.example policy.dmarc=reject",
   ],
 };

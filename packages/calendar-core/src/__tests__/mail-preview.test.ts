@@ -53,6 +53,13 @@ describe("buildMailPreviewSnippet", () => {
     ).toBe(ENCRYPTED_MAIL_PREVIEW_PLACEHOLDER);
   });
 
+  it("shows the readable text of a mail that quotes or ends in armor", () => {
+    const plain = (value: string) => message({ textBody: [{ partId: "text" }], bodyValues: { text: { value } }, preview: value });
+    expect(snippet(plain(`Can you open this?\n\n${ARMORED}`))).toBe("Can you open this?");
+    expect(messageNeedsDecryptedPreview(plain(`Can you open this?\n\n${ARMORED}`))).toBe(false);
+    expect(messageNeedsDecryptedPreview(message({ preview: ARMORED.slice(0, 40) }))).toBe(true);
+  });
+
   it("uses decrypted content when provided", () => {
     expect(
       snippet(

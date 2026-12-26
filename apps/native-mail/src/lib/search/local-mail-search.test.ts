@@ -1,4 +1,4 @@
-import { DEFAULT_MAIL_LIST_FILTERS, mailToTitleIndexDocument } from "@workspace/calendar-core";
+import { DEFAULT_MAIL_LIST_FILTERS, LOCAL_MAIL_SEARCH_LIMIT, mailToTitleIndexDocument } from "@workspace/calendar-core";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import { searchMailboxLocally } from "./local-mail-search";
 
@@ -97,6 +97,23 @@ describe("searchMailboxLocally", () => {
         listFilters: DEFAULT_MAIL_LIST_FILTERS,
       }),
     ).resolves.toMatchObject({ messages: [] });
+  });
+
+  it("looks past newer mail without a file before it limits the hits", async () => {
+    mockIndexEnabled.mockResolvedValue(true);
+    const newer = Array.from({ length: LOCAL_MAIL_SEARCH_LIMIT }, (_, index) => ({
+      ...documents[1]!, id: `mail:n${index}`, messageId: `n${index}`, hasFile: false,
+    }));
+    mockReadIndex.mockResolvedValue([...newer, { ...documents[0]!, hasFile: true }]);
+    const { client, runtime } = createRuntime();
+
+    await searchMailboxLocally({
+      runtime,
+      mailboxId: "inbox",
+      fields: { after: "2026-03-01" },
+      listFilters: { ...DEFAULT_MAIL_LIST_FILTERS, attachments: true },
+    });
+    expect(client.getMessagesByIds.mock.calls.map(([, ids]) => ids)).toEqual([["m1"]]);
   });
 
   it("leaves the search to the server when the index is off", async () => {

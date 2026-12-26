@@ -308,8 +308,10 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
         assert!(record["blobId"].as_str().is_some_and(|id| !id.is_empty()));
         assert!(record["size"].as_u64().is_some_and(|size| size > 0));
         assert_eq!(
-            record["header:Authentication-Results:asText:all"],
-            json!([validation])
+            record["header:Authentication-Results:asRaw:all"][0]
+                .as_str()
+                .map(str::trim),
+            Some(validation)
         );
         assert_eq!(
             record["header:Auto-Submitted:asText"]
@@ -394,7 +396,7 @@ async fn syncs_return_jmap_changes_since_the_stored_state() {
             assert_eq!(record.get(property), Some(&Value::Null), "{property}");
         }
         for property in [
-            "header:Authentication-Results:asText:all",
+            "header:Authentication-Results:asRaw:all",
             "header:Delivered-To:asAddresses:all",
             "header:X-Original-To:asAddresses:all",
         ] {

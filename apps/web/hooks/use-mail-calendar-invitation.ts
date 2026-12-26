@@ -30,7 +30,6 @@ type CalendarInviteEventState = {
 
 type UseMailCalendarInvitationInput = {
   message?: JmapEmailMessage | null;
-  plaintext?: string | null;
   attachments?: MailAttachment[] | null;
   enabled?: boolean;
   /** Spam that must not change the calendar by being opened. */
@@ -39,7 +38,6 @@ type UseMailCalendarInvitationInput = {
 
 export function useMailCalendarInvitation({
   message,
-  plaintext,
   attachments,
   enabled = true,
   unwanted,
@@ -57,7 +55,6 @@ export function useMailCalendarInvitation({
 
   const mailCalendarInvite = extractMailCalendarInvite({
     message,
-    plaintext,
     attachments,
   });
 

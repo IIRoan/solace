@@ -441,6 +441,7 @@ export function useMailMessageActions({
     unsubscribeAction.mutate(target, {
       onSuccess: (outcome) => {
         if (outcome === "unsubscribed") toast(MAIL_UNSUBSCRIBE_LABELS.done, "success");
+        if (outcome === "requested") toast(MAIL_UNSUBSCRIBE_LABELS.requested, "success");
       },
       onError: (error) => {
         const page = getMailUnsubscribePage(target);

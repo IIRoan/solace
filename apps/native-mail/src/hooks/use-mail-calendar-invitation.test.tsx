@@ -64,7 +64,6 @@ function Reader({ id, unwanted = false }: { id: string; unwanted?: boolean }) {
 function Message({ id, unwanted }: { id: string; unwanted: boolean }) {
   const { currentCalendarInviteEvent } = useMailCalendarInvitation({
     message: { id },
-    plaintext: null,
     attachments: [],
     runtime: null,
     userId: "owner",
@@ -91,7 +90,7 @@ describe("mail invitation sealing lifetime", () => {
     container.remove();
   });
   it("does not rescan unchanged attachments on a reader rerender", async () => {
-    const input = { message: { id: "b" }, plaintext: null, attachments: [], runtime: null, userId: "owner", unwanted: false };
+    const input = { message: { id: "b" }, attachments: [], runtime: null, userId: "owner", unwanted: false };
     client.setQueryData(invitationByExternalIdQueryKey("b"), mockEvent("b"));
     function StableReader() {
       useMailCalendarInvitation(input);

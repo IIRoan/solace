@@ -1,8 +1,9 @@
 import {
   AUTH_RESULTS_JMAP_PROPERTY,
   getTrustedAuthResultsHeader,
+  parseAuthResults,
   type MailAuthResultsFields,
-} from "./mail-auth-results";
+} from "./mail-auth-header";
 import { getEmailDomain, normalizeEmailAddress } from "./mail-addresses";
 import product from "./product-info.json";
 import type { MailSimpleLoginFields } from "./mail-simplelogin";
@@ -100,18 +101,9 @@ export function verifiedSenderLogoDomain(message: SenderLogoFields): string | nu
   if (message.from?.length !== 1) return null;
   if (message["header:X-Solace-SimpleLogin:asText"]?.trim().toLowerCase() === "forward") return null;
   const domain = getEmailDomain(message.from[0]?.email ?? "");
-  const header = getTrustedAuthResultsHeader(message);
-  if (!domain || !header) return null;
-  const dmarc = header
-    .toLowerCase()
-    .split(";")
-    .map((clause) => clause.trim())
-    .find((clause) => clause.startsWith("dmarc="));
-  if (!dmarc || !/^dmarc=pass\b/.test(dmarc)) return null;
-  const headerFrom = /\bheader\.from=([^\s;]+)/.exec(dmarc)?.[1];
-  const policy = /\bpolicy\.dmarc=([a-z]+)/.exec(dmarc)?.[1];
-  if (headerFrom !== domain) return null;
-  return policy === "quarantine" || policy === "reject" ? domain : null;
+  const { dmarc, dmarcDomain, dmarcPolicy } = parseAuthResults(getTrustedAuthResultsHeader(message));
+  if (!domain || dmarc !== "pass" || dmarcDomain !== domain) return null;
+  return dmarcPolicy === "quarantine" || dmarcPolicy === "reject" ? domain : null;
 }
 
 export const senderLogoQueryKey = (domain: string | null | undefined) =>

@@ -1,4 +1,5 @@
-import type { TimeFormat } from "@workspace/calendar-core";
+import type { MailFileSearch } from "@workspace/calendar-client/use-mail-files";
+import type { KnownMailFiles, TimeFormat } from "@workspace/calendar-core";
 import type { JmapEmailMessage, JmapMailbox, LabelDef } from "@/lib/mail/types";
 
 export type MessageListSpamActions = {
@@ -17,6 +18,7 @@ export type MessageListPaginationState = {
   /** The last page could not be read, so the list asks again when it is scrolled and not by itself. */
   loadMoreFailed?: boolean;
   onLoadMore?: () => void;
+  fileSearch?: MailFileSearch;
 };
 
 export type MessageListThreadUiState = {
@@ -64,6 +66,6 @@ export type MessageListRowPresentation = {
   /** Sealed copies of pending scheduled sends, by email id. */
   scheduledSendAtById?: ReadonlyMap<string, string>;
   /** Encrypted messages this device decrypted and found a file in. */
-  decryptedFileIds?: ReadonlySet<string>;
+  decryptedFiles?: KnownMailFiles;
   mailboxActions: MessageListRowMailboxActions;
 };

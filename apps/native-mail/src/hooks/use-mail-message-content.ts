@@ -8,6 +8,7 @@ import {
   resolveMailReadState,
 } from "@workspace/calendar-core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEmbeddedPgpText } from "@workspace/calendar-client/use-embedded-pgp-text";
 import { useMailPictures } from "@workspace/calendar-client/use-mail-pictures";
 import { limitMailDisplayContent } from "@workspace/calendar-core/mail-mime-limits";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
@@ -19,7 +20,7 @@ import {
 } from "@/lib/mail/message-security";
 import { useConversationThread } from "@/lib/mail/use-conversation-thread";
 import { useConversationDecryptedPreviews } from "@/lib/mail/use-conversation-decrypted-previews";
-import type { MailDecryptResult } from "@/lib/mail/mail-crypto";
+import { decryptMailMessage, type MailDecryptResult } from "@/lib/mail/mail-crypto";
 import { decryptEncryptedMessage, hasSavedExternalSigner } from "@/lib/mail/mail-sender-key";
 import type { JmapAttachment, KeyedAttachment } from "@/lib/mail/types";
 
@@ -41,7 +42,13 @@ export function useMailMessageContent(messageId: string) {
       : null,
   );
   const readable = message ? extractMessageBodies(message) : null;
-  const bodies = readable && pictures ? { ...readable, html: pictures.html } : readable;
+  const embeddedText = useEmbeddedPgpText(
+    message,
+    runtime ? (armoredMessage) => decryptMailMessage(messageId, armoredMessage) : null,
+  );
+  const withPictures = readable && pictures ? { ...readable, html: pictures.html } : readable;
+  // The opened text replaces an HTML version, which still shows the sealed one.
+  const bodies = readable && embeddedText !== null ? { ...readable, text: embeddedText, html: null } : withPictures;
   const encryption = message ? classifyMessageEncryption(message) : "plain";
   const readsOriginal = Boolean(message && encryption !== "inline_pgp" && mailOriginalBlobId(message));
   const signed = Boolean(message && hasMailMimeSignature(message));

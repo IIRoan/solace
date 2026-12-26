@@ -830,7 +830,7 @@ describe("StalwartJmapClient undo, delete, and field search", () => {
     for (const [, init] of fetcher.mock.calls) {
       const get = parseJmapRequest(init).methodCalls[1][1];
       expect(get.properties).toEqual(expect.arrayContaining([
-        "header:Authentication-Results:asText:all",
+        "header:Authentication-Results:asRaw:all",
         "header:X-Solace-SimpleLogin:asText",
       ]));
       if (get.properties.includes("bodyValues")) expect(get.properties).toContain("header:Auto-Submitted:asText");

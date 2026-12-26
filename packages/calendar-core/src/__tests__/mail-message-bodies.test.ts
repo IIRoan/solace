@@ -226,3 +226,15 @@ it.each([
   expect(isUneditableDraft({ text: "Hi", attachments: [file] })).toBe(false);
   expect(isUneditableDraft({ text: null, attachments: [] })).toBe(false);
 });
+
+it("reads only a body that is armor from start to end as inline PGP", () => {
+  const armor = "-----BEGIN PGP MESSAGE-----\nciphertext\n-----END PGP MESSAGE-----";
+  const mail = (value: string) => ({ textBody: [{ partId: "t", type: "text/plain" }], bodyValues: { t: { value } } });
+  const quoted = armor.replace(/^/gm, "> ");
+  for (const value of [`Can you open this?\n\n${armor}`, `${armor}\n\nSent from my phone`, `Yes.\n\n${quoted}`]) {
+    expect(classifyMessageEncryption(mail(value))).toBe("plain");
+    expect(extractMessageBodies(mail(value)).text).toBe(value);
+  }
+  expect(classifyMessageEncryption(mail(`\n${armor}\n`))).toBe("inline_pgp");
+  expect(classifyMessageEncryption(mail(armor.slice(0, 40)))).toBe("inline_pgp");
+});

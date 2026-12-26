@@ -230,7 +230,8 @@ export function useMailListController() {
     mailboxId: resolvedMailboxId,
     selectionActive: selection.selectionActive,
     selectedKey: Array.from(selection.selectedIds).sort().join(","),
-    previewKey: Object.keys({ ...list.decryptedPreviews, ...list.decryptedAttachments }).sort().join(","),
+    previewKey: Object.keys(list.decryptedPreviews).sort().join(","),
+    knownFiles: list.knownFiles,
     listSettings,
     scheduledKey: scheduledSends.map((send) => send.emailId).join(","),
   };
@@ -271,6 +272,8 @@ export function useMailListController() {
     onEndReached: list.onEndReached,
     viewabilityConfigCallbackPairs: list.viewabilityConfigCallbackPairs,
     fetchingNextPage: list.fetchingNextPage,
+    fileSearch: list.fileSearch,
+    hasOlderMail: list.hasOlderMail,
     listPending: list.listPending,
     searchPending: search.searchPending,
     searchActive: search.fieldSearchActive,
@@ -278,7 +281,7 @@ export function useMailListController() {
     retryList: list.retryList,
     rowHandlers,
     decryptedPreviews: list.decryptedPreviews,
-    decryptedAttachments: list.decryptedAttachments,
+    knownFiles: list.knownFiles,
     showRecipient: selectedMailbox?.role
       ? SENDER_AS_RECIPIENT_ROLES.has(selectedMailbox.role)
       : false,

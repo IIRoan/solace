@@ -315,6 +315,7 @@ describe("formatReplyAllRecipientFields", () => {
           replyTo: [{ email: "shop_at_example_com_x@simplelogin.co" }],
           to: [{ email: "shop.x@alias.example.net" }],
           cc: [{ email: "alex@example.com" }, { email: "work@example.com" }],
+          "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
           "header:X-Solace-SimpleLogin:asText": "forward",
           "header:X-SimpleLogin-Envelope-To:asAddresses": [
             { email: "shop.x@alias.example.net" },

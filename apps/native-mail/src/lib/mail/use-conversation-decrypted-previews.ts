@@ -2,8 +2,10 @@ import { useEffect } from "react";
 import {
   useQueries,
   useQueryClient,
+  type QueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
+import { decryptedMailHasFile } from "@workspace/calendar-core";
 import { limitMailDisplayContent } from "@workspace/calendar-core/mail-mime-limits";
 import { QUERY_KEYS } from "@workspace/native-core/lib/query-keys";
 import type { MailDecryptResult } from "./mail-crypto";
@@ -39,6 +41,15 @@ async function withPreviewDecryptSlot<T>(task: () => Promise<T>): Promise<T> {
       activePreviewDecrypts -= 1;
     }
   }
+}
+
+/** Whether encrypted mail holds a file; its content is dropped again, because a list may ask this of many messages. */
+export async function readMailHasFile(queryClient: QueryClient, runtime: MailRuntime, message: JmapEmailMessage): Promise<boolean> {
+  const encryption = classifyMessageEncryption(message);
+  if (encryption !== "inline_pgp" && encryption !== "pgp_mime") throw new Error("Mail cannot be opened");
+  const opened = queryClient.getQueryData<MailDecryptResult>(QUERY_KEYS.mailDecrypted(message.id));
+  if (opened && !opened.offlinePreviewOnly) return decryptedMailHasFile(opened);
+  return decryptedMailHasFile(await withPreviewDecryptSlot(() => decryptEncryptedMessage(runtime, message)));
 }
 
 type SelectedDecryptedPreview = {

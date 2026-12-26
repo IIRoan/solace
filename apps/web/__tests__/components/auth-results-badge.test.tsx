@@ -72,6 +72,7 @@ describe("AuthResultsBadge", () => {
             [AUTH_RESULTS_JMAP_PROPERTY]: [
               "mail.solace.onl; dkim=pass header.d=solace.onl; dmarc=pass header.from=solace.onl policy.dmarc=reject",
             ],
+            from: [{ email: "alex@solace.onl" }],
           }}
         />,
       );

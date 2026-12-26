@@ -13,7 +13,7 @@ describe("mail message security helpers", () => {
       classifyMessageEncryption({
         bodyValues: {
           text: {
-            value: "hello\n-----BEGIN PGP MESSAGE-----\nVersion: OpenPGP\n...",
+            value: "\n-----BEGIN PGP MESSAGE-----\nVersion: OpenPGP\n...",
           },
         },
         textBody: [{ partId: "text" }],

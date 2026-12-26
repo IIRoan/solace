@@ -69,6 +69,10 @@ export function useMailUnsubscribeAction({
       showUnsubscribeFailure(message, toastId, error);
       return;
     }
+    if (target.general) {
+      toast.success(MAIL_UNSUBSCRIBE_LABELS.requested, { id: toastId });
+      return;
+    }
     toast.success(MAIL_UNSUBSCRIBE_LABELS.done, { id: toastId });
     patchMessageKeyword(message, MAIL_UNSUBSCRIBED_KEYWORD, true);
     await trackKeywordWrite(

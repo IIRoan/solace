@@ -41,10 +41,10 @@ export function isVerifiedMailSignature(
   return state === "verified" || state === "verified_previous";
 }
 
-export function containsArmoredPgpMessage(
-  value: string | null | undefined,
-): boolean {
-  return typeof value === "string" && value.includes(PGP_MESSAGE_BEGIN);
+/** True when the armor is the whole text; one the server cut short has no END yet. */
+export function isArmoredPgpText(value: string | null | undefined): value is string {
+  const text = value?.trim() ?? "";
+  return text.startsWith(PGP_MESSAGE_BEGIN) && (text.endsWith(PGP_MESSAGE_END) || !text.includes(PGP_MESSAGE_END));
 }
 
 /** True when an armored block includes both BEGIN and END markers. */
@@ -52,10 +52,23 @@ export function isCompleteArmoredPgpMessage(
   value: string | null | undefined,
 ): boolean {
   return (
-    containsArmoredPgpMessage(value) &&
     typeof value === "string" &&
+    value.includes(PGP_MESSAGE_BEGIN) &&
     value.includes(PGP_MESSAGE_END)
   );
+}
+
+/** One complete armored message on lines of its own with readable text around it, as inline-PGP replies and footers leave it. */
+export function splitEmbeddedPgp(
+  text: string | null | undefined,
+): { armored: string; before: string; after: string } | null {
+  const [before = "", rest, ...moreStarts] = (text ?? "").split(PGP_MESSAGE_BEGIN);
+  const [armor, after, ...moreEnds] = (rest ?? "").split(PGP_MESSAGE_END);
+  if (armor === undefined || after === undefined || moreStarts.length + moreEnds.length > 0) return null;
+  if (before.includes(PGP_MESSAGE_END) || !(before.trim() || after.trim())) return null;
+  // The opened text keeps lines of its own, apart from the text around it.
+  if (!/(?:^|\n)$/.test(before) || !/^[ \t]*(?:\r?\n|$)/.test(after)) return null;
+  return { armored: PGP_MESSAGE_BEGIN + armor + PGP_MESSAGE_END, before, after };
 }
 
 export async function resolveLayerSignatureVerificationState(input: {

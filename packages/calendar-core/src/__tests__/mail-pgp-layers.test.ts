@@ -6,13 +6,13 @@ import {
   getPgpMimeEnvelopeContentType,
   MAX_PGP_ENVELOPE_BYTES,
   MAX_PGP_DECRYPT_BYTES,
-  containsArmoredPgpMessage,
   isCompleteArmoredPgpMessage,
   mergeSignatureVerificationState,
   PGP_MESSAGE_BEGIN,
   PGP_MESSAGE_END,
   resolveLayerSignatureVerificationState,
   resolveNestedPgpMimeCiphertext,
+  splitEmbeddedPgp,
 } from "../mail-pgp-layers";
 
 describe("mail pgp layer helpers", () => {
@@ -45,14 +45,6 @@ describe("mail pgp layer helpers", () => {
     expect(getPgpMimeEnvelopeContentType(headers + "\n--x--")).toBeNull();
     expect(getPgpMimeEnvelopeContentType("plain paragraph ".repeat(100_000) + "\n\nbody")).toBeNull();
     expect(getPgpMimeEnvelopeContentType('Content-Type: multipart/encrypted; boundary="x"\n\n--x--')).toBe('multipart/encrypted; boundary="x"');
-  });
-  it("detects armored PGP envelopes", () => {
-    expect(containsArmoredPgpMessage("plain text")).toBe(false);
-    expect(
-      containsArmoredPgpMessage(
-        `${PGP_MESSAGE_BEGIN}\nabc\n${PGP_MESSAGE_END}`,
-      ),
-    ).toBe(true);
   });
 
   it("detects complete armored envelopes", () => {
@@ -192,6 +184,24 @@ describe("mail decryption byte budgets", () => {
     const ciphertext = "x".repeat(75_000_000);
     const result = await decryptPgpMessageLayers({ armoredMessage:ciphertext, decryptLayer:async () => ({plaintext:"Readable body",hasVerificationKey:false}), extractMimeCiphertext:() => null });
     expect(result.plaintext).toBe("Readable body");
+  });
+
+  it("finds one complete armored message between readable text", () => {
+    const armored = `${PGP_MESSAGE_BEGIN}\n\nabc\n${PGP_MESSAGE_END}`;
+    expect(splitEmbeddedPgp(`Hello,\n${armored}\n-- \nList footer`)).toEqual({ armored, before: "Hello,\n", after: "\n-- \nList footer" });
+    for (const text of [null, "Hello", armored, `\n${armored}\n`, `Hi\n${armored}\n${armored}`, `Hi\n${PGP_MESSAGE_BEGIN} abc`, `Hi ${PGP_MESSAGE_END}\n${armored}`]) {
+      expect(splitEmbeddedPgp(text)).toBeNull();
+    }
+  });
+
+  it("finds an armored message only on lines of its own", () => {
+    const armored = `${PGP_MESSAGE_BEGIN}\r\n\r\nabc\r\n${PGP_MESSAGE_END}`;
+    expect(splitEmbeddedPgp(`Hello,\r\n${armored} \r\nBye`)).toEqual({ armored, before: "Hello,\r\n", after: " \r\nBye" });
+    expect(splitEmbeddedPgp(`${armored}\r\nBye`)?.before).toBe("");
+    expect(splitEmbeddedPgp(`Hello,\r\n${armored}`)?.after).toBe("");
+    for (const text of [`Hello${armored}\r\nBye`, `Hello ${armored}\r\nBye`, `Hello\r\n${armored}Bye`, `Hello\r\n${armored} Bye`]) {
+      expect(splitEmbeddedPgp(text)).toBeNull();
+    }
   });
 
   it("refuses oversized input before decryption and oversized plaintext before parsing", async () => {

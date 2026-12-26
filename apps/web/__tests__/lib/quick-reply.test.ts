@@ -48,6 +48,7 @@ describe("resolveQuickReply", () => {
       from: [{ email: "shop@example.com", name: "Bookshop" }],
       to: [{ email: "shop-alias@example.com" }],
       "header:Delivered-To:asAddresses:all": [[{ email: "work@solace.test" }]],
+      "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=simplelogin.co"],
       "header:X-Solace-SimpleLogin:asText": "forward",
       "header:X-SimpleLogin-Envelope-To:asAddresses": [{ email: "shop-alias@example.com" }],
     };

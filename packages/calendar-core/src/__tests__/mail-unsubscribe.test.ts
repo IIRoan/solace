@@ -13,7 +13,7 @@ const ALL = { allowOneClick: true, allowMailto: true };
 
 function listMessage(overrides: Partial<MailUnsubscribeFields> & Record<string, unknown> = {}) {
   return {
-    "header:Authentication-Results:asText:all": [DKIM_PASS],
+    "header:Authentication-Results:asRaw:all": [DKIM_PASS],
     "header:List-Unsubscribe:asURLs": [
       "mailto:leave@news.example?subject=stop%20123",
       "https://news.example/u/abc?t=1",
@@ -48,13 +48,19 @@ describe("getMailUnsubscribe", () => {
   it("finds the sender's page to offer after a failed unsubscribe", () => {
     expect(getMailUnsubscribePage(listMessage())).toBe("https://news.example/u/abc?t=1");
     expect(getMailUnsubscribePage(listMessage({ "header:List-Unsubscribe:asURLs": ["mailto:leave@news.example"] }))).toBeNull();
-    expect(getMailUnsubscribePage(listMessage({ "header:Authentication-Results:asText:all": ["mx; dkim=fail"] }))).toBeNull();
+    expect(getMailUnsubscribePage(listMessage({ "header:Authentication-Results:asRaw:all": ["mx; dkim=fail"] }))).toBeNull();
   });
 
   it("requires DKIM pass and leaves SimpleLogin forwards to their own line", () => {
-    expect(getMailUnsubscribe(listMessage({ "header:Authentication-Results:asText:all": ["mx; dkim=fail"] }), ALL)).toBeNull();
-    expect(getMailUnsubscribe(listMessage({ "header:Authentication-Results:asText:all": ["mx; spf=pass", DKIM_PASS] }), ALL)).toBeNull();
-    expect(getMailUnsubscribe(listMessage({ "header:X-Solace-SimpleLogin:asText": "forward" }), ALL)).toBeNull();
+    expect(getMailUnsubscribe(listMessage({ "header:Authentication-Results:asRaw:all": ["mx; dkim=fail"] }), ALL)).toBeNull();
+    expect(getMailUnsubscribe(listMessage({ "header:Authentication-Results:asRaw:all": ["mx; spf=pass", DKIM_PASS] }), ALL)).toBeNull();
+    const forward = (signer: string) =>
+      listMessage({
+        "header:X-Solace-SimpleLogin:asText": "forward",
+        "header:Authentication-Results:asRaw:all": [`mx.solace.test; dkim=pass header.d=${signer}`],
+      });
+    expect(getMailUnsubscribe(forward("simplelogin.co"), ALL)).toBeNull();
+    expect(getMailUnsubscribe(forward("news.example"), ALL)).not.toBeNull();
   });
 
   it("refuses LAN, IP and plain http targets", () => {
@@ -89,6 +95,51 @@ describe("getMailUnsubscribe", () => {
       ALL,
     );
     expect(ninth).toBeNull();
+  });
+
+  it("sends fixed words when the list writes to a domain that did not sign it", () => {
+    const words = (url: string) => {
+      const target = getMailUnsubscribe(listMessage({ "header:List-Unsubscribe:asURLs": [url] }), ALL)?.targets[0];
+      return target?.type === "mailto" ? [target.to, target.subject, target.body] : null;
+    };
+    const query = "?subject=stop%20123&body=Remove%20token%207";
+    expect(words(`mailto:leave@news.example${query}`)?.slice(1)).toEqual(["stop 123", "Remove token 7"]);
+    expect(words(`mailto:leave@lists.news.example${query}`)?.slice(1)).toEqual(["stop 123", "Remove token 7"]);
+    for (const to of ["leave@shop.example", "leave@fakenews.example"]) {
+      expect(words(`mailto:${to}${query}`)).toEqual([to, "Unsubscribe", "Please unsubscribe me."]);
+    }
+  });
+
+  it("keeps the list's words when the signer and the address share a registered domain", () => {
+    const first = (signer: string, urls: string[]) =>
+      getMailUnsubscribe(
+        listMessage({
+          "header:Authentication-Results:asRaw:all": [`mx.solace.test; dkim=pass header.d=${signer}`],
+          "header:List-Unsubscribe:asURLs": urls,
+          "header:List-Unsubscribe-Post:asText": null,
+        }),
+        ALL,
+      )?.targets[0];
+    const words = { subject: "stop 123" };
+    expect(first("mail.shop.example", ["mailto:leave@shop.example?subject=stop%20123"])).toMatchObject(words);
+    expect(first("mail.shop.co.uk", ["mailto:leave@lists.shop.co.uk?subject=stop%20123"])).toMatchObject(words);
+    for (const [signer, domain] of [
+      ["shop.co.uk", "other.co.uk"],
+      ["co.uk", "other.co.uk"],
+      ["one.github.io", "two.github.io"],
+      ["mail.shop.example", "shop.invalid"],
+      ["shop.example/.other.example", "shop.example"],
+      ["shop.example?.other.example", "shop.example"],
+      ["shop.example#.other.example", "shop.example"],
+      ["shop.example:1.other.example", "shop.example"],
+    ] as const) {
+      const mailto = `mailto:leave@${domain}?subject=stop%20123`;
+      expect(first(signer, [mailto])).toMatchObject({ type: "mailto", subject: "Unsubscribe", general: true });
+      expect(first(signer, [mailto, "https://page.example/u"])).toEqual({ type: "https", url: "https://page.example/u" });
+      expect(first(signer, [`mailto:id7@${domain}?subject=unsubscribe`, "https://page.example/u"])).toEqual({
+        type: "mailto", to: `id7@${domain}`, subject: "Unsubscribe", body: "Please unsubscribe me.",
+      });
+    }
   });
 
   it("shares SimpleLogin's done keyword", () => {

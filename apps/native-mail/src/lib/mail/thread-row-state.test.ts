@@ -69,8 +69,7 @@ describe("getThreadRowState", () => {
     const row = conversation(message({ id: "m1", hasAttachment: true, bodyStructure: { type: "multipart/encrypted" } }));
     const withFiles = (files?: Parameters<typeof getThreadRowState>[3]) => getThreadRowState(row, new Set(["m1"]), new Set(), files).hasAttachments;
     expect(withFiles()).toBe(false);
-    expect(withFiles({ m1: [] })).toBe(false);
-    expect(withFiles({ m1: [{ name: "attachment", type: "text/calendar", unlisted: true }] })).toBe(false);
-    expect(withFiles({ m1: [{ name: "trail.png", type: "image/png" }] })).toBe(true);
+    expect(withFiles(new Map([["m1", false]]))).toBe(false);
+    expect(withFiles(new Map([["m1", true]]))).toBe(true);
   });
 });

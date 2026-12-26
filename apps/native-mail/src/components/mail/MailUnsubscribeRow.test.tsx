@@ -37,7 +37,7 @@ jest.mock("@workspace/native-core/components/mail/mail-ui", () => ({
 const message: JmapEmailMessage = {
   id: "opaque-list-mail",
   to: [{ email: "owner@solace.test" }],
-  "header:Authentication-Results:asText:all": ["mx.solace.test; dkim=pass header.d=news.example"],
+  "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=news.example"],
   "header:List-Unsubscribe:asURLs": ["https://news.example/u"],
   "header:List-Unsubscribe-Post:asText": "List-Unsubscribe=One-Click",
 };
@@ -107,7 +107,7 @@ describe("MailUnsubscribeRow", () => {
   });
 
   it("hides the line for mail without a passing DKIM signature", () => {
-    renderRow({ ...message, "header:Authentication-Results:asText:all": ["mx; dkim=fail"] });
+    renderRow({ ...message, "header:Authentication-Results:asRaw:all": ["mx; dkim=fail"] });
     expect(container.textContent).toBe("");
   });
 });

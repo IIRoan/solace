@@ -51,6 +51,17 @@ describe("searchIndexedMailbox", () => {
     })).toEqual(["m2"]);
   });
 
+  it("leaves out mail known to hold no file before limiting the hits", () => {
+    const mail = Array.from({ length: 4 }, (_, index) => ({
+      ...documents[0]!, id: `mail:f${index}`, messageId: `f${index}`, source: "mail" as const, mailboxIds: ["inbox"],
+      timestamp: `2026-09-0${9 - index}T10:00:00.000Z`, hasFile: [false, false, true, undefined][index],
+    }));
+    const search = (negated?: true) =>
+      searchIndexedMailbox(mail, { mailboxId: "inbox", conditions: [{ hasAttachment: true, negated }], limit: 2 });
+    expect(search()).toEqual(["f2", "f3"]);
+    expect(search(true)).toEqual(["f0", "f1"]);
+  });
+
   it("matches field conditions, recipients and dates without any text", () => {
     expect(
       searchIndexedMailbox(documents, {
@@ -96,11 +107,12 @@ describe("negated and row-stage conditions", () => {
     expect(
       searchIndexedMailbox(documents, { mailboxId: "inbox", conditions: [{ isFlagged: true, negated: true }] }),
     ).toEqual(["m2", "m1"]);
-    expect(matchesMessageConditions({ keywords: {} }, [{ from: "ada", negated: true }])).toBe(true);
+    expect(matchesMessageConditions({ id: "m1", keywords: {} }, [{ from: "ada", negated: true }])).toBe(true);
   });
 
   it("checks cc, labels, size, read state and excluded folders on fetched messages", () => {
     const message = {
+      id: "m1",
       keywords: { $seen: true, "label:work": true },
       cc: [{ name: "Grace", email: "grace@example.com" }],
       size: 2_000_000,
@@ -110,7 +122,7 @@ describe("negated and row-stage conditions", () => {
     expect(matchesMessageConditions(message, [{ label: { id: "work", name: "Work" } }])).toBe(true);
     expect(matchesMessageConditions(message, [{ minSize: 1_000_000 }, { maxSize: 3_000_000 }])).toBe(true);
     expect(matchesMessageConditions(message, [{ maxSize: 1_000_000 }])).toBe(false);
-    expect(matchesMessageConditions({ keywords: {} }, [{ minSize: 1 }])).toBe(false);
+    expect(matchesMessageConditions({ id: "m1", keywords: {} }, [{ minSize: 1 }])).toBe(false);
     expect(matchesMessageConditions(message, [{ inMailbox: { id: "inbox", name: "inbox" }, negated: true }])).toBe(false);
     expect(matchesMessageConditions(message, [{ inMailbox: { id: "inbox", name: "inbox" } }])).toBe(true);
     expect(matchesMessageConditions(message, [{ cc: "grace", negated: true }])).toBe(false);
@@ -135,5 +147,22 @@ describe("searchIndexedMailboxMessages", () => {
     expect(hasRowStageConditions([{ from: "a" }])).toBe(false);
     expect(hasRowStageConditions([{ inMailbox: { id: "x", name: "x" } }])).toBe(false);
     expect(hasRowStageConditions([{ inMailbox: { id: "x", name: "x" }, negated: true }])).toBe(true);
+  });
+
+  it("leaves out encrypted mail the index knows to hold no file", async () => {
+    const [first, second] = documents.filter((document) => document.source === "mail" && document.mailboxIds?.includes("inbox"));
+    const search = async (hasFile: boolean | undefined) => {
+      const result = await searchIndexedMailboxMessages({
+        documents: [{ ...first!, hasFile }, { ...second!, hasFile: true }],
+        mailboxId: "inbox",
+        conditions: [{ hasAttachment: true }],
+        limit: 5,
+        getMessagesByIds: async (ids) =>
+          ids.map((id) => ({ id, mailboxIds: { inbox: true }, hasAttachment: true, "header:Content-Type:asText": "multipart/encrypted" })),
+      });
+      return result.messages.map(({ id }) => id).sort();
+    };
+    expect(await search(false)).toEqual([second!.messageId]);
+    expect(await search(undefined)).toEqual([first!.messageId, second!.messageId].sort());
   });
 });

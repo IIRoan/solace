@@ -6,7 +6,7 @@ import {
 } from "@workspace/calendar-core";
 
 describe("mail calendar invite parsing", () => {
-  it("extracts RSVP invite metadata from text/calendar body values", () => {
+  it("extracts RSVP invite metadata from a text/calendar part", () => {
     const icsContent = [
       "BEGIN:VCALENDAR",
       "METHOD:REQUEST",
@@ -24,12 +24,8 @@ describe("mail calendar invite parsing", () => {
       message: {
         id: "mail-1",
         subject: "Invitation: Planning",
-        bodyValues: {
-          calendar: {
-            value: icsContent,
-          },
-        },
       },
+      attachments: [{ type: "text/calendar", content: icsContent }],
     });
 
     expect(invite).toEqual({
@@ -82,16 +78,11 @@ describe("mail calendar invite parsing", () => {
     });
   });
 
-  it("prefers body values over plaintext and decodes only the selected attachment bytes", () => {
+  it("decodes only the selected attachment bytes", () => {
     const ics = (uid: string) =>
       ["BEGIN:VCALENDAR", "BEGIN:VEVENT", `UID:${uid}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
-    const message = { id: "mail", bodyValues: { invite: { value: ics("body") } } };
-    const plaintext = ics("plaintext");
     const bytes = new TextEncoder().encode(ics("outside") + ics("attachment"));
     const attachments = [{ type: "text/calendar", content: bytes.subarray(ics("outside").length) }];
-
-    expect(extractMailCalendarInvite({ message, plaintext, attachments })?.uid).toBe("body");
-    expect(extractMailCalendarInvite({ plaintext, attachments })?.uid).toBe("plaintext");
     expect(extractMailCalendarInvite({ attachments })?.uid).toBe("attachment");
   });
 
@@ -119,12 +110,8 @@ describe("mail calendar invite parsing", () => {
       message: {
         id: "mail-3",
         subject: "Invitation: Meet invite",
-        bodyValues: {
-          calendar: {
-            value: icsContent,
-          },
-        },
       },
+      attachments: [{ type: "text/calendar", content: icsContent }],
     });
 
     expect(invite).toEqual({
@@ -141,15 +128,13 @@ describe("mail calendar invite parsing", () => {
   it("parses non-request calendar messages so reply/cancel updates can sync", () => {
     expect(
       extractMailCalendarInvite({
-        message: {
-          id: "mail-1",
-          bodyValues: {
-            calendar: {
-              value:
-                "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:Accepted\r\nEND:VEVENT\r\nEND:VCALENDAR",
-            },
+        attachments: [
+          {
+            type: "text/calendar",
+            content:
+              "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:Accepted\r\nEND:VEVENT\r\nEND:VCALENDAR",
           },
-        },
+        ],
       }),
     ).toEqual({
       uid: "x",

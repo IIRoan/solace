@@ -25,7 +25,7 @@ export async function searchMailboxLocally(input: {
   const result = await searchIndexedMailboxMessages({
     documents,
     mailboxId: input.mailboxId,
-    conditions: fieldSearchConditions(input.fields),
+    conditions: [...fieldSearchConditions(input.fields), ...(input.listFilters.attachments ? [{ hasAttachment: true }] : [])],
     timezone: input.timezone,
     limit: LOCAL_MAIL_SEARCH_LIMIT,
     getMessagesByIds: (ids) =>

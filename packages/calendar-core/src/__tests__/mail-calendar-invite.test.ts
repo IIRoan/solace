@@ -137,4 +137,9 @@ describe("extractMailCalendarInvite", () => {
     expect(extractMailCalendarInvite({ attachments: [...others, { type: "text/calendar; method=REQUEST", content: ics }] })?.icsContent).toBe(ics);
     expect(extractMailCalendarInvite({ attachments: [...others, { name: "invite.ics", type: "application/octet-stream", content: ics }] })?.icsContent).toBe(ics);
   });
+
+  it("takes text pasted in a mail for no invitation", () => {
+    const message = { id: "m", bodyValues: { text: { value: `Look at this:\n${ics}` } } };
+    expect(extractMailCalendarInvite({ message, attachments: [{ name: "notes.txt", type: "text/plain", content: ics }] })).toBeNull();
+  });
 });

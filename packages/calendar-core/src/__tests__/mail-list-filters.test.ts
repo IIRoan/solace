@@ -1,6 +1,7 @@
 import {
   DEFAULT_MAIL_LIST_FILTERS,
   applyMailListFilters,
+  applyMailListViewFilter,
   countActiveMailListFilters,
   type MailListFilters,
 } from "../mail-list-view-filter";
@@ -53,6 +54,12 @@ describe("applyMailListFilters", () => {
     expect(ids({ readState: "read" })).toEqual(["read-starred-file", "read-old"]);
     expect(ids({ starred: true })).toEqual(["read-starred-file"]);
     expect(ids({ attachments: true })).toEqual(["read-starred-file"]);
+  });
+
+  it("keeps encrypted mail in the attachment filters until it is known to hold no file", () => {
+    const sealed = ["file", "text", "unread"].map((id) => ({ id, hasAttachment: true, "header:Content-Type:asText": "multipart/encrypted" }));
+    const files = new Map([["file", true], ["text", false]]);
+    expect(applyMailListViewFilter(sealed, "attachments", null, files).map(({ id }) => id)).toEqual(["file", "unread"]);
   });
 
   it("filters by age in the user's timezone and skips undated messages", () => {

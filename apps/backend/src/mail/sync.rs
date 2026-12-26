@@ -38,7 +38,7 @@ const HEADER_PROPERTIES: [&str; 9] = [
     "subject",
     "receivedAt",
     "keywords",
-    "header:Authentication-Results:asText:all",
+    "header:Authentication-Results:asRaw:all",
     "header:X-Solace-SimpleLogin:asText",
 ];
 // A synced body can open without another Email/get, so it carries every header the readers use to answer, warn and verify.
@@ -59,7 +59,7 @@ const FULL_PROPERTIES: [&str; 30] = [
     "to",
     "cc",
     "bcc",
-    "header:Authentication-Results:asText:all",
+    "header:Authentication-Results:asRaw:all",
     "header:Auto-Submitted:asText",
     "header:Delivered-To:asAddresses:all",
     "header:X-Original-To:asAddresses:all",
@@ -1123,7 +1123,7 @@ pub(super) mod tests {
             }
             "Email/get" => {
                 let properties = arguments["properties"].as_array().unwrap();
-                assert!(properties.contains(&json!("header:Authentication-Results:asText:all")));
+                assert!(properties.contains(&json!("header:Authentication-Results:asRaw:all")));
                 assert!(properties.contains(&json!("header:X-Solace-SimpleLogin:asText")));
                 (
                     method.into(),
