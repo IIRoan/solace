@@ -931,7 +931,12 @@ async fn missing_and_foreign_feeds_are_not_found() {
         for response in [
             other.put(path, json!({"color": "rose"})).await,
             other.delete(path).await,
-            other.post(&format!("{path}/sync"), json!({})).await,
+            other
+                .post(
+                    &format!("{path}/sync"),
+                    json!({"url": "https://example.com/feed.ics"}),
+                )
+                .await,
         ] {
             ok(response.expect_error(404, "Not Found", "Subscription not found"));
         }
