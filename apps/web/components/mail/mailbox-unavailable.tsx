@@ -40,7 +40,7 @@ export function MailboxUnavailable({
         detail={mail.mailboxOpenFailureDetail}
         onRetry={mail.retryOpenMailbox}
       />
-      <ConnectionStatusCard mailClient={mail.mailboxProbe} className="mx-auto mb-4 w-full max-w-sm" />
+      <ConnectionStatusCard mailClient={mail.mailboxProbe} className="mx-4 mb-4 sm:mx-auto sm:w-full sm:max-w-sm" />
     </main>
   );
 }
