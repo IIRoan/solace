@@ -248,11 +248,13 @@ fn child_row(
     let start = js_date(updates.start.as_deref()).unwrap_or(occurrence);
     let end = js_date(updates.end.as_deref()).unwrap_or_else(|| start.map(|ms| ms + duration));
     row.all_day = Set(updates.all_day.unwrap_or(existing.all_day));
-    let timezone = updates.timezone.as_ref().unwrap_or(&existing.timezone);
-    row.timezone = Set(timezone.clone());
+    row.timezone = Set(updates
+        .timezone
+        .clone()
+        .unwrap_or_else(|| existing.timezone.clone()));
     row.color = Set(updates.color.clone().or_else(|| existing.color.clone()));
     row.reminder = Set(updates.reminder.or(existing.reminder));
-    row.recurrence = Set(recurrence.map(|rule| zoned_rule(rule, timezone)));
+    row.recurrence = Set(recurrence);
     row.calendar_id = Set(updates
         .calendar_id
         .as_ref()
@@ -287,14 +289,6 @@ fn series_update(
     if let Some(minutes) = updates.reminder {
         row.reminder = Set(Some(minutes));
     }
-    if let Some(recurrence) = &updates.recurrence {
-        let timezone = updates.timezone.as_ref().unwrap_or(&existing.timezone);
-        let rule = rule_or_none(recurrence).map(|rule| zoned_rule(rule, timezone));
-        if rule.is_none() {
-            row.parent_event_id = Set(None);
-        }
-        row.recurrence = Set(rule);
-    }
     if let Some(calendar_id) = &updates.calendar_id {
         row.calendar_id = Set(calendar_id.0.clone());
     }
@@ -311,7 +305,24 @@ fn series_update(
     if let Some(end) = js_date(updates.end.as_deref()) {
         row.end = Set(column(end)?);
     }
+    if let Some(recurrence) = &updates.recurrence {
+        row.recurrence = Set(rule_or_none(recurrence));
+        if recurrence.is_empty() {
+            row.parent_event_id = Set(None);
+        }
+    }
+    if updates.recurrence.is_some() || *row.timezone.as_ref() != existing.timezone {
+        take_zone(&mut row, &existing.timezone);
+    }
     Ok(row)
+}
+
+/// The rule goes with its series to the zone that one has now, from `was`.
+fn take_zone(row: &mut calendar_event::ActiveModel, was: &str) {
+    if let Some(rule) = row.recurrence.as_ref().clone() {
+        let start = instant::unix_millis(*row.start.as_ref());
+        row.recurrence = Set(Some(zoned_rule(rule, was, start, row.timezone.as_ref())));
+    }
 }
 
 /// `editSeries`.
@@ -401,6 +412,7 @@ pub async fn edit(
             };
             let repeats = recurrence.is_some();
             let mut row = child_row(&source.row, updates, id, child_id, recurrence, Some(start))?;
+            take_zone(&mut row, &current.row.timezone);
             let replaces = leaves_nothing(&transaction, &current.row, date).await?;
             if !repeats || replaces {
                 row.parent_event_id = Set(None);

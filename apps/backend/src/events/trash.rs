@@ -14,8 +14,7 @@ use solace_api_types::events::{
     Event, ParticipantInput, ParticipantStatus, TrashedEvent, TrashedEventList,
 };
 
-use super::recurrence::zoned_rule;
-use super::{participants, queries, view};
+use super::{participants, queries, view, zone_repair};
 use crate::auth::guard::RouteUser;
 use crate::calendars::queries as calendars;
 use crate::db::cuid;
@@ -330,6 +329,40 @@ async fn relocate_exceptions<C: ConnectionTrait>(
     Ok(())
 }
 
+/// A series trashed before rules named a zone comes back like the ones that stayed were repaired; one that cannot be read stays as it was.
+fn repair_zone(event: &mut Value, exceptions: &mut [Value]) {
+    let millis = |value: &Value, key: &str| text(value, key).and_then(instant::parse_js_date);
+    let (Some(id), Some(rule), Some(timezone), Some(start), Some(saved)) = (
+        text(event, "id"),
+        text(event, "recurrence"),
+        text(event, "timezone"),
+        millis(event, "start"),
+        text(event, "updated_at"),
+    ) else {
+        return;
+    };
+    let mut own: Vec<&mut Value> = exceptions
+        .iter_mut()
+        .filter(|row| text(row, "parent_event_id") == Some(id))
+        .collect();
+    let dates: Option<Vec<i64>> = own
+        .iter()
+        .map(|row| millis(row, "exception_date"))
+        .collect();
+    let by_editor = saved < zone_repair::MOVED_RULES_SINCE;
+    let repaired = dates
+        .and_then(|dates| zone_repair::repair(rule, timezone, start, &dates, by_editor).ok()?);
+    let Some((rule, dates)) = repaired else {
+        return;
+    };
+    for (row, date) in own.iter_mut().zip(dates) {
+        if let Some(date) = instant::from_unix_millis(date) {
+            row["exception_date"] = Value::String(instant::iso(date).0);
+        }
+    }
+    event["recurrence"] = Value::String(rule);
+}
+
 /// Restores an entry under its original ids and ciphertext, into its calendar or the default one; future unsent reminders and participants come back, no mail is sent.
 pub async fn restore(state: &AppState, user: &RouteUser, id: &str) -> Result<Event, AppError> {
     let transaction = state.db.begin().await?;
@@ -357,18 +390,14 @@ pub async fn restore(state: &AppState, user: &RouteUser, id: &str) -> Result<Eve
         .await?
         .into_iter()
         .collect();
+    let mut exceptions = array(&entry.rows, "exceptions").to_vec();
     let now = Value::String(instant::iso(instant::now()).0);
     for event in &mut events {
+        repair_zone(event, &mut exceptions);
         let keep_category = text(event, "category_id").is_some_and(|id| kept.contains(id));
-        let zoned = text(event, "recurrence")
-            .zip(text(event, "timezone"))
-            .map(|(rule, zone)| (rule.to_owned(), zone.to_owned()));
         if let Some(row) = event.as_object_mut() {
             row.insert("calendar_id".into(), Value::String(target.id.clone()));
             row.insert("updated_at".into(), now.clone());
-            if let Some((rule, zone)) = zoned {
-                row.insert("recurrence".into(), Value::String(zoned_rule(rule, &zone)));
-            }
             if !keep_category {
                 row.insert("category_id".into(), Value::Null);
             }
@@ -379,7 +408,6 @@ pub async fn restore(state: &AppState, user: &RouteUser, id: &str) -> Result<Eve
         .filter_map(|event| text(event, "id").map(str::to_owned))
         .collect();
     let owner: SqlValue = user.id.as_str().into();
-    let mut exceptions = array(&entry.rows, "exceptions").to_vec();
     relocate_exceptions(&transaction, &user.id, &mut exceptions, &mut events).await?;
     // A row that came back another way meanwhile is a unique violation, which answers 409.
     reinsert::<calendar_event::Entity, _>(&transaction, events, "", Vec::new()).await?;

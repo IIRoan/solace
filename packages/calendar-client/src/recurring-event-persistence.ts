@@ -1,4 +1,6 @@
 import {
+  isEventNotFoundError,
+  isFirstOccurrence,
   isSameRecurrenceRule,
   landsWithSeries,
   RecurrenceEngine,
@@ -38,8 +40,10 @@ export interface DeleteRecurringEventInput {
 
 export async function persistRecurringEventEdit(
   api: RecurringEventApi,
-  { event, scope, updates, newEventId, undoes }: EditRecurringEventInput,
+  { event, scope: chosenScope, updates, newEventId, undoes }: EditRecurringEventInput,
 ): Promise<SavedRecurringEvent> {
+  // From its first occurrence on that is the whole series, which keeps its id for whatever refers to it.
+  const scope = chosenScope === "this_and_future" && isFirstOccurrence(event) ? "all" : chosenScope;
   const undone = undoes && {
     ...undoes,
     target: resolveRecurringEventTarget(undoes.event),
@@ -75,7 +79,11 @@ export async function persistRecurringEventEdit(
     });
   }
   if (scope === "this_and_future") {
-    const series = await api.getEvent(target.parentEventId);
+    // An earlier try whose answer was lost can have replaced the series; the server then says so for `newEventId`.
+    const series = await api.getEvent(target.parentEventId).catch((error: unknown) => {
+      if (newEventId && isEventNotFoundError(error)) return event;
+      throw error;
+    });
     const { detachedEventId } = target;
     const date = detachedEventId ? originalDate(series, detachedEventId) : target.occurrenceDate;
     // An earlier try whose answer was lost ended the series here, and the half must not end with it.
@@ -86,6 +94,7 @@ export async function persistRecurringEventEdit(
           from: date,
           to: start ?? new Date(event.start).toISOString(),
           seriesStart: series.start,
+          timezone: updates.timezone,
         })
       : {};
     return api.editRecurringEvent(target.parentEventId, {
@@ -119,6 +128,7 @@ export async function persistRecurringEventEdit(
     movedRule(series, rest.recurrence, {
       from: series.start,
       to: times.start,
+      timezone: updates.timezone,
       // An occurrence with a row of its own gets its new times by itself.
       dropped: start && !target.detachedEventId ? { from: event.start, to: start } : undefined,
     });
@@ -162,18 +172,21 @@ function ruleBefore(
 
 /** A rule that names its weekday or date would leave the series behind on the old one; a rule chosen in this edit stays as chosen. */
 function movedRule(
-  series: Pick<CalendarEvent, "recurrence">,
+  series: Pick<CalendarEvent, "recurrence" | "timezone">,
   chosen: string | undefined,
-  { from, to, dropped, seriesStart }: {
+  { from, to, dropped, seriesStart, timezone }: {
     from: Date | string;
     to?: string;
     dropped?: { from: Date | string; to: string };
     seriesStart?: Date | string;
+    timezone?: string;
   },
 ): { recurrence?: string } {
   if (!to || !series.recurrence) return {};
   if (chosen !== undefined && !isSameRecurrenceRule(chosen, series.recurrence)) return {};
-  const recurrence = shiftRecurrenceRule(series.recurrence, from, to, seriesStart);
+  // A rule in the zone of its event goes along to the zone this edit gives it, as on the server.
+  const followsZone = RecurrenceEngine.parseRecurrenceRule(series.recurrence)?.timezone === series.timezone;
+  const recurrence = shiftRecurrenceRule(series.recurrence, from, to, seriesStart, followsZone ? timezone : undefined);
   if (recurrence === null || (dropped && !landsWithSeries(series.recurrence, to, dropped.from, dropped.to))) {
     throw new Error(DAYS_CANNOT_FOLLOW);
   }

@@ -1,69 +1,11 @@
-use std::collections::HashSet;
-
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, Statement};
 
-use crate::events::recurrence::{
-    RecurrenceError, at_series_time, day_of, occurs_at, parse_rule, zoned_rule,
-};
+use crate::events::zone_repair::{MOVED_RULES_SINCE, repair};
 use crate::instant;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
-
-/// A rule repeating in its event's zone, and the new instant of each exception that has another one there.
-struct Repaired {
-    rule: String,
-    moved: Vec<(String, i64)>,
-}
-
-fn repair(
-    rule: &str,
-    timezone: &str,
-    start: i64,
-    exceptions: &[(String, i64)],
-) -> Result<Option<Repaired>, RecurrenceError> {
-    let Some(utc) = parse_rule(rule) else {
-        return Ok(None);
-    };
-    let text = zoned_rule(rule.to_owned(), timezone);
-    let Some(mut zoned) = parse_rule(&text).filter(|_| text != rule) else {
-        return Ok(None);
-    };
-    if let Some(until) = utc.until.filter(|until| until.is_finite()) {
-        let until = until as i64;
-        // The last day still counts when its occurrence now comes an hour later than the end that was stored.
-        let last = at_series_time(&utc, start, until, 0)?;
-        let end = at_series_time(&zoned, start, last, 0)?;
-        if last <= until
-            && end > until
-            && let Some(at) = instant::from_unix_millis(end)
-        {
-            zoned.raw["until"] = instant::iso(at).0.into();
-            zoned.until = Some(end as f64);
-        }
-    }
-    let mut taken: HashSet<i64> = exceptions.iter().map(|(_, date)| *date).collect();
-    let mut moved = Vec::new();
-    for (id, date) in exceptions {
-        // The day people saw the occurrence on, else the day of its UTC date, which is the one the rule names.
-        let named = day_of(&utc, *date)? - day_of(&zoned, *date)?;
-        for days in [0, named] {
-            let new = at_series_time(&zoned, start, *date, days)?;
-            if !occurs_at(start, zoned.clone(), new)? {
-                continue;
-            }
-            if new != *date && taken.insert(new) {
-                moved.push((id.clone(), new));
-            }
-            break;
-        }
-    }
-    Ok(Some(Repaired {
-        rule: zoned.raw.to_string(),
-        moved,
-    }))
-}
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
@@ -72,10 +14,11 @@ impl MigrationTrait for Migration {
         let backend = db.get_database_backend();
         // A subscribed or synced series repeats as its feed says.
         let series = db
-            .query_all_raw(Statement::from_string(
+            .query_all_raw(Statement::from_sql_and_values(
                 backend,
-                r#"SELECT id, start, timezone, recurrence FROM calendar_event
+                r#"SELECT id, start, timezone, recurrence, updated_at < $1::timestamp AS by_editor FROM calendar_event
                    WHERE recurrence IS NOT NULL AND subscription_id IS NULL AND NOT is_synced"#,
+                [MOVED_RULES_SINCE.into()],
             ))
             .await?;
         let mut repaired = 0;
@@ -84,38 +27,51 @@ impl MigrationTrait for Migration {
             let rule: String = row.try_get("", "recurrence")?;
             let timezone: String = row.try_get("", "timezone")?;
             let start = instant::unix_millis(row.try_get("", "start")?);
-            let exceptions = db
+            let mut exceptions = Vec::new();
+            for row in db
                 .query_all_raw(Statement::from_sql_and_values(
                     backend,
                     "SELECT id, exception_date FROM recurrence_exception WHERE parent_event_id = $1 ORDER BY exception_date",
                     [id.as_str().into()],
                 ))
                 .await?
-                .iter()
-                .map(|row| {
-                    let date = instant::unix_millis(row.try_get("", "exception_date")?);
-                    Ok((row.try_get("", "id")?, date))
-                })
-                .collect::<Result<Vec<_>, DbErr>>()?;
+            {
+                let date = instant::unix_millis(row.try_get("", "exception_date")?);
+                exceptions.push((row.try_get::<String>("", "id")?, date));
+            }
+            let dates: Vec<i64> = exceptions.iter().map(|(_, date)| *date).collect();
             // A series that cannot be read this way stays as it is.
-            let Ok(Some(new)) = repair(&rule, &timezone, start, &exceptions) else {
+            let Ok(Some((new, moved))) = repair(
+                &rule,
+                &timezone,
+                start,
+                &dates,
+                row.try_get("", "by_editor")?,
+            ) else {
                 continue;
             };
             let stored = db
                 .execute_raw(Statement::from_sql_and_values(
                     backend,
                     "UPDATE calendar_event SET recurrence = $1 WHERE id = $2 AND recurrence = $3",
-                    [new.rule.into(), id.into(), rule.into()],
+                    [new.into(), id.into(), rule.into()],
                 ))
                 .await?;
             if stored.rows_affected() == 0 {
                 continue;
             }
             repaired += 1;
-            for (id, date) in new.moved {
+            // Each day is freed before the next exception takes it: earlier ones first, and later ones last to first.
+            let (earlier, later): (Vec<_>, Vec<_>) = exceptions
+                .into_iter()
+                .zip(moved)
+                .filter(|((_, date), new)| date != new)
+                .partition(|((_, date), new)| new < date);
+            for ((id, _), date) in earlier.into_iter().chain(later.into_iter().rev()) {
                 db.execute_raw(Statement::from_sql_and_values(
                     backend,
-                    "UPDATE recurrence_exception SET exception_date = $1 WHERE id = $2",
+                    "UPDATE recurrence_exception x SET exception_date = $1 WHERE id = $2 AND NOT EXISTS
+                     (SELECT 1 FROM recurrence_exception o WHERE o.parent_event_id = x.parent_event_id AND o.exception_date = $1)",
                     [instant::from_unix_millis(date).into(), id.into()],
                 ))
                 .await?;
@@ -135,81 +91,6 @@ mod tests {
 
     use super::*;
 
-    fn ms(iso: &str) -> i64 {
-        instant::parse_js_date(iso).unwrap()
-    }
-
-    fn repaired(rule: &str, start: &str, exceptions: &[&str]) -> (String, Vec<(String, String)>) {
-        let dates: Vec<(String, i64)> = exceptions
-            .iter()
-            .map(|date| ((*date).to_owned(), ms(date)))
-            .collect();
-        let new = repair(rule, "Europe/Amsterdam", ms(start), &dates)
-            .unwrap()
-            .unwrap();
-        let moved = new.moved.into_iter().map(|(id, date)| {
-            let date = instant::from_unix_millis(date).unwrap();
-            (id, instant::iso(date).0)
-        });
-        (new.rule, moved.collect())
-    }
-
-    #[test]
-    fn deleted_occurrences_stay_deleted_across_a_clock_change() {
-        let (rule, moved) = repaired(
-            r#"{"frequency":"weekly","interval":1}"#,
-            "2099-03-02T09:00:00.000Z",
-            &["2099-03-09T09:00:00.000Z", "2099-04-06T09:00:00.000Z"],
-        );
-        assert_eq!(
-            rule,
-            r#"{"frequency":"weekly","interval":1,"timezone":"Europe/Amsterdam"}"#
-        );
-        assert_eq!(
-            moved,
-            [(
-                "2099-04-06T09:00:00.000Z".into(),
-                "2099-04-06T08:00:00.000Z".into()
-            )]
-        );
-    }
-
-    #[test]
-    fn a_rule_that_names_a_weekday_hides_that_weekday() {
-        // Monday 00:30 in Amsterdam is Sunday evening in UTC, so the old rule showed its Mondays on Tuesday.
-        let (_, moved) = repaired(
-            r#"{"frequency":"weekly","interval":1,"byWeekDay":[1]}"#,
-            "2099-03-01T23:30:00.000Z",
-            &["2099-03-09T23:30:00.000Z"],
-        );
-        assert_eq!(
-            moved,
-            [(
-                "2099-03-09T23:30:00.000Z".into(),
-                "2099-03-08T23:30:00.000Z".into()
-            )]
-        );
-    }
-
-    #[test]
-    fn the_last_occurrence_stays_when_the_clocks_go_back() {
-        let (rule, _) = repaired(
-            r#"{"frequency":"daily","interval":1,"until":"2099-10-26T08:00:00.000Z"}"#,
-            "2099-10-20T08:00:00.000Z",
-            &[],
-        );
-        assert_eq!(
-            rule,
-            r#"{"frequency":"daily","interval":1,"until":"2099-10-26T09:00:00.000Z","timezone":"Europe/Amsterdam"}"#
-        );
-    }
-
-    #[test]
-    fn a_rule_with_a_zone_is_left_alone() {
-        let rule = r#"{"frequency":"daily","interval":1,"timezone":"UTC"}"#;
-        assert!(repair(rule, "Europe/Amsterdam", 0, &[]).unwrap().is_none());
-    }
-
     #[tokio::test]
     async fn stored_series_are_repaired_and_feeds_are_not() {
         let scratch = crate::db::scratch::ScratchDatabase::create().await;
@@ -224,6 +105,11 @@ SELECT id, '', '2099-03-02 09:00', '2099-03-02 10:00', 'calendar', 'owner', now(
 FROM (VALUES ('own', NULL), ('feed', 'subscription')) AS series (id, feed);
 INSERT INTO recurrence_exception (id, parent_event_id, exception_date, type, updated_at)
 SELECT 'x-' || id, id, '2099-04-06 09:00', 'deleted', now() FROM calendar_event;
+-- Mondays made all-day: moved by a client to the Sunday that is in UTC, or named Monday, which only an older one means.
+INSERT INTO calendar_event (id, title, start, "end", calendar_id, user_id, updated_at, timezone, recurrence, is_synced)
+SELECT id, '', '2099-03-01 23:00', '2099-03-02 23:00', 'calendar', 'owner', saved::timestamp, 'Europe/Amsterdam',
+  '{{"frequency":"weekly","interval":1,"byWeekDay":[' || day || ']}}', false
+FROM (VALUES ('moved', 0, '2026-12-24'), ('named-late', 1, '2026-12-24'), ('named', 1, '2026-12-01')) AS series (id, day, saved);
 "#
         ))
         .await
@@ -249,6 +135,19 @@ SELECT 'x-' || id, id, '2099-04-06 09:00', 'deleted', now() FROM calendar_event;
                 )
             })
             .collect();
+        let days = db
+            .query_all_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT recurrence FROM calendar_event WHERE recurrence LIKE '%byWeekDay%' ORDER BY id",
+            ))
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.try_get("", "recurrence").unwrap())
+            .collect::<Vec<String>>();
+        let monday = r#"{"frequency":"weekly","interval":1,"byWeekDay":[1]}"#;
+        let in_zone = monday.replace('}', r#","timezone":"Europe/Amsterdam"}"#);
+        assert_eq!(days, [in_zone.as_str(), in_zone.as_str(), monday]);
         let zoned = r#"{"frequency":"weekly","interval":1,"timezone":"Europe/Amsterdam"}"#;
         assert_eq!(
             stored,

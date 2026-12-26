@@ -1,5 +1,6 @@
 import { RecurrenceEngine } from "@workspace/calendar-ics/recurrence";
 import {
+  isFirstOccurrence,
   isRecurringSeriesMember,
   isSeriesEditReversible,
   occurrenceOfSeries,
@@ -254,6 +255,18 @@ describe("occurrenceOfSeries", () => {
   });
 });
 
+describe("isFirstOccurrence", () => {
+  const series = { id: "series-1", start, recurrence: JSON.stringify({ frequency: "daily", interval: 1 }) };
+  it.each([
+    ["the series itself", series, true],
+    ["a later occurrence", { ...series, id: "series-1_2026-06-04T09:00:00.000Z", parentEventId: "series-1", isRecurringInstance: true }, false],
+    ["an occurrence with a row of its own", { ...series, id: "own", recurrence: null, parentEventId: "series-1" }, false],
+    ["an event that does not repeat", { ...series, recurrence: null }, false],
+  ])("answers for %s", (_name, event, first) => {
+    expect(isFirstOccurrence(event)).toBe(first);
+  });
+});
+
 describe("shiftRecurrenceRule", () => {
   const rule = (fields: object) => JSON.stringify({ frequency: "weekly", interval: 1, ...fields });
   const monday = "2026-06-01T09:00:00.000Z";
@@ -377,6 +390,16 @@ describe("shiftRecurrenceRule", () => {
     const count = (recurrence: string, start: Date) =>
       RecurrenceEngine.generateInstances({ id: "s", start, end: start, recurrence }, start, new Date("2028-01-01T00:00:00.000Z")).length;
     expect([count(before, new Date(from)), count(after, new Date(to))]).toEqual([3, 3]);
+  });
+
+  it.each([
+    ["an all-day Monday", { byWeekDay: [1] }, "2026-06-01T00:00:00.000Z", "2026-05-31T22:00:00.000Z", { byWeekDay: [1] }],
+    ["an all-day first of the month", { frequency: "monthly", byMonthDay: [1] }, "2026-06-01T00:00:00.000Z", "2026-05-31T22:00:00.000Z", { frequency: "monthly", byMonthDay: [1] }],
+    ["the same instant on another day", { byWeekDay: [1] }, "2026-06-01T23:30:00.000Z", "2026-06-01T23:30:00.000Z", { byWeekDay: [2] }],
+    ["the end of its last day", { until: "2026-06-29T23:59:59.000Z" }, "2026-06-01T00:00:00.000Z", "2026-05-31T22:00:00.000Z", { until: "2026-06-29T21:59:59.000Z" }],
+  ])("takes %s along to another zone", (_name, before, from, to, after) => {
+    const moved = shiftRecurrenceRule(rule({ ...before, timezone: "UTC" }), from, to, from, "Europe/Amsterdam");
+    expect(JSON.parse(moved ?? "null")).toEqual(JSON.parse(rule({ ...after, timezone: "Europe/Amsterdam" })));
   });
 
   it("leaves a rule it cannot read alone", () => {

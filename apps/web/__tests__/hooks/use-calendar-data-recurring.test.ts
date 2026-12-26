@@ -125,6 +125,7 @@ describe("persistRecurringEventEdit", () => {
     api.getEvent.mockResolvedValue({
       id: "series-1",
       recurrence: '{"frequency":"weekly","interval":1,"byWeekDay":[1]}',
+      timezone: "Europe/Amsterdam",
       start: "2026-06-01T09:00:00.000Z",
       end: "2026-06-01T09:30:00.000Z",
     } as never);
@@ -167,6 +168,7 @@ describe("persistRecurringEventEdit", () => {
       id: "series-1",
       parentEventId: null,
       isRecurringInstance: false,
+      timezone: "Europe/Amsterdam",
       recurrence: '{"frequency":"weekly","interval":1,"byWeekDay":[1]}',
     };
     await persistRecurringEventEdit({
@@ -273,6 +275,45 @@ describe("persistRecurringEventEdit", () => {
       await persistRecurringEventEdit({ event: first, scope, updates: { start: "2026-06-02T09:00:00.000Z", end: "2026-06-02T09:30:00.000Z" } });
       const rule = api.editRecurringEvent.mock.calls[0]?.[1].updates.recurrence;
       expect(JSON.parse(rule ?? "{}")).toMatchObject({ until: "2026-06-29T09:00:00.000Z" });
+    });
+  });
+
+  it("changes the series itself for this and following events from its first occurrence", async () => {
+    const recurrence = JSON.stringify({ frequency: "weekly", interval: 1, count: 5 });
+    const first = { ...occurrence, id: "series-1", parentEventId: null, recurrence, start: new Date("2026-06-01T09:00:00.000Z"), end: new Date("2026-06-01T09:30:00.000Z") };
+    api.getEvent.mockResolvedValue(first as never);
+    await persistRecurringEventEdit({
+      event: first,
+      scope: "this_and_future",
+      updates: { start: "2026-06-01T10:00:00.000Z", end: "2026-06-01T10:30:00.000Z" },
+      newEventId: "half",
+    });
+    expect(api.editRecurringEvent).toHaveBeenCalledWith("series-1", {
+      editScope: "all",
+      updates: { start: "2026-06-01T10:00:00.000Z", end: "2026-06-01T10:30:00.000Z" },
+    });
+  });
+
+  it("sends a split again when an earlier try already replaced the series", async () => {
+    api.getEvent.mockRejectedValue(Object.assign(new Error("Event not found"), { code: "EVENT_NOT_FOUND", statusCode: 404 }));
+    const edit = { event: occurrence, scope: "this_and_future" as const, updates: { title: "Renamed" } };
+    await persistRecurringEventEdit({ ...edit, newEventId: "half" });
+    expect(api.editRecurringEvent.mock.calls[0]?.[1]).toMatchObject({ editScope: "this_and_future", newEventId: "half" });
+    await expect(persistRecurringEventEdit(edit)).rejects.toThrow("Event not found");
+  });
+
+  it("takes the rule along to the zone an edit gives the series", async () => {
+    // An all-day Monday made while the account was on UTC, saved again in Amsterdam.
+    const recurrence = JSON.stringify({ frequency: "weekly", interval: 2, byWeekDay: [1, 3], timezone: "UTC" });
+    const series = { ...occurrence, id: "series-1", parentEventId: null, recurrence, timezone: "UTC", allDay: true, start: new Date("2026-06-01T00:00:00.000Z"), end: new Date("2026-06-02T00:00:00.000Z") };
+    api.getEvent.mockResolvedValue(series as never);
+    await persistRecurringEventEdit({
+      event: series,
+      scope: "all",
+      updates: { title: "Renamed", start: "2026-05-31T22:00:00.000Z", end: "2026-06-01T22:00:00.000Z", timezone: "Europe/Amsterdam" },
+    });
+    expect(JSON.parse(api.editRecurringEvent.mock.calls[0]?.[1].updates.recurrence ?? "{}")).toEqual({
+      frequency: "weekly", interval: 2, byWeekDay: [1, 3], timezone: "Europe/Amsterdam",
     });
   });
 

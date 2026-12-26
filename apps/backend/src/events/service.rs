@@ -441,7 +441,7 @@ pub async fn create(
             .recurrence
             .clone()
             .filter(|r| !r.is_empty())
-            .map(|rule| zoned_rule(rule, &timezone))),
+            .map(|rule| zoned_rule(rule, &timezone, instant::unix_millis(start), &timezone))),
         user_id: Set(user.id.clone()),
         external_id: Set(Some(uid.clone())),
         stalwart_event_id: Set(None),
@@ -610,6 +610,9 @@ pub async fn update(
     };
     let seen = existing.updated_at;
     let moves = existing.calendar_id != final_calendar.id;
+    // A series that gets another zone takes its rule along, whether or not the edit names one.
+    let rezoned = (existing.timezone != timezone).then(|| existing.recurrence.clone());
+    let was = existing.timezone.clone();
     let mut row = existing.into_active_model();
     if has_encrypted {
         clear_plaintext(&mut row);
@@ -644,14 +647,16 @@ pub async fn update(
     if request.reminder.is_some() {
         row.reminder = Set(reminder_value);
     }
-    if let Some(recurrence) = &request.recurrence {
-        if let Some(rule) = recurrence.as_deref().filter(|r| !r.is_empty()) {
-            assert_recurrence(rule)?;
-        }
+    if let Some(Some(rule)) = request.recurrence.as_ref()
+        && !rule.is_empty()
+    {
+        assert_recurrence(rule)?;
+    }
+    if let Some(recurrence) = request.recurrence.clone().or(rezoned) {
+        let start = instant::unix_millis(final_start);
         row.recurrence = Set(recurrence
-            .clone()
             .filter(|r| !r.is_empty())
-            .map(|rule| zoned_rule(rule, &timezone)));
+            .map(|rule| zoned_rule(rule, &was, start, &timezone)));
     }
     if let Some(content) = &request.encrypted_content {
         set_ciphertext(&mut row, content.clone(), request.encryption_key_version);

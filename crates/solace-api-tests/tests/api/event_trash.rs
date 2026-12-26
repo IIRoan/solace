@@ -205,7 +205,9 @@ async fn a_series_comes_back_with_its_exceptions_and_detached_occurrence() {
         "2099-03-02T09:00:00.000Z",
         "2099-03-02T10:00:00.000Z",
     );
-    request.recurrence = Some(r#"{"frequency":"weekly","interval":1,"count":4}"#.into());
+    request.recurrence = Some(
+        r#"{"frequency":"weekly","interval":1,"count":4,"timezone":"Europe/Amsterdam"}"#.into(),
+    );
     let series = create_event(&mut owner, &request).await;
     let only: RecurringDeleted = ok(owner
         .delete(&format!(
@@ -258,7 +260,7 @@ async fn a_series_comes_back_with_its_exceptions_and_detached_occurrence() {
     assert!(exceptions(&app.db, &series.id.0).await.is_empty());
     assert_eq!(
         trash(&mut owner).await[0].recurrence.as_deref(),
-        Some(r#"{"frequency":"weekly","interval":1,"count":4}"#)
+        Some(r#"{"frequency":"weekly","interval":1,"count":4,"timezone":"Europe/Amsterdam"}"#)
     );
 
     restore(&mut owner, &trash_id).await;

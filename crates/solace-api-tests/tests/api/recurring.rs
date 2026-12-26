@@ -1405,7 +1405,7 @@ async fn listing_old_counted_series_keeps_only_unexhausted_occurrences() {
                 "1600-01-01T10:00:00.000Z",
             );
             let mut rule = json!({
-                "frequency": frequency, "interval": 1, "count": count,
+                "frequency": frequency, "interval": 1, "count": count, "timezone": "UTC",
                 "byMonthDay": (1..=31).collect::<Vec<_>>()
             });
             if frequency == "yearly" {
@@ -1420,7 +1420,8 @@ async fn listing_old_counted_series_keeps_only_unexhausted_occurrences() {
         "1600-01-01T09:00:00.000Z",
         "1600-01-01T10:00:00.000Z",
     );
-    request.recurrence = Some(r#"{"frequency":"monthly","interval":1,"count":5125}"#.into());
+    request.recurrence =
+        Some(r#"{"frequency":"monthly","interval":1,"count":5125,"timezone":"UTC"}"#.into());
     let active = create_event(&mut owner, &request).await;
     let list = list_events(
         &mut owner,
@@ -1439,7 +1440,8 @@ async fn biweekly_series_skip_their_off_weeks() {
     let mut owner = app.user().await;
     let calendar = calendar_id(&mut owner, "Work").await;
     let mut request = encrypted_event(&calendar, SERIES_START, SERIES_END);
-    request.recurrence = Some(r#"{"frequency":"weekly","interval":2,"byWeekDay":[1,3]}"#.into());
+    request.recurrence =
+        Some(r#"{"frequency":"weekly","interval":2,"byWeekDay":[1,3],"timezone":"UTC"}"#.into());
     create_event(&mut owner, &request).await;
     let list = list_events(
         &mut owner,
@@ -3154,8 +3156,6 @@ async fn splitting_at_an_occurrence_with_its_own_row_lists_it_once() {
             on("03-18", "12"),
             on("03-25", "12"),
             on("03-30", "15"),
-            on("04-08", "12"),
-            on("04-15", "12"),
         ],
         "the dragged one shows once, and the later one still stands in for its own week"
     );
@@ -3312,7 +3312,7 @@ async fn a_row_its_series_left_behind_still_splits_it() {
 async fn a_row_past_the_end_of_its_series_never_makes_that_longer() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;
-    let twice = r#"{"frequency":"weekly","interval":2,"count":2}"#;
+    let twice = r#"{"frequency":"weekly","interval":2,"count":2,"timezone":"UTC"}"#;
     let (series, request, address) =
         left_behind(&app, &mut owner, (WEEKLY_FIVE, "03-30"), twice).await;
     let refused = owner
@@ -3563,12 +3563,10 @@ async fn the_half_a_split_makes_keeps_the_exceptions_of_its_occurrences() {
             day("09", "15"),
             day("17", "13"),
             day("30", "15"),
-            "2099-04-07T13:00:00.000Z".to_owned(),
-            "2099-04-14T13:00:00.000Z".to_owned(),
         ],
         "the deleted one stays away and the changed one shows once"
     );
-    let rule = r#"{"frequency":"daily","interval":7,"count":2}"#;
+    let rule = r#"{"frequency":"daily","interval":7,"count":2,"timezone":"UTC"}"#;
     let on_deleted_day = RecurringUpdates {
         recurrence: Some(rule.into()),
         ..times(&day("24", "13"), &day("24", "14"))
@@ -3875,5 +3873,47 @@ async fn occurrences_with_rows_of_their_own_move_calendar_with_their_series() {
         assert_eq!(&calendar_of(&series).await, target, "{path}");
         assert_eq!(&calendar_of(&rows[0]).await, target, "{path}");
         assert_eq!(calendar_of(&rows[1]).await, personal, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_series_that_changes_zone_takes_its_rule_along() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    // Monday 23:30 in UTC is Tuesday 00:30 in Amsterdam, whose clocks change on 29 March 2099.
+    let (start, end) = ("2099-03-23T23:30:00.000Z", "2099-03-24T00:00:00.000Z");
+    let zone = json!({"timezone": "Europe/Amsterdam"});
+    for all in [false, true] {
+        let mut request = encrypted_event(&calendar, start, end);
+        request.timezone = Some("UTC".into());
+        request.recurrence =
+            Some(r#"{"frequency":"weekly","interval":1,"byWeekDay":[1],"count":2}"#.into());
+        let series = create_event(&mut owner, &request).await.id.0;
+        let answer = if all {
+            let edit = json!({"editScope": "all", "updates": zone});
+            owner
+                .put(&format!("/api/recurring/event/{series}"), edit)
+                .await
+        } else {
+            owner
+                .put(&format!("/api/events/{series}"), zone.clone())
+                .await
+        };
+        ok(answer.expect_status(200));
+        assert_eq!(
+            stored_rule(&app, &series).await.as_deref(),
+            Some(
+                r#"{"frequency":"weekly","interval":1,"byWeekDay":[2],"count":2,"timezone":"Europe/Amsterdam"}"#
+            )
+        );
+        assert_eq!(
+            starts(&mut owner).await,
+            [start, "2099-03-30T22:30:00.000Z"]
+        );
+        ok(owner
+            .delete(&format!("/api/events/{series}"))
+            .await
+            .expect_status(200));
     }
 }
