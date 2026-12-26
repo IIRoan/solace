@@ -53,6 +53,7 @@ describe("mail auth results", () => {
       dmarcPolicy: "reject",
     });
     expect(hasAuthResults(parseAuthResults(null))).toBe(false);
+    expect(parseAuthResults("mx.solace.test; spf=constructor")).toMatchObject({ spf: "none" });
   });
 
   it("reads a quoted value or a comment only as text", () => {

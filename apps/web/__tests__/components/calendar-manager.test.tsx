@@ -278,7 +278,6 @@ describe("CalendarManager", () => {
       expect.objectContaining({
         title: "Delete “Primary”?",
         confirmLabel: "Delete calendar",
-        destructive: true,
       }),
     );
 

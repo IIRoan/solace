@@ -8159,14 +8159,6 @@
             ],
             "format": "int32",
             "minimum": 0
-          },
-          "uploadTtlMs": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "minimum": 0
           }
         }
       },
