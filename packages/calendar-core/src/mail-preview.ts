@@ -3,7 +3,7 @@ import {
   classifyMessageEncryption,
   extractMessageBodies,
 } from "./mail-message-bodies";
-import { containsArmoredPgpMessage } from "./mail-pgp-layers";
+import { isArmoredPgpText, PGP_MESSAGE_BEGIN } from "./mail-pgp-layers";
 import { splitPlaintextQuote } from "./mail-quoted-text";
 
 export const ENCRYPTED_MAIL_PREVIEW_PLACEHOLDER = "Encrypted message";
@@ -26,13 +26,8 @@ type PreviewMessage = Pick<
 >;
 
 function finalizePreview(raw: string): string {
-  if (!raw.trim()) {
-    return "";
-  }
-  if (containsArmoredPgpMessage(raw)) {
-    return "";
-  }
-  return splitPlaintextQuote(raw).body.replace(/\s+/g, " ").trim();
+  const [readable = ""] = splitPlaintextQuote(raw).body.split(PGP_MESSAGE_BEGIN);
+  return readable.replace(/\s+/g, " ").trim();
 }
 
 /** True when conversation/list preview needs local decryption. */
@@ -41,7 +36,7 @@ export function messageNeedsDecryptedPreview(message: PreviewMessage): boolean {
   if (state === "inline_pgp" || state === "pgp_mime") {
     return true;
   }
-  return containsArmoredPgpMessage(message.preview);
+  return isArmoredPgpText(message.preview);
 }
 
 /** Build a one-line list/thread preview, reading HTML with the platform's `htmlToText`. Never returns raw PGP armor. */
@@ -68,7 +63,7 @@ export function buildMailPreviewSnippet(
     return preview;
   }
 
-  if (messageNeedsDecryptedPreview(message) || containsArmoredPgpMessage(raw)) {
+  if (messageNeedsDecryptedPreview(message) || isArmoredPgpText(raw)) {
     return ENCRYPTED_MAIL_PREVIEW_PLACEHOLDER;
   }
 

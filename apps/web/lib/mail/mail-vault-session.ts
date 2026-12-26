@@ -119,7 +119,7 @@ export async function saveMailVaultLabels(input: {
   return updateMailVault({
     opened: input.opened,
     update: (vault) => ({ ...vault, labels: input.change(vault.labels ?? []) }),
-    seal: (vault, passphrase) => createEncryptedMailVault(vault, passphrase),
+    seal: (vault, passphrase) => createEncryptedMailVault(vault, passphrase, vault.kdfParams),
     write: async (request) => {
       const stored = await mailDemoApiService.upsertAccountVaultBackup(request);
       await putStoredMailVault(stored);
