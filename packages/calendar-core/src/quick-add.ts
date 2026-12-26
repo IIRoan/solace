@@ -67,7 +67,7 @@ const NAMED_TIME_RE = /\b(?:at\s+)?(noon|midnight)\b/gi;
 const BARE_AT_TIME_RE = /\bat\s+(\d{1,2})\b(?!\s*[:.]\d)/gi;
 
 const TONIGHT_DEFAULT: ClockTime = { hours: 19, minutes: 0 };
-const NOON: ClockTime = { hours: 12, minutes: 0 };
+const NOON: ClockTime = { hours: 12, minutes: 0, meridiem: true };
 const MIDNIGHT: ClockTime = { hours: 0, minutes: 0 };
 
 /** Finds the first match outside claimed spans that `accept` turns into a value, and claims it. */
@@ -167,7 +167,7 @@ function claimCalendarDay(input: string, spans: Span[], today: Date): Date | nul
   );
 }
 
-function claimClockTime(input: string, spans: Span[]): ClockTime | null {
+function claimClockTime(input: string, spans: Span[], tonight: boolean): ClockTime | null {
   const resolveMatch = (match: RegExpExecArray, meridiemGroup?: number) => {
     const raw = rawTime(match[1], match[2], meridiemGroup ? match[meridiemGroup] : undefined);
     return raw ? resolveTime(raw) : null;
@@ -181,7 +181,7 @@ function claimClockTime(input: string, spans: Span[]): ClockTime | null {
     claim(input, spans, BARE_AT_TIME_RE, (match) => {
       const time = resolveMatch(match);
       // Without am/pm, "at 1" to "at 7" reads as the afternoon (a heuristic); a leading zero keeps the 24-hour clock.
-      const afternoon = time && time.hours >= 1 && time.hours <= 7 && !match[1]?.startsWith("0");
+      const afternoon = !tonight && time && time.hours >= 1 && time.hours <= 7 && !match[1]?.startsWith("0");
       return afternoon ? { hours: time.hours + 12, minutes: time.minutes } : time;
     })
   );
@@ -210,10 +210,10 @@ export function parseQuickAdd(input: string, options: QuickAddOptions): QuickAdd
     (match[1] ?? "").toLowerCase(),
   );
   const tonight = relativeDay === "tonight";
-  // Tonight means the evening, so an hour without am or pm moves past noon; midnight and am stay, on the night's next day.
+  // Tonight without am or pm runs from 5 in the evening through 12 and on to 4 at night.
   const evening = (clock: ClockTime) =>
-    tonight && !clock.meridiem && clock.hours > 0 && clock.hours < 12
-      ? { hours: clock.hours + 12, minutes: clock.minutes }
+    tonight && !clock.meridiem && clock.hours > 4 && clock.hours <= 12
+      ? { hours: (clock.hours + 12) % 24, minutes: clock.minutes }
       : clock;
   const day = relativeDay
     ? addDays(today, relativeDay === "tomorrow" || relativeDay === "tmrw" ? 1 : 0)
@@ -234,7 +234,7 @@ export function parseQuickAdd(input: string, options: QuickAddOptions): QuickAdd
     const minutes = Math.round(Number(match[1]) * (hours ? 60 : 1));
     return minutes > 0 ? minutes : null;
   });
-  const time = range?.[0] ?? claimClockTime(input, spans);
+  const time = range?.[0] ?? claimClockTime(input, spans, tonight);
 
   if (!allDay && !day && !relativeStart && !time) return null;
 
