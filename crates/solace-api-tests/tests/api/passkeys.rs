@@ -1,5 +1,6 @@
 //! Passkeys (better-auth passkey plugin wire format), the passkey step-up, the native bridge endpoints and one-time tokens.
 
+use reqwest::Method;
 use serde_json::{Value, json};
 use solace_api_tests::client::{Agent, ResponseResult};
 use solace_api_tests::seed::passkey_sign_in;
@@ -11,6 +12,7 @@ use crate::helpers::{
     set_cookies_named, signed_cookie_token,
 };
 
+const BRIDGE_TOKEN_HEADER: &str = "x-solace-bridge-token";
 const STEP_UP_COOKIE: &str = "solace-passkey-step-up";
 
 fn rp_id(app: &TestApp) -> String {
@@ -725,6 +727,44 @@ async fn a_hand_off_token_names_its_account_without_being_used() {
         .post("/api/auth/passkey-bridge/account", json!({"token": token}))
         .await);
     assert_eq!(used.status.as_u16(), 400, "{}", used.text());
+}
+
+/// The browser an app opens may be signed in to someone else, or to nobody.
+#[tokio::test]
+async fn sign_in_options_list_the_passkeys_of_the_hand_off_tokens_account() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let mut other = app.user().await;
+    let (passkey, _) = register(&app, &mut user, "Phone").await;
+    register(&app, &mut other, "Laptop").await;
+    let token = ok(user.get("/api/auth/one-time-token/generate").await.value())["token"]
+        .as_str()
+        .expect("token")
+        .to_owned();
+    let path = "/api/auth/passkey/generate-authenticate-options";
+    let mut anon = app.anonymous();
+    for browser in [&mut other.agent, &mut anon] {
+        let options = ok(browser
+            .send(Method::GET, path, None, &[(BRIDGE_TOKEN_HEADER, &token)])
+            .await
+            .expect_status(200)
+            .and_then(|r| r.value()));
+        let listed = options["allowCredentials"].as_array().expect("allow list");
+        assert_eq!(listed.len(), 1, "{options}");
+        assert_eq!(listed[0]["id"], json!(passkey.credential_id));
+    }
+    ok(anon
+        .post("/api/auth/one-time-token/verify", json!({"token": token}))
+        .await
+        .expect_status(200));
+    for refused in [token.as_str(), "none", ""] {
+        let response = ok(app
+            .anonymous()
+            .send(Method::GET, path, None, &[(BRIDGE_TOKEN_HEADER, refused)])
+            .await);
+        assert_eq!(response.status.as_u16(), 400, "{}", response.text());
+        assert!(!response.text().contains("allowCredentials"));
+    }
 }
 
 #[tokio::test]

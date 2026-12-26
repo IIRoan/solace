@@ -1,5 +1,5 @@
 import * as z from "@workspace/calendar-core/zod";
-import { authClient } from "@/lib/auth-client";
+import { authClient, signInWithBridgePasskey } from "@/lib/auth-client";
 import {
   buildNativePasskeyCallbackURL,
   getNativePasskeyBridgeError,
@@ -199,7 +199,7 @@ async function runBridge(
     }
 
     const bridgeAccount = await fetchBridgeAccount(input.bridgeToken);
-    const signInResult = await authClient.signIn.passkey();
+    const signInResult = await signInWithBridgePasskey(input.bridgeToken);
 
     if (signInResult.error) {
       return resolvePasskeyClientError(signInResult.error, input);

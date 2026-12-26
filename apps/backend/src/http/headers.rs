@@ -20,7 +20,7 @@ const AVATAR_PATH: &str = "/profiles/avatar";
 const PERMISSIONS_POLICY: &str = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()";
 const HSTS: &str = "max-age=63072000; includeSubDomains; preload";
 const ALLOW_METHODS: &str = "GET, POST, PUT, DELETE, PATCH, OPTIONS";
-const ALLOW_HEADERS: &str = "Content-Type, Authorization, Cookie, X-Requested-With, Accept, Origin, X-Solace-Encryption-Version, X-Solace-Account-Key-Version, Range, If-Range";
+const ALLOW_HEADERS: &str = "Content-Type, Authorization, Cookie, X-Requested-With, Accept, Origin, X-Solace-Encryption-Version, X-Solace-Account-Key-Version, X-Solace-Bridge-Token, Range, If-Range";
 const EXPOSE_HEADERS: &str = "Set-Cookie, Server-Timing, Accept-Ranges, Content-Range, ETag";
 /// A short preflight cache re-sent OPTIONS on nearly every JMAP call; a day covers a mail session.
 const PREFLIGHT_MAX_AGE: &str = "86400";
