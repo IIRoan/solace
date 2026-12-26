@@ -9620,9 +9620,8 @@
             "type": "string"
           },
           "reminder": {
-            "type": "number",
-            "format": "double",
-            "description": "Any number; stored truncated to whole minutes."
+            "type": "integer",
+            "format": "int32"
           },
           "start": {
             "type": "string"

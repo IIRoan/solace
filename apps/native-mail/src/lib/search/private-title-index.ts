@@ -1,6 +1,8 @@
 import {
   buildMailBodyExcerpt,
   collectPrivateMailTitles,
+  decryptedMailHasFile,
+  messageHasVisibleAttachments,
   withPrivateSearchBodyCoverage,
   type PrivateSearchCoverage,
   refreshMailBodyExcerpts,
@@ -41,10 +43,13 @@ async function loadMailTitles(runtime: MailRuntime, isCurrent: () => boolean) {
 async function messageBodyExcerpt(
   runtime: MailRuntime,
   message: JmapEmailMessage,
-): Promise<string> {
+) {
   const encryption = classifyMessageEncryption(message);
   if (encryption === "plain") {
-    return buildMailBodyExcerpt(extractMessageBodies(message));
+    return {
+      body: buildMailBodyExcerpt(extractMessageBodies(message)),
+      hasFile: messageHasVisibleAttachments(message),
+    };
   }
 
   let decrypted: MailDecryptResult;
@@ -62,17 +67,20 @@ async function messageBodyExcerpt(
     });
     decrypted = await decryptMailMessage(message.id, armored);
   } else {
-    return "";
+    return { body: "", hasFile: messageHasVisibleAttachments(message) };
   }
-  return buildMailBodyExcerpt({
-    text: decrypted.plaintext,
-    html: decrypted.html,
-  });
+  return {
+    body: buildMailBodyExcerpt({
+      text: decrypted.plaintext,
+      html: decrypted.html,
+    }),
+    hasFile: decryptedMailHasFile(decrypted),
+  };
 }
 
 /** Decrypts one message at a time so indexing never holds several bodies in memory. */
 function createBodyLoader(runtime: MailRuntime) {
-  return async (batch: TitleIndexDocument[]): Promise<Map<string, string>> => {
+  return async (batch: TitleIndexDocument[]) => {
     const ids = batch.flatMap((document) =>
       document.messageId ? [document.messageId] : [],
     );
@@ -80,7 +88,7 @@ function createBodyLoader(runtime: MailRuntime) {
       runtime.session,
       ids,
     );
-    const excerpts = new Map<string, string>();
+    const excerpts = new Map<string, Awaited<ReturnType<typeof messageBodyExcerpt>>>();
     await runTasksWithConcurrencyLimit(
       messages.map((message) => async () => {
         try {

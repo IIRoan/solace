@@ -217,7 +217,7 @@ function JoinLink({ joinCode }: { joinCode: string | null }) {
   );
 }
 
-/** Sharing as one status line with its action; links and joining open under it, while stopping confirms in the toaster. */
+/** Sharing as one status line with its action; links and joining open under it, while stopping confirms in a dialog. */
 export function ListsSharing({ share, joinCode }: { share: ListShareView | null; joinCode: string | null }) {
   const { invite, end } = useListSharing();
   const partner = listSharePartner(share);

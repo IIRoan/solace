@@ -31,6 +31,7 @@ use crate::error::AppError;
 use crate::events::encryption::{BOUND_EVENT_CONTENT_VERSION, require_bound_content};
 use crate::events::participants;
 use crate::events::queries as events_queries;
+use crate::events::recurrence::in_zone;
 use crate::events::service::assert_recurrence;
 use crate::instant;
 use crate::integrations::ics::Participant;
@@ -851,7 +852,8 @@ pub async fn import_ics(
             recurrence: Set(if parent.is_some() {
                 None
             } else {
-                entry.recurrence.clone()
+                let rule = entry.recurrence.clone();
+                rule.map(|rule| in_zone(rule, &entry.timezone))
             }),
             parent_event_id: Set(parent.clone()),
             ..Default::default()

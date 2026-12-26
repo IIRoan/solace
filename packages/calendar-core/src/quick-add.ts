@@ -19,7 +19,7 @@ export type QuickAddOptions = { now: Date; timezone: string; defaultDurationMinu
 const QUICK_ADD_MAX_LENGTH = 255;
 
 type Span = { start: number; end: number };
-type ClockTime = { hours: number; minutes: number };
+type ClockTime = { hours: number; minutes: number; meridiem?: true };
 type RawTime = { hour: string; minute?: string; meridiem?: string };
 
 const WEEKDAYS: Record<string, number> = {
@@ -67,7 +67,7 @@ const NAMED_TIME_RE = /\b(?:at\s+)?(noon|midnight)\b/gi;
 const BARE_AT_TIME_RE = /\bat\s+(\d{1,2})\b(?!\s*[:.]\d)/gi;
 
 const TONIGHT_DEFAULT: ClockTime = { hours: 19, minutes: 0 };
-const NOON: ClockTime = { hours: 12, minutes: 0 };
+const NOON: ClockTime = { hours: 12, minutes: 0, meridiem: true };
 const MIDNIGHT: ClockTime = { hours: 0, minutes: 0 };
 
 /** Finds the first match outside claimed spans that `accept` turns into a value, and claims it. */
@@ -109,7 +109,7 @@ function resolveTime(raw: RawTime, meridiem = raw.meridiem): ClockTime | null {
   if (minutes > 59) return null;
   if (meridiem) {
     if (hours < 1 || hours > 12) return null;
-    return { hours: (hours % 12) + (meridiem.toLowerCase() === "pm" ? 12 : 0), minutes };
+    return { hours: (hours % 12) + (meridiem.toLowerCase() === "pm" ? 12 : 0), minutes, meridiem: true };
   }
   if (hours > 23) return null;
   return { hours, minutes };
@@ -121,7 +121,7 @@ const toMinutes = (time: ClockTime) => time.hours * 60 + time.minutes;
 function resolveRange(
   startRaw: RawTime,
   endRaw: RawTime,
-  shiftStart: (clock: ClockTime) => ClockTime,
+  shiftStart: (start: ClockTime, end: ClockTime) => ClockTime,
 ): [ClockTime, ClockTime] | null {
   const end = resolveTime(endRaw);
   let start = resolveTime(startRaw);
@@ -130,7 +130,7 @@ function resolveRange(
     const inherited = resolveTime(startRaw, endRaw.meridiem);
     if (inherited && toMinutes(inherited) <= toMinutes(end)) start = inherited;
   }
-  start = shiftStart(start);
+  start = shiftStart(start, end);
   const after = (clock: ClockTime) => (toMinutes(clock) - toMinutes(start) + 1440) % 1440 || 1440;
   if (!endRaw.meridiem && end.hours <= 12 && toMinutes(end) <= toMinutes(start)) {
     const sibling = { hours: (end.hours + 12) % 24, minutes: end.minutes };
@@ -167,7 +167,7 @@ function claimCalendarDay(input: string, spans: Span[], today: Date): Date | nul
   );
 }
 
-function claimClockTime(input: string, spans: Span[]): ClockTime | null {
+function claimClockTime(input: string, spans: Span[], tonight: boolean): ClockTime | null {
   const resolveMatch = (match: RegExpExecArray, meridiemGroup?: number) => {
     const raw = rawTime(match[1], match[2], meridiemGroup ? match[meridiemGroup] : undefined);
     return raw ? resolveTime(raw) : null;
@@ -181,7 +181,7 @@ function claimClockTime(input: string, spans: Span[]): ClockTime | null {
     claim(input, spans, BARE_AT_TIME_RE, (match) => {
       const time = resolveMatch(match);
       // Without am/pm, "at 1" to "at 7" reads as the afternoon (a heuristic); a leading zero keeps the 24-hour clock.
-      const afternoon = time && time.hours >= 1 && time.hours <= 7 && !match[1]?.startsWith("0");
+      const afternoon = !tonight && time && time.hours >= 1 && time.hours <= 7 && !match[1]?.startsWith("0");
       return afternoon ? { hours: time.hours + 12, minutes: time.minutes } : time;
     })
   );
@@ -210,9 +210,13 @@ export function parseQuickAdd(input: string, options: QuickAddOptions): QuickAdd
     (match[1] ?? "").toLowerCase(),
   );
   const tonight = relativeDay === "tonight";
-  // Tonight means the evening, so a morning hour moves past noon.
-  const evening = (clock: ClockTime) =>
-    tonight && clock.hours < 12 ? { hours: clock.hours + 12, minutes: clock.minutes } : clock;
+  // Tonight without am or pm runs from 5 in the evening through 12 and on to 4 at night, unless a range from 1 to 4 ends in the evening.
+  const evening = (clock: ClockTime, end?: ClockTime) => {
+    const earliest = end && end.hours > 4 && end.hours < 12 ? 1 : 5;
+    return tonight && !clock.meridiem && clock.hours >= earliest && clock.hours <= 12
+      ? { hours: (clock.hours + 12) % 24, minutes: clock.minutes }
+      : clock;
+  };
   const day = relativeDay
     ? addDays(today, relativeDay === "tomorrow" || relativeDay === "tmrw" ? 1 : 0)
     : claimCalendarDay(input, spans, today);
@@ -232,7 +236,7 @@ export function parseQuickAdd(input: string, options: QuickAddOptions): QuickAdd
     const minutes = Math.round(Number(match[1]) * (hours ? 60 : 1));
     return minutes > 0 ? minutes : null;
   });
-  const time = range?.[0] ?? claimClockTime(input, spans);
+  const time = range?.[0] ?? claimClockTime(input, spans, tonight);
 
   if (!allDay && !day && !relativeStart && !time) return null;
 
@@ -249,13 +253,14 @@ export function parseQuickAdd(input: string, options: QuickAddOptions): QuickAdd
   }
 
   const startClock = range ? range[0] : evening(time ?? TONIGHT_DEFAULT);
-  const start = wallClockToUtc(calendarDay, startClock.hours, startClock.minutes, timezone);
+  const startDay = tonight && startClock.hours < 12 ? addDays(calendarDay, 1) : calendarDay;
+  const start = wallClockToUtc(startDay, startClock.hours, startClock.minutes, timezone);
   if (!range) {
     return { title, start, end: new Date(start.getTime() + duration), allDay: false };
   }
   const endClock = range[1];
   const overnight = toMinutes(endClock) <= toMinutes(startClock);
-  const endDay = overnight ? addDays(calendarDay, 1) : calendarDay;
+  const endDay = overnight ? addDays(startDay, 1) : startDay;
   return {
     title,
     start,

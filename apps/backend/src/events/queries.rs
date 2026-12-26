@@ -499,6 +499,27 @@ pub async fn delete<C: ConnectionTrait>(
         .rows_affected)
 }
 
+/// Moves the occurrences with rows of their own along with their series, before the series itself; one the user put in another calendar stays there.
+pub async fn move_occurrences<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    series_ids: Vec<String>,
+    calendar_id: &str,
+) -> Result<(), sea_orm::DbErr> {
+    calendar_event::Entity::update_many()
+        .col_expr(calendar_event::Column::CalendarId, Expr::value(calendar_id))
+        .filter(calendar_event::Column::ParentEventId.is_in(series_ids))
+        .filter(calendar_event::Column::Recurrence.is_null())
+        .filter(Expr::cust(
+            "calendar_id = (SELECT s.calendar_id FROM calendar_event s WHERE s.id = calendar_event.parent_event_id)",
+        ))
+        .filter(calendar_event::Column::UserId.eq(user_id))
+        .exec(db)
+        .await
+        .map(|_| ())
+}
+
+/// Moves events with the occurrences they hold, and counts the ones asked for.
 pub async fn move_to_calendar<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
@@ -506,6 +527,7 @@ pub async fn move_to_calendar<C: ConnectionTrait>(
     calendar_id: &str,
     now: time::PrimitiveDateTime,
 ) -> Result<u64, sea_orm::DbErr> {
+    move_occurrences(db, user_id, ids.clone(), calendar_id).await?;
     Ok(calendar_event::Entity::update_many()
         .col_expr(calendar_event::Column::CalendarId, Expr::value(calendar_id))
         .col_expr(calendar_event::Column::UpdatedAt, Expr::value(now))

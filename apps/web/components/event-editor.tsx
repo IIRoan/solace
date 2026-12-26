@@ -6,6 +6,8 @@ import {
   canCurrentUserDeleteEvent,
   canCurrentUserEditEvent,
   getEventDeleteConfirmCopy,
+  isAttendeeImportedInvitationEvent,
+  type RecurrenceDeleteScope,
   type UserSettings,
   getInvitationResponseStatus,
 } from "@workspace/calendar-core";
@@ -111,6 +113,7 @@ export function EventEditor({
     useState<EventEditorInvitationResponseStatus | null>(null);
   const [showRecurringSaveModal, setShowRecurringSaveModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [declineScope, setDeclineScope] = useState<RecurrenceDeleteScope>();
   const isMobile = useIsMobile();
 
   useEventEditorLivePreview({
@@ -231,13 +234,28 @@ export function EventEditor({
       toast.error("Synced calendar events cannot be deleted.");
       return;
     }
+    setDeclineScope(undefined);
     setShowDeleteConfirm(true);
   }
 
   function confirmEventDelete() {
     setShowDeleteConfirm(false);
-    // deleteEvent toasts every failure path itself.
-    void deleteEvent(calendarData).catch(() => undefined);
+    // Both toast every failure path themselves.
+    void (declineScope
+      ? deleteRecurring(calendarData, declineScope)
+      : deleteEvent(calendarData)
+    ).catch(() => undefined);
+  }
+
+  function handleDeleteScope(scope: RecurrenceDeleteScope) {
+    if (selectedEvent && isAttendeeImportedInvitationEvent(selectedEvent)) {
+      setShowRecurringDeleteModal(false);
+      setDeclineScope(scope);
+      setShowDeleteConfirm(true);
+      return;
+    }
+    // deleteRecurring toasts every failure path itself.
+    void deleteRecurring(calendarData, scope).catch(() => undefined);
   }
 
   function handleInvitationResponse(
@@ -338,7 +356,7 @@ export function EventEditor({
             <EventConfirmDialog
               open={showDeleteConfirm}
               onOpenChange={setShowDeleteConfirm}
-              {...getEventDeleteConfirmCopy(selectedEvent)}
+              {...getEventDeleteConfirmCopy(selectedEvent, declineScope)}
               onConfirm={confirmEventDelete}
             />
             <RecurringScopeModal
@@ -346,12 +364,7 @@ export function EventEditor({
               onOpenChange={setShowRecurringDeleteModal}
               action="delete"
               eventTitle={selectedEvent.title}
-              // deleteRecurring toasts every failure path itself.
-              onSelect={(scope) =>
-                void deleteRecurring(calendarData, scope).catch(
-                  () => undefined,
-                )
-              }
+              onSelect={handleDeleteScope}
               loading={eventSaving}
             />
             <RecurringScopeModal

@@ -4,6 +4,8 @@ import {
   type TitleIndexShardPayload,
   buildMailBodyExcerpt,
   collectOwnMailAddresses,
+  decryptedMailHasFile,
+  messageHasVisibleAttachments,
   collectPrivateMailTitles,
   parsePrivateSearchCoverage,
   unknownPrivateSearchCoverage,
@@ -109,9 +111,12 @@ async function messageBodyExcerpt(
   session: JmapSession,
   message: JmapEmailMessage,
   ensureVault: () => Promise<void>,
-): Promise<string> {
+) {
   if (classifyMessageEncryption(message) === "plain") {
-    return buildMailBodyExcerpt(extractMessageBodies(message));
+    return {
+      body: buildMailBodyExcerpt(extractMessageBodies(message)),
+      hasFile: messageHasVisibleAttachments(message),
+    };
   }
   await ensureVault();
   const decrypted = await decryptMessageForCompose({
@@ -120,7 +125,7 @@ async function messageBodyExcerpt(
     message,
     config: null,
   });
-  return buildMailBodyExcerpt(decrypted);
+  return { body: buildMailBodyExcerpt(decrypted), hasFile: decryptedMailHasFile(decrypted) };
 }
 
 async function loadMailVault(accountId: string, client: StalwartJmapClient, session: JmapSession): Promise<void> {
@@ -164,12 +169,12 @@ function createBodyLoader(
 ) {
   let vaultReady: Promise<void> | undefined;
   const ensureVault = () => (vaultReady ??= loadMailVault(accountId, client, session));
-  return async (batch: TitleIndexDocument[]): Promise<Map<string, string>> => {
+  return async (batch: TitleIndexDocument[]) => {
     const ids = batch.flatMap((document) =>
       document.messageId ? [document.messageId] : [],
     );
     const messages = await client.getMessagesByIds(session, ids);
-    const excerpts = new Map<string, string>();
+    const excerpts = new Map<string, Awaited<ReturnType<typeof messageBodyExcerpt>>>();
     await runTasksWithConcurrencyLimit(
       messages.map((message) => async () => {
         try {

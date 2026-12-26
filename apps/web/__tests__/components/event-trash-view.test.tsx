@@ -110,7 +110,7 @@ describe("EventTrashView", () => {
     expect(api.restoreTrashedEvent).toHaveBeenCalledWith("trash-1");
   });
 
-  it("asks in the toaster before deleting one event forever or emptying the trash", async () => {
+  it("asks before deleting one event forever or emptying the trash", async () => {
     api.listTrashedEvents.mockResolvedValue([entry]);
     api.deleteTrashedEvent.mockResolvedValue({ success: true, message: "" });
     api.emptyEventTrash.mockResolvedValue({ success: true, message: "" });

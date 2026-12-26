@@ -38,11 +38,12 @@ jest.mock("@/lib/mail/derived-vault-key-storage", () => ({
   putStoredDerivedVaultKey: jest.fn(async () => undefined),
 }));
 import { putStoredDerivedVaultKey } from "@/lib/mail/derived-vault-key-storage";
-import { unlockEncryptedMailVault } from "@/lib/mail/vault-crypto";
+import { createEncryptedMailVault, unlockEncryptedMailVault } from "@/lib/mail/vault-crypto";
 import type { UserKeyVault } from "@/lib/mail/types";
 import {
   openMailVaultBackup,
   previousPrivateKeysArmored,
+  saveMailVaultLabels,
 } from "@/lib/mail/mail-vault-session";
 
 const unlockVault = jest.mocked(unlockEncryptedMailVault);
@@ -152,5 +153,16 @@ describe("openMailVaultBackup", () => {
     );
     await openMailVaultBackup(backupV1, "user-1");
     expect(putStoredDerivedVaultKey).toHaveBeenCalledWith("user-1", derivedKey);
+  });
+});
+
+describe("saveMailVaultLabels", () => {
+  it("seals the vault again with the settings it was opened with", async () => {
+    await startSession();
+    unlockVault.mockResolvedValue(vaultV3);
+    jest.mocked(createEncryptedMailVault).mockRejectedValue(new Error("stop here"));
+    const opened = await openMailVaultBackup(backupV3, "user-1");
+    await expect(saveMailVaultLabels({ opened, change: () => [], accountUserId: "user-1" })).rejects.toThrow("stop here");
+    expect(createEncryptedMailVault).toHaveBeenCalledWith(expect.objectContaining({ labels: [] }), expect.any(String), kdfParams);
   });
 });

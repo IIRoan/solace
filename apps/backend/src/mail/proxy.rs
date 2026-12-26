@@ -32,7 +32,7 @@ const MAX_REDIRECT_HOPS: usize = 5;
 /// Bodies up to this size are kept for the retry with a session-minted token after a 401; larger uploads stream once, after their token passed a session check.
 const RETRY_BUFFER_BYTES: u64 = 1024 * 1024;
 /// Stalwart's `maxUploadSize` in the deployed plan, which clients read from the session and size attachments by.
-const UPLOAD_LIMIT_BYTES: u64 = 100_000_000;
+const UPLOAD_LIMIT_BYTES: u64 = 52_428_800;
 const SLOW_UPSTREAM: Duration = Duration::from_millis(400);
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -307,6 +307,9 @@ async fn relay(state: &AppState, upstream_path: String, request: Request) -> Res
             "Request body is too large.",
         );
     };
+    // A device keeps a revoked bearer until it runs out; the session's token takes over without asking Stalwart each time.
+    let client_authorization = client_authorization
+        .filter(|value| active.is_none() || !service::is_refused_token(state, bearer(value)));
     let attempt = Attempt {
         state,
         headers: &parts.headers,
@@ -330,6 +333,12 @@ async fn relay(state: &AppState, upstream_path: String, request: Request) -> Res
                 auth_source = auth_source.as_str(),
                 "JMAP proxy refreshing upstream auth after 401"
             );
+            if auth_source == AuthSource::ClientBearer
+                && attempt.active.is_some()
+                && let Some(value) = attempt.client_authorization
+            {
+                service::remember_refused_token(state, bearer(value));
+            }
             attempt
                 .send(&mut outgoing, Some(auth_source))
                 .await
@@ -345,6 +354,11 @@ fn is_bearer(value: &str) -> bool {
         .get(..6)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("bearer"))
         && value[6..].starts_with(char::is_whitespace)
+}
+
+/// The token of a value `is_bearer` accepts.
+fn bearer(value: &str) -> &str {
+    value.get(6..).unwrap_or_default().trim()
 }
 
 /// Told from the path Stalwart is asked for, so `upload/../` does not count as an upload.
@@ -511,11 +525,9 @@ impl Attempt<'_> {
         if retry_after == Some(AuthSource::Session) {
             service::invalidate_access_token(self.state, &user.id);
         } else if retry_after == Some(AuthSource::ClientBearer)
-            && let Some((_, rejected)) = self
-                .client_authorization
-                .and_then(|authorization| authorization.split_once(char::is_whitespace))
+            && let Some(rejected) = self.client_authorization.map(bearer)
         {
-            service::invalidate_rejected_access_token(self.state, &user.id, rejected.trim()).await;
+            service::invalidate_rejected_access_token(self.state, &user.id, rejected).await;
         }
         let token_started = Instant::now();
         let token = service::access_token_for_user(self.state, &user.id, email).await;
@@ -905,7 +917,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn only_uploads_may_be_larger_than_other_requests() {
         for (path, limit) in [
-            ("/jmap/upload/acct-1/", 100_000_000),
+            ("/jmap/upload/acct-1/", 52_428_800),
             ("/jmap/upload/../", 4_500_000),
             ("/jmap/", 4_500_000),
         ] {

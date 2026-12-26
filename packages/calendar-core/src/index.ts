@@ -65,6 +65,7 @@ export * from "./html-text";
 export * from "./color-utils";
 export * from "./date-utils";
 export * from "./timezone";
+export * from "./timezone-options";
 export * from "./time-format";
 export * from "./event-countdown";
 export * from "./event-participant-status";
@@ -118,6 +119,7 @@ export * from "./mail-mailto";
 export * from "./mail-links";
 export * from "./mail-trackers";
 export * from "./mail-unsubscribe";
+export * from "./mail-auth-header";
 export * from "./mail-auth-results";
 export * from "./sender-identity";
 

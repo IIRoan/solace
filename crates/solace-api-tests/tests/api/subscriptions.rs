@@ -2062,7 +2062,10 @@ async fn encrypted_import_stores_ciphertext_as_sent_and_links_overrides() {
                 Some(series_content),
                 3,
                 None,
-                Some(r#"{"frequency":"daily","interval":1,"count":3}"#.into()),
+                Some(
+                    r#"{"frequency":"daily","interval":1,"count":3,"timezone":"Europe/Amsterdam"}"#
+                        .into()
+                ),
                 None,
                 "Europe/Amsterdam".into(),
                 false,

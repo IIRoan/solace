@@ -22,3 +22,4 @@ export const signIn: JestMock = authClient.signIn;
 export const signOut: JestMock = authClient.signOut;
 export const signUp: JestMock = authClient.signUp;
 export const useSession: JestMock = authClient.useSession;
+export const signInWithBridgePasskey: JestMock = jest.fn();

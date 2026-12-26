@@ -21,7 +21,12 @@ jest.mock("@/hooks/use-settings", () => ({
 }));
 
 jest.mock("@/components/command-palette/recurring-scope-modal", () => ({
-  RecurringScopeModal: () => null,
+  RecurringScopeModal: ({ action, onSelect }: { action: string; onSelect: (scope: string) => void }) =>
+    action === "delete" ? (
+      <button type="button" onClick={() => onSelect("all")}>
+        All events
+      </button>
+    ) : null,
 }));
 
 jest.mock("@/components/event-editor/event-editor-body", () => ({
@@ -422,6 +427,40 @@ describe("EventEditor", () => {
     expect(deleteEvent).toHaveBeenCalledWith("event-1");
     expect(findButton("Delete event")).toBeUndefined();
   });
+
+  it("says a series is declined before it deletes an invitation to it", async () => {
+    const deleteRecurringEvent = jest.fn(async (_input: unknown) => ({}));
+    mockUseSharedCalendarData.mockReturnValue({
+      calendars: [...calendars],
+      deleteRecurringEvent,
+    } as any);
+    const invited = {
+      ...existingEvent,
+      recurrence: JSON.stringify({ frequency: "weekly", interval: 1 }),
+      externalId: "uid-1",
+      participants: [{ id: "p-1", eventId: "event-1", userId: "user-1", email: "me@solace.test", role: "attendee", status: "accepted" }],
+    };
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <EventEditor
+            open={true}
+            onOpenChange={() => {}}
+            eventToEdit={invited as any}
+            onBack={() => {}}
+            localSettings={localSettings as any}
+          />
+        </QueryClientProvider>,
+      );
+    });
+    await act(async () => findButton("All events").click());
+    expect(deleteRecurringEvent).not.toHaveBeenCalled();
+
+    await act(async () => findButton("Decline and remove").click());
+    expect(deleteRecurringEvent).toHaveBeenCalledWith(expect.objectContaining({ scope: "all" }));
+  });
+
   it("asks before discarding a new event with input and closes a clean one at once", async () => {
     const onOpenChange = jest.fn();
     const draft = { ...existingEvent, id: undefined, title: "" };

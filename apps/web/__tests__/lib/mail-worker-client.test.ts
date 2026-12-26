@@ -144,28 +144,62 @@ describe("MailCryptoWorkerClient", () => {
     });
   });
 
-  it("times out stuck requests and clears pending entries", async () => {
+  const vault = { privateKeyArmored: "private", privateKeyPassphrase: "secret", publicKeyArmored: "public", ownerUserId: "user-1" };
+  const loads = (worker: MockWorker) =>
+    worker.postMessage.mock.calls.filter(([message]) => (message as { type: string }).type === "LOAD_ACTIVE_VAULT");
+  async function openClient(options?: { requestTimeoutMs?: number }) {
     const client = new MailCryptoWorkerClient(
-      () =>
-        new MockWorker(new URL("https://example.com/mail-crypto.worker.ts"), {
-          type: "module",
-        }) as unknown as Worker,
-      { requestTimeoutMs: 25 },
+      () => new MockWorker(new URL("https://example.com/mail-crypto.worker.ts"), { type: "module" }) as unknown as Worker,
+      options,
     );
+    const loading = client.loadVault(vault);
+    spawnedWorker(0).emitMessage({ requestId: 1, payload: { fingerprint: "ABCD" } });
+    await loading;
+    return client;
+  }
 
-    const request = client.decryptMessage({
-      armoredMessage: "ciphertext",
-    });
+  it("rejects only the request that timed out and keeps the vault open for the others", async () => {
+    const client = await openClient({ requestTimeoutMs: 25 });
     const worker = spawnedWorker(0);
+    const context = client.getVerificationContext();
+    const stuck = client.decryptMessage({ armoredMessage: "stuck" });
+    const rejected = expect(stuck).rejects.toThrow("Mail crypto worker request timed out after 25ms.");
+    jest.advanceTimersByTime(24);
+    const other = client.decryptMessage({ armoredMessage: "other" });
+    jest.advanceTimersByTime(1);
+    await rejected;
+    worker.emitMessage({ requestId: 2, payload: { plaintext: "late" } });
+    worker.emitMessage({ requestId: 3, payload: { plaintext: "other" } });
+    await expect(other).resolves.toEqual({ plaintext: "other" });
+    expect(worker.terminate).not.toHaveBeenCalled();
+    expect(client.getVerificationContext()).toBe(context);
+  });
 
-    jest.advanceTimersByTime(25);
+  it("opens the vault again in the worker that replaces a crashed one, once", async () => {
+    const client = await openClient();
+    const pending = client.decryptMessage({ armoredMessage: "ciphertext" });
+    const rejected = expect(pending).rejects.toThrow("Worker failed");
+    spawnedWorker(0).emitError();
+    await rejected;
+    expect(client.getVerificationContext()).toBeNull();
+    expect(loads(spawnedWorker(1))).toHaveLength(1);
+    spawnedWorker(0).emitError();
+    spawnedWorker(1).emitMessage({ requestId: 3, payload: { fingerprint: "ABCD" } });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(client.getVerificationContext()).toMatchObject({ fingerprint: "ABCD", ownerUserId: "user-1" });
 
-    await expect(request).rejects.toThrow(
-      "Mail crypto worker request timed out after 25ms.",
-    );
-    expect(worker.terminate).toHaveBeenCalledTimes(1);
-    expect(
-      (client as unknown as { pending: Map<number, unknown> }).pending.size,
-    ).toBe(0);
+    spawnedWorker(1).emitError();
+    spawnedWorker(2).emitError();
+    await Promise.resolve();
+    expect(MockWorker.instances).toHaveLength(3);
+  });
+
+  it("does not open the vault again after it was cleared", async () => {
+    const client = await openClient();
+    client.clear().catch(() => undefined);
+    spawnedWorker(0).emitError();
+    await Promise.resolve();
+    expect(MockWorker.instances).toHaveLength(1);
   });
 });

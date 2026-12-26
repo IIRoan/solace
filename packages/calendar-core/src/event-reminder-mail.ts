@@ -1,4 +1,5 @@
 import type { CalendarEvent } from "./types";
+import { getEventCalendarDayRange } from "./event-date";
 import { formatClockTime, type TimeFormat } from "./time-format";
 import { resolveTimezone } from "./timezone";
 
@@ -24,6 +25,7 @@ type BuildEventReminderMailViewInput = {
     | "start"
     | "end"
     | "allDay"
+    | "timezone"
     | "location"
     | "description"
     | "calendar"
@@ -88,17 +90,6 @@ function calculateEventDuration(
   return "";
 }
 
-function formatInTimezone(
-  date: Date,
-  timezone: string,
-  options: Intl.DateTimeFormatOptions,
-): string {
-  return new Intl.DateTimeFormat(undefined, {
-    ...options,
-    timeZone: timezone,
-  }).format(date);
-}
-
 export function buildEventReminderMailView(
   input: BuildEventReminderMailViewInput,
 ): EventReminderMailView {
@@ -107,11 +98,11 @@ export function buildEventReminderMailView(
   const end = new Date(input.event.end);
   const minutesBefore = input.minutesBefore ?? null;
 
-  const eventDate = formatInTimezone(start, timezone, {
+  const eventDate = new Intl.DateTimeFormat(undefined, {
     weekday: "long",
     month: "short",
     day: "numeric",
-  });
+  }).format(getEventCalendarDayRange(input.event, timezone).firstDay);
 
   let eventTime = "All day";
   if (!input.event.allDay) {

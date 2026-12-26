@@ -73,7 +73,7 @@ appId: ${APP_ID}
       TEXT: London
 - pressKey: Enter
 - waitForAnimationToEnd
-- tapOn: "London \\(Europe/London\\)"
+- tapOn: ".*\\(Europe/London\\)"
 - assertVisible: "Timezone, Europe/London"
 - runFlow: ../common/back-to-settings.yaml
 - runFlow: ../common/close-sheet.yaml
@@ -125,7 +125,7 @@ appId: ${APP_ID}
       TEXT: Amsterdam
 - pressKey: Enter
 - waitForAnimationToEnd
-- tapOn: "Amsterdam \\(Europe/Amsterdam\\)"
+- tapOn: ".*\\(Europe/Amsterdam\\)"
 - assertVisible: "Timezone, Europe/Amsterdam"
 - runFlow: ../common/back-to-settings.yaml
 - runFlow: ../common/close-sheet.yaml

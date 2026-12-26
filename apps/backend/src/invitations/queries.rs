@@ -102,23 +102,23 @@ pub async fn lock_copies<C: ConnectionTrait>(
     events::lock_series(db, user_id, copies).await
 }
 
-/// Marks every copy of these UIDs cancelled, returning how many there were.
-pub async fn cancel<C: ConnectionTrait>(
+/// Notes which mail a copy was last read from, which is no change of the event itself.
+pub async fn set_version<C: ConnectionTrait>(
     db: &C,
-    user_id: &str,
-    external_ids: Vec<String>,
-    now: time::PrimitiveDateTime,
-) -> Result<u64, sea_orm::DbErr> {
-    Ok(calendar_event::Entity::update_many()
-        .col_expr(calendar_event::Column::IsCancelled, Expr::value(true))
-        .col_expr(calendar_event::Column::SyncedAt, Expr::value(now))
-        .col_expr(calendar_event::Column::UpdatedAt, Expr::value(now))
-        .filter(calendar_event::Column::UserId.eq(user_id))
-        .filter(calendar_event::Column::ExternalId.is_in(external_ids))
-        .filter(calendar_event::Column::SubscriptionId.is_null())
+    event_id: &str,
+    sequence: i64,
+    stamp: Option<time::PrimitiveDateTime>,
+) -> Result<(), sea_orm::DbErr> {
+    calendar_event::Entity::update_many()
+        .col_expr(
+            calendar_event::Column::InvitationSequence,
+            Expr::value(sequence),
+        )
+        .col_expr(calendar_event::Column::InvitationStamp, Expr::value(stamp))
+        .filter(calendar_event::Column::Id.eq(event_id))
         .exec(db)
-        .await?
-        .rows_affected)
+        .await
+        .map(|_| ())
 }
 
 /// The attendee's own answer on the copy, matching the address case-insensitively.

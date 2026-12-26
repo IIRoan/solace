@@ -42,12 +42,13 @@ describe("vacation response query options", () => {
     expect(getVacationResponse).not.toHaveBeenCalled();
   });
 
-  it("reads the reply back after a save succeeds", async () => {
+  it("shows the saved reply at once and reads it back", async () => {
     const { queryClient, setVacationResponse, observer } = setup(async () => undefined);
 
     await observer.mutate(update);
 
     expect(setVacationResponse).toHaveBeenCalledWith("synthetic-session", update);
+    expect(queryClient.getQueryData(KEY)).toEqual({ id: "singleton", ...update });
     expect(queryClient.getQueryState(KEY)?.isInvalidated).toBe(true);
   });
 

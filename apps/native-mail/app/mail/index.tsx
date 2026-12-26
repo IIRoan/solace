@@ -14,6 +14,7 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 import { CenteredLoader } from "@workspace/native-core/components/ui/loading";
 import { LoadError } from "@workspace/native-core/components/ui/LoadError";
+import { MAIL_FILE_SEARCH_OLDER, mailFileSearchText } from "@workspace/calendar-client/use-mail-files";
 import { MailThreadListRow } from "@/components/mail/MailThreadListRow";
 import {
   BottomSheet,
@@ -189,7 +190,7 @@ function MailThreadList({ controller }: { controller: MailListController }) {
     selectedIds,
     selectionActive,
     decryptedPreviews,
-    decryptedAttachments,
+    knownFiles,
     timeFormat,
     timezone,
     scheduledSendAtById,
@@ -204,10 +205,12 @@ function MailThreadList({ controller }: { controller: MailListController }) {
     viewabilityConfigCallbackPairs,
     listBottomPadding,
     fetchingNextPage,
+    fileSearch,
+    hasOlderMail,
   } = controller;
 
   const renderItem = ({ item }: { item: (typeof threadRows)[number] }) => {
-    const rowState = getThreadRowState(item, primaryMessageIds, selectedIds, decryptedAttachments);
+    const rowState = getThreadRowState(item, primaryMessageIds, selectedIds, knownFiles);
     const dayHeading = dayHeadings.get(item.id);
     return (
       <>
@@ -243,9 +246,17 @@ function MailThreadList({ controller }: { controller: MailListController }) {
 
   const listFooter = (
     <>
-      {fetchingNextPage ? (
+      {(fetchingNextPage || fileSearch.isReading) && threadRows.length > 0 ? (
         <View style={styles.centered}>
           <ActivityIndicator color={theme.colors.primaryBase} />
+        </View>
+      ) : null}
+      {hasOlderMail && !fetchingNextPage && fileSearch.isPaused ? (
+        <View style={styles.fileSearch}>
+          <Text style={styles.mutedText}>{mailFileSearchText(fileSearch.listed)}</Text>
+          <Pressable onPress={fileSearch.searchOlder} style={styles.secondaryButton} accessibilityRole="button">
+            <Text style={styles.secondaryButtonText}>{MAIL_FILE_SEARCH_OLDER}</Text>
+          </Pressable>
         </View>
       ) : null}
       <View style={{ height: listBottomPadding }} />
@@ -297,7 +308,7 @@ function MailListEmptyState({
   theme: ThemeTokens;
   styles: ReturnType<typeof createStyles>;
 }) {
-  if (controller.listPending || controller.searchPending) {
+  if (controller.listPending || controller.searchPending || controller.fetchingNextPage || controller.fileSearch.isReading) {
     return <CenteredLoader theme={theme} />;
   }
   if (controller.listFailed) {
@@ -497,6 +508,11 @@ function createStyles(theme: ThemeTokens) {
       justifyContent: "center" as const,
       gap: theme.spacing["3"],
       paddingHorizontal: theme.spacing["6"],
+    },
+    fileSearch: {
+      alignItems: "center" as const,
+      gap: theme.spacing["3"],
+      padding: theme.spacing["6"],
     },
     emptyListContent: {
       flexGrow: 1,
