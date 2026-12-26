@@ -1,5 +1,6 @@
 //! Passkeys (better-auth passkey plugin wire format), the passkey step-up, the native bridge endpoints and one-time tokens.
 
+use reqwest::Method;
 use serde_json::{Value, json};
 use solace_api_tests::client::{Agent, ResponseResult};
 use solace_api_tests::seed::passkey_sign_in;
@@ -7,10 +8,11 @@ use solace_api_tests::webauthn::SoftPasskey;
 use solace_api_types::auth::{SessionWithUser, StatusFlag};
 
 use crate::helpers::{
-    TestApp, TestUser, auth_error, count, expect_step_up_required, ok, set_cookies_named,
-    signed_cookie_token,
+    TestApp, TestUser, auth_error, count, expect_step_up_required, expect_unauthorized, ok,
+    set_cookies_named, signed_cookie_token,
 };
 
+const BRIDGE_TOKEN_HEADER: &str = "x-solace-bridge-token";
 const STEP_UP_COOKIE: &str = "solace-passkey-step-up";
 
 fn rp_id(app: &TestApp) -> String {
@@ -694,6 +696,115 @@ async fn the_bridge_freshens_a_session_for_native_passkey_setup() {
     }
 }
 
+/// The bridge page names the account it was opened for before anything is added to it.
+#[tokio::test]
+async fn a_hand_off_token_names_its_account_without_being_used() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let token = ok(user.get("/api/auth/one-time-token/generate").await.value())["token"].clone();
+    let mut browser = app.anonymous();
+    for _ in 0..2 {
+        let response = ok(browser
+            .post("/api/auth/passkey-bridge/account", json!({"token": token}))
+            .await
+            .expect_status(200));
+        assert!(
+            response.set_cookies().is_empty(),
+            "{:?}",
+            response.set_cookies()
+        );
+        assert_eq!(
+            ok(response.value()),
+            json!({"id": user.id, "email": user.email})
+        );
+    }
+    expect_unauthorized(&ok(browser.get("/api/settings").await));
+    ok(browser
+        .post("/api/auth/one-time-token/verify", json!({"token": token}))
+        .await
+        .expect_status(200));
+    let used = ok(browser
+        .post("/api/auth/passkey-bridge/account", json!({"token": token}))
+        .await);
+    assert_eq!(used.status.as_u16(), 400, "{}", used.text());
+}
+
+/// The browser an app opens may be signed in to someone else, or to nobody.
+#[tokio::test]
+async fn sign_in_options_list_the_passkeys_of_the_hand_off_tokens_account() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let mut other = app.user().await;
+    let (passkey, _) = register(&app, &mut user, "Phone").await;
+    register(&app, &mut other, "Laptop").await;
+    let token = ok(user.get("/api/auth/one-time-token/generate").await.value())["token"]
+        .as_str()
+        .expect("token")
+        .to_owned();
+    let path = "/api/auth/passkey/generate-authenticate-options";
+    let mut anon = app.anonymous();
+    for browser in [&mut other.agent, &mut anon] {
+        let options = ok(browser
+            .send(Method::GET, path, None, &[(BRIDGE_TOKEN_HEADER, &token)])
+            .await
+            .expect_status(200)
+            .and_then(|r| r.value()));
+        let listed = options["allowCredentials"].as_array().expect("allow list");
+        assert_eq!(listed.len(), 1, "{options}");
+        assert_eq!(listed[0]["id"], json!(passkey.credential_id));
+    }
+    ok(anon
+        .post("/api/auth/one-time-token/verify", json!({"token": token}))
+        .await
+        .expect_status(200));
+    for refused in [token.as_str(), "none", ""] {
+        let response = ok(app
+            .anonymous()
+            .send(Method::GET, path, None, &[(BRIDGE_TOKEN_HEADER, refused)])
+            .await);
+        assert_eq!(response.status.as_u16(), 400, "{}", response.text());
+        assert!(!response.text().contains("allowCredentials"));
+    }
+}
+
+#[tokio::test]
+async fn a_credential_already_stored_is_not_registered_again() {
+    let app = TestApp::spawn().await;
+    let mut user = app.user().await;
+    let other = app.user().await;
+    let options = ok(user
+        .get("/api/auth/passkey/generate-register-options")
+        .await
+        .value());
+    let mut passkey = SoftPasskey::new(&rp_id(&app)).expect("passkey");
+    let response = passkey
+        .register(&options, &app.origin)
+        .expect("attestation");
+    sqlx::query(
+        "INSERT INTO passkey (id, \"publicKey\", \"userId\", \"credentialID\", counter, \"deviceType\", \"backedUp\") VALUES ($1, 'key', $1, $2, 0, 'singleDevice', false)",
+    )
+    .bind(&other.id)
+    .bind(&passkey.credential_id)
+    .execute(&app.db)
+    .await
+    .expect("stored passkey");
+    let refused = user
+        .post(
+            "/api/auth/passkey/verify-registration",
+            json!({"response": response}),
+        )
+        .await;
+    auth_error(
+        &refused,
+        500,
+        "FAILED_TO_VERIFY_REGISTRATION",
+        "Failed to verify registration",
+    );
+    let stored = "SELECT count(*) FROM passkey WHERE \"userId\" = $1";
+    assert_eq!(count(&app.db, stored, &user.id).await, 0);
+    assert_eq!(count(&app.db, stored, &other.id).await, 1);
+}
+
 /// Only a session a passkey sign-in created can mark itself passkey-verified here.
 #[tokio::test]
 async fn complete_step_up_refuses_a_session_without_a_passkey_sign_in() {
@@ -970,6 +1081,45 @@ async fn the_native_add_passkey_bridge_carries_the_app_step_up() {
         )
         .await
         .expect_status(200));
+
+    // The app takes the browser's session, step-up included, for one of its own, and ends the other two.
+    let replaced = signed_cookie_token(
+        &app.env.better_auth_secret,
+        native.cookie(&app.session_cookie()).expect("cookie"),
+    );
+    let back = ok(browser
+        .get("/api/auth/one-time-token/generate")
+        .await
+        .value())["token"]
+        .clone();
+    ok(native
+        .post("/api/auth/one-time-token/verify", json!({"token": back}))
+        .await
+        .expect_status(200));
+    ok(native
+        .post("/api/auth/passkey-bridge/complete-step-up", json!({}))
+        .await
+        .expect_status(200));
+    let shared = signed_cookie_token(
+        &app.env.better_auth_secret,
+        native.cookie(&app.session_cookie()).expect("cookie"),
+    );
+    ok(native
+        .post("/api/auth/passkey-bridge/freshen-session", json!({}))
+        .await
+        .expect_status(200));
+    assert_ne!(
+        session_id(&mut native).await,
+        session_id(&mut browser).await
+    );
+    for ended in [shared, replaced] {
+        ok(native
+            .post("/api/auth/revoke-session", json!({"token": ended}))
+            .await
+            .expect_status(200));
+    }
+    ok(native.get("/api/settings").await.expect_status(200));
+    expect_unauthorized(&ok(browser.get("/api/settings").await));
 
     // A password-only app session hands over no step-up.
     let mut password_app = app.expo("solace");

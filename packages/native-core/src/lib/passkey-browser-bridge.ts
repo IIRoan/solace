@@ -2,7 +2,11 @@ import * as Linking from "expo-linking";
 import { createLogger } from "@workspace/logger";
 import type { PasskeyRouteClient } from "./passkey-auth";
 import { AUTH_SIGN_IN_ROUTE, SETTINGS_ROUTE } from "./auth-routing";
-import { getSessionCookie, persistRenewedSessionCookie } from "./session-cookie";
+import {
+  getSessionCookie,
+  persistRenewedSessionCookie,
+  rememberSessionTokenFromJar,
+} from "./session-cookie";
 import { API_BASE_URL, APP_BASE_URL } from "./constants";
 
 export type BrowserPasskeyMode = "sign-in" | "register";
@@ -33,7 +37,9 @@ const PASSKEY_TOKEN_QUERY_PARAM = "oneTimeToken";
 const PASSKEY_REGISTERED_QUERY_PARAM = "passkeyRegistered";
 const PASSKEY_VERIFIED_QUERY_PARAM = "passkeyVerified";
 const PASSKEY_ERROR_QUERY_PARAM = "error";
+const PASSKEY_BRIDGE_ACCOUNT_PATH = "/passkey-bridge/account";
 const PASSKEY_BRIDGE_COMPLETE_STEP_UP_PATH = "/passkey-bridge/complete-step-up";
+const PASSKEY_BRIDGE_FRESHEN_PATH = "/passkey-bridge/freshen-session";
 const AUTH_SESSION_CALLBACK_GRACE_MS = 1500;
 const log = createLogger("native:passkey-bridge");
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
@@ -126,6 +132,7 @@ export async function signInWithBrowserPasskey(
     client,
     "Unable to start passkey verification.",
   );
+  const accountId = await bridgeAccountId(client, bridgeToken);
   const callbackUrl = dependencies.createCallbackUrl(AUTH_SIGN_IN_ROUTE);
   const startUrl = buildPasskeyBridgeUrl({
     appBaseUrl: dependencies.appBaseUrl,
@@ -163,17 +170,17 @@ export async function signInWithBrowserPasskey(
     );
   }
 
-  const verified = await verifyOneTimeToken(client, parsed.oneTimeToken);
-  await completePasskeyStepUpCookie(client);
+  const session = await takeBrowserSession(client, parsed.oneTimeToken, accountId);
   log.ok("Browser passkey verification completed");
-  return verified;
+  return session;
 }
 
+/** Resolves to the account whose new passkey-verified session replaced the app's own. */
 export async function registerBrowserPasskey(
   client: PasskeyRouteClient,
   passkeyName: string,
   dependencies = getDefaultDependencies(),
-): Promise<void> {
+): Promise<unknown> {
   if (!isPasskeyBridgeOriginSecure(dependencies.appBaseUrl)) {
     const message = getInsecurePasskeyBridgeMessage(dependencies.appBaseUrl);
     log.error("Refusing insecure passkey registration bridge");
@@ -184,6 +191,7 @@ export async function registerBrowserPasskey(
     client,
     "Unable to start passkey setup.",
   );
+  const accountId = await bridgeAccountId(client, bridgeToken);
   const callbackUrl = dependencies.createCallbackUrl(SETTINGS_ROUTE);
   const startUrl = buildPasskeyBridgeUrl({
     appBaseUrl: dependencies.appBaseUrl,
@@ -215,13 +223,15 @@ export async function registerBrowserPasskey(
     throw new Error(parsed.error);
   }
 
-  if (!parsed.passkeyRegistered) {
+  if (!parsed.passkeyRegistered || !parsed.oneTimeToken) {
     throw new Error(
       "Passkey setup did not finish correctly. Please try again.",
     );
   }
 
+  const session = await takeBrowserSession(client, parsed.oneTimeToken, accountId);
   log.ok("Browser passkey registration completed");
+  return session;
 }
 
 function getDefaultDependencies(): BrowserPasskeyDependencies {
@@ -234,7 +244,10 @@ function getDefaultDependencies(): BrowserPasskeyDependencies {
       }),
     openAuthSessionAsync: async (startUrl: string, callbackUrl: string) => {
       const Browser = await import("expo-web-browser");
-      return Browser.openAuthSessionAsync(startUrl, callbackUrl);
+      // Only iOS has this; Android opens the user's own browser, so the app never keeps the browser's session.
+      return Browser.openAuthSessionAsync(startUrl, callbackUrl, {
+        preferEphemeralSession: true,
+      });
     },
   };
 }
@@ -370,16 +383,70 @@ async function completePasskeyStepUpCookie(
   }
 }
 
+/** The account a hand-off token belongs to; asking does not use the token up. */
+async function bridgeAccountId(
+  client: PasskeyRouteClient,
+  token: string,
+): Promise<string> {
+  const result = await client.$fetch<{ id: string }>(
+    PASSKEY_BRIDGE_ACCOUNT_PATH,
+    { method: "POST", body: { token }, throw: false },
+  );
+  if (!result.data?.id) {
+    throw new Error(
+      result.error?.message ?? "Unable to finish passkey verification.",
+    );
+  }
+  return result.data.id;
+}
+
+/** Gives the app a passkey-verified session of its own and ends the browser's; resolves to the account it is for. */
+async function takeBrowserSession(
+  client: PasskeyRouteClient,
+  oneTimeToken: string,
+  accountId: string,
+): Promise<{ user: { id: string } }> {
+  if ((await bridgeAccountId(client, oneTimeToken)) !== accountId) {
+    log.error("Refusing a browser session of another account");
+    throw new Error("Passkey verification belongs to another account.");
+  }
+  const browserToken = await verifyOneTimeToken(client, oneTimeToken);
+  await completePasskeyStepUpCookie(client);
+  const own = await client.$fetch(PASSKEY_BRIDGE_FRESHEN_PATH, {
+    method: "POST",
+    body: {},
+    throw: false,
+  });
+  if (!own.data) {
+    throw new Error(
+      own.error?.message ?? "Unable to finish passkey verification.",
+    );
+  }
+  await rememberSessionTokenFromJar();
+  await client
+    .$fetch("/revoke-session", {
+      method: "POST",
+      body: { token: browserToken },
+      throw: false,
+    })
+    .catch(() => undefined);
+  return { user: { id: accountId } };
+}
+
+/** Resolves to the token of the session it signs in with. */
 async function verifyOneTimeToken(
   client: PasskeyRouteClient,
   token: string,
-): Promise<unknown> {
+): Promise<string> {
   log.debug("Verifying browser passkey one-time token");
-  const result = await client.$fetch("/one-time-token/verify", {
-    method: "POST",
-    body: { token },
-    throw: false,
-  });
+  const result = await client.$fetch<{ session: { token: string } }>(
+    "/one-time-token/verify",
+    {
+      method: "POST",
+      body: { token },
+      throw: false,
+    },
+  );
 
   if (!result.data) {
     log.error("Failed to verify browser passkey one-time token");
@@ -389,7 +456,7 @@ async function verifyOneTimeToken(
   }
 
   log.debug("Verified browser passkey one-time token");
-  return result.data;
+  return result.data.session.token;
 }
 
 function normalizeBaseUrl(url: string): string {

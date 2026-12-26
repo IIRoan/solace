@@ -202,10 +202,6 @@ export function useMailComposeController({
     return hasComposeUserContent(toComposeTextFields(current), seed);
   };
 
-  const bumpComposeSessionId = () => {
-    dispatch({ type: "incrementSession" });
-  };
-
   const closeCompose = (afterClose?: () => void) => {
     if (sendSessionIdRef.current) discardMailSendAttempt(`compose:${sendSessionIdRef.current}`);
     getComposeCloseActionsRef().current?.dismiss();
@@ -214,6 +210,12 @@ export function useMailComposeController({
 
   const discardDraft = (draftId: string | null) => {
     if (draftId) getComposeCloseActionsRef().current?.discardDraft?.(draftId);
+  };
+
+  // Drops the copy autosaved while writing this message; a reopened draft was there before and stays.
+  const discardAutosavedDraft = () => {
+    cancelComposeDraftSave();
+    if (draftRef.current.composeMode !== "draft") discardDraft(draftIdRef.current);
   };
 
   const notifyDraftSaved = (draftId: string) => {
@@ -261,11 +263,7 @@ export function useMailComposeController({
 
   const requestComposeClose = (afterClose?: () => void) => {
     if (!hasUserContent() && draftRef.current.attachments.length === 0) {
-      cancelComposeDraftSave();
-      // Drop a draft autosaved earlier in this session once its content was removed again.
-      if (draftIdRef.current && draftRef.current.composeMode !== "draft") {
-        discardDraft(draftIdRef.current);
-      }
+      discardAutosavedDraft();
       return true;
     }
     if (!isComposeDirty() && draftRef.current.attachments.length === 0) {
@@ -333,10 +331,12 @@ export function useMailComposeController({
     baselineRef.current = buildComposeSnapshot(seededDraft);
     rememberPlainSwitch(seededDraft);
     seedTextRef.current = toComposeTextFields(seededDraft);
+    dispatch({ type: "incrementSession" });
     dispatch({
       type: "patch",
       patch: {
         signatureChoice: undefined,
+        scheduledSendAt: null,
         isComposeMinimized: false,
         ...seed.patch,
         selectedIdentityId: seed.identityId ?? startIdentityId,
@@ -550,17 +550,6 @@ export function useMailComposeController({
     );
   };
 
-  const openDraftEditor = (
-    message: JmapEmailMessage,
-    overrides?: {
-      plaintext?: string | null;
-      html?: string | null;
-    },
-  ) => {
-    bumpComposeSessionId();
-    seedDraft(message, overrides);
-  };
-
   useEffect(() => {
     composeBridgeRef.current = {
       getDraft: () => draftRef.current,
@@ -573,11 +562,10 @@ export function useMailComposeController({
       seedNewMessage,
       restoreDraft,
       seedDraft,
-      openDraftEditor,
+      openDraftEditor: seedDraft,
       isComposeDirty,
       hasUserContent,
       acknowledgeSavedDraft,
-      bumpComposeSessionId,
       getDraftIdRef: () => draftIdRef.current,
       setDraftId: (id) => {
         draftIdRef.current = id;
@@ -660,12 +648,19 @@ export function useMailComposeController({
     setSignatureChoice: (choice: string | null | undefined) => {
       dispatch({ type: "patch", patch: { signatureChoice: choice } });
     },
+    scheduledSendAt: state.scheduledSendAt,
+    setScheduledSendAt: (sendAt: string | null) => {
+      dispatch({ type: "patch", patch: { scheduledSendAt: sendAt } });
+    },
     draftSaveStatus: state.draftSaveStatus,
     setDraftSaveStatus: (status: DraftSaveStatus) => {
       dispatch({ type: "patch", patch: { draftSaveStatus: status } });
     },
     composeDraftId: state.draftId,
-    clearCompose,
+    clearCompose: () => {
+      discardAutosavedDraft();
+      clearCompose();
+    },
     composeMode: state.composeMode,
     composeReplySource: state.composeReplyContext?.sourceMessage ?? null,
     composeDraftFrom: state.composeReplyContext?.draftFrom ?? null,

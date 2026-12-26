@@ -9,7 +9,6 @@ use anyhow::Context;
 use solace_server::config::Config;
 use solace_server::mail::realtime;
 use solace_server::state::AppState;
-use solace_server::subscriptions::scheduler;
 use solace_server::{db, telemetry};
 use tokio::task::JoinHandle;
 
@@ -99,10 +98,6 @@ async fn run(config: Config, command: Vec<String>) -> anyhow::Result<()> {
 /// Background work that is not part of answering requests; each job is safe to run in several processes at once.
 fn start_jobs(state: &AppState) -> Vec<JoinHandle<()>> {
     [
-        state
-            .config
-            .calendar_sync
-            .then(|| scheduler::start(state.clone())),
         solace_server::mail::maintenance::start(state.clone()),
         Some(solace_server::mail::masked::start(state.clone())),
         Some(solace_server::account::service::start_deletions(

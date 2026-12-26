@@ -3,6 +3,7 @@
 import { ReactNode } from "react";
 import { CalendarProvider, type CalendarView } from "@workspace/ui/components/calendar";
 import { useSharedCalendarData } from "@/components/calendar-data-provider";
+import { useSetCalendarVisibility } from "@/hooks/use-set-calendar-visibility";
 import { useSettings } from "@/hooks/use-settings";
 
 interface CalendarProviderWrapperProps {
@@ -14,13 +15,14 @@ export function CalendarProviderWrapper({
 }: CalendarProviderWrapperProps) {
   const calendarData = useSharedCalendarData();
   const { settings } = useSettings();
+  const setCalendarVisibility = useSetCalendarVisibility();
   const defaultView = (settings?.defaultView ?? "month") as CalendarView;
 
   return (
     <CalendarProvider
       defaultView={defaultView}
       initialCalendars={calendarData.calendars}
-      onUpdateCalendar={(id, { isVisible }) => calendarData.updateCalendar(id, { isVisible })}
+      onCalendarVisibilityChange={setCalendarVisibility}
       onCurrentDateChange={calendarData.setMonth}
     >
       {children}

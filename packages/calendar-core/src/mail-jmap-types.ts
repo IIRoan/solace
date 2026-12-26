@@ -1,4 +1,4 @@
-import type { MailAuthResultsFields } from "./mail-auth-results";
+import type { MailAuthResultsFields } from "./mail-auth-header";
 import type { MailSimpleLoginFields } from "./mail-simplelogin";
 import type { MailUnsubscribeFields } from "./mail-unsubscribe";
 

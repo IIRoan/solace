@@ -73,7 +73,7 @@ describe("classifyMessageEncryption", () => {
         message({
           textBody: [{ partId: "t" }],
           bodyValues: {
-            t: { value: "before\n-----BEGIN PGP MESSAGE-----\nx" },
+            t: { value: "\n-----BEGIN PGP MESSAGE-----\nx" },
           },
         }),
       ),

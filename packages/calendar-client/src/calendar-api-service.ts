@@ -1108,6 +1108,7 @@ export class CalendarApiService {
       return await this.client.delete("/api/calendars/{id}", {
         path: { id },
         query: { action, targetCalendarId },
+        retries: 0,
       });
     } catch (error) {
       throw this.transformError(error, "Failed to delete calendar");
@@ -1376,7 +1377,7 @@ export class CalendarApiService {
 
   async resetUserSettings(): Promise<Schema<"SuccessMessage">> {
     try {
-      const answer = await this.client.delete("/api/settings");
+      const answer = await this.client.delete("/api/settings", { retries: 0 });
       await this.adoptDeviceTimezone().catch(() => undefined);
       return answer;
     } catch (error) {
@@ -1431,8 +1432,8 @@ export class CalendarApiService {
         ? await readKeptListItems(store)
         : new Map<string, ApiResponse<"ListItem">>();
     const { ids, items, share } = await this.syncListItems([
-      ...[...held.values()].map(listItemVersion),
-      ...[...kept.values()].map(listItemVersion),
+      ...held.values(),
+      ...kept.values(),
     ]);
     // Saving runs beside opening; a failed save only means those ideas are downloaded next launch.
     store?.keep(ids, items.map(sealedListItem)).catch(() => undefined);
@@ -1452,12 +1453,22 @@ export class CalendarApiService {
     };
   }
 
-  private syncListItems(known: Schema<"ListItemVersion">[]) {
-    return this.client.post("/api/lists/sync", {
-      body: {
-        known,
-      },
-    });
+  /** The board beyond what the device holds; a large one comes in parts, each named as held in the next request. */
+  private async syncListItems(
+    held: readonly { id: string; updatedAt: Date }[],
+  ): Promise<ApiResponse<"ListItemList"> & { ids: string[] }> {
+    const known = new Map(held.map((item) => [item.id, listItemVersion(item)]));
+    const received = new Map<string, ApiResponse<"ListItem">>();
+    for (;;) {
+      const { ids, items, share } = await this.client.post("/api/lists/sync", {
+        body: { known: [...known.values()] },
+      });
+      for (const item of items) {
+        received.set(item.id, item);
+        known.set(item.id, listItemVersion(item));
+      }
+      if (ids) return { ids, items: [...received.values()], share };
+    }
   }
 
   private async openListShare(
@@ -1530,7 +1541,7 @@ export class CalendarApiService {
     } catch (error) {
       if (attempt >= SETTINGS_WRITE_RETRIES || !isConflict(error)) throw error;
       const { share: fresh } = await this.syncListItems(
-        held.slice(0, 10_000).map(listItemVersion),
+        held.slice(0, 10_000),
       );
       if (fresh?.id !== target.id) throw error;
       return this.writeListSections(
@@ -1904,9 +1915,11 @@ export class CalendarApiService {
   async searchListTitles(
     query: string,
     source: Schema<"ListSearchSource">,
+    signal?: AbortSignal,
   ): Promise<Schema<"ListSearchResult">[]> {
     try {
       const answer = await this.client.post("/api/lists/search", {
+        signal,
         body: {
           query,
           source,
@@ -2595,12 +2608,13 @@ export class CalendarApiService {
     }
   }
 
-  /** A sealed feed syncs only from `url`, its URL opened on this device (`feedSyncUrl`); the server never stores it. */
+  /** A feed syncs only from `url`, its URL opened on this device (`feedSyncUrl`); the server never stores it. */
   async syncSubscription(
     id: string,
-    url?: string,
+    url: string | undefined,
   ): Promise<SyncSubscriptionResponse> {
     try {
+      if (!url) throw new Error("This calendar's address could not be opened on this device.");
       return await this.client.post("/api/subscriptions/{id}/sync", {
         path: { id },
         body: { url },

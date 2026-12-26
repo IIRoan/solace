@@ -16,6 +16,7 @@ let mockLoading = false;
 const mockAlert = jest.fn<void, [string, undefined, { text: string; onPress?: () => void }[]]>();
 
 const mockRefetch = jest.fn(async () => undefined);
+const mockDelete = jest.fn();
 jest.mock("react-native", () => ({
   Alert: { alert: (...args: Parameters<typeof mockAlert>) => mockAlert(...args) },
   Keyboard: { dismiss: () => undefined },
@@ -46,31 +47,41 @@ jest.mock("@/hooks/use-event-sheet-data", () => ({
   }),
 }));
 jest.mock("@/hooks/use-event-sheet-mutations", () => ({
-  useDeleteEventMutation: () => ({ mutate: jest.fn() }),
+  useDeleteEventMutation: () => ({ mutate: mockDelete }),
   useRespondToInvitationMutation: () => ({ mutate: jest.fn(), isPending: false }),
 }));
 jest.mock("@/hooks/use-event-sheet-submit", () => ({
   useEventSheetSubmit: ({ onDismiss }: { onDismiss: () => void }) => onDismiss,
 }));
 jest.mock("./EventDetailsView", () => ({ EventDetailsView: () => <p>details</p> }));
-jest.mock("./RecurringScopeModal", () => ({ RecurringScopeModal: () => null }));
+jest.mock("./RecurringScopeModal", () => ({
+  RecurringScopeModal: ({ onSelect }: { onSelect: (scope: string) => void }) => (
+    <>
+      <button name="this_only" onClick={() => onSelect("this_only")} />
+      <button name="all" onClick={() => onSelect("all")} />
+    </>
+  ),
+}));
 jest.mock("./EventSheetHeader", () => ({
   EventSheetHeader: ({
     editing,
     isPending,
     onCancel,
+    onDelete,
     onEdit,
     onSave,
   }: {
     editing: boolean;
     isPending: boolean;
     onCancel: () => void;
+    onDelete: () => void;
     onEdit: () => void;
     onSave: () => void;
   }) => (
     <header data-editing={editing} data-pending={isPending}>
       <button name="save" onClick={onSave} />
       <button name="cancel" onClick={onCancel} />
+      <button name="delete" onClick={onDelete} />
       <button name="edit" onClick={onEdit} />
     </header>
   ),
@@ -133,6 +144,18 @@ it("does not bring back changes that were discarded", () => {
   expect(container.textContent).toBe("details");
   press("edit");
   expect(container.querySelector("form")?.textContent).toBe("saved title | ");
+});
+
+it.each([
+  ["this_only", undefined],
+  ["all", expect.any(Function)],
+])("tells a list date when its event went, and not when one occurrence did (%s)", (scope, onDeleted) => {
+  mockEvent = { ...event, recurrence: "FREQ=WEEKLY" };
+  open({ type: "edit", eventId: event.id, onDeleted: jest.fn() });
+  press("delete");
+  press(scope);
+  act(() => mockAlert.mock.calls[0]?.[2].find(({ text }) => text === "Delete")?.onPress?.());
+  expect(mockDelete).toHaveBeenCalledWith({ event: mockEvent, scope, onDeleted });
 });
 
 it("offers to load an event again, and no form to type into, when it did not load", () => {

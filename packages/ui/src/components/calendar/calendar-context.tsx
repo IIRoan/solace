@@ -4,7 +4,6 @@ import React, {
   createContext,
   use,
   useState,
-  useEffect,
   useMemo,
   useRef,
   useCallback,
@@ -22,12 +21,6 @@ import {
   subscribeStoredCalendarView,
   writeStoredCalendarView,
 } from "./calendar-view-storage";
-import {
-  getCalendarVisibilityServerSnapshot,
-  getCalendarVisibilitySnapshot,
-  patchCalendarVisibility,
-  subscribeCalendarVisibility,
-} from "./calendar-visibility-storage";
 
 const log = createLogger("calendar-context");
 const EMPTY_CALENDARS: Calendar[] = [];
@@ -65,10 +58,7 @@ interface CalendarProviderProps {
   children: ReactNode;
   defaultView?: CalendarView;
   initialCalendars?: Calendar[];
-  onUpdateCalendar?: (
-    id: string,
-    updates: Partial<Calendar>,
-  ) => Promise<Calendar>;
+  onCalendarVisibilityChange?: (calendarId: string, isVisible: boolean) => void;
   /** Told about every date the calendar moves to, so a data layer above the provider can follow without an effect. */
   onCurrentDateChange?: (date: Date) => void;
 }
@@ -160,7 +150,7 @@ function validateCalendarDate(date: Date | string | null | undefined): Date {
   return dateObj;
 }
 
-function useStoredCalendarView(defaultView: CalendarView) {
+export function useStoredCalendarView(defaultView: CalendarView) {
   const getViewSnapshot = useCallback(
     () => getStoredCalendarViewSnapshot(defaultView),
     [defaultView],
@@ -181,24 +171,11 @@ function useStoredCalendarView(defaultView: CalendarView) {
   return { currentView, setCurrentView };
 }
 
-function resolveCalendarVisibility(
-  calendarId: string,
-  storedVisibility: Record<string, boolean>,
-  calendars: Calendar[],
-): boolean {
-  const stored = storedVisibility[calendarId];
-  if (stored !== undefined) {
-    return stored;
-  }
-
-  return calendars.find((calendar) => calendar.id === calendarId)?.isVisible ?? true;
-}
-
 export function CalendarProvider({
   children,
   defaultView = "month",
   initialCalendars = EMPTY_CALENDARS,
-  onUpdateCalendar,
+  onCalendarVisibilityChange,
   onCurrentDateChange,
 }: CalendarProviderProps) {
   const bootstrappedDate = useBootstrapCalendarDate();
@@ -207,106 +184,23 @@ export function CalendarProvider({
 
   const { currentView, setCurrentView } = useStoredCalendarView(defaultView);
   const calendars = initialCalendars;
-  const storedVisibility = useSyncExternalStore(
-    subscribeCalendarVisibility,
-    getCalendarVisibilitySnapshot,
-    getCalendarVisibilityServerSnapshot,
-  );
-  const pendingUpdatesRef = useRef<Set<string>>(new Set());
-  const syncTimeoutRef = useRef<{ id: ReturnType<typeof setTimeout> | null }>({
-    id: null,
-  });
-  const syncPendingUpdates = useCallback(async () => {
-    if (!onUpdateCalendar || pendingUpdatesRef.current.size === 0) return;
-
-    const updates = Array.from(pendingUpdatesRef.current);
-    pendingUpdatesRef.current.clear();
-    const currentVisibility = getCalendarVisibilitySnapshot();
-    const previousVisibilityByCalendarId = new Map(
-      updates.map((calendarId) => [
-        calendarId,
-        calendars.find((calendar) => calendar.id === calendarId)?.isVisible,
-      ]),
-    );
-
-    const results = await Promise.allSettled(
-      updates.map(async (calendarId) => {
-        const newVisibility = currentVisibility[calendarId];
-        if (newVisibility === undefined) {
-          return;
-        }
-
-        await onUpdateCalendar(calendarId, {
-          isVisible: newVisibility,
-        });
-      }),
-    );
-
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled") {
-        return;
-      }
-
-      const calendarId = updates[index];
-      if (!calendarId) {
-        return;
-      }
-
-      const previousVisibility =
-        previousVisibilityByCalendarId.get(calendarId) ?? true;
-
-      patchCalendarVisibility(calendarId, previousVisibility);
-      log.error(
-        "Failed to sync calendar visibility update:",
-        calendarId,
-        result.reason,
-      );
-    });
-  }, [calendars, onUpdateCalendar]);
-
-  useEffect(() => {
-    const timeout = syncTimeoutRef.current;
-    return () => {
-      if (timeout.id !== null) {
-        clearTimeout(timeout.id);
-      }
-    };
-  }, []);
-
-  const toggleCalendarVisibility = useCallback(
-    (calendarId: string) => {
-      const currentVisibility = resolveCalendarVisibility(
-        calendarId,
-        getCalendarVisibilitySnapshot(),
-        calendars,
-      );
-      const newVisibility = !currentVisibility;
-
-      patchCalendarVisibility(calendarId, newVisibility);
-      pendingUpdatesRef.current.add(calendarId);
-
-      if (syncTimeoutRef.current.id !== null) {
-        clearTimeout(syncTimeoutRef.current.id);
-      }
-
-      syncTimeoutRef.current.id = setTimeout(() => {
-        syncPendingUpdates();
-      }, 500);
-    },
-    [calendars, syncPendingUpdates],
-  );
 
   const isCalendarVisible = useCallback(
     (calendarId: string) =>
-      resolveCalendarVisibility(calendarId, storedVisibility, calendars),
-    [calendars, storedVisibility],
+      calendars.find((calendar) => calendar.id === calendarId)?.isVisible ?? true,
+    [calendars],
   );
 
-  const getVisibleCalendars = useCallback(() => {
-    return calendars.filter((calendar) =>
-      resolveCalendarVisibility(calendar.id, storedVisibility, calendars),
-    );
-  }, [calendars, storedVisibility]);
+  const toggleCalendarVisibility = useCallback(
+    (calendarId: string) =>
+      onCalendarVisibilityChange?.(calendarId, !isCalendarVisible(calendarId)),
+    [isCalendarVisible, onCalendarVisibilityChange],
+  );
+
+  const getVisibleCalendars = useCallback(
+    () => calendars.filter((calendar) => calendar.isVisible ?? true),
+    [calendars],
+  );
 
   const setCurrentDateWithPersistence = useCallback(
     (date: Date) => {

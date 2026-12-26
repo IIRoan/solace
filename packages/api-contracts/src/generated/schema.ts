@@ -1619,7 +1619,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Syncs a feed now, paused or not; a sealed feed's URL comes in the body. A failed fetch is recorded and answered as an error. */
+        /** Syncs a feed now, paused or not, from the URL in the body. A failed fetch is recorded and answered as an error. */
         post: operations["syncSubscription"];
         delete?: never;
         options?: never;
@@ -1900,7 +1900,7 @@ export interface components {
             encryptionKeyVersion: number;
             /** @description A client-proposed id (32 lowercase hex) that the sealed URL is bound to. */
             id: components["schemas"]["SubscriptionId"];
-            /** @description Probed and synced once, then stored only as `encryptedUrl` when that is sent. */
+            /** @description Probed and synced once, then stored only as `encryptedUrl`. */
             url: string;
         };
         CreatedNotification: {
@@ -2468,8 +2468,8 @@ export interface components {
         };
         ListItemId: string;
         ListItemList: {
-            /** @description Every idea the caller sees, in board order; ideas missing here are gone. */
-            ids: components["schemas"]["ListItemId"][];
+            /** @description Every idea the caller sees, in board order; ideas missing here are gone. Null while more ideas are left than one answer holds: ask again, naming those in `items` too. */
+            ids: components["schemas"]["ListItemId"][] | null;
             /** @description Only the ideas the request did not already hold at their current `updated_at`. */
             items: components["schemas"]["ListItem"][];
             share: components["schemas"]["ListShare"] | null;
@@ -3258,10 +3258,7 @@ export interface components {
             invitationContent?: components["schemas"]["InvitationContent"];
             participants?: components["schemas"]["ParticipantInput"][];
             recurrence?: string;
-            /**
-             * Format: double
-             * @description Any number; stored truncated to whole minutes.
-             */
+            /** Format: int32 */
             reminder?: number;
             start?: string;
             timezone?: string;
@@ -3543,9 +3540,9 @@ export interface components {
         };
         /** @enum {string} */
         SyncStatus: "pending" | "success" | "error";
-        /** @description Body of `POST /api/subscriptions/:id/sync`; a sealed feed needs its URL, which is used once and never stored. */
+        /** @description Body of `POST /api/subscriptions/:id/sync`; the URL the client opened, used once and never stored. */
         SyncSubscriptionRequest: {
-            url?: string;
+            url: string;
         };
         /** @enum {string} */
         Theme: "light" | "dark" | "system";
@@ -6670,9 +6667,9 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "application/json": components["schemas"]["SyncSubscriptionRequest"] | null;
+                "application/json": components["schemas"]["SyncSubscriptionRequest"];
             };
         };
         responses: {

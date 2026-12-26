@@ -141,6 +141,140 @@ pub fn is_valid(json: &str) -> bool {
     parse_rule(json).is_some_and(|rule| validate_rule(&rule).is_empty())
 }
 
+/// The rule as an event that starts at `start` in `timezone` stores it, on that zone's wall clock; one that names no zone repeats in UTC, and one in `was`, the zone the event had, comes along to the new one.
+pub fn zoned_rule(rule: String, was: &str, start: i64, timezone: &str) -> String {
+    let Some(parsed) = parse_rule(&rule) else {
+        return rule;
+    };
+    let moves = match parsed.timezone.as_deref() {
+        Some(zone) if zone == timezone || zone != was => return rule,
+        Some(_) => true,
+        None => match names_first_day(&parsed, start, timezone) {
+            Ok(named) => named == (true, false),
+            Err(_) => return rule,
+        },
+    };
+    if let Some(moved) = moves.then(|| rezoned(&parsed, start, timezone)).flatten() {
+        return moved.raw.to_string();
+    }
+    in_zone(rule, timezone)
+}
+
+/// A rule as a form or a file names it for its event: one without a zone is in the event's, on the days it says.
+pub fn in_zone(rule: String, timezone: &str) -> String {
+    match parse_rule(&rule) {
+        Some(mut parsed) if parsed.timezone.is_none() => {
+            parsed.raw["timezone"] = timezone.into();
+            parsed.raw.to_string()
+        }
+        _ => rule,
+    }
+}
+
+/// Whether a rule names the day its series starts on in UTC, and the one in `timezone`: editors name the days people see, but a rule without a zone whose series was moved names those of UTC.
+pub fn names_first_day(
+    rule: &Rule,
+    start: i64,
+    timezone: &str,
+) -> Result<(bool, bool), RecurrenceError> {
+    let names = |context: f64| {
+        let periods = Periods::new(rule, context);
+        periods.days(0).contains(&periods.first_day)
+    };
+    let local = to_rule_context(start as f64, Some(&time_zone(timezone)?))?;
+    Ok((names(start as f64), names(local)))
+}
+
+/// Occurrences compared when a rule gets another zone, over ten years of a daily event.
+const MAX_COMPARED: usize = 4000;
+/// The clocks of two zones move at most this far apart.
+const MAX_CLOCK_CHANGE_MS: f64 = 7_200_000.0;
+
+/// The rule on the wall clock of `timezone`, every occurrence still where it was but for a clock change; `None` when its days cannot be named that way. One that names no day repeats on the day it starts.
+pub fn rezoned(rule: &Rule, start: i64, timezone: &str) -> Option<Rule> {
+    let from = rule.timezone.as_deref().map(time_zone).transpose().ok()?;
+    let to = time_zone(timezone).ok()?;
+    let context = |zone| to_rule_context(start as f64, zone).ok();
+    let (before, after) = (context(from.as_ref())?, context(Some(&to))?);
+    let mut new = rule.clone();
+    move_named_days(&mut new, before, after)?;
+    let (old_periods, new_periods) = (Periods::new(rule, before), Periods::new(&new, after));
+    let names_days = [&rule.by_week_day, &rule.by_month_day, &rule.by_month]
+        .iter()
+        .any(|days| !days.is_empty());
+    let count = rule
+        .count
+        .map_or(MAX_COMPARED, |count| count.ceil() as usize);
+    let (mut last, mut end) = (None, None);
+    let pairs = old_periods.occurrences().zip(new_periods.occurrences());
+    for (old_day, new_day) in pairs.take(count.min(MAX_COMPARED)) {
+        let at = |day: i64, periods: &Periods<'_>, zone| {
+            from_rule_context((day * DAY_MS + periods.time) as f64, zone)
+        };
+        let (Ok(old), Ok(moved)) = (
+            at(old_day, &old_periods, from.as_ref()),
+            at(new_day, &new_periods, Some(&to)),
+        ) else {
+            break;
+        };
+        if names_days && (old - moved).abs() > MAX_CLOCK_CHANGE_MS {
+            return None;
+        }
+        if let Some(until) = rule.until.filter(|until| old > *until) {
+            // The end moves only when it would leave out the last occurrence, or let in one more.
+            end = last.filter(|last| *last > until || moved <= until);
+            break;
+        }
+        last = Some(moved);
+    }
+    if let Some(at) = end.and_then(|end| crate::instant::from_unix_millis(end as i64)) {
+        new.until = end;
+        new.raw["until"] = crate::instant::iso(at).0.into();
+    }
+    for (key, days) in [
+        ("byWeekDay", &new.by_week_day),
+        ("byMonthDay", &new.by_month_day),
+        ("byMonth", &new.by_month),
+    ] {
+        if !days.is_empty() {
+            new.raw[key] = days.clone().into();
+        }
+    }
+    new.timezone = Some(timezone.to_owned());
+    new.raw["timezone"] = timezone.into();
+    Some(new)
+}
+
+/// Moves the days a rule names as far as its first one moves; `None` when they would fall in another month.
+fn move_named_days(rule: &mut Rule, before: f64, after: f64) -> Option<()> {
+    let day = |context: f64| (context / MS_PER_DAY).floor() as i64;
+    let (from, to) = (day(before), day(after));
+    let ((_, old_month, _), (_, month, date)) = (civil_from_days(from), civil_from_days(to));
+    for day in &mut rule.by_week_day {
+        *day = (*day + to - from).rem_euclid(7);
+    }
+    match (from == to, rule.by_month_day.as_mut_slice()) {
+        (true, _) => {}
+        (false, [day]) => *day = date,
+        (false, days) => {
+            for day in days {
+                *day += to - from;
+                if !(1..=31).contains(day) {
+                    return None;
+                }
+            }
+        }
+    }
+    if old_month != month {
+        match rule.by_month.as_mut_slice() {
+            [] => {}
+            [named] if *named == old_month => *named = month,
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
 fn time_clip(time: f64) -> f64 {
     if !time.is_finite() || time.abs() > 8.64e15 {
         return f64::NAN;
@@ -542,14 +676,22 @@ pub fn reaches(start: i64, rule: &Rule, instant: i64) -> Result<bool, Recurrence
     if rule.until.is_some_and(|until| until < last as f64) {
         return Ok(false);
     }
+    Ok(count_from(start, rule, instant)? != Some(0))
+}
+
+/// How many occurrences a rule's COUNT leaves from the day of `instant` on, excepted ones included; `None` without a COUNT.
+pub fn count_from(start: i64, rule: &Rule, instant: i64) -> Result<Option<usize>, RecurrenceError> {
     let Some(count) = rule.count else {
-        return Ok(true);
+        return Ok(None);
     };
     let zone = rule.timezone.as_deref().map(time_zone).transpose()?;
     let periods = Periods::new(rule, to_rule_context(start as f64, zone.as_ref())?);
     let day = day_of(rule, instant)?;
-    let mut counted = periods.occurrences().take(count.ceil() as usize);
-    Ok(counted.any(|occurrence| occurrence >= day))
+    let count = count.ceil() as usize;
+    let before = periods.occurrences().take(count);
+    Ok(Some(
+        count - before.take_while(|occurrence| *occurrence < day).count(),
+    ))
 }
 
 /// Whether a series that starts at `start` has an occurrence at this very instant, an excepted one included.

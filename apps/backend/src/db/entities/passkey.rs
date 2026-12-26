@@ -13,7 +13,7 @@ pub struct Model {
     pub public_key: String,
     #[sea_orm(column_name = "userId", column_type = "Text")]
     pub user_id: String,
-    #[sea_orm(column_name = "credentialID", column_type = "Text")]
+    #[sea_orm(column_name = "credentialID", column_type = "Text", unique)]
     pub credential_id: String,
     pub counter: i32,
     #[sea_orm(column_name = "deviceType", column_type = "Text")]

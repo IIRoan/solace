@@ -644,11 +644,17 @@ export function useEventForm({
       return;
     }
 
-    if (isRecurring && recurrenceRule) {
+    const timezone = resolveTimezone(localSettings.timezone);
+    // The days picked here are those of this zone; a rule that names another keeps it.
+    const recurrence =
+      isRecurring && recurrenceRule
+        ? JSON.stringify({ timezone, ...recurrenceRule })
+        : null;
+    if (recurrence) {
       try {
         // The saved string form: the API cannot describe a rule object whose `until` is still text.
         const validation = await calendarApiService.validateRecurrence(
-          JSON.stringify(recurrenceRule),
+          recurrence,
         );
         if (!validation.valid) {
           toast.error(
@@ -679,7 +685,6 @@ export function useEventForm({
       return;
     }
 
-    const timezone = resolveTimezone(localSettings.timezone);
     let start: Date;
     let end: Date;
 
@@ -730,8 +735,7 @@ export function useEventForm({
       createdAt: selectedEvent?.createdAt || new Date(),
       updatedAt: new Date(),
       reminder: getReminderFromNotifications(notificationData),
-      recurrence:
-        isRecurring && recurrenceRule ? JSON.stringify(recurrenceRule) : null,
+      recurrence,
       participants: eventParticipants.map((participant) => ({
         email: participant.email.trim().toLowerCase(),
         displayName: participant.displayName?.trim() || undefined,

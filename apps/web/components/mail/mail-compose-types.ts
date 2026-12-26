@@ -70,5 +70,4 @@ export type MailComposeBridge = {
   getDraftIdRef: () => string | null;
   setDraftId: (id: string | null) => void;
   setDraftSaveStatus: (status: DraftSaveStatus) => void;
-  bumpComposeSessionId: () => void;
 };

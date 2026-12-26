@@ -4,6 +4,7 @@ import { useReducer, useRef, useState } from "react";
 import { Tag } from "lucide-react";
 import type { LabelDef } from "@/lib/mail/types";
 import {
+  mailErrorMessage,
   normalizeLabelColorInput,
   resolveLabelDisplayColor,
 } from "@workspace/calendar-core";
@@ -90,7 +91,9 @@ function LabelForm({
         patch({ saving: false });
         onBack();
       })
-      .catch(() => patch({ saving: false, failure: failureMessage }));
+      .catch((error: unknown) =>
+        patch({ saving: false, failure: mailErrorMessage(error, failureMessage) }),
+      );
   };
 
   const submit = () => {
