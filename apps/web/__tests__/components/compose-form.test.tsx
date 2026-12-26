@@ -482,7 +482,7 @@ describe("ComposeForm signatures, signing and scheduling", () => {
     expect(notice()).toBeUndefined();
     act(() => getMailComposeBridge()?.openNewCompose());
     expect(notice()).toBeUndefined();
-    act(() => getMailComposeBridge()?.openDraftEditor({ id: "d", from: [{ email: "old@solace.onl" }] }, { plaintext: "Hi", html: "" }));
+    act(() => getMailComposeBridge()?.seedDraft({ id: "d", from: [{ email: "old@solace.onl" }] }, { plaintext: "Hi", html: "" }));
     expect(notice()).toBe("You can't send from old@solace.onl. This goes out from alex@solace.onl.");
   });
 
