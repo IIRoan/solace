@@ -165,7 +165,7 @@ export function MessageListVirtualized({
       {hasMore && !isLoadingMore && fileSearch?.isPaused && (
         <div className="flex flex-col items-center gap-3 p-4 text-center">
           <p className="text-sm text-muted-foreground">{mailFileSearchText(fileSearch.listed)}</p>
-          <Button variant="secondary" size="sm" onClick={fileSearch.searchOlder}>
+          <Button variant="outline" size="sm" className="pointer-coarse:h-11" onClick={fileSearch.searchOlder}>
             {MAIL_FILE_SEARCH_OLDER}
           </Button>
         </div>
