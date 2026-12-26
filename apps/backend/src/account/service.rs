@@ -226,19 +226,19 @@ pub async fn retry_deletions(state: &AppState) -> Result<(), AppError> {
     Ok(())
 }
 
-struct Desired {
+pub(crate) struct Desired {
     local_part: String,
-    normalized_email: String,
+    pub(crate) normalized_email: String,
 }
 
-struct Invalid {
+pub(crate) struct Invalid {
     local_part: Option<String>,
     normalized_email: String,
-    message: String,
+    pub(crate) message: String,
 }
 
 /// `normalizeDesiredSolaceEmailInput`: a handle or a full address on the Solace domain, valid and not reserved.
-fn desired_address(value: &str, domain: &str) -> Result<Desired, Invalid> {
+pub(crate) fn desired_address(value: &str, domain: &str) -> Result<Desired, Invalid> {
     let normalized = addresses::normalize(value);
     let invalid = |local_part: Option<&str>, normalized_email: &str, message: String| Invalid {
         local_part: local_part.map(str::to_owned),

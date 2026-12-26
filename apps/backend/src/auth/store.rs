@@ -60,6 +60,7 @@ pub async fn change_password(
     hash: String,
     envelope: Option<PasswordKeys>,
     current_token: Option<&str>,
+    kept_push: Option<&str>,
 ) -> Result<PasswordChange, sea_orm::DbErr> {
     let user_id = credential.user_id.clone();
     let transaction = db.begin().await?;
@@ -88,8 +89,8 @@ pub async fn change_password(
     if let Some(keys) = envelope {
         e2ee::service::store_password_keys(&transaction, &user_id, keys).await?;
     }
-    if let Some(token) = current_token {
-        delete_other_user_sessions(&transaction, &user_id, token).await?;
+    if current_token.is_some() {
+        end_access(&transaction, &user_id, current_token, kept_push).await?;
     }
     transaction.commit().await?;
     Ok(PasswordChange::Changed)
@@ -249,45 +250,36 @@ pub async fn delete_session<C: ConnectionTrait>(db: &C, token: &str) -> Result<(
         .map(|_| ())
 }
 
-pub async fn delete_user_sessions<C: ConnectionTrait>(
+/// The one way to end an account's access in the database: its sessions and pushes, but the caller's session and device (`kept_push`, a token hash) when it stays signed in.
+pub async fn end_access<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
-) -> Result<(), sea_orm::DbErr> {
-    session::Entity::delete_many()
-        .filter(session::Column::UserId.eq(user_id))
-        .exec(db)
-        .await
-        .map(|_| ())
-}
-
-pub(super) async fn delete_other_user_sessions<C: ConnectionTrait>(
-    db: &C,
-    user_id: &str,
-    current_token: &str,
-) -> Result<(), sea_orm::DbErr> {
-    session::Entity::delete_many()
-        .filter(session::Column::UserId.eq(user_id))
-        .filter(session::Column::Token.ne(current_token))
-        .exec(db)
-        .await
-        .map(|_| ())
-}
-
-/// Ends every other session and its pushes; `kept_push` is the token hash of the device that asked.
-pub async fn sign_out_elsewhere(
-    db: &DatabaseConnection,
-    user_id: &str,
-    current_token: &str,
+    kept_token: Option<&str>,
     kept_push: Option<&str>,
 ) -> Result<(), sea_orm::DbErr> {
-    let transaction = db.begin().await?;
-    delete_other_user_sessions(&transaction, user_id, current_token).await?;
+    let mut sessions = session::Entity::delete_many().filter(session::Column::UserId.eq(user_id));
+    if let Some(token) = kept_token {
+        sessions = sessions.filter(session::Column::Token.ne(token));
+    }
+    sessions.exec(db).await?;
+    // A signed-out device could still open a reminder's title.
     let mut pushes =
         push_device::Entity::delete_many().filter(push_device::Column::UserId.eq(user_id));
     if let Some(hash) = kept_push {
         pushes = pushes.filter(push_device::Column::TokenHash.ne(hash));
     }
-    pushes.exec(&transaction).await?;
+    pushes.exec(db).await.map(|_| ())
+}
+
+/// `end_access` in a transaction of its own.
+pub async fn sign_out_elsewhere(
+    db: &DatabaseConnection,
+    user_id: &str,
+    kept_token: Option<&str>,
+    kept_push: Option<&str>,
+) -> Result<(), sea_orm::DbErr> {
+    let transaction = db.begin().await?;
+    end_access(&transaction, user_id, kept_token, kept_push).await?;
     transaction.commit().await
 }
 
@@ -323,6 +315,18 @@ pub async fn create_verification<C: ConnectionTrait>(
     .insert(db)
     .await
     .map(|_| ())
+}
+
+/// An unexpired verification value, left in place.
+pub async fn find_verification<C: ConnectionTrait>(
+    db: &C,
+    identifier: &str,
+) -> Result<Option<verification::Model>, sea_orm::DbErr> {
+    verification::Entity::find()
+        .filter(verification::Column::Identifier.eq(identifier))
+        .filter(verification::Column::ExpiresAt.gte(instant::now()))
+        .one(db)
+        .await
 }
 
 /// `consumeVerificationValue`: one DELETE takes every row for the identifier, so concurrent requests consume it once.

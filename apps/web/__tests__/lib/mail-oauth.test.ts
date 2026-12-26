@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
-import { MailServerError, setEncryptionAccountVersion } from "@workspace/calendar-core";
+import { getReachability, MailServerError, reportReachability, setEncryptionAccountVersion } from "@workspace/calendar-core";
 import { createMailOAuthTokenManager } from "@/lib/mail/oauth-client";
 
 describe("mail token invalidation", () => {
@@ -78,5 +78,13 @@ describe("mail token invalidation", () => {
         "x-solace-account-key-version": "2",
       },
     });
+  });
+
+  it("counts a token the API could not reach the mail server for as an outage", async () => {
+    globalThis.fetch = Object.assign(async () => Response.json({ message: "Down" }, { status: 503 }), { preconnect: originalFetch.preconnect });
+    const manager = createMailOAuthTokenManager({ mailTokenEndpoint: "https://fixture.test/mail-token" });
+    await expect(manager.getAccessToken()).rejects.toThrow("Down");
+    expect(getReachability().unreachable).toEqual(["mail"]);
+    reportReachability("mail", true);
   });
 });

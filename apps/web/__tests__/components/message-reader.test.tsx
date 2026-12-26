@@ -2215,7 +2215,7 @@ describe("MessageReader — details beside", () => {
   it("keeps sender, date, recipients and the selected message's checks in the side sheet", () => {
     const message = {
       ...baseMessage,
-      "header:Authentication-Results:asText:all": ["mx.solace.test; dkim=pass spf=fail dmarc=pass"],
+      "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass; spf=fail; dmarc=pass"],
     };
     render({
       message: message as MessageReaderProps["message"],
@@ -2271,7 +2271,7 @@ describe("MessageReader — details beside", () => {
       ...signed,
       message: {
         ...baseMessage,
-        "header:Authentication-Results:asText:all": ["mx.solace.test; spf=pass; dkim=pass; dmarc=pass"],
+        "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=example.com; spf=pass; dmarc=pass header.from=example.com policy.dmarc=reject"],
       } as MessageReaderProps["message"],
     });
     expect(details().textContent).toContain("PGP verified");
@@ -2286,7 +2286,7 @@ describe("MessageReader — details beside", () => {
     render({
       message: {
         ...baseMessage,
-        "header:Authentication-Results:asText:all": ["mx.solace.test; dkim=pass; spf=pass; dmarc=pass"],
+        "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=example.com; spf=pass; dmarc=pass header.from=example.com policy.dmarc=reject"],
       } as MessageReaderProps["message"],
       readState: "decrypted",
       signatureVerificationState: "not_signed",
@@ -2303,11 +2303,19 @@ describe("MessageReader — details beside", () => {
     }
   });
 
+  it("shows dashed lines, comments and links of a mail as they were sent", () => {
+    render({ decryptedHtml: '<p>Above ------------ below</p><a href="https://example.com/a-----------b">Join with Google Meet: room</a><!------------ x --><p>End</p>' });
+    const text = container.querySelector("iframe")?.getAttribute("srcdoc") ?? "";
+    expect(text).toContain("Above ------------ below");
+    expect(text).toContain("Join with Google Meet: room");
+    expect(text).toContain("End");
+  });
+
   it("keeps tracker, image and unsubscribe controls accessible outside the message", () => {
     render({
       message: {
         ...baseMessage,
-        "header:Authentication-Results:asText:all": ["mx.solace.test; dkim=pass header.d=example.com"],
+        "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=example.com"],
         "header:List-Unsubscribe:asURLs": ["https://example.com/leave"],
       } as MessageReaderProps["message"],
       onUnsubscribe: jest.fn(),
@@ -2465,7 +2473,7 @@ describe("MessageReader — unsubscribe", () => {
   const listMessage = {
     ...baseMessage,
     to: [{ email: "bob@example.com" }],
-    "header:Authentication-Results:asText:all": ["mx.solace.test; dkim=pass header.d=news.example"],
+    "header:Authentication-Results:asRaw:all": ["mx.solace.test; dkim=pass header.d=news.example"],
     "header:List-Unsubscribe:asURLs": ["mailto:leave@news.example", "https://news.example/u"],
   };
   const findButton = (text: string) =>
@@ -2515,7 +2523,7 @@ describe("MessageReader — unsubscribe", () => {
     expect(findButton("Unsubscribe")).toBeUndefined();
 
     render({
-      message: { ...listMessage, id: "msg-2", "header:Authentication-Results:asText:all": ["mx; dkim=fail"] } as any,
+      message: { ...listMessage, id: "msg-2", "header:Authentication-Results:asRaw:all": ["mx; dkim=fail"] } as any,
       onUnsubscribe: jest.fn(),
     });
     expect(container.textContent).not.toContain("Unsubscribe");
