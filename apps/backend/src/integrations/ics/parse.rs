@@ -150,7 +150,12 @@ pub fn parse(content: &str, user_timezone: &str) -> ParseResult {
             continue;
         }
         let overrides = match event.get("recurrences") {
-            Some(Val::Obj(recurrences)) => recurrences.values().filter_map(Val::as_obj).collect(),
+            Some(Val::Obj(recurrences)) => {
+                if recurrences.get(reader::UNREADABLE_OVERRIDE).is_some() {
+                    result.unreadable.insert(text_value(event.get("uid")));
+                }
+                recurrences.values().filter_map(Val::as_obj).collect()
+            }
             _ => Vec::new(),
         };
         for candidate in std::iter::once(event).chain(overrides) {
@@ -1053,6 +1058,18 @@ mod tests {
                 "DTSTART:20240101T080000Z",
                 "SUMMARY:Without a UID",
                 "END:VEVENT",
+                "BEGIN:VEVENT",
+                "UID:series",
+                "DTSTART:20240101T080000Z",
+                "SUMMARY:Series",
+                "RRULE:FREQ=DAILY",
+                "END:VEVENT",
+                "BEGIN:VEVENT",
+                "UID:series",
+                "RECURRENCE-ID:soon",
+                "DTSTART:20240102T090000Z",
+                "SUMMARY:Moved",
+                "END:VEVENT",
             ]),
             "UTC",
         );
@@ -1063,11 +1080,15 @@ mod tests {
             .collect();
         assert_eq!(
             titles,
-            [("missing", "Untitled event"), ("blank", "Untitled event")]
+            [
+                ("missing", "Untitled event"),
+                ("blank", "Untitled event"),
+                ("series", "Series")
+            ]
         );
         assert_eq!(
             result.unreadable,
-            HashSet::from([None, Some("undated".to_owned())])
+            HashSet::from([None, Some("undated".to_owned()), Some("series".to_owned())])
         );
         assert!(result.calendar && result.errors.is_empty());
     }

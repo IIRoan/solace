@@ -10,6 +10,7 @@ use regex_lite::Regex;
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use reqwest::{Method, StatusCode};
 use resvg::usvg::roxmltree::{Document, Node};
+use sha2::{Digest, Sha256};
 use solace_api_types::lists::{ListKind, ListLinkPreview, ListLinkSource, ListSearchResult};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
@@ -30,10 +31,8 @@ const POOL: usize = 3 * LOOKUP_MAX;
 const RESULTS_MAX: usize = 6;
 /// A short word matches thousands of games, and twenty games' details carry every edition's name.
 const XML_BYTES: usize = 4 << 20;
-/// Every account shares one token, so requests start one after another, at least this far apart.
+/// Every account shares one token, so this process starts requests one after another, at least this far apart.
 const REQUEST_GAP: Duration = Duration::from_secs(1);
-/// Shorter than the clients' ten seconds, which they read as Solace being unreachable.
-const SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
 const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const CACHE_BYTES: usize = 2 << 20;
 /// More than a game's title, description and links take.
@@ -48,7 +47,7 @@ pub struct Bgg {
     api_url: String,
     /// When the last request started; held while one runs, so only one ever does.
     turn: Mutex<Option<Instant>>,
-    /// Answers in memory only: a search's games under its lowercase text, one game under its id.
+    /// Answers in memory only: a search's games under a digest of its text, one game under its id.
     searches: TtlCache<Vec<Game>>,
     games: TtlCache<Game>,
 }
@@ -134,7 +133,7 @@ impl Bgg {
         }
         if !missing.is_empty() {
             let path = format!("thing?stats=1&id={}", missing.join(","));
-            for game in read_games(&self.get(fetch, &path).await?) {
+            for game in read_games(&self.get(fetch, &path).await?)? {
                 self.games
                     .insert(game.id.to_string(), GAME_BYTES, game.clone());
                 games.push(game);
@@ -146,17 +145,16 @@ impl Bgg {
     async fn names(&self, fetch: &SafeFetch, kind: &str, keyword: &str) -> Option<Vec<Name>> {
         let term = utf8_percent_encode(keyword, NON_ALPHANUMERIC);
         let path = format!("search?type={kind}&query={term}");
-        self.get(fetch, &path).await.as_deref().map(read_names)
+        read_names(&self.get(fetch, &path).await?)
     }
 
-    /// Games matching `keyword`: exact names first, then titles holding it before games only another edition's name matched, each the most rated first; `None` when BoardGameGeek did not answer in time.
+    /// Games matching `keyword`: exact names first, then titles holding it before games only another edition's name matched, each the most rated first; `None` when BoardGameGeek did not answer.
     pub async fn search(&self, fetch: &SafeFetch, keyword: &str) -> Option<Vec<Game>> {
-        let key = keyword.to_lowercase();
+        let key = search_key(keyword);
         if let Some(games) = self.searches.get(&key) {
             return Some(games);
         }
-        let search = self.look_up(fetch, keyword);
-        let games = tokio::time::timeout(SEARCH_TIMEOUT, search).await.ok()??;
+        let games = self.look_up(fetch, keyword).await?;
         let weight = key.len() + GAME_BYTES * games.len();
         self.searches.insert(key, weight, games.clone());
         Some(games)
@@ -201,22 +199,32 @@ struct Name {
     plain: String,
 }
 
-fn read_names(xml: &str) -> Vec<Name> {
-    let Ok(document) = Document::parse(xml) else {
-        return Vec::new();
-    };
-    let items = document.root_element().children();
-    items
-        .filter(|node| node.has_tag_name("item"))
-        .filter_map(|item| {
-            let name = child(item, "name")?;
-            Some(Name {
-                id: item.attribute("id")?.parse().ok()?,
-                primary: name.attribute("type") == Some("primary"),
-                plain: plain(name.attribute("value")?),
-            })
+/// People also type ideas of their own into the search, so memory holds no readable copy of it.
+fn search_key(keyword: &str) -> String {
+    hex::encode(Sha256::digest(keyword.to_lowercase()))
+}
+
+/// `None` for an answer that is no list, such as an error page.
+fn read_items<T>(xml: &str, read: impl Fn(Node<'_, '_>) -> Option<T>) -> Option<Vec<T>> {
+    let document = Document::parse(xml).ok()?;
+    let root = document.root_element();
+    root.has_tag_name("items").then(|| {
+        root.children()
+            .filter(|node| node.has_tag_name("item"))
+            .filter_map(read)
+            .collect()
+    })
+}
+
+fn read_names(xml: &str) -> Option<Vec<Name>> {
+    read_items(xml, |item| {
+        let name = child(item, "name")?;
+        Some(Name {
+            id: item.attribute("id")?.parse().ok()?,
+            primary: name.attribute("type") == Some("primary"),
+            plain: plain(name.attribute("value")?),
         })
-        .collect()
+    })
 }
 
 /// The ids worth looking up, and whether one of the game's names is exactly `wanted`: exact names, then titles, those starting with it and shorter ones first.
@@ -260,15 +268,8 @@ fn link(item: Node<'_, '_>, tag: &str) -> Option<String> {
     url.starts_with("https://").then(|| url.to_owned())
 }
 
-fn read_games(xml: &str) -> Vec<Game> {
-    let Ok(document) = Document::parse(xml) else {
-        return Vec::new();
-    };
-    let items = document.root_element().children();
-    items
-        .filter(|node| node.has_tag_name("item"))
-        .filter_map(read_game)
-        .collect()
+fn read_games(xml: &str) -> Option<Vec<Game>> {
+    read_items(xml, read_game)
 }
 
 fn read_game(item: Node<'_, '_>) -> Option<Game> {
@@ -437,7 +438,8 @@ mod tests {
 
     #[test]
     fn a_game_page_becomes_a_play_idea_with_its_players_time_and_score() {
-        let mut games = read_games(&items(&[thing(7, "boardgame", "Example Habitat", 900)]));
+        let mut games =
+            read_games(&items(&[thing(7, "boardgame", "Example Habitat", 900)])).unwrap();
         let (preview, cover) = link_preview(games.remove(0));
         assert_eq!(preview.url, "https://boardgamegeek.com/boardgame/7");
         assert_eq!(
@@ -463,7 +465,7 @@ mod tests {
             <image>http://images.example.com/insecure.jpg</image><description/>
             <yearpublished value="0"/><minplayers value="0"/><maxplayers value="0"/><playingtime value="0"/><minage value="0"/>
             <statistics page="1"><ratings><usersrated value="0"/><average value="0"/></ratings></statistics></item>"#;
-        let mut games = read_games(&items(&[bare.into()]));
+        let mut games = read_games(&items(&[bare.into()])).unwrap();
         let (preview, cover) = link_preview(games.remove(0));
         assert_eq!(
             (preview.year, preview.score, preview.runtime_minutes),
@@ -503,9 +505,10 @@ mod tests {
     fn hostile_or_broken_xml_is_no_game() {
         let bomb = r#"<!DOCTYPE items [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><items><item type="boardgame" id="1"><name type="primary" value="&b;"/></item></items>"#;
         for xml in [bomb, "<items><item", "", "<html>Just a moment</html>"] {
-            assert!(read_games(xml).is_empty());
-            assert!(read_names(xml).is_empty());
+            assert_eq!(read_games(xml), None);
+            assert!(read_names(xml).is_none());
         }
+        assert_eq!(read_games(r#"<items total="0"/>"#), Some(Vec::new()));
     }
 
     #[test]
@@ -526,7 +529,7 @@ mod tests {
 
     #[test]
     fn the_closest_names_are_looked_up_once_each_without_expansions() {
-        let names = |rows: &[String]| read_names(&items(rows));
+        let names = |rows: &[String]| read_names(&items(rows)).unwrap();
         let mut rows: Vec<String> = (100..200)
             .map(|id| found(id, &format!("The Long Example Saga {id}")))
             .collect();
@@ -600,6 +603,8 @@ mod tests {
         );
         let ids: Vec<u32> = games.iter().map(|game| game.id).collect();
         assert_eq!(ids, [4, 2, 1, 5]);
+        assert_eq!(bgg.searches.get("example & co"), None, "no readable text");
+        assert!(bgg.searches.get(&search_key("Example & Co")).is_some());
         let (row, cover) = search_result(games.into_iter().next().unwrap());
         assert_eq!(
             (row.site.as_str(), row.title.as_str(), row.url.as_str()),
@@ -643,7 +648,7 @@ mod tests {
         }
         assert_eq!(asked.load(Ordering::SeqCst), 1);
         assert_eq!(bgg.games(&fetch, &[7, 8]).await, None);
-        bgg.searches.insert("example".into(), 1, Vec::new());
+        bgg.searches.insert(search_key("example"), 1, Vec::new());
         assert_eq!(bgg.search(&fetch, "Example").await, Some(Vec::new()));
         assert_eq!(asked.load(Ordering::SeqCst), 2);
     }
