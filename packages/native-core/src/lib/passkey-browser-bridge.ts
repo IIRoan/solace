@@ -35,7 +35,6 @@ interface BrowserPasskeyDependencies {
 const PASSKEY_BRIDGE_PATH = "/passkey/native";
 const PASSKEY_TOKEN_QUERY_PARAM = "oneTimeToken";
 const PASSKEY_REGISTERED_QUERY_PARAM = "passkeyRegistered";
-const PASSKEY_VERIFIED_QUERY_PARAM = "passkeyVerified";
 const PASSKEY_ERROR_QUERY_PARAM = "error";
 const PASSKEY_BRIDGE_ACCOUNT_PATH = "/passkey-bridge/account";
 const PASSKEY_BRIDGE_COMPLETE_STEP_UP_PATH = "/passkey-bridge/complete-step-up";
@@ -103,7 +102,6 @@ export function buildPasskeyBridgeUrl(options: {
 export function parsePasskeyBridgeCallback(urlString: string): {
   oneTimeToken: string | null;
   passkeyRegistered: boolean;
-  passkeyVerified: boolean;
   error: string | null;
 } {
   const url = new URL(urlString);
@@ -112,126 +110,85 @@ export function parsePasskeyBridgeCallback(urlString: string): {
     oneTimeToken: url.searchParams.get(PASSKEY_TOKEN_QUERY_PARAM),
     passkeyRegistered:
       url.searchParams.get(PASSKEY_REGISTERED_QUERY_PARAM) === "1",
-    passkeyVerified:
-      url.searchParams.get(PASSKEY_VERIFIED_QUERY_PARAM) === "1",
     error: url.searchParams.get(PASSKEY_ERROR_QUERY_PARAM),
   };
 }
 
-export async function signInWithBrowserPasskey(
-  client: PasskeyRouteClient,
-  dependencies = getDefaultDependencies(),
-): Promise<unknown> {
-  if (!isPasskeyBridgeOriginSecure(dependencies.appBaseUrl)) {
-    const message = getInsecurePasskeyBridgeMessage(dependencies.appBaseUrl);
-    log.error("Refusing insecure passkey sign-in bridge");
-    throw new Error(message);
-  }
-
-  const bridgeToken = await generateOneTimeToken(
-    client,
-    "Unable to start passkey verification.",
-  );
-  const accountId = await bridgeAccountId(client, bridgeToken);
-  const callbackUrl = dependencies.createCallbackUrl(AUTH_SIGN_IN_ROUTE);
-  const startUrl = buildPasskeyBridgeUrl({
-    appBaseUrl: dependencies.appBaseUrl,
-    mode: "sign-in",
-    callbackUrl,
-    bridgeToken,
-  });
-
-  log.info("Starting browser passkey verification");
-
-  const resultUrl = await resolveAuthSessionCallback(
-    {
-      startUrl,
-      callbackUrl,
-      cancelMessage: "Passkey verification was cancelled.",
-    },
-    dependencies,
-  );
-  const parsed = parsePasskeyBridgeCallback(resultUrl);
-
-  log.info("Received browser passkey callback", {
-    hasOneTimeToken: Boolean(parsed.oneTimeToken),
-    passkeyVerified: parsed.passkeyVerified,
-    hasError: Boolean(parsed.error),
-  });
-
-  if (parsed.error) {
-    log.error("Browser passkey verification returned error");
-    throw new Error(parsed.error);
-  }
-
-  if (!parsed.oneTimeToken) {
-    throw new Error(
-      "Passkey verification did not finish correctly. Please try again.",
-    );
-  }
-
-  const session = await takeBrowserSession(client, parsed.oneTimeToken, accountId);
-  log.ok("Browser passkey verification completed");
-  return session;
-}
-
 /** Resolves to the account whose new passkey-verified session replaced the app's own. */
-export async function registerBrowserPasskey(
+async function runBrowserPasskey(
   client: PasskeyRouteClient,
-  passkeyName: string,
-  dependencies = getDefaultDependencies(),
+  request: { mode: BrowserPasskeyMode; route: string; subject: string; passkeyName?: string },
+  dependencies: BrowserPasskeyDependencies,
 ): Promise<unknown> {
+  const { mode, route, subject, passkeyName } = request;
   if (!isPasskeyBridgeOriginSecure(dependencies.appBaseUrl)) {
-    const message = getInsecurePasskeyBridgeMessage(dependencies.appBaseUrl);
-    log.error("Refusing insecure passkey registration bridge");
-    throw new Error(message);
+    log.error("Refusing insecure passkey bridge", { mode });
+    throw new Error(getInsecurePasskeyBridgeMessage(dependencies.appBaseUrl));
   }
 
   const bridgeToken = await generateOneTimeToken(
     client,
-    "Unable to start passkey setup.",
+    `Unable to start ${subject.toLowerCase()}.`,
   );
   const accountId = await bridgeAccountId(client, bridgeToken);
-  const callbackUrl = dependencies.createCallbackUrl(SETTINGS_ROUTE);
+  const callbackUrl = dependencies.createCallbackUrl(route);
   const startUrl = buildPasskeyBridgeUrl({
     appBaseUrl: dependencies.appBaseUrl,
-    mode: "register",
+    mode,
     callbackUrl,
     bridgeToken,
     passkeyName,
   });
 
-  log.info("Starting browser passkey registration");
+  log.info("Starting browser passkey bridge", { mode });
 
   const resultUrl = await resolveAuthSessionCallback(
-    {
-      startUrl,
-      callbackUrl,
-      cancelMessage: "Passkey setup was cancelled.",
-    },
+    { startUrl, callbackUrl, cancelMessage: `${subject} was cancelled.` },
     dependencies,
   );
   const parsed = parsePasskeyBridgeCallback(resultUrl);
 
-  log.info("Received browser passkey registration callback", {
-    passkeyRegistered: parsed.passkeyRegistered,
+  log.info("Received browser passkey callback", {
+    mode,
+    hasOneTimeToken: Boolean(parsed.oneTimeToken),
     hasError: Boolean(parsed.error),
   });
 
   if (parsed.error) {
-    log.error("Browser passkey registration returned error");
+    log.error("Browser passkey bridge returned error", { mode });
     throw new Error(parsed.error);
   }
 
-  if (!parsed.passkeyRegistered || !parsed.oneTimeToken) {
-    throw new Error(
-      "Passkey setup did not finish correctly. Please try again.",
-    );
+  if (!parsed.oneTimeToken || (mode === "register" && !parsed.passkeyRegistered)) {
+    throw new Error(`${subject} did not finish correctly. Please try again.`);
   }
 
   const session = await takeBrowserSession(client, parsed.oneTimeToken, accountId);
-  log.ok("Browser passkey registration completed");
+  log.ok("Browser passkey bridge completed", { mode });
   return session;
+}
+
+export function signInWithBrowserPasskey(
+  client: PasskeyRouteClient,
+  dependencies = getDefaultDependencies(),
+): Promise<unknown> {
+  return runBrowserPasskey(
+    client,
+    { mode: "sign-in", route: AUTH_SIGN_IN_ROUTE, subject: "Passkey verification" },
+    dependencies,
+  );
+}
+
+export function registerBrowserPasskey(
+  client: PasskeyRouteClient,
+  passkeyName: string,
+  dependencies = getDefaultDependencies(),
+): Promise<unknown> {
+  return runBrowserPasskey(
+    client,
+    { mode: "register", route: SETTINGS_ROUTE, subject: "Passkey setup", passkeyName },
+    dependencies,
+  );
 }
 
 function getDefaultDependencies(): BrowserPasskeyDependencies {

@@ -36,25 +36,27 @@ jest.mock("./use-mailbox-page-prefetch", () => ({ useMailboxPagePrefetch: (...ar
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock("./use-mail-reader-prefetch", () => ({ useMailReaderPrefetch: () => ({}) }));
 
+const params: Parameters<typeof useMailboxThreadRows>[0] = {
+  runtime: undefined,
+  mailboxId: "inbox",
+  searchActive: false,
+  searchRevision: 0,
+  searchMessages: [],
+  searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
+  listFilters: DEFAULT_MAIL_LIST_FILTERS,
+  listFilterActive: false,
+  timezone: "UTC",
+  dayKey: "2026-03-28",
+  refetchRuntime: async () => undefined,
+};
+
 it("keeps grouped rows stable until the day filter changes", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
   const changed = jest.fn();
-  const params: Parameters<typeof useMailboxThreadRows>[0] = {
-    runtime: undefined,
-    mailboxId: "inbox",
-    searchActive: false,
-    searchRevision: 0,
-    searchMessages: [],
-    searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
-    listFilters: { ...DEFAULT_MAIL_LIST_FILTERS, age: "today" },
-    listFilterActive: true,
-    timezone: "UTC",
-    dayKey: "2026-03-28",
-    refetchRuntime: async () => undefined,
-  };
+  const today = { ...DEFAULT_MAIL_LIST_FILTERS, age: "today" as const };
   function Rows({ day }: { day: string }) {
-    const { threadRows } = useMailboxThreadRows({ ...params, dayKey: day });
+    const { threadRows } = useMailboxThreadRows({ ...params, listFilters: today, listFilterActive: true, dayKey: day });
     useEffect(() => changed(threadRows.length), [threadRows]);
     return null;
   }
@@ -75,19 +77,7 @@ it("calls a mailbox failed only while it has nothing to show", async () => {
   const refetch = jest.fn();
   let state: ReturnType<typeof useMailboxThreadRows> | undefined;
   function Rows() {
-    const rows = useMailboxThreadRows({
-      runtime: undefined,
-      mailboxId: "inbox",
-      searchActive: false,
-      searchRevision: 0,
-      searchMessages: [],
-      searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
-      listFilters: DEFAULT_MAIL_LIST_FILTERS,
-      listFilterActive: false,
-      timezone: "UTC",
-      dayKey: "2026-03-28",
-      refetchRuntime: async () => undefined,
-    });
+    const rows = useMailboxThreadRows(params);
     useEffect(() => { state = rows; });
     return null;
   }
@@ -113,17 +103,10 @@ it("pages the folder and each search in it as lists of their own", async () => {
   const root = createRoot(document.createElement("div"));
   function Rows({ searchRevision }: { searchRevision: number }) {
     useMailboxThreadRows({
-      runtime: undefined,
-      mailboxId: "inbox",
+      ...params,
       searchActive: searchRevision > 0,
       searchRevision,
-      searchMessages: [],
-      searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
-      listFilters: DEFAULT_MAIL_LIST_FILTERS,
       listFilterActive: searchRevision > 0,
-      timezone: "UTC",
-      dayKey: "2026-03-28",
-      refetchRuntime: async () => undefined,
     });
     return null;
   }
@@ -146,17 +129,10 @@ it("drops encrypted mail from the attachment filter once it was read to hold no 
   let shown: string[] = [];
   function Rows() {
     const { threadRows } = useMailboxThreadRows({
+      ...params,
       runtime: {} as Parameters<typeof useMailboxThreadRows>[0]["runtime"],
-      mailboxId: "inbox",
-      searchActive: false,
-      searchRevision: 0,
-      searchMessages: [],
-      searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
       listFilters: { ...DEFAULT_MAIL_LIST_FILTERS, attachments: true },
       listFilterActive: true,
-      timezone: "UTC",
-      dayKey: "2026-03-28",
-      refetchRuntime: async () => undefined,
     });
     useEffect(() => { shown = threadRows.map((row) => row.latestMessage.id); });
     return null;
@@ -200,17 +176,10 @@ it("reads on while the attachment filter shows no mail, until it offers to searc
   mockPagePrefetch.mockImplementation(jest.requireActual("./use-mailbox-page-prefetch").useMailboxPagePrefetch);
   function Rows() {
     const rows = useMailboxThreadRows({
+      ...params,
       runtime: {} as Parameters<typeof useMailboxThreadRows>[0]["runtime"],
-      mailboxId: "inbox",
-      searchActive: false,
-      searchRevision: 0,
-      searchMessages: [],
-      searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
       listFilters: { ...DEFAULT_MAIL_LIST_FILTERS, attachments: true },
       listFilterActive: true,
-      timezone: "UTC",
-      dayKey: "2026-03-28",
-      refetchRuntime: async () => undefined,
     });
     useEffect(() => { state = rows; });
     return null;

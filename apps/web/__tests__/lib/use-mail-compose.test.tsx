@@ -549,7 +549,7 @@ describe("useMailCompose", () => {
     expect(closeActions.discardDraft.mock.calls).toEqual([["draft-5"]]);
     expect(getMailComposeBridge()?.getDraftIdRef()).toBeNull();
 
-    await act(async () => { getMailComposeBridge()?.openDraftEditor({ id: "draft-6", subject: "Kept" }, { plaintext: "Hi", html: "" }); });
+    await act(async () => { getMailComposeBridge()?.seedDraft({ id: "draft-6", subject: "Kept" }, { plaintext: "Hi", html: "" }); });
     expect(latest!.composeSubject).toBe("Kept");
     await act(async () => { latest!.clearCompose(); });
     expect(closeActions.discardDraft).toHaveBeenCalledTimes(1);

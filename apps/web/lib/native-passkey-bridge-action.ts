@@ -3,7 +3,6 @@ import { authClient, signInWithBridgePasskey } from "@/lib/auth-client";
 import {
   buildNativePasskeyCallbackURL,
   getNativePasskeyBridgeError,
-  getPasskeyBridgeFreshenRequest,
   getWebAuthnSupportError,
   isPasskeyAuthCancelled,
   type NativePasskeyBridgeMode,
@@ -46,7 +45,7 @@ export async function fetchBridgeAccount(token: string) {
 /** Hands this browser's new session back to the app that opened the page. */
 async function handSessionToApp(
   callbackURL: string,
-  outcome: { passkeyRegistered: true } | { passkeyVerified: true },
+  outcome?: { passkeyRegistered: true },
 ): Promise<NativePasskeyBridgeActionResult> {
   const { data, error } = (await authClient.$fetch("/one-time-token/generate", {
     method: "GET",
@@ -151,16 +150,8 @@ async function runBridge(
         };
       }
 
-      const freshenRequest = getPasskeyBridgeFreshenRequest("register");
-      if (!freshenRequest) {
-        return {
-          status: "error",
-          message: "Unable to start passkey setup.",
-        };
-      }
-
-      const freshenedSession = (await authClient.$fetch(freshenRequest.path, {
-        method: freshenRequest.method,
+      const freshenedSession = (await authClient.$fetch("/passkey-bridge/freshen-session", {
+        method: "POST",
         body: {},
         throw: false,
       })) as AuthClientFetchResult;
@@ -210,7 +201,7 @@ async function runBridge(
       return { status: "error", message: input.failureMessage };
     }
 
-    return handSessionToApp(input.callbackURL, { passkeyVerified: true });
+    return handSessionToApp(input.callbackURL);
   } catch (caughtError) {
     return resolvePasskeyClientError(caughtError, input);
   }

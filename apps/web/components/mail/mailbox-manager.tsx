@@ -283,13 +283,11 @@ function MailboxForm({
             disabled={saving}
             onClick={() =>
               confirmActionToast({
-                id: `confirm-delete-mailbox-${initialName}`,
                 title: `Delete “${initialName}”?`,
                 description:
                   "All messages in it are permanently deleted. You can’t undo this.",
                 confirmLabel: "Delete mailbox",
                 cancelLabel: "Keep mailbox",
-                destructive: true,
                 onConfirm: () =>
                   run(
                     onDelete,

@@ -121,7 +121,6 @@ describe("LabelManager", () => {
         title: "Delete “Work”?",
         confirmLabel: "Delete label",
         cancelLabel: "Keep label",
-        destructive: true,
       }),
     );
 

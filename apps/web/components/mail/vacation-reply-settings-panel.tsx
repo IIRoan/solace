@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId } from "react";
+import { useVacationReplyForm } from "@workspace/calendar-client/use-vacation-reply-form";
 import {
   mailErrorMessage,
   VACATION_REPLY_DESCRIPTION,
@@ -8,9 +9,7 @@ import {
   VACATION_REPLY_SERVER_NOTICE,
   VACATION_REPLY_UNAVAILABLE,
   VACATION_SUBJECT_MAX_CHARS,
-  vacationFormToUpdate,
   vacationResponseToForm,
-  validateVacationForm,
   type MailVacationForm,
   type VacationResponseUpdate,
 } from "@workspace/calendar-core";
@@ -87,32 +86,21 @@ function VacationReplyForm({
   onSave: (update: VacationResponseUpdate) => Promise<void>;
 }) {
   const id = useId();
-  const [edits, setEdits] = useState<Partial<MailVacationForm>>({});
-  // A later read of the stored reply fills in only the fields the user has not touched.
-  const form = { ...stored, ...edits };
-  const [submitted, setSubmitted] = useState(false);
-  const error = submitted ? validateVacationForm(form) : null;
+  const { form, error, patch, save } = useVacationReplyForm(stored, timezone, onSave);
   const errorId = `${id}-error`;
-  const patch = (next: Partial<MailVacationForm>) =>
-    setEdits((current) => ({ ...current, ...next }));
   const fieldError = (field: keyof MailVacationForm) =>
     error?.field === field
       ? { "aria-invalid": true, "aria-describedby": errorId }
       : {};
 
-  const save = () => {
-    setSubmitted(true);
-    if (validateVacationForm(form)) return;
-    onSave(vacationFormToUpdate(form, timezone)).then(
-      () => {
-        // Unless something was typed since, the form follows the stored reply again.
-        setEdits((current) => (current === edits ? {} : current));
-        toast.success("Auto-reply saved.");
+  const submit = () =>
+    save().then(
+      (saved) => {
+        if (saved) toast.success("Auto-reply saved.");
       },
       (saveError: unknown) =>
         toast.error(mailErrorMessage(saveError, "Couldn't save the auto-reply.")),
     );
-  };
 
   return (
     <>
@@ -179,7 +167,7 @@ function VacationReplyForm({
         </p>
       ) : null}
       <PaletteFormActions>
-        <PaletteButton variant="primary" loading={saving} onClick={save}>
+        <PaletteButton variant="primary" loading={saving} onClick={submit}>
           Save
         </PaletteButton>
       </PaletteFormActions>

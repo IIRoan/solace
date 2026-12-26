@@ -64,12 +64,7 @@ function readAuthClauses(header: string): AuthClause[] {
   });
 }
 
-const AUTH_STATUSES: Partial<Record<string, MailAuthStatus>> = {
-  pass: "pass",
-  fail: "fail",
-  temperror: "temperror",
-  permerror: "permerror",
-};
+const AUTH_STATUSES = ["pass", "fail", "temperror", "permerror"] as const;
 
 export function parseAuthResults(header: string | null | undefined): MailAuthResult {
   const clauses = readAuthClauses(header ?? "");
@@ -78,7 +73,8 @@ export function parseAuthResults(header: string | null | undefined): MailAuthRes
   const dkim = checks("dkim");
   // The server writes one DMARC result, so with several none can be told to be its own.
   const [dmarc, ...others] = checks("dmarc");
-  const status = (clause: AuthClause | undefined) => AUTH_STATUSES[clause?.result ?? ""] ?? "none";
+  const status = (clause: AuthClause | undefined) =>
+    AUTH_STATUSES.find((known) => known === clause?.result) ?? "none";
   return {
     spf: spf?.result === "softfail" || spf?.result === "neutral" ? "fail" : status(spf),
     dkim: status(dkim.find(({ result }) => result !== "neutral") ?? dkim[0]),

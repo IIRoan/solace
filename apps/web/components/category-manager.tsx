@@ -383,13 +383,11 @@ function CategoryEditForm({
             variant="destructive"
             onClick={() =>
               confirmActionToast({
-                id: `confirm-delete-category-${category.id}`,
                 title: `Delete “${category.name}”?`,
                 description: usage
                   ? `${usage} will keep their details but lose this category.`
                   : "This category is not used by any events.",
                 confirmLabel: `Delete ${category.name}`,
-                destructive: true,
                 // The optimistic removal unmounts this category, so leave the view right away.
                 onConfirm: () => {
                   deleteCategory.mutate(category.id);
