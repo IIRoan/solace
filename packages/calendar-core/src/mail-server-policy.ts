@@ -25,7 +25,6 @@ export const DEFAULT_JMAP_QUERY_MAX_RESULTS = 5000;
 export const DEFAULT_JMAP_MAX_METHOD_CALLS = 16;
 export const DEFAULT_JMAP_MAX_CONCURRENT_UPLOADS = 4;
 export const DEFAULT_JMAP_MAX_REQUEST_SIZE_BYTES = 10_000_000;
-export const DEFAULT_JMAP_UPLOAD_TTL_MS = 60 * 60_000;
 
 export const REQUIRED_DEFAULT_FOLDER_ROLES = [
   "inbox",
@@ -51,7 +50,6 @@ export const STALWART_JMAP_POLICY_PROPERTIES = [
   "maxMethodCalls",
   "maxConcurrentUploads",
   "maxRequestSize",
-  "uploadTtl",
 ] as const;
 
 export type MailDefaultFolderConfig = {
@@ -75,7 +73,6 @@ export type MailServerPolicyConfig = {
   maxMethodCalls?: number;
   maxConcurrentUploads?: number;
   maxRequestSizeBytes?: number;
-  uploadTtlMs?: number;
 };
 
 export type StalwartEmailPolicySource = {
@@ -95,7 +92,6 @@ export type StalwartJmapPolicySource = {
   maxMethodCalls?: unknown;
   maxConcurrentUploads?: unknown;
   maxRequestSize?: unknown;
-  uploadTtl?: unknown;
 };
 
 export type MailServerPolicy = {
@@ -110,7 +106,6 @@ export type MailServerPolicy = {
   maxMethodCalls: number;
   maxConcurrentUploads: number;
   maxRequestSizeBytes: number;
-  uploadTtlMs: number;
   maxDelayedSendSeconds: number;
 };
 
@@ -122,13 +117,6 @@ export type MailServerPolicySource = MailServerLimitsSource & {
   emailSettings?: StalwartEmailPolicySource | null;
   jmapSettings?: StalwartJmapPolicySource | null;
   configPolicy?: Partial<MailServerPolicyConfig> | null;
-};
-
-const DURATION_UNIT_MS: Record<string, number> = {
-  s: 1_000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
 };
 
 const jmapSessionPolicySchema = {
@@ -149,30 +137,6 @@ function parsePositiveInt(value: unknown): number | null {
     return parsed > 0 ? parsed : null;
   }
   return null;
-}
-
-export function parseStalwartDuration(value: unknown): number | null {
-  if (typeof value === "number" && Number.isInteger(value) && value > 0) {
-    return value;
-  }
-  if (typeof value !== "string") {
-    return null;
-  }
-
-  const trimmed = value.trim().toLowerCase();
-  const match = trimmed.match(/^(\d+(?:\.\d+)?)([smhd])$/);
-  if (!match) {
-    return null;
-  }
-
-  const amount = Number(match[1]);
-  // The [smhd] regex group guarantees the unit key exists and matches.
-  const unit = DURATION_UNIT_MS[match[2]!];
-  if (!unit || !Number.isFinite(amount) || amount <= 0) {
-    return null;
-  }
-
-  return Math.floor(amount * unit);
 }
 
 export function getBuiltinDefaultFolders(): MailDefaultFolderConfig[] {
@@ -336,13 +300,6 @@ export function resolveMailServerPolicy(
         config?.maxRequestSizeBytes,
       ],
       DEFAULT_JMAP_MAX_REQUEST_SIZE_BYTES,
-    ),
-    uploadTtlMs: resolvePositiveInt(
-      [
-        parseStalwartDuration(jmap?.uploadTtl),
-        config?.uploadTtlMs,
-      ],
-      DEFAULT_JMAP_UPLOAD_TTL_MS,
     ),
     maxDelayedSendSeconds: readMaxDelayedSendSeconds(source),
   };

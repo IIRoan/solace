@@ -223,7 +223,10 @@ jest.mock("@/hooks/use-mail-realtime", () => ({
   useMailRealtime: jest.fn(),
 }));
 
-jest.mock("@/lib/mail/mail-sync", () => ({ readMailSync: jest.fn() }));
+jest.mock("@/lib/mail/mail-sync", () => ({
+  ...jest.requireActual<typeof import("@/lib/mail/mail-sync")>("@/lib/mail/mail-sync"),
+  readMailSync: jest.fn(),
+}));
 
 jest.mock("@/lib/mail/mailbox-name-cipher", () => ({
   getMailboxNameCipher: async () => ({ open: async () => "Receipts", seal: async () => "enc1.sealed" }),
@@ -3720,11 +3723,58 @@ describe("MailApp", () => {
         { id: "inbox-1", name: "Inbox", role: "inbox" },
         { id: "receipts", name: "Receipts" },
       ]);
-      mockJmapClient.getMailboxMessages.mockResolvedValueOnce({ messages: [row("mail-3"), row("mail-1")], total: 2, hasMore: false });
+      mockJmapClient.getMailboxMessageFlags.mockResolvedValueOnce({ flags: ["mail-3", "mail-1"].map((id) => ({ id, keywords: {} })), hasMore: false });
       await runSync();
       await waitForExpectation(() => expect(listedIds().sort()).toEqual(["mail-1", "mail-3"]));
       expect(folders()).toContain("Receipts");
       expect(folders()).not.toContain("Junk Mail");
+    });
+
+    it("rechecks every row it holds when it can't tell what changed, not only the first page", async () => {
+      const ids = Array.from({ length: 60 }, (_, index) => `mail-${index + 1}`);
+      await openInbox(ids.map((id) => row(id)));
+      mockReadMailSync.mockResolvedValueOnce({ states: { email: "e9", mailbox: "m9" }, changes: null });
+      const left = ids.filter((id) => id !== "mail-60");
+      mockJmapClient.getMailboxMessageFlags.mockImplementationOnce(async (_session, _mailbox, options) => ({
+        flags: left.slice(0, options?.limit).map((id) => ({ id, keywords: {} })),
+        hasMore: left.length > (options?.limit ?? 0),
+      }));
+      await runSync();
+      expect(mockJmapClient.getMailboxMessageFlags.mock.calls.at(-1)?.[2]).toEqual({ limit: 60 });
+      expect(listedIds()).not.toContain("mail-60");
+    });
+
+    it("keeps its folders and asks again when the folder list came back empty", async () => {
+      await openInbox([row("mail-1")]);
+      mockReadMailSync.mockResolvedValueOnce({ states: { email: "e9", mailbox: "m9" }, changes: null });
+      mockJmapClient.getMailboxes.mockResolvedValueOnce([]);
+      await expect(runSync()).rejects.toThrow("The folder list could not be read.");
+      expect(container.querySelector("nav")?.textContent).toContain("Junk Mail");
+      await runSync();
+      expect(mockReadMailSync.mock.calls.at(-1)?.[2]).toBeNull();
+    });
+
+    it("gives up on a sync that hangs, so the next one runs and the late answer is dropped", async () => {
+      await openInbox([row("mail-1")]);
+      const hung = deferred<ReturnType<typeof synced>>();
+      mockReadMailSync.mockReturnValueOnce(hung.promise).mockResolvedValueOnce(synced([row("mail-2")], [], { email: "e3", mailbox: "m3" }));
+      const limit = new AbortController();
+      const timeout = jest.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
+      const { onChange } = latestRealtimeInput();
+      const first = expect(onChange()).rejects.toThrow("Mail did not answer in time.");
+      await act(async () => undefined);
+      expect(timeout).toHaveBeenLastCalledWith(30_000);
+      const second = onChange();
+      await act(async () => {
+        limit.abort(new Error("Mail did not answer in time."));
+        await first;
+        await second;
+      });
+      timeout.mockRestore();
+      await act(async () => hung.resolve(synced([row("mail-3")], [], { email: "e2", mailbox: "m2" })));
+      expect(listedIds()).toEqual(["mail-1", "mail-2"]);
+      await runSync();
+      expect(mockReadMailSync.mock.calls.at(-1)?.[2]).toEqual({ email: "e3", mailbox: "m3" });
     });
 
     describe("opening drafts", () => {

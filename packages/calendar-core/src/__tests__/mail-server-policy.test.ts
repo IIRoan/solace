@@ -8,7 +8,6 @@ import {
   getBuiltinDefaultFolders,
   getMissingDefaultFolderRoles,
   parseStalwartDefaultFolders,
-  parseStalwartDuration,
   resolveMailServerPolicy,
   resolveMailboxMessagesPageSize,
   resolveMailboxNameDepth,
@@ -22,13 +21,6 @@ import {
   validateOutgoingJmapMessage,
   validateOutgoingMessageSize,
 } from "../../src/mail-server-policy";
-
-describe("parseStalwartDuration", () => {
-  it("parses Stalwart duration strings", () => {
-    expect(parseStalwartDuration("1h")).toBe(3_600_000);
-    expect(parseStalwartDuration("30m")).toBe(1_800_000);
-  });
-});
 
 describe("parseStalwartDefaultFolders", () => {
   it("parses Stalwart default folder map", () => {
@@ -67,7 +59,6 @@ describe("resolveMailServerPolicy", () => {
           maxMethodCalls: 8,
           maxConcurrentUploads: 2,
           maxRequestSize: 5_000_000,
-          uploadTtl: "30m",
         },
       }),
     ).toMatchObject({
@@ -86,7 +77,6 @@ describe("resolveMailServerPolicy", () => {
       maxMethodCalls: 8,
       maxConcurrentUploads: 2,
       maxRequestSizeBytes: 5_000_000,
-      uploadTtlMs: 1_800_000,
     });
   });
 

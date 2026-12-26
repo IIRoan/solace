@@ -251,7 +251,14 @@ pub async fn access_token(State(state): State<AppState>, user: RouteUser) -> Res
                 "Failed to issue mail access token"
             );
             // Clients read 503 as an outage they wait for, and any other refusal as final.
-            if matches!(error, AppError::Upstream { .. } | AppError::Unavailable) {
+            if matches!(
+                error,
+                AppError::Unavailable
+                    | AppError::Upstream {
+                        status: StatusCode::SERVICE_UNAVAILABLE,
+                        ..
+                    }
+            ) {
                 return error.into_response();
             }
             plain_error(

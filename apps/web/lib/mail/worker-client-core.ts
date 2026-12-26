@@ -105,6 +105,7 @@ export class MailCryptoWorkerClient {
 
   /** A crashed worker is replaced with the same vault open; one that crashed while loading it is not tried again. */
   private replaceWorker(worker: Worker, error: Error) {
+    if (this.worker !== worker) return;
     const vault = this.loadedVault;
     this.rejectAllPending(error);
     this.resetWorker(worker);

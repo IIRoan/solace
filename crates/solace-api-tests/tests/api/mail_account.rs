@@ -1717,11 +1717,8 @@ async fn deleting_an_owner_also_removes_activated_mailboxes_missing_from_the_dir
     assert!(stalwart_account(&app, &account).await.is_none());
 }
 
-#[tokio::test]
-async fn a_mail_server_that_cannot_be_reached_is_a_503_for_the_mail_token() {
-    let app =
-        TestApp::spawn_with_config(|config| config.stalwart_base_url = "http://127.0.0.1:9".into())
-            .await;
+/// The mail token answer for a mailbox the directory lists but the mail server does not have.
+async fn token_for_a_missing_mailbox(app: &TestApp, status: u16) -> Value {
     let mut user = app.user().await;
     let (local_part, domain) = user.email.split_once('@').expect("email");
     sqlx::query(
@@ -1729,21 +1726,35 @@ async fn a_mail_server_that_cannot_be_reached_is_a_503_for_the_mail_token() {
          public_key_armored, public_key_fingerprint, created_at, updated_at, user_id) \
          VALUES ($1, $2, $3, $4, $1, 'domain', 'key', 'FINGERPRINT', now(), now(), $5)",
     )
-    .bind(format!("outage-{}", hex(8)))
+    .bind(format!("missing-{}", hex(8)))
     .bind(&user.email)
     .bind(local_part)
     .bind(domain)
     .bind(&user.id)
     .execute(&app.db)
     .await
-    .expect("mailbox on the unreachable server");
-
-    let error: Value = ok(user
+    .expect("directory entry");
+    ok(user
         .get("/api/mail/oauth/access-token")
         .await
-        .expect_status(503)
-        .and_then(|response| response.json()));
+        .expect_status(status)
+        .and_then(|response| response.json()))
+}
+
+#[tokio::test]
+async fn a_mail_server_that_cannot_be_reached_is_a_503_for_the_mail_token() {
+    let app =
+        TestApp::spawn_with_config(|config| config.stalwart_base_url = "http://127.0.0.1:9".into())
+            .await;
+    let error = token_for_a_missing_mailbox(&app, 503).await;
     assert_eq!(error["code"], json!("UPSTREAM_SERVICE"), "{error}");
+}
+
+#[tokio::test]
+async fn a_sign_in_the_mail_server_refuses_is_a_400_for_the_mail_token() {
+    let app = TestApp::spawn().await;
+    let error = token_for_a_missing_mailbox(&app, 400).await;
+    assert_eq!(error["error"], json!("mail_token_error"), "{error}");
 }
 
 #[tokio::test]

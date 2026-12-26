@@ -1127,6 +1127,7 @@ export abstract class JmapMailClient {
     const envelope = await this.call(session, MAIL_CAPABILITIES, [
       [`${kind}/changes`, { accountId, sinceState, maxChanges: 500 }, "c1"],
     ]);
+    assertSuccessfulJmapResponses(envelope, `${kind}/changes`);
     const result = this.getMethodResult<Partial<JmapEmailChanges>>(
       envelope,
       `${kind}/changes`,

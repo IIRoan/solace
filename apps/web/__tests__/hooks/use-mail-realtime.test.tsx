@@ -97,6 +97,25 @@ describe("useMailRealtime", () => {
     expect(MockEventSource.instances).toHaveLength(1);
   });
 
+  it("files invitations from new mail each time it connects", () => {
+    expect(syncAccount).not.toHaveBeenCalled();
+    latestSource().connect();
+    latestSource().fail(0);
+    latestSource().connect();
+    expect(syncAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads mail again each minute while the tab is visible, also after a read that failed", async () => {
+    onChange.mockClear();
+    onChange.mockRejectedValueOnce(new Error("offline"));
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(onChange).toHaveBeenCalledTimes(2);
+    const visibility = jest.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await jest.advanceTimersByTimeAsync(120_000);
+    visibility.mockRestore();
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
   it("opens a stream the server refused again, waiting longer each time until one connects", () => {
     const waitsFor = (ms: number) => {
       const opened = MockEventSource.instances.length;

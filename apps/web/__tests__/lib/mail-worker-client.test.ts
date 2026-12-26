@@ -183,6 +183,7 @@ describe("MailCryptoWorkerClient", () => {
     await rejected;
     expect(client.getVerificationContext()).toBeNull();
     expect(loads(spawnedWorker(1))).toHaveLength(1);
+    spawnedWorker(0).emitError();
     spawnedWorker(1).emitMessage({ requestId: 3, payload: { fingerprint: "ABCD" } });
     await Promise.resolve();
     await Promise.resolve();

@@ -10,6 +10,8 @@ import { parseMailRealtimeEvent } from "@/lib/mail/types";
 
 const log = createLogger("mail-realtime");
 const REOPEN_MS = { first: 5_000, longest: 300_000 };
+/** Catches a change whose signal was lost or whose read failed. */
+const SYNC_INTERVAL_MS = 60_000;
 
 function announceCalendarImport(summary: { eventsCreated: number; eventsUpdated: number; eventsDeleted: number }) {
   const count = summary.eventsCreated + summary.eventsUpdated + summary.eventsDeleted;
@@ -52,6 +54,16 @@ export function useMailRealtime(input: {
       sync();
     };
 
+    // The API files invitations from new mail while it answers this.
+    const fileInvitations = () => {
+      mailDemoApiService
+        .syncAccount(accountId)
+        .then(({ calendarImport }) => {
+          if (!closed) announceCalendarImport(calendarImport);
+        })
+        .catch((error: unknown) => log.warn("Invitation sync failed", error));
+    };
+
     const open = () => {
       window.clearTimeout(reopenTimer);
       if (typeof EventSource !== "function") return;
@@ -59,6 +71,7 @@ export function useMailRealtime(input: {
       source = opened;
       opened.addEventListener("open", () => {
         reopenMs = REOPEN_MS.first;
+        fileInvitations();
         sync();
       });
       opened.addEventListener("mail.changed", handleMailChanged);
@@ -78,15 +91,11 @@ export function useMailRealtime(input: {
       if (document.visibilityState === "visible") catchUp();
     };
 
-    // The API files invitations from new mail while it answers this.
-    mailDemoApiService
-      .syncAccount(accountId)
-      .then(({ calendarImport }) => {
-        if (!closed) announceCalendarImport(calendarImport);
-      })
-      .catch((error: unknown) => log.warn("Invitation sync failed", error));
     sync();
     open();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") sync();
+    }, SYNC_INTERVAL_MS);
     window.addEventListener("online", catchUp);
     document.addEventListener("visibilitychange", catchUpWhenShown);
     const stopRecovery = onServiceRecovered("mail", catchUp);
@@ -94,6 +103,7 @@ export function useMailRealtime(input: {
     return () => {
       closed = true;
       window.clearTimeout(reopenTimer);
+      window.clearInterval(interval);
       window.removeEventListener("online", catchUp);
       document.removeEventListener("visibilitychange", catchUpWhenShown);
       stopRecovery();

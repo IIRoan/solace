@@ -1785,3 +1785,16 @@ it("keeps the byte offset and validator across an OAuth refresh", async () => {
     Range: "bytes=3-5",
   });
 });
+
+it("names the reason when the server can't tell what changed since a state", async () => {
+  const client = new StalwartJmapClient({
+    baseUrl: "https://mail.example.com",
+    accessToken: "synthetic",
+    fetcher: async () => Response.json({ methodResponses: [["error", { type: "cannotCalculateChanges" }, "c1"]] }),
+  });
+  await expect(client.getChanges({
+    apiUrl: "https://mail.example.com/jmap/",
+    accounts: { n: {} },
+    primaryAccounts: { "urn:ietf:params:jmap:mail": "n" },
+  }, "Email", "old")).rejects.toMatchObject({ type: "cannotCalculateChanges" });
+});

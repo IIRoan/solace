@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
 import { describe, expect, it, jest } from "@jest/globals";
+import { MailServerError } from "@workspace/calendar-core";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 import { readMailSync } from "@/lib/mail/mail-sync";
 import type { JmapEmailChanges, JmapSession } from "@/lib/mail/types";
@@ -44,7 +45,7 @@ describe("readMailSync", () => {
 
   it.each([
     ["it has no state yet", null, () => page({})],
-    ["the server can't tell from that state", since, () => { throw new Error("cannotCalculateChanges"); }],
+    ["the server can't tell from that state", since, () => { throw new MailServerError("Too old", "cannotCalculateChanges"); }],
     ["there are too many pages", since, (_kind: string, state: string) => page({ newState: `${state}+`, hasMoreChanges: true })],
     ["there are too many messages", since, (kind: string) => page({ newState: "x", created: kind === "Email" ? Array.from({ length: 501 }, (_, id) => String(id)) : [] })],
   ])("starts over from the current states when %s", async (_why, from, answer) => {
@@ -54,5 +55,17 @@ describe("readMailSync", () => {
       changes: null,
     });
     expect(client.getMessagesByIds).not.toHaveBeenCalled();
+  });
+
+  it("fails without starting over when the changes could not be read", async () => {
+    const client = fakeClient(() => { throw new MailServerError("Busy", "serverUnavailable"); });
+    await expect(readMailSync(client.asClient, session, since)).rejects.toThrow("Busy");
+    expect(client.getState).not.toHaveBeenCalled();
+  });
+
+  it("fails when the folder list comes back empty instead of counting it as read", async () => {
+    const client = fakeClient((kind) => page({ newState: "x", updated: kind === "Mailbox" ? ["inbox"] : [] }));
+    client.getMailboxes.mockResolvedValueOnce([]);
+    await expect(readMailSync(client.asClient, session, since)).rejects.toThrow("The folder list could not be read.");
   });
 });

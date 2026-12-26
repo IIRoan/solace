@@ -107,7 +107,7 @@ import {
   ensureMailOpenPrefetch,
 } from "@/lib/mail/mail-open-prefetch";
 import { deleteStoredDerivedVaultKey } from "@/lib/mail/derived-vault-key-storage";
-import { readMailSync, type MailChanges, type MailSyncStates } from "@/lib/mail/mail-sync";
+import { readFolders, readMailSync, type MailChanges, type MailSyncStates } from "@/lib/mail/mail-sync";
 import {
   loadMailVaultBackup,
   openMailVaultBackup,
@@ -292,6 +292,17 @@ async function fetchThreadMessages(
     const known = findCachedMailMessage(queryClient, message.id);
     return known ? mergeMailMessage(known, message) : message;
   });
+}
+
+const SYNC_LIMIT_MS = 30_000;
+
+/** Fails a sync whose request hangs, so the next one can run; what the late one still reads is dropped. */
+function withinSyncLimit(sync: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  const signal = AbortSignal.timeout(SYNC_LIMIT_MS);
+  const expired = new Promise<never>((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  return Promise.race([sync(signal), expired]);
 }
 
 const EMPTY_THREAD_MESSAGES: JmapEmailMessage[] = [];
@@ -1590,8 +1601,8 @@ export function useMailApp() {
       (!mailboxStatus && mailboxStatusError !== null));
 
   // Once the missing answers are in, the mailbox opens by itself.
-  const retryOpenMailbox = () => {
-    Promise.all([
+  const retryOpenMailbox = async () => {
+    await Promise.all([
       config ? null : refetchConfig(),
       mailboxStatus ? null : refetchMailboxStatus(),
       config && mailboxStatus ? handleSignIn() : null,
@@ -1599,7 +1610,7 @@ export function useMailApp() {
   };
 
   const reopenAfterOutage = useEffectEvent(async () => {
-    if (mailboxOpenFailed) retryOpenMailbox();
+    if (mailboxOpenFailed) await retryOpenMailbox();
   });
   useEffect(() => {
     const stops = [
@@ -3219,8 +3230,12 @@ export function useMailApp() {
     }
   };
 
-  /** Reads the first page of a folder again and merges it into the list while that folder is open. */
-  const refreshFolder = async (mailbox: ActiveMailboxState, mailboxId: string) => {
+  /** Reads the first page of a folder again, or every row `sync` holds, and merges it into the list while that folder is open. */
+  const refreshFolder = async (
+    mailbox: ActiveMailboxState,
+    mailboxId: string,
+    sync?: { held: MailMailboxMessagesCache; signal: AbortSignal },
+  ) => {
     const accountId = getPrimaryMailAccountId(mailbox.session);
     const isStillOpen = (
       current: ActiveMailboxState | null,
@@ -3237,16 +3252,13 @@ export function useMailApp() {
     const read = keywordReconciliation.beginRead();
     const page = await mailMoves
       .readSettled(() =>
-        mailbox.client.getMailboxMessages(mailbox.session, mailboxId, {
-          limit: pageSize,
-          position: 0,
-        }),
+        refreshHeldMailboxPage(mailbox.client, mailbox.session, mailboxId, sync?.held, pageSize),
       )
       .catch((error: unknown) => {
         keywordReconciliation.endRead(read, []);
         throw error;
       });
-    if (!page) {
+    if (!page || sync?.signal.aborted) {
       keywordReconciliation.endRead(read, []);
       return;
     }
@@ -3271,25 +3283,27 @@ export function useMailApp() {
     }
   };
 
-  const syncOnce = async () => {
+  const syncOnce = async (signal: AbortSignal) => {
     const mailbox = activeMailboxRef.current;
     const accountId = mailbox ? getPrimaryMailAccountId(mailbox.session) : null;
     if (!mailbox || !accountId) return;
     const { client, session } = mailbox;
-    const isOpen = () => activeMailboxRef.current?.session === session;
+    const isOpen = () => !signal.aborted && activeMailboxRef.current?.session === session;
     const since = syncedRef.current?.session === session ? syncedRef.current.states : null;
     const { states, changes } = await readMailSync(client, session, since);
     if (!isOpen()) return;
     if (changes) applyMailChanges(accountId, changes);
     else {
       const held = activeMailboxRef.current?.mailboxes ?? [];
-      const mailboxes = await client.getMailboxes(session);
+      const mailboxes = await readFolders(client, session);
       if (!isOpen()) return;
       const stored = new Set(mailboxes.map(({ id }) => id));
       const destroyed = held.flatMap(({ id }) => (stored.has(id) ? [] : [id]));
       applyMailChanges(accountId, { email: { records: [], destroyed: [] }, mailbox: { records: mailboxes, destroyed } });
-      const folderId = activeMailboxRef.current?.selectedMailboxId;
-      if (folderId && stored.has(folderId)) await refreshFolder(mailbox, folderId);
+      const shown = activeMailboxRef.current;
+      if (shown?.selectedMailboxId && stored.has(shown.selectedMailboxId)) {
+        await refreshFolder(mailbox, shown.selectedMailboxId, { held: shown, signal });
+      }
       if (!isOpen()) return;
     }
     // Only what is on screen counts as read, so a sync that failed is asked for again in full.
@@ -3302,7 +3316,7 @@ export function useMailApp() {
     if (queue.waiting) return queue.waiting;
     const next = queue.last.then(() => {
       queue.waiting = null;
-      return syncOnce();
+      return withinSyncLimit(syncOnce);
     });
     queue.waiting = next;
     queue.last = next.catch(() => undefined);
