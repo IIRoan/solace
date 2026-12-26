@@ -51,6 +51,14 @@ describe("mail conversation threading", () => {
     );
   });
 
+  it("keeps mail of different server threads apart, whatever its own headers name", () => {
+    const statement = createMessage("statement", { threadId: "bank", messageId: ["<one@bank.example>"] });
+    for (const input of [{ references: ["<one@bank.example>"] }, { messageId: ["<one@bank.example>"] }]) {
+      const other = createMessage("other", { threadId: "other", ...input });
+      expect(buildMailboxThreadRows([other, statement]).map((row) => row.messageIds)).toEqual([["other"], ["statement"]]);
+    }
+  });
+
   it("keeps a reply being written out of its conversation and on its own in Drafts", () => {
     const received = createMessage("received", { threadId: "t", messageId: ["root@example.com"], mailboxIds: { inbox: true } });
     const draft = (id: string) =>

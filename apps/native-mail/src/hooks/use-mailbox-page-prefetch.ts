@@ -29,7 +29,7 @@ function tellOnce(paging: ReturnType<typeof startPaging>, toast: ReturnType<type
 }
 
 /** Loads the next mailbox page while a page of rows is still below the viewport. */
-export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number, listId: string | null) {
+export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number, listId: string | null, isPaused = false) {
   const { dataUpdatedAt, error, failureReason, hasNextPage, isError, isFetchNextPageError, isFetching, isFetchingNextPage, fetchNextPage, refetch } = query;
   const isRefreshing = isFetching && !isFetchingNextPage;
   // Starring a mail clears the error of a failed refresh, but not the reason why the last request failed.
@@ -53,6 +53,10 @@ export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number, l
           isFetchingNextPage,
         })
       ) {
+        return;
+      }
+      if (isPaused) {
+        paging.isOwed = true;
         return;
       }
       paging.isRequested = true;
@@ -82,12 +86,15 @@ export function useMailboxPagePrefetch(query: NextPageQuery, rowCount: number, l
         paging.isRequested = false;
       });
     };
-  }, [dataUpdatedAt, fetchNextPage, hasFailedRefresh, hasNextPage, isFetching, isFetchingNextPage, listId, refetch, rowCount, toast]);
+  }, [dataUpdatedAt, fetchNextPage, hasFailedRefresh, hasNextPage, isFetching, isFetchingNextPage, isPaused, listId, refetch, rowCount, toast]);
 
   const readOwedPage = async () => {
     if (pagingRef.current.isOwed) await loadAheadRef.current(Number.MAX_SAFE_INTEGER);
   };
   useEffect(() => onServiceRecovered("mail", readOwedPage), []);
+  useEffect(() => {
+    if (!isPaused) readOwedPage().catch(() => undefined);
+  }, [isPaused]);
   useEffect(() => {
     const paging = pagingRef.current;
     const hasEnded = paging.isRefreshing && !isRefreshing;

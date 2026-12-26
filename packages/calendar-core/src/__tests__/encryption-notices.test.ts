@@ -430,7 +430,7 @@ describe("encrypted mail without a signature", () => {
 
   it("names Solace's own mail automatic only when the server verified its address", () => {
     const system = { ...message, from: [{ email: "noreply@solace.test" }] };
-    const verified = { ...system, "header:Authentication-Results:asText:all": passed("solace.test") };
+    const verified = { ...system, "header:Authentication-Results:asRaw:all": passed("solace.test") };
     expect(quiet({ ...unsigned, message: verified })).toMatchObject({
       caption: "Automatic message, not signed",
       tone: "plain",
@@ -460,7 +460,7 @@ describe("encrypted mail without a signature", () => {
   it("explains mail that also left Solace, which is unsigned by default, once the server verified the sender", () => {
     const mixed = { ...message, cc: [{ email: "sam@example.com" }] };
     expect(
-      quiet({ ...unsigned, message: { ...mixed, "header:Authentication-Results:asText:all": passed("solace.test") } }),
+      quiet({ ...unsigned, message: { ...mixed, "header:Authentication-Results:asRaw:all": passed("solace.test") } }),
     ).toMatchObject({ caption: "Unsigned", tone: "plain", description: expect.stringContaining("someone outside Solace") });
     expect(getMailSecurityNotice({ ...unsigned, message: mixed }).tone).toBe("warning");
   });

@@ -1,10 +1,11 @@
 import { normalizeEmailAddress } from "./mail-addresses";
+import { getTrustedAuthResultsHeader, parseAuthResults, type MailAuthResultsFields } from "./mail-auth-header";
 import { parseMailtoLink } from "./mail-mailto";
 
 type HeaderAddress = { email?: string | null; name?: string | null };
 
 /** Optional JMAP Email properties for Reply-To, the delivery headers and the SimpleLogin forward markers. */
-export type MailSimpleLoginFields = {
+export type MailSimpleLoginFields = MailAuthResultsFields & {
   replyTo?: HeaderAddress[] | null;
   "header:Delivered-To:asAddresses:all"?: (HeaderAddress[] | null)[] | null;
   "header:X-Original-To:asAddresses:all"?: (HeaderAddress[] | null)[] | null;
@@ -222,13 +223,15 @@ function resolveActionKind(behaviour: string | null | undefined): SimpleLoginAct
   return "unsubscribe";
 }
 
-/** SimpleLogin forward details, only for messages Stalwart's DATA script verified and marked. */
+/** SimpleLogin forward details, only for messages Stalwart's DATA script marked and SimpleLogin signed. */
 export function getSimpleLoginForward(
   message: MailSimpleLoginFields,
 ): SimpleLoginForward | null {
   if (message["header:X-Solace-SimpleLogin:asText"]?.trim().toLowerCase() !== "forward") {
     return null;
   }
+  const { dkimDomains } = parseAuthResults(getTrustedAuthResultsHeader(message));
+  if (!dkimDomains.includes(SIMPLELOGIN_REVERSE_ALIAS_DOMAIN)) return null;
 
   const aliasEmail = message["header:X-SimpleLogin-Envelope-To:asAddresses"]?.find(
     (entry) => entry.email?.trim(),

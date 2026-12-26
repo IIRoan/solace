@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from "@jest/globals";
 import {
   MAIL_BODY_EXCERPT_MAX_CHARS,
   buildMailBodyExcerpt,
+  createMailBodyLoader,
   mailBodySnippet,
   refreshMailBodyExcerpts,
 } from "../mail-body-index";
@@ -17,7 +18,28 @@ const doc = (
   body?: string,
 ): TitleIndexDocument => ({
   ...mailToTitleIndexDocument({ id, subject: `Subject ${id}`, receivedAt }),
-  ...(body === undefined ? {} : { body }),
+  ...(body === undefined ? {} : { body, hasFile: false }),
+});
+
+const read = (body: string, hasFile = false) => ({ body, hasFile });
+
+describe("createMailBodyLoader", () => {
+  it("reads one message at a time and leaves out one that does not open", async () => {
+    let open = 0;
+    const load = createMailBodyLoader(
+      async (ids) => ids.map((id) => ({ id })),
+      async ({ id }) => {
+        open += 1;
+        expect(open).toBe(1);
+        await Promise.resolve();
+        open -= 1;
+        if (id === "locked") throw new Error("No key");
+        return read(id);
+      },
+    );
+    const bodies = await load(["a", "locked", "b"].map((id) => doc(id, "2026-06-01T00:00:00Z")));
+    expect([...bodies]).toEqual([["mail:a", read("a")], ["mail:b", read("b")]]);
+  });
 });
 
 describe("buildMailBodyExcerpt", () => {
@@ -99,7 +121,7 @@ describe("refreshMailBodyExcerpts", () => {
   it("carries over bodies and only loads missing ones, newest first", async () => {
     const loadBodies = jest.fn(
       async (batch: TitleIndexDocument[]) =>
-        new Map(batch.map((d) => [d.id, `body of ${d.id}`] as const)),
+        new Map(batch.map((d) => [d.id, read(`body of ${d.id}`)] as const)),
     );
     const previous = [doc("old", "2026-01-01T00:00:00Z", "kept")];
     const result = await refreshMailBodyExcerpts({
@@ -123,6 +145,18 @@ describe("refreshMailBodyExcerpts", () => {
     expect(result.pending).toBe(0);
   });
 
+  it("reads an excerpt without a file note again and keeps it searchable meanwhile", async () => {
+    const documents = [doc("a", "2026-01-01T00:00:00Z")];
+    const previous = [{ ...doc("a", "2026-01-01T00:00:00Z", "kept"), hasFile: undefined }];
+    const offline = await refreshMailBodyExcerpts({ documents, previous, loadBodies: async () => new Map() });
+    expect(offline).toMatchObject({ documents: [{ body: "kept" }], pending: 1 });
+    const loadBodies = async () => new Map([["mail:a", read("text", true)]]);
+    expect(await refreshMailBodyExcerpts({ documents, previous, loadBodies })).toMatchObject({
+      documents: [{ body: "text", hasFile: true }],
+      pending: 0,
+    });
+  });
+
   it("stops without marking anything when nothing could be read", async () => {
     const result = await refreshMailBodyExcerpts({
       documents: [doc("a", "2026-01-01T00:00:00Z")],
@@ -142,7 +176,7 @@ describe("refreshMailBodyExcerpts", () => {
     const result = await refreshMailBodyExcerpts({
       documents,
       previous: [],
-      loadBodies: async () => new Map([["mail:a", "text"]]),
+      loadBodies: async () => new Map([["mail:a", read("text")]]),
     });
     expect(result.documents.map((d) => d.body)).toEqual(["text", undefined]);
     expect(result.pending).toBe(1);
@@ -150,7 +184,7 @@ describe("refreshMailBodyExcerpts", () => {
 
     const loadBodies = jest.fn(
       async (batch: TitleIndexDocument[]) =>
-        new Map(batch.map((d) => [d.id, "unlocked"])),
+        new Map(batch.map((d) => [d.id, read("unlocked")])),
     );
     const retried = await refreshMailBodyExcerpts({
       documents,
@@ -163,7 +197,7 @@ describe("refreshMailBodyExcerpts", () => {
   });
 
   it("carries over successfully read empty bodies without retrying them", async () => {
-    const loadBodies = jest.fn(async () => new Map<string, string>());
+    const loadBodies = jest.fn(async () => new Map<string, ReturnType<typeof read>>());
     const result = await refreshMailBodyExcerpts({
       documents: [doc("empty", "2026-01-01T00:00:00Z")],
       previous: [doc("empty", "2026-01-01T00:00:00Z", "")],
@@ -177,7 +211,7 @@ describe("refreshMailBodyExcerpts", () => {
 
   it("respects the pass limit and drops bodies outside the newest window", async () => {
     const loadBodies = async (batch: TitleIndexDocument[]) =>
-      new Map(batch.map((d) => [d.id, "x"] as const));
+      new Map(batch.map((d) => [d.id, read("x")] as const));
     const result = await refreshMailBodyExcerpts({
       documents: [
         doc("1", "2026-03-01T00:00:00Z"),
@@ -201,7 +235,7 @@ describe("refreshMailBodyExcerpts", () => {
   it("counts successful reads toward the pass limit even in partial batches", async () => {
     const loadBodies = jest.fn(
       async (batch: TitleIndexDocument[]) =>
-        new Map(batch.filter((d) => d.id !== "mail:1").map((d) => [d.id, "x"])),
+        new Map(batch.filter((d) => d.id !== "mail:1").map((d) => [d.id, read("x")])),
     );
     const result = await refreshMailBodyExcerpts({
       documents: ["1", "2", "3", "4"].map((id) =>
