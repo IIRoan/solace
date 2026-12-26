@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useListedMailFiles, useMailFileSearch } from "@workspace/calendar-client/use-mail-files";
 import {
@@ -182,6 +182,13 @@ export function useMailboxThreadRows({
     listId,
     fileSearch.isReading || fileSearch.isPaused,
   );
+  const { onEndReached } = pagePrefetch;
+  const isFilterEmpty = listFilters.attachments && threadRows.length === 0;
+  const { listed: listedCount } = fileSearch;
+  // An empty list keeps its height, so FlatList never asks for the page that may hold the first match.
+  useEffect(() => {
+    if (isFilterEmpty) onEndReached();
+  }, [activeMessagesQuery.isFetching, isFilterEmpty, listedCount, onEndReached]);
   const readerPrefetch = useMailReaderPrefetch(runtime);
   const pageViewableChanged = pagePrefetch.onViewableItemsChanged;
   // FlatList throws if these pairs change after mount; both callbacks are stable.
@@ -220,13 +227,13 @@ export function useMailboxThreadRows({
       ...fileSearch,
       searchOlder: () => {
         // Asked for while still paused, the page is owed and read once the search goes on.
-        pagePrefetch.onEndReached();
+        onEndReached();
         fileSearch.searchOlder();
       },
     },
     hasOlderMail: activeMessagesQuery.hasNextPage,
     unreadThreadCount,
-    onEndReached: pagePrefetch.onEndReached,
+    onEndReached,
     viewabilityConfigCallbackPairs,
     fetchingNextPage: activeMessagesQuery.isFetchingNextPage,
     listPending: messagesQuery.isPending && !messagesQuery.data,

@@ -128,6 +128,10 @@ describe("getMailUnsubscribe", () => {
       ["co.uk", "other.co.uk"],
       ["one.github.io", "two.github.io"],
       ["mail.shop.example", "shop.invalid"],
+      ["shop.example/.other.example", "shop.example"],
+      ["shop.example?.other.example", "shop.example"],
+      ["shop.example#.other.example", "shop.example"],
+      ["shop.example:1.other.example", "shop.example"],
     ] as const) {
       const mailto = `mailto:leave@${domain}?subject=stop%20123`;
       expect(first(signer, [mailto])).toMatchObject({ type: "mailto", subject: "Unsubscribe", general: true });

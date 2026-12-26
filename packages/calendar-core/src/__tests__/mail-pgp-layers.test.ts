@@ -189,7 +189,17 @@ describe("mail decryption byte budgets", () => {
   it("finds one complete armored message between readable text", () => {
     const armored = `${PGP_MESSAGE_BEGIN}\n\nabc\n${PGP_MESSAGE_END}`;
     expect(splitEmbeddedPgp(`Hello,\n${armored}\n-- \nList footer`)).toEqual({ armored, before: "Hello,\n", after: "\n-- \nList footer" });
-    for (const text of [null, "Hello", armored, `\n${armored}\n`, `Hi ${armored} ${armored}`, `Hi ${PGP_MESSAGE_BEGIN} abc`, `Hi ${PGP_MESSAGE_END} ${armored}`]) {
+    for (const text of [null, "Hello", armored, `\n${armored}\n`, `Hi\n${armored}\n${armored}`, `Hi\n${PGP_MESSAGE_BEGIN} abc`, `Hi ${PGP_MESSAGE_END}\n${armored}`]) {
+      expect(splitEmbeddedPgp(text)).toBeNull();
+    }
+  });
+
+  it("finds an armored message only on lines of its own", () => {
+    const armored = `${PGP_MESSAGE_BEGIN}\r\n\r\nabc\r\n${PGP_MESSAGE_END}`;
+    expect(splitEmbeddedPgp(`Hello,\r\n${armored} \r\nBye`)).toEqual({ armored, before: "Hello,\r\n", after: " \r\nBye" });
+    expect(splitEmbeddedPgp(`${armored}\r\nBye`)?.before).toBe("");
+    expect(splitEmbeddedPgp(`Hello,\r\n${armored}`)?.after).toBe("");
+    for (const text of [`Hello${armored}\r\nBye`, `Hello ${armored}\r\nBye`, `Hello\r\n${armored}Bye`, `Hello\r\n${armored} Bye`]) {
       expect(splitEmbeddedPgp(text)).toBeNull();
     }
   });

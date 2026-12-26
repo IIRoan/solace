@@ -46,9 +46,9 @@ function publicHttpsHost(url: string): string | null {
   return /^(?:0x[0-9a-f]*|\d+)$/i.test(host.slice(host.lastIndexOf(".") + 1)) ? null : host;
 }
 
-/** The domain someone registered, never a suffix many share such as co.uk or github.io. */
+/** The domain someone registered, read from a plain host name; never a suffix many share such as co.uk or github.io. */
 function registeredDomain(host: string): string | null {
-  return getDomain(host, { allowPrivateDomains: true });
+  return getDomain(host, { allowPrivateDomains: true, extractHostname: false });
 }
 
 /** RFC 2369/8058 targets in the order to try, only for DKIM-passing mail that is not a SimpleLogin forward. */

@@ -58,7 +58,7 @@ export function isCompleteArmoredPgpMessage(
   );
 }
 
-/** One complete armored message with readable text around it, as inline-PGP replies and footers leave it. */
+/** One complete armored message on lines of its own with readable text around it, as inline-PGP replies and footers leave it. */
 export function splitEmbeddedPgp(
   text: string | null | undefined,
 ): { armored: string; before: string; after: string } | null {
@@ -66,6 +66,8 @@ export function splitEmbeddedPgp(
   const [armor, after, ...moreEnds] = (rest ?? "").split(PGP_MESSAGE_END);
   if (armor === undefined || after === undefined || moreStarts.length + moreEnds.length > 0) return null;
   if (before.includes(PGP_MESSAGE_END) || !(before.trim() || after.trim())) return null;
+  // The opened text keeps lines of its own, apart from the text around it.
+  if (!/(?:^|\n)$/.test(before) || !/^[ \t]*(?:\r?\n|$)/.test(after)) return null;
   return { armored: PGP_MESSAGE_BEGIN + armor + PGP_MESSAGE_END, before, after };
 }
 

@@ -2,7 +2,7 @@
 
 import React, { act, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useInfiniteQuery } from "@tanstack/react-query";
 import { DEFAULT_MAIL_LIST_FILTERS } from "@workspace/calendar-core";
 import { useMailboxThreadRows } from "./use-mailbox-thread-rows";
 
@@ -10,6 +10,7 @@ const loadedPage = {
   data: { pages: [{ messages: [{ id: "m", threadId: "t", receivedAt: "2026-03-28T15:00:00Z" }] }] },
 };
 let mockPage: object = loadedPage;
+let mockUsePage: (mailboxId: string | null) => object = () => mockPage;
 const mockExtras: never[] = [];
 const client = new QueryClient();
 const mockPreviewed = jest.fn();
@@ -21,7 +22,7 @@ jest.mock("@workspace/native-core/lib/search/title-index-store", () => ({ isNati
 jest.mock("@/lib/search/stored-mail-documents", () => ({
   loadStoredMailDocuments: async () => ({ documents: [{ id: "mail:indexed", source: "mail", title: "", hasFile: false }] }),
 }));
-jest.mock("@/lib/mail/use-mail", () => ({ useMailboxMessages: () => mockPage }));
+jest.mock("@/lib/mail/use-mail", () => ({ useMailboxMessages: (_runtime: unknown, mailboxId: string | null) => mockUsePage(mailboxId) }));
 jest.mock("@/lib/mail/use-conversation-thread", () => ({ useConversationListExtras: () => mockExtras }));
 jest.mock("@/lib/mail/use-conversation-decrypted-previews", () => ({
   readMailHasFile: (...args: Parameters<typeof mockReadMailHasFile>) => mockReadMailHasFile(...args),
@@ -32,6 +33,7 @@ jest.mock("@/lib/mail/use-conversation-decrypted-previews", () => ({
 }));
 const mockPagePrefetch = jest.fn((..._args: unknown[]) => ({}));
 jest.mock("./use-mailbox-page-prefetch", () => ({ useMailboxPagePrefetch: (...args: unknown[]) => mockPagePrefetch(...args) }));
+jest.mock("@workspace/native-core/providers/ToastProvider", () => ({ useToast: () => ({ toast: jest.fn() }) }));
 jest.mock("./use-mail-reader-prefetch", () => ({ useMailReaderPrefetch: () => ({}) }));
 
 it("keeps grouped rows stable until the day filter changes", async () => {
@@ -169,6 +171,64 @@ it("drops encrypted mail from the attachment filter once it was read to hold no 
     expect(mockPreviewed.mock.calls.flat(2)).not.toContain("text");
   } finally {
     mockPage = loadedPage;
+    await act(async () => root.unmount());
+  }
+});
+
+function usePagesWithoutFiles(mailboxId: string | null) {
+  return useInfiniteQuery({
+    queryKey: ["mail", "messages", mailboxId],
+    enabled: mailboxId !== null,
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) => ({
+      messages: Array.from({ length: 30 }, (_, index) => {
+        const id = `empty-${pageParam + index}`;
+        // One page holds encrypted mail to read first, the next only mail without files.
+        return { id, threadId: id, ...(pageParam % 60 === 0 ? { hasAttachment: true, bodyStructure: { type: "multipart/encrypted" } } : {}) };
+      }),
+      next: pageParam + 30,
+    }),
+    getNextPageParam: ({ next }) => next,
+  });
+}
+
+it("reads on while the attachment filter shows no mail, until it offers to search older mail", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  let state: ReturnType<typeof useMailboxThreadRows> | undefined;
+  mockUsePage = usePagesWithoutFiles;
+  mockPagePrefetch.mockImplementation(jest.requireActual("./use-mailbox-page-prefetch").useMailboxPagePrefetch);
+  function Rows() {
+    const rows = useMailboxThreadRows({
+      runtime: {} as Parameters<typeof useMailboxThreadRows>[0]["runtime"],
+      mailboxId: "inbox",
+      searchActive: false,
+      searchRevision: 0,
+      searchMessages: [],
+      searchQuery: {} as Parameters<typeof useMailboxThreadRows>[0]["searchQuery"],
+      listFilters: { ...DEFAULT_MAIL_LIST_FILTERS, attachments: true },
+      listFilterActive: true,
+      timezone: "UTC",
+      dayKey: "2026-03-28",
+      refetchRuntime: async () => undefined,
+    });
+    useEffect(() => { state = rows; });
+    return null;
+  }
+  const pausesAt = async (listed: number) => {
+    for (let waited = 0; waited < 300 && !(state?.fileSearch.isPaused && state.fileSearch.listed >= listed); waited += 1) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    }
+    expect(state).toMatchObject({ threadRows: [], hasOlderMail: true, fileSearch: { listed, isPaused: true } });
+  };
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><Rows /></QueryClientProvider>));
+    await pausesAt(120);
+    await act(async () => state?.fileSearch.searchOlder());
+    await pausesAt(240);
+  } finally {
+    mockUsePage = () => mockPage;
+    mockPagePrefetch.mockImplementation(() => ({}));
     await act(async () => root.unmount());
   }
 });

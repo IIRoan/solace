@@ -246,7 +246,7 @@ function MailThreadList({ controller }: { controller: MailListController }) {
 
   const listFooter = (
     <>
-      {fetchingNextPage || (fileSearch.isReading && threadRows.length > 0) ? (
+      {(fetchingNextPage || fileSearch.isReading) && threadRows.length > 0 ? (
         <View style={styles.centered}>
           <ActivityIndicator color={theme.colors.primaryBase} />
         </View>
@@ -308,7 +308,7 @@ function MailListEmptyState({
   theme: ThemeTokens;
   styles: ReturnType<typeof createStyles>;
 }) {
-  if (controller.listPending || controller.searchPending || controller.fileSearch.isReading) {
+  if (controller.listPending || controller.searchPending || controller.fetchingNextPage || controller.fileSearch.isReading) {
     return <CenteredLoader theme={theme} />;
   }
   if (controller.listFailed) {
