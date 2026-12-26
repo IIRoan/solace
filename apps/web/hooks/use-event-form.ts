@@ -49,6 +49,7 @@ import { calendarApiService } from "@/lib/calendar-api-service";
 import { encryptReminderTitle } from "@/lib/e2ee-notification-title";
 import { toast } from "@workspace/ui/lib/toast";
 import {
+  onlineManager,
   useMutation,
   useQueryClient,
   type QueryClient,
@@ -382,6 +383,7 @@ export function useEventForm({
   };
 
   const updateNotificationsMutation = useMutation({
+    networkMode: "always",
     mutationFn: async ({
       eventId,
       data,
@@ -728,6 +730,12 @@ export function useEventForm({
     } satisfies Omit<CalendarEvent, "participants"> & {
       participants: EventParticipantInput[];
     };
+
+    if (!onlineManager.isOnline()) {
+      // A request would wait for the connection and still go out after this form was discarded.
+      toast.error("You’re offline. Save again once you’re connected.");
+      return;
+    }
 
     setEventSaving(true);
     const generation = loadGenerationRef.current;

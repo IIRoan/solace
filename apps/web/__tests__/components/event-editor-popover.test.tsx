@@ -109,5 +109,15 @@ describe("EventEditorPopover", () => {
       document.querySelector('dialog[open][aria-label="Popover Editor"]'),
     ).not.toBeNull();
     expect(onOpenChange).not.toHaveBeenCalled();
+
+    jest.spyOn(Date, "now").mockReturnValue(Date.now() + 1_000);
+    const outside = document.querySelector('[aria-label="Close event editor"]');
+    act(() => {
+      for (const type of ["mousedown", "mouseup", "click"]) {
+        outside?.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+      }
+    });
+    expect(onOpenChange).toHaveBeenCalledTimes(1);
+    jest.restoreAllMocks();
   });
 });

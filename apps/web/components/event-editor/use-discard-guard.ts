@@ -5,15 +5,18 @@ type EventEditorLeave = "close" | "back" | "view" | { run: () => void };
 
 /** Holds a request to close, go back or do something else until a running save ends, and for the discard confirmation while the form has unsaved changes. */
 export function useDiscardGuard(
-  { confirms, saving }: { confirms: boolean; saving: boolean },
+  { confirms, open, saving }: { confirms: boolean; open: boolean; saving: boolean },
   leave: (action: EventEditorLeave) => void,
+  discard: () => void,
 ) {
   const [held, setHeld] = useState<{ action: EventEditorLeave; asks: boolean } | null>(null);
+  // An editor that closed meanwhile, because its event was deleted, has nothing left to ask.
+  if (!open && held) setHeld(null);
 
   function requestLeave(action: EventEditorLeave) {
-    if (confirms || saving) {
-      // Offline, or when asked again, a save can take too long to wait for.
-      setHeld({ action, asks: held !== null || !navigator.onLine });
+    if (open && (confirms || saving)) {
+      // Asked again, a save may be taking too long to wait for.
+      setHeld({ action, asks: held !== null });
       return;
     }
     leave(action);
@@ -21,12 +24,13 @@ export function useDiscardGuard(
 
   const cancel = () => setHeld(null);
 
-  /** Closes a saved event, then does what was asked for during the save, such as opening another one. */
-  const closeSaved = useLatest(() => {
+  /** Closes an event that is saved or left to its save, then does what was asked for, such as opening another one. */
+  function closeThenRun() {
     leave("close");
     setHeld(null);
     if (typeof held?.action === "object") held.action.run();
-  });
+  }
+  const closeSaved = useLatest(closeThenRun);
 
   return {
     requestLeave,
@@ -36,10 +40,13 @@ export function useDiscardGuard(
       open: held !== null && (held.asks || !saving),
       onOpenChange: cancel,
       onConfirm: () => {
-        setHeld(null);
-        if (held) {
-          leave(held.action);
+        discard();
+        if (saving) {
+          closeThenRun();
+          return;
         }
+        setHeld(null);
+        if (held) leave(held.action);
       },
     },
   };

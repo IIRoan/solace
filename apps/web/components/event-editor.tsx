@@ -60,6 +60,30 @@ export type EventEditorCloseHandle = {
   requestLeave: (run: () => void) => void;
 };
 
+function describeLeaving(stored: boolean, saving: boolean) {
+  if (saving) {
+    return {
+      title: "Close while it’s saving?",
+      description: "The event is still being saved. If that fails, what you typed is lost.",
+      cancelLabel: "Keep open",
+      confirmLabel: "Close anyway",
+    };
+  }
+  return stored
+    ? {
+        title: "Discard your changes?",
+        description: "Your edits to this event haven’t been saved.",
+        cancelLabel: "Keep editing",
+        confirmLabel: "Discard changes",
+      }
+    : {
+        title: "Discard this event?",
+        description: "The event hasn’t been saved yet.",
+        cancelLabel: "Keep editing",
+        confirmLabel: "Discard event",
+      };
+}
+
 export function EventEditor({
   open,
   onOpenChange,
@@ -180,23 +204,31 @@ export function EventEditor({
   const isViewMode = eventViewMode === "view" || !canEditSelectedEvent;
   const confirmsDiscard = eventForm.isDirty && !isViewMode;
   useUnsavedWorkCheck(() => open && (confirmsDiscard || eventSaving));
-  const guarded = { confirms: confirmsDiscard, saving: eventSaving };
-  const discardGuard = useDiscardGuard(guarded, (action) => {
-    if (action === "close") {
-      onOpenChange(false);
-    } else if (action === "back") {
-      onBack();
-    } else if (typeof action === "object") {
-      // Discarded edits go back to the stored event, so opening it again is not taken for editing it.
-      if (selectedEvent?.id && confirmsDiscard) loadEventData(selectedEvent);
-      action.run();
-    } else if (selectedEvent && eventForm.isDirty) {
-      // The read view shows the form fields, so discarded edits reload the stored event.
-      loadEventData(selectedEvent);
-    } else {
-      setEventViewMode("view");
-    }
-  });
+  const discardGuard = useDiscardGuard(
+    { confirms: confirmsDiscard, open, saving: eventSaving },
+    (action) => {
+      if (action === "close") {
+        onOpenChange(false);
+      } else if (action === "back") {
+        onBack();
+      } else if (typeof action === "object") {
+        action.run();
+      } else if (selectedEvent?.id) {
+        setEventViewMode("view");
+      } else {
+        // The event was deleted elsewhere meanwhile, so nothing is left to view.
+        onOpenChange(false);
+      }
+    },
+    () => {
+      // Either one also cuts the form loose from a save still running, which then can't touch what opens next.
+      if (selectedEvent?.id) {
+        loadEventData(selectedEvent);
+      } else if (eventSaving) {
+        resetForm();
+      }
+    },
+  );
   useImperativeHandle(closeHandleRef, () => ({
     requestClose: () => discardGuard.requestLeave("close"),
     requestLeave: (run) => discardGuard.requestLeave({ run }),
@@ -330,14 +362,7 @@ export function EventEditor({
         <>
           <EventConfirmDialog
             {...discardGuard.dialog}
-            title={selectedEvent?.id ? "Discard your changes?" : "Discard this event?"}
-            description={
-              selectedEvent?.id
-                ? "Your edits to this event haven’t been saved."
-                : "The event hasn’t been saved yet."
-            }
-            cancelLabel="Keep editing"
-            confirmLabel={selectedEvent?.id ? "Discard changes" : "Discard event"}
+            {...describeLeaving(Boolean(selectedEvent?.id), eventSaving)}
           />
           <EventConfirmDialog {...deletePrompt.confirmPrompt} />
           <RecurringScopeModal {...deletePrompt.scopePrompt} />
