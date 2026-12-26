@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useSession } from "@/lib/auth-client";
 import { useSearchParams } from "next/navigation";
+import { getEventCalendarDate, occurrenceOfSeries } from "@workspace/calendar-core";
 import {
   completeAuthNavigation,
   isAuthNavigationPending,
@@ -102,16 +103,21 @@ function CalendarSearchParamHandlers() {
   const { openEventEditor } = useCommandPaletteContext();
   const calendarData = useSharedCalendarData();
   const { setCurrentDate } = useCalendarContext();
+  const { settings, loading: settingsLoading } = useSettings();
   const handledPaletteRef = useRef<string | null>(null);
 
   useLinkedEvent({
     eventId,
-    ready: !isPending && Boolean(session?.user),
-    load: async (id) =>
-      calendarData.events.find((candidate) => candidate.id === id) ??
-      calendarApiService.getEvent(id),
+    ready: !isPending && Boolean(session?.user) && !settingsLoading,
+    load: async (id) => {
+      const shown = calendarData.events.find((candidate) => candidate.id === id);
+      if (shown) return shown;
+      const event = await calendarApiService.getEvent(id);
+      // An occurrence id loads its series row.
+      return event.id === id ? event : occurrenceOfSeries(event, id);
+    },
     show: (event) => {
-      setCurrentDate(new Date(event.start));
+      setCurrentDate(getEventCalendarDate(event, settings?.timezone));
       openEventEditor(event, { eventViewMode: "view" });
     },
   });

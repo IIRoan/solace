@@ -5,6 +5,7 @@ import {
   formatEventDayLine,
   formatEventSpanLabel,
   formatPickerDate,
+  getEventCalendarDate,
   getEventPickerDateRange,
   getTimedTimelineEventsForDay,
 } from "../event-date";
@@ -18,6 +19,19 @@ describe("formatPickerDate", () => {
     expect(formatPickerDate(new Date(2026, 5, 13), "EEEE, MMMM d, yyyy")).toBe(
       "Saturday, June 13, 2026",
     );
+  });
+});
+
+describe("getEventCalendarDate", () => {
+  const allDay = { allDay: true, timezone: "UTC", start: "2027-01-01T00:00:00Z", end: "2027-01-02T00:00:00Z" };
+  const lateCall = { start: "2027-01-01T23:30:00Z", end: "2027-01-02T00:30:00Z" };
+
+  it.each([
+    ["an all-day event west of UTC", allDay, "America/New_York", "2027-01-01T17:00:00.000Z"],
+    ["an all-day event east of UTC", allDay, "Asia/Tokyo", "2027-01-01T03:00:00.000Z"],
+    ["a timed event by the viewer's own day", lateCall, timezone, "2027-01-02T11:00:00.000Z"],
+  ])("places %s", (_name, event, zone, noon) => {
+    expect(getEventCalendarDate(event, zone).toISOString()).toBe(noon);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   spansMultipleCalendarDays,
   timedEventOverlapsBounds,
   utcToPickerDate,
+  wallClockToUtc,
 } from "./timezone";
 
 export type EventDateInput = Pick<CalendarEvent, "allDay" | "timezone"> & {
@@ -35,6 +36,12 @@ export function getEventCalendarDayRange(
     resolveTimezone(timezone ?? event.timezone),
     { allDay: event.allDay === true, eventTimezone: event.timezone },
   );
+}
+
+/** The instant a calendar is moved to for showing an event: noon of the first day it stands on for the viewer. */
+export function getEventCalendarDate(event: EventDateInput, timezone?: string | null): Date {
+  const { firstDay } = getEventCalendarDayRange(event, timezone);
+  return wallClockToUtc(firstDay, 12, 0, resolveTimezone(timezone ?? event.timezone));
 }
 
 export function eventSpansMultipleCalendarDays(
