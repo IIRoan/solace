@@ -102,25 +102,6 @@ pub async fn lock_copies<C: ConnectionTrait>(
     events::lock_series(db, user_id, copies).await
 }
 
-/// Marks every copy of these UIDs cancelled, returning how many there were.
-pub async fn cancel<C: ConnectionTrait>(
-    db: &C,
-    user_id: &str,
-    external_ids: Vec<String>,
-    now: time::PrimitiveDateTime,
-) -> Result<u64, sea_orm::DbErr> {
-    Ok(calendar_event::Entity::update_many()
-        .col_expr(calendar_event::Column::IsCancelled, Expr::value(true))
-        .col_expr(calendar_event::Column::SyncedAt, Expr::value(now))
-        .col_expr(calendar_event::Column::UpdatedAt, Expr::value(now))
-        .filter(calendar_event::Column::UserId.eq(user_id))
-        .filter(calendar_event::Column::ExternalId.is_in(external_ids))
-        .filter(calendar_event::Column::SubscriptionId.is_null())
-        .exec(db)
-        .await?
-        .rows_affected)
-}
-
 /// The attendee's own answer on the copy, matching the address case-insensitively.
 pub async fn set_status_by_email<C: ConnectionTrait>(
     db: &C,

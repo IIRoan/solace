@@ -61,6 +61,9 @@ pub struct ParsedEvent {
     pub occurrence: Option<PrimitiveDateTime>,
     /// EXDATE occurrences, as the series' instances start.
     pub excluded_dates: Vec<PrimitiveDateTime>,
+    /// SEQUENCE, 0 when absent, and DTSTAMP: which of two mails about an event is the newer one.
+    pub sequence: i64,
+    pub stamp: Option<PrimitiveDateTime>,
 }
 
 // A pair of large subscription feeds must not block smaller invitation imports or declines.
@@ -524,6 +527,8 @@ fn parse_event(
         participants: participants(event),
         occurrence,
         excluded_dates,
+        sequence: Val::finite(event.get("sequence")) as i64,
+        stamp: date_value(event.get("dtstamp")).and_then(instant::from_unix_millis),
     }))
 }
 
@@ -706,6 +711,8 @@ mod tests {
             participants: None,
             occurrence: None,
             excluded_dates: Vec::new(),
+            sequence: 0,
+            stamp: None,
         }
     }
 

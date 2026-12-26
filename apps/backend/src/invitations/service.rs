@@ -1,5 +1,6 @@
 //! `MailCalendarIngestionService` and `lib/mail-invitation-calendar.ts`: mailed ICS becomes the attendee's copy, staged until answered.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Set, TransactionSession, TransactionTrait};
@@ -409,9 +410,39 @@ async fn cancel(state: &AppState, user_id: &str, parsed: &[ParsedEvent]) -> Resu
     let uids: Vec<String> = parsed.iter().map(|event| event.uid.clone()).collect();
     let transaction = state.db.begin().await?;
     queries::lock_copies(&transaction, user_id, uids.clone()).await?;
-    let cancelled = queries::cancel(&transaction, user_id, uids, instant::now()).await?;
+    let mut cancelled = 0;
+    for copy in queries::copies(&transaction, user_id, uids).await? {
+        let named = parsed
+            .iter()
+            .find(|event| copy.external_id.as_ref() == Some(&event.uid));
+        // The organizer invited again after this cancellation.
+        let Some(event) = named.filter(|event| version_order(&copy, event) != Some(Ordering::Less))
+        else {
+            continue;
+        };
+        let mut row: calendar_event::ActiveModel = copy.into();
+        row.is_cancelled = Set(true);
+        row.synced_at = Set(Some(instant::now()));
+        apply_version(&mut row, event);
+        events::update(&transaction, row).await?;
+        cancelled += 1;
+    }
     transaction.commit().await?;
     Ok(cancelled)
+}
+
+/// How a mail's version of an event compares to the one its copy holds, by SEQUENCE and then DTSTAMP (RFC 5546); `None` when either does not say.
+fn version_order(copy: &calendar_event::Model, parsed: &ParsedEvent) -> Option<Ordering> {
+    let order = parsed.sequence.cmp(&copy.invitation_sequence?);
+    if order.is_ne() {
+        return Some(order);
+    }
+    Some(parsed.stamp?.cmp(&copy.invitation_stamp?))
+}
+
+fn apply_version(row: &mut calendar_event::ActiveModel, parsed: &ParsedEvent) {
+    row.invitation_sequence = Set(Some(parsed.sequence));
+    row.invitation_stamp = Set(parsed.stamp);
 }
 
 struct Target<'a> {
@@ -520,6 +551,7 @@ impl LocalData {
         };
         self.apply_schedule(&mut row);
         self.apply_content(&mut row);
+        apply_version(&mut row, parsed);
         row
     }
 }
@@ -651,6 +683,15 @@ async fn change_copy(
     (existing, people): (&calendar_event::Model, &[event_participant::Model]),
     options: &Ingest,
 ) -> Result<bool, AppError> {
+    let order = version_order(existing, parsed);
+    if order == Some(Ordering::Less) {
+        return match options.status {
+            Some(_) => Err(AppError::validation(
+                "This invitation was changed since. Answer it from the newest mail about it.",
+            )),
+            None => Ok(false),
+        };
+    }
     // Opening the mail again never undoes an answer; only a change by the organizer asks for a new one.
     let answered = existing.calendar_id != target.calendar.id && !changed_since(existing, parsed);
     if options.status.is_none() && (answered || user_declined(user_id, people)) {
@@ -665,7 +706,8 @@ async fn change_copy(
         parse::participants_differ(&stored_participants(people), parsed.participants.as_deref());
     let data = local_data(parsed, encryption, Some(&existing.encryption_state));
     let apply_encryption = encryption.is_some() && existing.encryption_state != "encrypted";
-    let event_changed = parse::is_modified(&subscriptions::stored(existing), parsed);
+    let revived = existing.is_cancelled && order == Some(Ordering::Greater);
+    let event_changed = revived || parse::is_modified(&subscriptions::stored(existing), parsed);
     let should_update = event_changed
         || existing.calendar_id != target.calendar.id
         || options.status.is_some()
@@ -679,6 +721,7 @@ async fn change_copy(
         } else if apply_encryption {
             data.apply_content(&mut row);
         }
+        apply_version(&mut row, parsed);
         row.calendar_id = Set(target.calendar.id.clone());
         row.stalwart_account_id = Set(target.account_id.map(str::to_owned));
         row.stalwart_calendar_id = Set(target.calendar.stalwart_calendar_id.clone());

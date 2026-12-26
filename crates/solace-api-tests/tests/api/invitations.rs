@@ -2294,3 +2294,78 @@ async fn a_cancellation_opened_while_another_device_opens_the_invitation_is_stor
         assert_eq!(imported, summary(0, updated, &[]));
     }
 }
+
+/// The organizer's mail about an event at this hour, as its version `sequence` or, for the same one, at `stamp`.
+fn version(ics: &str, hour: &str, sequence: u32, stamp: &str) -> String {
+    ics.replace("T090000Z", &format!("T{hour}0000Z"))
+        .replace("T100000Z", &format!("T{hour}3000Z"))
+        .replace(
+            "DTSTAMP:20990101T000000Z",
+            &format!("DTSTAMP:{stamp}\r\nSEQUENCE:{sequence}"),
+        )
+}
+
+#[tokio::test]
+async fn an_older_mail_never_undoes_a_newer_one() {
+    let app = TestApp::spawn().await;
+    let mut attendee = app.user().await;
+    let guest = attendee.email.clone();
+    let uid = format!("versions-{}", hex(6));
+    let file = |method: &str| request_ics(&uid, method, "boss@example.com", &guest);
+    let (monday, tuesday) = ("20990101T000000Z", "20990102T000000Z");
+    let first = version(&file("REQUEST"), "09", 0, monday);
+    let cancelled = version(&file("CANCEL"), "09", 1, monday);
+    let again = version(&file("REQUEST"), "09", 1, tuesday);
+    let moved = version(&file("REQUEST"), "14", 2, tuesday);
+    let stored = async |user: &mut TestUser| {
+        let copy = lookup(user, &uid).await.expect("copy");
+        (copy.start.0[11..13].to_owned(), copy.is_cancelled)
+    };
+    let mut open = async |ics: &str| {
+        let answer = import(&mut attendee, &import_request(ics.to_owned(), None)).await;
+        (answer.events_updated, stored(&mut attendee).await)
+    };
+    let at = |hour: &str, is_cancelled| (hour.to_owned(), is_cancelled);
+    assert_eq!(open(&first).await, (0, at("09", false)));
+    assert_eq!(open(&cancelled).await, (1, at("09", true)));
+    assert_eq!(open(&first).await, (0, at("09", true)));
+    assert_eq!(open(&again).await, (1, at("09", false)), "invited again");
+    assert_eq!(open(&cancelled).await, (0, at("09", false)));
+    assert_eq!(open(&moved).await, (1, at("14", false)));
+    assert_eq!(open(&first).await, (0, at("14", false)));
+
+    let event_id = lookup(&mut attendee, &uid).await.expect("copy").id.0;
+    let mut accept = import_request(first, Some(InvitationImportStatus::Accepted));
+    accept.encryption = Some(vec![bound_entry(&uid, &event_id)]);
+    let answer = import(&mut attendee, &accept).await;
+    assert_eq!((answer.events_updated, answer.errors.len()), (0, 1));
+    assert!(answer.errors[0].contains("changed since"), "{answer:?}");
+    assert_eq!(stored(&mut attendee).await, at("14", false));
+}
+
+#[tokio::test]
+async fn deleting_a_whole_invited_series_declines_it_once() {
+    let app = TestApp::spawn().await;
+    let organizer = app.user().await;
+    let mut attendee = app.user().await;
+    let uid = format!("series-{}@example.com", hex(6));
+    let ics = series_request(&uid, &organizer.email, &attendee.email, true);
+    import(&mut attendee, &import_request(ics, None)).await;
+    let copy = lookup(&mut attendee, &uid).await.expect("copy");
+    ok(attendee
+        .delete(&format!("/api/recurring/event/{}?deleteScope=all", copy.id))
+        .await
+        .expect_status(200));
+    let list = list_events(
+        &mut attendee,
+        "2099-03-01T00:00:00.000Z",
+        "2099-04-30T00:00:00.000Z",
+    );
+    assert_eq!(list.await.events, []);
+    sent_mail(&app, &organizer.email, 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+    let replies = sent_mail(&app, &organizer.email, 1).await;
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    let reply = replies[0].ics.as_deref().map(unfold).expect("a reply");
+    assert!(reply.contains("PARTSTAT=DECLINED"), "{reply}");
+}
