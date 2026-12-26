@@ -32,7 +32,7 @@ const MAX_REDIRECT_HOPS: usize = 5;
 /// Bodies up to this size are kept for the retry with a session-minted token after a 401; larger uploads stream once, after their token passed a session check.
 const RETRY_BUFFER_BYTES: u64 = 1024 * 1024;
 /// Stalwart's `maxUploadSize` in the deployed plan, which clients read from the session and size attachments by.
-const UPLOAD_LIMIT_BYTES: u64 = 100_000_000;
+const UPLOAD_LIMIT_BYTES: u64 = 52_428_800;
 const SLOW_UPSTREAM: Duration = Duration::from_millis(400);
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -905,7 +905,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn only_uploads_may_be_larger_than_other_requests() {
         for (path, limit) in [
-            ("/jmap/upload/acct-1/", 100_000_000),
+            ("/jmap/upload/acct-1/", 52_428_800),
             ("/jmap/upload/../", 4_500_000),
             ("/jmap/", 4_500_000),
         ] {
