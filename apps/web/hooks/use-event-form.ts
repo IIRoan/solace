@@ -170,7 +170,6 @@ interface UseEventFormProps {
   calendars: Calendar[];
   localSettings: UserSettings;
   onEventSaved?: () => void;
-  onClose: () => void;
 }
 
 interface UseEventFormReturn {
@@ -239,7 +238,24 @@ interface UseEventFormReturn {
       "createEvent" | "updateEvent" | "editRecurringEvent"
     >,
     recurringScope?: RecurrenceEditScope,
+    onSaved?: () => void,
   ) => Promise<void>;
+}
+
+/** Whether the API accepts the rule; a toast says why not. */
+async function acceptsRecurrence(recurrence: string): Promise<boolean> {
+  try {
+    // The saved string form: the API cannot describe a rule object whose `until` is still text.
+    const validation = await calendarApiService.validateRecurrence(recurrence);
+    if (!validation.valid) {
+      toast.error(`Invalid recurrence rule: ${validation.errors.join(", ")}`);
+    }
+    return validation.valid;
+  } catch (error) {
+    log.error("Failed to validate recurrence rule:", error);
+    toast.error("Failed to validate recurrence settings");
+    return false;
+  }
 }
 
 /** The event's email reminders, or null when the server sent no reminder list. */
@@ -272,7 +288,6 @@ export function useEventForm({
   calendars,
   localSettings,
   onEventSaved,
-  onClose,
 }: UseEventFormProps): UseEventFormReturn {
   const queryClient = useQueryClient();
   const { data: session } = useSession();
@@ -608,6 +623,7 @@ export function useEventForm({
       "createEvent" | "updateEvent" | "editRecurringEvent"
     >,
     recurringScope?: RecurrenceEditScope,
+    onSaved?: () => void,
   ) => {
     const validationError = validateEventData({ description: eventDescription, location: eventLocation })[0] ?? validateEventForm(
       eventTitle,
@@ -630,24 +646,6 @@ export function useEventForm({
       isRecurring && recurrenceRule
         ? JSON.stringify({ timezone, ...recurrenceRule })
         : null;
-    if (recurrence) {
-      try {
-        // The saved string form: the API cannot describe a rule object whose `until` is still text.
-        const validation = await calendarApiService.validateRecurrence(
-          recurrence,
-        );
-        if (!validation.valid) {
-          toast.error(
-            `Invalid recurrence rule: ${validation.errors.join(", ")}`,
-          );
-          return;
-        }
-      } catch (error) {
-        log.error("Failed to validate recurrence rule:", error);
-        toast.error("Failed to validate recurrence settings");
-        return;
-      }
-    }
 
     const duplicateTimes = getDuplicateNotificationTimes(eventNotifications);
 
@@ -729,6 +727,7 @@ export function useEventForm({
 
     setEventSaving(true);
     const saveEvent = async () => {
+      if (recurrence && !(await acceptsRecurrence(recurrence))) return;
       const isUpdate =
         selectedEvent?.id &&
         selectedEvent.id !== "" &&
@@ -887,10 +886,8 @@ export function useEventForm({
 
       onEventSaved?.();
 
-      setTimeout(() => {
-        onClose();
-        resetForm();
-      }, 100);
+      onSaved?.();
+      resetForm();
     };
     await saveEvent().catch((error: unknown) => {
       log.error("Failed to save event:", error);

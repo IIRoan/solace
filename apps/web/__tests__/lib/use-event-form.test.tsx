@@ -99,7 +99,6 @@ function Harness({
   const form = useEventForm({
     calendars,
     localSettings,
-    onClose: () => {},
   });
 
   React.useEffect(() => {
@@ -917,6 +916,29 @@ describe("useEventForm reminder hydration", () => {
           end: "2099-04-24T17:30:00.000Z",
         }),
       });
+    });
+
+    it("counts as saving while its rule is checked, and stores nothing when that fails", async () => {
+      let refuse: () => void = () => {};
+      mockValidateRecurrence.mockReturnValue(
+        new Promise((resolve) => { refuse = () => resolve({ valid: false, errors: ["bad rule"] } as any); }),
+      );
+      const editRecurringEvent = jest.fn<UseCalendarDataReturn["editRecurringEvent"]>();
+      const calendarData = { createEvent: jest.fn(), editRecurringEvent, updateEvent: jest.fn() } as any;
+
+      let saving: Promise<void> | undefined;
+      await act(async () => {
+        saving = latestFormRef.current!.handleEventSave(calendarData, "this_and_future");
+      });
+      expect(latestFormRef.current!.eventSaving).toBe(true);
+
+      await act(async () => {
+        refuse();
+        await saving;
+      });
+      expect(latestFormRef.current!.eventSaving).toBe(false);
+      expect(editRecurringEvent).not.toHaveBeenCalled();
+      expect(latestFormRef.current!.eventTitle).toBe("Weekly sync");
     });
 
     it("validates an end-dated rule as the string it saves", async () => {

@@ -31,9 +31,11 @@ jest.mock("@/components/command-palette/recurring-scope-modal", () => ({
 
 jest.mock("@/components/event-editor/event-editor-body", () => ({
   EventEditorBody: ({
+    answer,
     eventForm,
     isViewMode,
   }: {
+    answer: React.ReactNode;
     eventForm: {
       eventTitle: string;
       eventParticipants: { email: string }[];
@@ -50,6 +52,7 @@ jest.mock("@/components/event-editor/event-editor-body", () => ({
       <button type="button" onClick={() => eventForm.setEventTitle("Lunch")}>
         Type title
       </button>
+      {answer}
     </div>
   ),
 }));
@@ -113,6 +116,7 @@ jest.mock("@/lib/calendar-api-service", () => ({
     deleteRecurringEvent: jest.fn(),
     getCategories: jest.fn(async () => []),
     getEventNotifications: jest.fn(),
+    respondToInvitation: jest.fn(),
     updateEventNotifications: jest.fn(),
     validateRecurrence: jest.fn(),
   },
@@ -191,6 +195,8 @@ jest.mock("lucide-react", () => {
 
   return {
     ArrowLeft: Icon,
+    Check: Icon,
+    Loader2: Icon,
     Plus: Icon,
     X: Icon,
   };
@@ -549,6 +555,108 @@ describe("EventEditor", () => {
     act(() => root.unmount());
     expect(hasUnsavedWork(queryClient)).toBe(false);
     root = createRoot(container);
+  });
+
+  describe("while a change is still being stored", () => {
+    const closeHandle = React.createRef<EventEditorCloseHandle>();
+    const onOpenChange = jest.fn();
+    const draft = { ...existingEvent, id: undefined, title: "" };
+    const title = () =>
+      container.querySelector<HTMLElement>('[data-testid="event-editor-body"]')?.dataset.title;
+    const show = (event: object) =>
+      act(async () => {
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <EventEditor
+              open={true}
+              onOpenChange={onOpenChange}
+              eventToEdit={event as any}
+              onBack={() => {}}
+              localSettings={localSettings as any}
+              closeHandleRef={closeHandle}
+            />
+          </QueryClientProvider>,
+        );
+        await Promise.resolve();
+      });
+    const deferred = () => {
+      let settle: { resolve: (value?: unknown) => void; reject: (error: Error) => void } | undefined;
+      const promise = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+      return { promise, resolve: (value?: unknown) => settle?.resolve(value), reject: (error: Error) => settle?.reject(error) };
+    };
+
+    it("opens what was asked for once the save is done, without asking to discard", async () => {
+      const save = deferred();
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], createEvent: () => save.promise } as any);
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      await act(async () => findButton("Save").click());
+
+      const openAnother = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(openAnother));
+      expect(findButton("Discard event")).toBeUndefined();
+      expect(openAnother).not.toHaveBeenCalled();
+
+      await act(async () => save.resolve({ ...existingEvent, id: "created", title: "Lunch" }));
+      expect(openAnother).toHaveBeenCalledTimes(1);
+      expect(onOpenChange).toHaveBeenCalledTimes(1);
+      expect(onOpenChange.mock.invocationCallOrder[0]).toBeLessThan(openAnother.mock.invocationCallOrder[0] ?? 0);
+    });
+
+    it("asks to discard when the save failed after something else was asked for", async () => {
+      const save = deferred();
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], createEvent: () => save.promise } as any);
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      await act(async () => findButton("Save").click());
+      const openAnother = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(openAnother));
+
+      await act(async () => save.reject(new Error("offline")));
+      expect(title()).toBe("Lunch");
+      expect(openAnother).not.toHaveBeenCalled();
+      expect(onOpenChange).not.toHaveBeenCalled();
+      await act(async () => findButton("Discard event").click());
+      expect(openAnother).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps an event opened during a delete", async () => {
+      const deletion = deferred();
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], deleteEvent: () => deletion.promise } as any);
+      await show(existingEvent);
+      await act(async () => findButton("Delete").click());
+      await act(async () => findButton("Delete event").click());
+
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      await act(async () => deletion.resolve());
+      expect(toast.success).toHaveBeenCalledWith('Event "Planning" deleted');
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(title()).toBe("Lunch");
+    });
+
+    it.each([
+      ["accepted", { ...existingEvent, title: "Answered" }],
+      ["removed", { deleted: true }],
+    ])("keeps an event opened while an invitation is %s", async (_outcome, result) => {
+      const answer = deferred();
+      (calendarApiService.respondToInvitation as jest.Mock).mockReturnValue(answer.promise);
+      mockUseSharedCalendarData.mockReturnValue({ calendars: [...calendars], refetchEvents: async () => undefined } as any);
+      await show({
+        ...existingEvent,
+        participants: [
+          { id: "p1", eventId: "event-1", userId: "user-1", email: "me@example.com", role: "attendee", status: "pending" },
+        ],
+      });
+      await act(async () => findButton("Going").click());
+      expect(calendarApiService.respondToInvitation).toHaveBeenCalledTimes(1);
+
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      await act(async () => answer.resolve(result));
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(title()).toBe("Lunch");
+    });
   });
 
   it("opens a new event with the guest it was asked for", async () => {

@@ -25,7 +25,7 @@ const log = createLogger("event-delete-prompt");
 /** Asks before every delete, in the editor and outside it: a scope for a series, a confirm otherwise. */
 export function useEventDeletePrompt(
   calendarData: Pick<UseCalendarDataReturn, "deleteEvent" | "deleteRecurringEvent">,
-  onDeleted?: () => void,
+  onDeleted?: (event: CalendarEvent) => void,
 ) {
   const [target, setTarget] = useState<CalendarEvent | null>(null);
   const [open, setOpen] = useState(false);
@@ -64,7 +64,7 @@ export function useEventDeletePrompt(
             toast.success(
               scope ? RECURRING_DELETE_SUCCESS_MESSAGES[scope] : `Event "${event.title}" deleted`,
             );
-          onDeleted?.();
+          onDeleted?.(event);
         },
         (error: unknown) => {
           log.error("Failed to delete event:", error);
