@@ -98,6 +98,11 @@ async fn main() -> anyhow::Result<()> {
             .context("apply the migrations")?;
     }
     let worker = Arc::new(Worker::new(db.clone(), settings));
+    if release_migrates && !worker.can_deliver() {
+        bail!(
+            "`run` needs the Stalwart mailer and APNs settings; the warnings above name what is missing"
+        );
+    }
     let (stop, stopped) = watch::channel(false);
     let ticker = tokio::spawn(run_ticks(worker.clone(), stopped.clone()));
     let cleaner = tokio::spawn(run_cleanups(worker.clone(), stopped));

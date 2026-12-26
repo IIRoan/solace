@@ -47,6 +47,17 @@ impl Job {
     pub fn minutes_before(&self) -> i64 {
         self.payload.minutes_before.unwrap_or_default()
     }
+
+    /// Whether to stop retrying: a reminder is worth sending until its event starts, unless its email waits for this push to give up.
+    pub fn out_of_attempts(&self, now: Timestamp) -> bool {
+        let starts_at = self
+            .payload
+            .due_at
+            .map(|due_at| due_at + self.minutes_before() * 60);
+        let still_useful = !self.payload.email_fallback
+            && starts_at.is_some_and(|starts_at| now.as_second() < starts_at);
+        self.attempts >= MAX_ATTEMPTS && !still_useful
+    }
 }
 
 /// 15 s doubling per attempt, at most 15 minutes.
@@ -213,6 +224,7 @@ pub async fn record_push_delivery(
     Ok(())
 }
 
+/// Whether the job's schedule still stands and its event, taken to last at least 15 minutes, is not over.
 pub async fn reminder_current(db: &PgPool, job: &Job) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         r#"SELECT EXISTS (
@@ -220,6 +232,7 @@ pub async fn reminder_current(db: &PgPool, job: &Job) -> Result<bool, sqlx::Erro
         WHERE en.id = $1 AND en.event_id = $2 AND ce.user_id = $3 AND en.is_enabled
           AND FLOOR(extract(epoch FROM en.notification_time))::bigint = $4
           AND en.minutes_before = $5
+          AND GREATEST(ce."end", ce.start + interval '15 minutes') > timezone('UTC', NOW())
     )"#,
     )
     .bind(&job.payload.schedule_id)
@@ -289,6 +302,8 @@ pub struct Reminder {
     pub all_day: bool,
     pub user_email: String,
     pub timezone: String,
+    pub event_timezone: String,
+    pub time_format: String,
 }
 
 /// `encrypted_display_title` is read through `to_jsonb`, so this also runs before the migration that adds it.
@@ -303,7 +318,7 @@ const LOAD_REMINDER: &str = r#"
             LIMIT 1
         ),
         ce.start, ce."end", ce.all_day,
-        u.email, COALESCE(us.timezone, 'UTC')
+        u.email, COALESCE(us.timezone, 'UTC'), ce.timezone, COALESCE(us."timeFormat", '24h')
     FROM calendar_event ce
     INNER JOIN "user" u ON u.id = ce.user_id
     LEFT JOIN user_settings us ON us.user_id = u.id
@@ -317,6 +332,8 @@ type ReminderRow = (
     bool,
     String,
     String,
+    String,
+    String,
 );
 
 pub async fn load_reminder(
@@ -324,7 +341,7 @@ pub async fn load_reminder(
     event_id: &str,
     user_id: &str,
 ) -> Result<Reminder, sqlx::Error> {
-    let (title, start, end, all_day, user_email, timezone): ReminderRow =
+    let (title, start, end, all_day, user_email, timezone, event_timezone, time_format): ReminderRow =
         sqlx::query_as(LOAD_REMINDER)
             .bind(event_id)
             .bind(user_id)
@@ -337,6 +354,8 @@ pub async fn load_reminder(
         all_day,
         user_email,
         timezone,
+        event_timezone,
+        time_format,
     })
 }
 
@@ -388,6 +407,35 @@ mod tests {
             [0, 1, 2, 3, 6, 7, 8].map(secs),
             [15, 15, 30, 60, 480, 900, 900]
         );
+    }
+
+    #[test]
+    fn reminders_are_retried_until_the_event_starts() {
+        let job = |attempts, due_at, email_fallback| Job {
+            id: "j1".into(),
+            user_id: "u1".into(),
+            kind: "event_reminder".into(),
+            channel: "push".into(),
+            event_id: Some("e1".into()),
+            payload: Payload {
+                due_at,
+                minutes_before: Some(1440),
+                email_fallback,
+                ..Default::default()
+            },
+            attempts,
+            created_at: PrimitiveDateTime::MIN,
+        };
+        let at = |second| Timestamp::from_second(second).unwrap();
+        let (due, start) = (1_800_000_000, 1_800_086_400);
+        assert!(!job(MAX_ATTEMPTS + 50, Some(due), false).out_of_attempts(at(start - 1)));
+        assert!(job(MAX_ATTEMPTS, Some(due), false).out_of_attempts(at(start)));
+        assert!(!job(MAX_ATTEMPTS - 1, Some(due), false).out_of_attempts(at(start)));
+        assert!(
+            job(MAX_ATTEMPTS, Some(due), true).out_of_attempts(at(due)),
+            "the email this push stood in for goes out instead"
+        );
+        assert!(job(MAX_ATTEMPTS, None, false).out_of_attempts(at(due)));
     }
 
     #[test]
