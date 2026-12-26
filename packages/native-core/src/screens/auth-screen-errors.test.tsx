@@ -125,6 +125,18 @@ it("reads out what is wrong with the sign-up form", async () => {
   expect(mockAnnounce).toHaveBeenCalledWith(expect.stringMatching(/^Name is required\. Solace email is required\. .+\. Password is required$/));
 });
 
+it("refuses a password longer than the server takes, before the invite is claimed", async () => {
+  await act(async () => root.render(<SignUpScreen />));
+  await type("sign-up-name", "Avery Example");
+  await type("sign-up-email", "avery");
+  await type("sign-up-invite", "invite-token");
+  await type("sign-up-password", "x".repeat(129));
+  await press("Create account");
+
+  expect(alerts()).toEqual(["Password must be at most 128 characters"]);
+  expect(mockClaimInvite).not.toHaveBeenCalled();
+});
+
 it("reads out what became of the invite check, once, and not while it runs", async () => {
   mockInvite = { status: "checking" };
   await act(async () => root.render(<SignUpScreen />));

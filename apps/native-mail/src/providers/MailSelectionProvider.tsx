@@ -5,6 +5,7 @@ import React, {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 
 export interface MailSelectionContextValue {
   /** The id of the mailbox currently being viewed, or null before init. */
@@ -30,6 +31,15 @@ export function MailSelectionProvider({
   );
 
   const [readerOrder, setReaderOrder] = useState<string[]>([]);
+
+  // This provider outlives a sign-out, and the next account's folders can carry the same ids.
+  const userId = useAuth().user?.id ?? null;
+  const [selectionOwner, setSelectionOwner] = useState(userId);
+  if (selectionOwner !== userId) {
+    setSelectionOwner(userId);
+    setSelectedMailboxId(null);
+    setReaderOrder([]);
+  }
 
   const value: MailSelectionContextValue = {
     selectedMailboxId,

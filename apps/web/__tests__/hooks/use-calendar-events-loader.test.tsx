@@ -17,6 +17,7 @@ import {
   wallClockToUtc,
   EVENTS_QUERY_KEY,
   type CalendarEvent,
+  type CalendarView,
 } from "@workspace/calendar-core";
 
 jest.mock("@/lib/calendar-api-service", () => ({
@@ -63,16 +64,19 @@ function Harness({
   autoRefetch,
   initialDate,
   timezone,
+  view,
 }: {
   autoRefetch: boolean;
   initialDate?: Date;
   timezone: string;
+  view?: CalendarView;
 }) {
   const value = useCalendarEventsLoader({
     autoRefetch,
     preloadMonthsAhead: 0,
     timezone,
     initialDate,
+    view,
   });
   React.useEffect(() => {
     loader.current = value;
@@ -85,6 +89,7 @@ function renderLoader(
   timezone: string,
   autoRefetch: boolean,
   initialDate?: Date,
+  view?: CalendarView,
 ) {
   act(() => {
     root.render(
@@ -93,6 +98,7 @@ function renderLoader(
           autoRefetch={autoRefetch}
           initialDate={initialDate}
           timezone={timezone}
+          view={view}
         />
       </QueryClientProvider>,
     );
@@ -155,6 +161,21 @@ describe("useCalendarEventsLoader in the account time zone", () => {
         .findAll({ queryKey: EVENTS_QUERY_KEY })
         .map((query) => query.queryKey[1]),
     ).toEqual(["2026-03"]);
+  });
+
+  it("loads every day the agenda shows, also when it touches three months", async () => {
+    const at = (month: number, day: number) => wallClockToUtc(new Date(2027, month, day), 9, 0, "UTC");
+    serverEvents = [at(0, 31), at(1, 3), at(1, 15), at(2, 1)].map((start, index) =>
+      event(`event-${index}`, start, new Date(start.getTime() + 30 * 60 * 1000)),
+    );
+    const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    renderLoader("UTC", true, at(0, 31), "agenda");
+    await settled();
+    expect(loader.current?.events.map(({ id }) => id)).toEqual(["event-0", "event-1", "event-2", "event-3"]);
+
+    renderLoader("UTC", true, at(0, 31), "month");
+    await settled();
+    expect(loader.current?.events.map(({ id }) => id)).toEqual(["event-0", "event-1"]);
   });
 
   it("counts a month as failed only until it was loaded once", async () => {

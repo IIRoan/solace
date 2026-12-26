@@ -28,6 +28,7 @@ function answer(position: number): MailboxMessagesPage {
   };
 }
 
+let isPaused = false;
 function Inbox({ folderId = "inbox" }: { folderId?: string }) {
   const query = useInfiniteQuery({
     queryKey: ["mail", "messages", folderId],
@@ -37,7 +38,7 @@ function Inbox({ folderId = "inbox" }: { folderId?: string }) {
     getNextPageParam: nextMailboxPosition,
   });
   const rows = query.data?.pages.flatMap((page) => page.messages.map(({ id }) => id)) ?? [];
-  const prefetch = useMailboxPagePrefetch(query, rows.length, folderId);
+  const prefetch = useMailboxPagePrefetch(query, rows.length, folderId, isPaused);
   const pull = () => { query.refetch().catch(() => undefined); };
   useLayoutEffect(() => {
     list = { ...prefetch, rows, pull };
@@ -81,6 +82,7 @@ const starFirst = () =>
   }));
 
 beforeEach(async () => {
+  isPaused = false;
   jest.useFakeTimers();
   folder = ["m1", "m2", "m3", "m4", "m5", "m6"];
   mockToast.mockClear();
@@ -278,5 +280,15 @@ it("leaves the list that is open now alone when an answer for the last one comes
   await scrollTo(1);
   await show();
   await step(() => arrive());
+  expect(list.rows).toEqual(["m1", "m2", "m3", "m4"]);
+});
+
+it("reads the page wanted while paused once the list goes on", async () => {
+  isPaused = true;
+  await show();
+  await contentChanged();
+  expect(readPage).toHaveBeenCalledTimes(1);
+  isPaused = false;
+  await show();
   expect(list.rows).toEqual(["m1", "m2", "m3", "m4"]);
 });

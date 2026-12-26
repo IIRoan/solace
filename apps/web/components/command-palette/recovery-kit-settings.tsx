@@ -385,12 +385,10 @@ export function RecoveryKitSettings() {
 
   const removeKit = () => {
     confirmActionToast({
-      id: "confirm-remove-recovery-kit",
       title: "Remove recovery kit?",
       description:
         "Without a recovery kit, a forgotten password cannot be reset on your own.",
       confirmLabel: "Remove kit",
-      destructive: true,
       onConfirm: async () => {
         try {
           await remove.mutateAsync();

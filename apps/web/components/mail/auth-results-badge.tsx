@@ -5,9 +5,7 @@ import { cn } from "@workspace/ui/lib/utils";
 import { DropdownPanel } from "@workspace/ui/solace";
 import {
   getMailAuthNotice,
-  type MailAuthResultsFields,
   type MailSignatureNoticeInput,
-  type MailSimpleLoginFields,
 } from "@workspace/calendar-core";
 
 export function AuthResultsBadge({
@@ -15,7 +13,7 @@ export function AuthResultsBadge({
   security,
   showLabel = false,
 }: {
-  message: MailAuthResultsFields & MailSimpleLoginFields;
+  message: Parameters<typeof getMailAuthNotice>[0];
   security?: MailSignatureNoticeInput;
   showLabel?: boolean;
 }) {

@@ -31,6 +31,7 @@ use crate::error::AppError;
 use crate::events::encryption::{BOUND_EVENT_CONTENT_VERSION, require_bound_content};
 use crate::events::participants;
 use crate::events::queries as events_queries;
+use crate::events::recurrence::in_zone;
 use crate::events::service::assert_recurrence;
 use crate::instant;
 use crate::integrations::ics::Participant;
@@ -246,15 +247,6 @@ pub async fn create(
         Some(request.encryption_key_version),
     )?;
     let name = "";
-    if queries::by_url(&state.db, &user.id, &request.url)
-        .await?
-        .is_some()
-    {
-        return Err(AppError::field(
-            "You are already subscribed to this calendar URL",
-            "url",
-        ));
-    }
     let probed = probe(state, &user.id, &request.url)
         .await
         .map_err(|error| {
@@ -288,8 +280,7 @@ pub async fn create(
         &transaction,
         &request.id.0,
         &calendar,
-        &request.url,
-        Some(&request.encrypted_url),
+        &request.encrypted_url,
         interval,
     )
     .await?;
@@ -341,14 +332,15 @@ async fn probe(state: &AppState, user_id: &str, url: &str) -> Result<Snapshot, A
     snapshot(state, user_id, response).await
 }
 
-/// A feed that parsed whole, with the validators and status of the response that carried it.
+/// A parsed feed, with the validators and status of the response that carried it.
 struct Snapshot {
     events: Vec<ParsedEvent>,
+    unreadable: HashSet<Option<String>>,
     validators: (Option<String>, Option<String>),
     http_status: i32,
 }
 
-/// Reads a successful feed response in the owner's zone; a feed with any error is refused whole.
+/// Reads a successful feed response in the owner's zone; one that is no calendar or holds only unreadable events is refused.
 async fn snapshot(
     state: &AppState,
     user_id: &str,
@@ -356,7 +348,7 @@ async fn snapshot(
 ) -> Result<Snapshot, AppError> {
     let timezone = queries::user_timezone(&state.db, user_id).await?;
     let mut parsed = parse::subscription(text(response.body), timezone).await?;
-    if !parsed.complete || !parsed.errors.is_empty() {
+    if !parsed.calendar || (parsed.events.is_empty() && !parsed.unreadable.is_empty()) {
         return Err(AppError::field("The calendar feed is invalid", "url"));
     }
     for event in &mut parsed.events {
@@ -366,6 +358,7 @@ async fn snapshot(
     }
     Ok(Snapshot {
         events: parsed.events,
+        unreadable: parsed.unreadable,
         validators: (
             header(&response.headers, ETAG),
             header(&response.headers, LAST_MODIFIED),
@@ -431,35 +424,25 @@ pub async fn delete(
     Ok(DeleteSubscriptionResponse { success: true })
 }
 
-/// Syncs one of the caller's feeds now, paused or not; a sealed feed syncs from the URL its client sent, which is never stored.
+/// Syncs one of the caller's feeds now, paused or not, from the URL its client opened, which is never stored.
 pub async fn sync(
     state: &AppState,
     user: &RouteUser,
     id: &str,
-    url: Option<String>,
+    url: &str,
 ) -> Result<SubscriptionSyncResult, AppError> {
     let Some(feed) = queries::owned(&state.db, id, &user.id).await? else {
         return Err(AppError::NotFound(NOT_FOUND.into()));
     };
-    let url = match (feed.encrypted_url.is_some(), url) {
-        (false, _) => feed.url.clone(),
-        (true, Some(url)) => url,
-        (true, None) => {
-            return Err(AppError::field(
-                "Update the app to sync this calendar.",
-                "url",
-            ));
-        }
-    };
-    sync_feed(state, &feed, &url).await
+    sync_feed(state, &feed, url).await
 }
 
 fn elapsed_ms(started: Instant) -> i32 {
     i32::try_from(started.elapsed().as_millis()).unwrap_or(i32::MAX)
 }
 
-/// `syncCalendarSubscription`: mirrors the feed into its calendar; every attempt leaves a sync log and stamps the feed, and a failure is also returned.
-pub async fn sync_feed(
+/// Mirrors the feed into its calendar; every attempt leaves a sync log and stamps the feed, and a failure is also returned.
+async fn sync_feed(
     state: &AppState,
     feed: &calendar_subscription::Model,
     url: &str,
@@ -550,7 +533,7 @@ async fn apply(
 ) -> Result<SubscriptionSyncResult, AppError> {
     let mirror = state.db.begin().await?;
     queries::lock_feed_mirror(&mirror, &feed.id).await?;
-    let counts = reconcile(&mirror, feed, &fetched.events).await?;
+    let counts = reconcile(&mirror, feed, &fetched).await?;
     queries::record_sync(&mirror, &feed.id, None, Some(fetched.validators)).await?;
     mirror.commit().await?;
     let outcome = SyncOutcome {
@@ -617,12 +600,13 @@ pub(crate) fn stored(event: &calendar_event::Model) -> StoredEvent<'_> {
     }
 }
 
-/// Creates new feed events, updates changed ones and deletes those the feed dropped; a UID-less stored event keys on `""`.
+/// Creates new feed events, updates changed ones and deletes those the feed dropped, never one it still lists unreadably; a UID-less stored event keys on `""`.
 async fn reconcile<C: ConnectionTrait>(
     db: &C,
     feed: &calendar_subscription::Model,
-    events: &[ParsedEvent],
+    fetched: &Snapshot,
 ) -> Result<Counts, AppError> {
+    let events = &fetched.events;
     let current = queries::feed_events(db, &feed.id).await?;
     let ids = current.iter().map(|event| event.id.clone()).collect();
     let people = events_queries::participants_by_event(db, ids).await?;
@@ -654,9 +638,16 @@ async fn reconcile<C: ConnectionTrait>(
             counts.updated += 1;
         }
     }
+    // An override's unreadable RECURRENCE-ID leaves only its UID, so that keeps the whole series; without a UID it could be any event.
+    let unreadable = |uid: &str| {
+        let source = uid.split("::RECURRENCE::").next().unwrap_or(uid);
+        [None, Some(uid.to_owned()), Some(source.to_owned())]
+            .iter()
+            .any(|lost| fetched.unreadable.contains(lost))
+    };
     let dropped: Vec<String> = by_uid
         .iter()
-        .filter(|(uid, _)| !incoming.contains(uid.as_str()))
+        .filter(|(uid, _)| !incoming.contains(uid.as_str()) && !unreadable(uid))
         .map(|(_, event)| event.id.clone())
         .collect();
     if !dropped.is_empty() {
@@ -861,7 +852,8 @@ pub async fn import_ics(
             recurrence: Set(if parent.is_some() {
                 None
             } else {
-                entry.recurrence.clone()
+                let rule = entry.recurrence.clone();
+                rule.map(|rule| in_zone(rule, &entry.timezone))
             }),
             parent_event_id: Set(parent.clone()),
             ..Default::default()
@@ -900,7 +892,7 @@ pub async fn import_ics(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use axum::Router;
     use axum::http::header;
     use axum::response::IntoResponse;
@@ -920,14 +912,8 @@ pub(crate) mod tests {
         BEGIN:VEVENT\r\nUID:daily@example.com\r\nDTSTART;VALUE=DATE:20991102\r\nSUMMARY:Daily\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEXDATE;VALUE=DATE:20991103\r\nEND:VEVENT\r\n\
         END:VCALENDAR\r\n";
 
-    /// Non-ASCII where the parser once sliced bytes: a VTIMEZONE weekday and an `X-` property name.
-    const MALFORMED_FEED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
-        BEGIN:VTIMEZONE\r\nTZID:Snow time\r\nBEGIN:STANDARD\r\nDTSTART:19701025T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=☃\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n\
-        BEGIN:VEVENT\r\nUID:snow@example.com\r\nDTSTART;TZID=Snow time:20261101T090000\r\nSUMMARY:Snow\r\n€X-A:1\r\nEND:VEVENT\r\n\
-        END:VCALENDAR\r\n";
-
     /// A scratch database with one user, and a feed server that safe fetch may reach.
-    pub(crate) struct Fixture {
+    struct Fixture {
         pub state: AppState,
         pub user: RouteUser,
         pub origin: String,
@@ -941,14 +927,6 @@ pub(crate) mod tests {
                 get(|| async { ([(header::ETAG, "\"v1\"")], FEED).into_response() }),
             )
             .route("/series.ics", get(|| async { SERIES_FEED.into_response() }))
-            .route(
-                "/malformed.ics",
-                get(|| async { MALFORMED_FEED.into_response() }),
-            )
-            .route(
-                "/missing.ics",
-                get(|| async { StatusCode::NOT_FOUND.into_response() }),
-            )
             .route(
                 "/slow.ics",
                 get(|| async {
@@ -969,7 +947,7 @@ pub(crate) mod tests {
         format!("http://feeds.test:{}", serve(app).await)
     }
 
-    pub(crate) async fn fixture() -> Fixture {
+    async fn fixture() -> Fixture {
         let database = ScratchDatabase::create().await;
         let url = database.url.clone();
         let config = Config::from_lookup(|name| match name {
@@ -1001,13 +979,8 @@ pub(crate) mod tests {
     }
 
     impl Fixture {
-        /// A feed of the test server at `path`, last synced `synced_minutes_ago` (never when `None`).
-        pub(crate) async fn feed(
-            &self,
-            path: &str,
-            synced_minutes_ago: Option<i64>,
-            interval_minutes: i32,
-        ) -> calendar_subscription::Model {
+        /// A feed never synced, and its URL at `path` of the test server.
+        async fn feed(&self, path: &str) -> (calendar_subscription::Model, String) {
             let db = &self.state.db;
             let calendar = queries::insert_feed_calendar(
                 db,
@@ -1019,34 +992,24 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
-            // A feed URL is unique per user, so each feed gets its own query.
-            let url = format!("{}{path}?feed={}", self.origin, crate::db::cuid());
             let feed = queries::insert_feed(
                 db,
                 &crate::db::cuid(),
                 &calendar,
-                &url,
-                None,
-                interval_minutes,
+                "sealed-url",
+                SYNC_INTERVAL_MINUTES,
             )
             .await
             .unwrap();
-            if let Some(minutes) = synced_minutes_ago {
-                self.sql(&format!(
-                    "UPDATE calendar_subscription SET last_sync_at = now() - make_interval(mins => {minutes}) WHERE id = '{}'",
-                    feed.id
-                ))
-                .await;
-            }
-            feed
+            (feed, format!("{}{path}", self.origin))
         }
 
-        pub(crate) async fn sql(&self, sql: &str) {
+        async fn sql(&self, sql: &str) {
             self.state.db.execute_unprepared(sql).await.unwrap();
         }
 
         /// The `(status, error message)` of every sync log of a feed, oldest first.
-        pub(crate) async fn logs(&self, subscription_id: &str) -> Vec<(String, Option<String>)> {
+        async fn logs(&self, subscription_id: &str) -> Vec<(String, Option<String>)> {
             let db = &self.state.db;
             let sql = format!(
                 "SELECT status, error_message FROM calendar_sync_log WHERE subscription_id = '{subscription_id}' ORDER BY started_at"
@@ -1065,10 +1028,7 @@ pub(crate) mod tests {
         }
 
         /// `(last_sync_status, last_error_message, etag)` of a feed.
-        pub(crate) async fn feed_state(
-            &self,
-            id: &str,
-        ) -> (String, Option<String>, Option<String>) {
+        async fn feed_state(&self, id: &str) -> (String, Option<String>, Option<String>) {
             let db = &self.state.db;
             let sql = format!(
                 "SELECT last_sync_status, last_error_message, etag FROM calendar_subscription WHERE id = '{id}'"
@@ -1167,11 +1127,9 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn sync_timeout_is_recorded_on_the_log_and_the_feed() {
         let fixture = fixture().await;
-        let feed = fixture.feed("/slow.ics", None, 15).await;
+        let (feed, url) = fixture.feed("/slow.ics").await;
         let message = "Calendar request timed out after 10 seconds";
-        let error = sync_feed(&fixture.state, &feed, &feed.url)
-            .await
-            .unwrap_err();
+        let error = sync_feed(&fixture.state, &feed, &url).await.unwrap_err();
         assert_eq!(error.client_message(), message);
         assert_eq!(
             fixture.logs(&feed.id).await,
@@ -1186,7 +1144,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn synced_series_skip_their_excluded_and_overridden_occurrences() {
         let fixture = fixture().await;
-        let feed = fixture.feed("/series.ics", None, 15).await;
+        let (feed, url) = fixture.feed("/series.ics").await;
         let starts = || async {
             crate::events::listing::list(
                 &fixture.state,
@@ -1213,7 +1171,7 @@ pub(crate) mod tests {
             .map(|row| row.try_get::<String>("", "id").unwrap())
             .collect::<Vec<_>>()
         };
-        sync_feed(&fixture.state, &feed, &feed.url).await.unwrap();
+        sync_feed(&fixture.state, &feed, &url).await.unwrap();
         let expected = [
             ("Daily", "2099-11-02T00:00:00.000Z"),
             ("Weekly", "2099-11-02T09:00:00.000Z"),
@@ -1225,7 +1183,7 @@ pub(crate) mod tests {
         assert_eq!(starts().await, expected);
         let first = exceptions().await;
         assert_eq!(first.len(), 3, "two EXDATEs and one override");
-        sync_feed(&fixture.state, &feed, &feed.url).await.unwrap();
+        sync_feed(&fixture.state, &feed, &url).await.unwrap();
         assert_eq!(starts().await, expected);
         assert_eq!(
             exceptions().await,
@@ -1237,8 +1195,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_sync_mirrors_the_feed_and_keeps_its_validators() {
         let fixture = fixture().await;
-        let feed = fixture.feed("/feed.ics", None, 15).await;
-        let first = sync_feed(&fixture.state, &feed, &feed.url).await.unwrap();
+        let (feed, url) = fixture.feed("/feed.ics").await;
+        let first = sync_feed(&fixture.state, &feed, &url).await.unwrap();
         assert_eq!(
             (
                 first.events_added,
@@ -1251,7 +1209,7 @@ pub(crate) mod tests {
             fixture.feed_state(&feed.id).await,
             ("success".to_owned(), None, Some("\"v1\"".to_owned()))
         );
-        let again = sync_feed(&fixture.state, &feed, &feed.url).await.unwrap();
+        let again = sync_feed(&fixture.state, &feed, &url).await.unwrap();
         assert_eq!(
             (
                 again.events_added,
@@ -1303,25 +1261,5 @@ pub(crate) mod tests {
             1,
             "the initial sync mirrored the feed through the transient URL"
         );
-    }
-
-    #[tokio::test]
-    async fn sealed_feeds_are_never_due_for_the_background_sync() {
-        let fixture = fixture().await;
-        let readable = fixture.feed("/feed.ics", None, 15).await;
-        let sealed = fixture.feed("/feed.ics", None, 15).await;
-        fixture
-            .sql(&format!(
-                "UPDATE calendar_subscription SET encrypted_url = 'sealed-url', url = 'sealed:{0}' WHERE id = '{0}'",
-                sealed.id
-            ))
-            .await;
-        let due: Vec<String> = queries::due(&fixture.state.db, instant::now())
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|feed| feed.id)
-            .collect();
-        assert_eq!(due, [readable.id]);
     }
 }

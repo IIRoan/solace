@@ -279,7 +279,8 @@ export default function PrivacyPage() {
             caches. Device encryption keys are removed only after Solace confirms
             that the password-protected key backup holds them. An optional on-device search index is
             encrypted; Solace does not persist its query cache as a separate
-            unencrypted store.
+            unencrypted store. Lists ideas kept on your device stay encrypted
+            and are deleted when you sign out.
           </p>
           <p className="mt-3">
             Notifications are optional and can be changed in app preferences or
@@ -347,7 +348,7 @@ function PrivacyOverview() {
       >
         Overview
       </h2>
-      <p className="mt-2">Last updated 25 December 2026.</p>
+      <p className="mt-2">Last updated 26 December 2026.</p>
       <p className="mt-3">
         This policy covers the Solace website and the Solace Calendar and
         Solace Mail apps. Solace is run by Roan van Westerop, the controller
@@ -591,6 +592,17 @@ function PrivacySubprocessors() {
         Maps; map previews send the selected coordinates. Where-to-watch lookups
         send the title and your chosen country to JustWatch. These providers see
         Solace&apos;s requests; Solace does not store or log those searches.
+      </p>
+      <p className="mt-3">
+        Some features read public information from other sites through Solace.
+        When you see mail from a verified sender whose logo is not built in,
+        Solace looks for one at the sender&apos;s domain. When you add a link or
+        a search result to Lists, Solace reads its page and picture, and looks
+        films, series, anime and games up on IMDb, MyAnimeList, IGDB or
+        Wikidata. If you set up Riftbound events in Calendar, Solace asks Riot
+        Games for events at the stores you chose, never with your Riot ID.
+        These sites see Solace&apos;s requests, not your device or account, and
+        Solace keeps no record of who asked.
       </p>
     </section>
   );

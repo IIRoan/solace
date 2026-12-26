@@ -43,7 +43,7 @@ it("asks each site once typing pauses, and keeps private inputs out of query key
     expect(searchListTitles).toHaveBeenCalledTimes(5);
     expect(searchListPlaces).toHaveBeenCalledTimes(1);
     expect(getListPlaceMap).toHaveBeenCalledTimes(1);
-    expect(searchListTitles).toHaveBeenLastCalledWith("Synthetic catalog title", "bgg");
+    expect(searchListTitles).toHaveBeenLastCalledWith("Synthetic catalog title", "bgg", expect.any(AbortSignal));
     const keys = JSON.stringify(client.getQueryCache().getAll().map((query) => query.queryKey));
     for (const privateInput of [address, "Synthetic catalog title", "52.0601", "4.4943"]) {
       expect(keys.toLowerCase()).not.toContain(privateInput.toLowerCase());

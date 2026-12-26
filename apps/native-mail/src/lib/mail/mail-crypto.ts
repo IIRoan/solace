@@ -120,6 +120,8 @@ export function clearVaultCache(): void {
   cachedVault = null;
   vaultScope = null;
   vaultLoadingPromise = null;
+  // A save that never ends must not hold back those of the next session.
+  lastLabelSave = Promise.resolve();
   releaseVaultUnlock();
 }
 
@@ -580,13 +582,29 @@ export function getVaultLabels(): LabelDef[] {
   return cachedVault?.vault.labels ?? [];
 }
 
-/** Saves label definitions over the vault this device read; a conflict reopens the stored vault so its keys and history are kept. */
-export async function saveVaultLabels(
+let lastLabelSave: Promise<unknown> = Promise.resolve();
+
+/** Saves one label change after another, because each replaces the vault the next one starts from. */
+export function saveVaultLabels(
   change: (labels: LabelDef[]) => LabelDef[],
 ): Promise<LabelDef[]> {
-  const current = cachedVault;
-  if (!current) {
+  const opened = cachedVault;
+  const save = lastLabelSave.then(() => writeVaultLabels(opened, change));
+  lastLabelSave = save.catch(() => undefined);
+  return save;
+}
+
+/** Saves label definitions over the vault this device read; a conflict reopens the stored vault so its keys and history are kept. */
+async function writeVaultLabels(
+  opened: UnlockedVault | null,
+  change: (labels: LabelDef[]) => LabelDef[],
+): Promise<LabelDef[]> {
+  if (!opened) {
     throw new Error("Mail vault is not loaded");
+  }
+  const current = cachedVault;
+  if (!current || !isMailVaultCurrent(opened)) {
+    throw new Error("Mail encryption session changed.");
   }
   const saved = await updateMailVault({
     opened: { vault: current.vault, passphrase: current.passphrase, stored: current.stored },

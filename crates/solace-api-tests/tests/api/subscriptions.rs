@@ -52,7 +52,7 @@ type SyncLogRow = (
     bool,
 );
 /// `(email, display name, status, role, user id)` of a participant.
-/// A sync-only calendar and its subscription; `last_sync_at = now()` keeps the 15-minute scheduler away from it.
+/// A sync-only calendar and its subscription, with a URL an older client stored readable.
 async fn insert_feed(app: &TestApp, user: &TestUser, url: &str, age_minutes: i32) -> Feed {
     let feed = Feed {
         subscription_id: format!("suitesub{}", hex(8)),
@@ -625,29 +625,6 @@ async fn readable_renames_are_rejected_for_historical_and_sealed_feeds() {
 }
 
 #[tokio::test]
-async fn create_refuses_a_url_the_user_already_follows() {
-    let app = TestApp::spawn().await;
-    let mut owner = app.user().await;
-    let mut other = app.user().await;
-    let url = format!("http://127.0.0.1/{}.ics", hex(4));
-    insert_feed(&app, &owner, &url, 0).await;
-
-    expect_field_error(
-        &create(&mut owner, &url).await,
-        "You are already subscribed to this calendar URL",
-        "url",
-    );
-    // Uniqueness is per user, so someone else reaches the fetch (and its refusal) instead.
-    expect_field_error(
-        &create(&mut other, &url).await,
-        &create_error(PRIVATE_NETWORK),
-        "url",
-    );
-    assert_eq!(own_subscription_count(&app, &owner).await, 1);
-    assert_eq!(own_subscription_count(&app, &other).await, 0);
-}
-
-#[tokio::test]
 async fn list_returns_own_feeds_newest_first_with_calendar_and_sync_log_count() {
     let app = TestApp::spawn().await;
     let mut owner = app.user().await;
@@ -954,7 +931,12 @@ async fn missing_and_foreign_feeds_are_not_found() {
         for response in [
             other.put(path, json!({"color": "rose"})).await,
             other.delete(path).await,
-            other.post(&format!("{path}/sync"), json!({})).await,
+            other
+                .post(
+                    &format!("{path}/sync"),
+                    json!({"url": "https://example.com/feed.ics"}),
+                )
+                .await,
         ] {
             ok(response.expect_error(404, "Not Found", "Subscription not found"));
         }
@@ -1205,10 +1187,10 @@ async fn delete_validates_its_query() {
 }
 
 #[tokio::test]
-async fn sync_refuses_a_stored_private_url_and_records_the_failure() {
+async fn sync_refuses_a_private_url_and_records_the_failure() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
-    let feed = insert_feed(&app, &user, "http://169.254.169.254/latest/meta-data", 0).await;
+    let feed = insert_feed(&app, &user, "sealed:feed", 0).await;
     let event_id = insert_synced_event(&app, &user, &feed).await;
     let (before,): (String,) = sqlx::query_as(&format!(
         "SELECT {} FROM calendar_subscription WHERE id = $1",
@@ -1222,7 +1204,7 @@ async fn sync_refuses_a_stored_private_url_and_records_the_failure() {
     let response = user
         .post(
             &format!("/api/subscriptions/{}/sync", feed.subscription_id),
-            json!({}),
+            json!({"url": "http://169.254.169.254/latest/meta-data"}),
         )
         .await;
     expect_field_error(&response, PRIVATE_NETWORK, "url");
@@ -1283,7 +1265,7 @@ async fn sync_refuses_a_stored_private_url_and_records_the_failure() {
 }
 
 #[tokio::test]
-async fn sync_revalidates_every_stored_url() {
+async fn sync_validates_every_url() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     let loopback = loopback_feed();
@@ -1293,14 +1275,13 @@ async fn sync_revalidates_every_stored_url() {
         ("http://0x7f000001/feed.ics", PRIVATE_NETWORK),
         ("ftp://example.com/feed.ics", UNSUPPORTED_SCHEME),
         ("https://user:secret@example.com/feed.ics", INVALID_URL),
-        ("not a url", INVALID_URL),
     ];
     for (url, message) in cases {
-        let feed = insert_feed(&app, &user, url, 0).await;
+        let feed = insert_feed(&app, &user, &format!("sealed:{}", hex(4)), 0).await;
         let response = user
             .post(
                 &format!("/api/subscriptions/{}/sync", feed.subscription_id),
-                json!({}),
+                json!({"url": url}),
             )
             .await;
         expect_field_error(&response, message, "url");
@@ -1317,20 +1298,15 @@ async fn sync_revalidates_every_stored_url() {
 async fn manual_sync_also_runs_for_paused_feeds() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
-    let feed = insert_feed(&app, &user, "http://10.0.0.1/feed.ics", 0).await;
+    let feed = insert_feed(&app, &user, "sealed:feed", 0).await;
     sqlx::query("UPDATE calendar_subscription SET is_active = false WHERE id = $1")
         .bind(&feed.subscription_id)
         .execute(&app.db)
         .await
         .expect("pause feed");
     let path = format!("/api/subscriptions/{}/sync", feed.subscription_id);
-    expect_field_error(&user.post(&path, json!({})).await, PRIVATE_NETWORK, "url");
-    // Shipped binaries may send no body at all.
-    let no_body = ok(user
-        .agent
-        .send(reqwest::Method::POST, &path, None, &[])
-        .await);
-    expect_field_error(&no_body, PRIVATE_NETWORK, "url");
+    let body = json!({"url": "http://10.0.0.1/feed.ics"});
+    expect_field_error(&user.post(&path, body).await, PRIVATE_NETWORK, "url");
     assert_eq!(
         count(
             &app.db,
@@ -1338,7 +1314,7 @@ async fn manual_sync_also_runs_for_paused_feeds() {
             &feed.subscription_id
         )
         .await,
-        2
+        1
     );
 }
 
@@ -1417,11 +1393,10 @@ async fn sealing_a_feed_url_leaves_only_a_placeholder_and_the_ciphertext() {
 }
 
 #[tokio::test]
-async fn a_sealed_feed_syncs_only_from_the_url_in_the_request() {
+async fn a_feed_syncs_only_from_the_url_in_the_request() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     let sealed = insert_feed(&app, &user, "https://example.com/sealed.ics", 0).await;
-    let readable = insert_feed(&app, &user, "http://10.0.0.1/feed.ics", 0).await;
     ok(user
         .put(
             &format!("/api/subscriptions/{}", sealed.subscription_id),
@@ -1430,15 +1405,12 @@ async fn a_sealed_feed_syncs_only_from_the_url_in_the_request() {
         .await
         .expect_status(200));
     let sync = |feed: &Feed| format!("/api/subscriptions/{}/sync", feed.subscription_id);
-    let update = "Update the app to sync this calendar.";
 
-    expect_field_error(&user.post(&sync(&sealed), json!({})).await, update, "url");
-    expect_field_error(&user.post(&sync(&sealed), json!(null)).await, update, "url");
-    let no_body = ok(user
-        .agent
-        .send(reqwest::Method::POST, &sync(&sealed), None, &[])
-        .await);
-    expect_field_error(&no_body, update, "url");
+    expect_invalid(
+        &user.post(&sync(&sealed), json!({})).await,
+        "Required",
+        "url",
+    );
     expect_invalid(
         &user.post(&sync(&sealed), json!({"url": "not a url"})).await,
         "Invalid url",
@@ -1481,18 +1453,6 @@ async fn a_sealed_feed_syncs_only_from_the_url_in_the_request() {
         stored_url(&app, &sealed).await.0,
         format!("sealed:{}", sealed.subscription_id),
         "the body URL is never stored"
-    );
-
-    // A readable feed keeps syncing its stored URL, whatever the body says.
-    expect_field_error(
-        &user
-            .post(
-                &sync(&readable),
-                json!({"url": "ftp://example.com/feed.ics"}),
-            )
-            .await,
-        PRIVATE_NETWORK,
-        "url",
     );
 }
 
@@ -2102,7 +2062,10 @@ async fn encrypted_import_stores_ciphertext_as_sent_and_links_overrides() {
                 Some(series_content),
                 3,
                 None,
-                Some(r#"{"frequency":"daily","interval":1,"count":3}"#.into()),
+                Some(
+                    r#"{"frequency":"daily","interval":1,"count":3,"timezone":"Europe/Amsterdam"}"#
+                        .into()
+                ),
                 None,
                 "Europe/Amsterdam".into(),
                 false,
@@ -2545,6 +2508,94 @@ async fn broken_feeds_preserve_the_mirror_and_validators_but_valid_empty_calenda
         .await,
         0
     );
+}
+
+#[tokio::test]
+async fn an_unreadable_event_neither_stops_a_feed_nor_deletes_what_was_stored() {
+    let server = FeedServer::start().await;
+    let calendar = |events: &[&str]| {
+        let events: String = events
+            .iter()
+            .map(|event| {
+                format!("BEGIN:VEVENT\r\nDTSTART:20261214T090000Z\r\n{event}\r\nEND:VEVENT\r\n")
+            })
+            .collect();
+        format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{events}END:VCALENDAR\r\n")
+    };
+    let moved = "UID:rule@example.com\r\nRECURRENCE-ID:20261221T090000Z\r\nSUMMARY:Moved";
+    *server.answer.lock().unwrap() = (
+        200,
+        calendar(&[
+            "UID:untitled@example.com",
+            "UID:rule@example.com\r\nSUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY",
+            moved,
+            "UID:gone@example.com\r\nSUMMARY:Gone",
+        ]),
+        "first".into(),
+    );
+    let app = TestApp::spawn_with_feed().await;
+    let mut user = app.user().await;
+    let (id, _) = subscribe(&mut user, &server).await;
+    let stored = async |db: &sqlx::PgPool| -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT id, title FROM calendar_event WHERE subscription_id = $1 ORDER BY title",
+        )
+        .bind(&id)
+        .fetch_all(db)
+        .await
+        .unwrap()
+    };
+    let first = stored(&app.db).await;
+    let titles = |rows: &[(String, String)]| -> Vec<String> {
+        rows.iter().map(|(_, title)| title.clone()).collect()
+    };
+    assert_eq!(
+        titles(&first),
+        ["Gone", "Moved", "Untitled event", "Weekly"]
+    );
+
+    let path = format!("/api/subscriptions/{id}/sync");
+    let broken_rule = "UID:rule@example.com\r\nSUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY;BYDAY=XX";
+    for (events, expected) in [
+        // An event without a UID could be any stored one, so nothing is deleted.
+        (
+            vec![
+                "UID:untitled@example.com\r\nSUMMARY:Named",
+                broken_rule,
+                "SUMMARY:No UID",
+            ],
+            vec!["Gone", "Moved", "Named", "Weekly"],
+        ),
+        (
+            vec!["UID:untitled@example.com\r\nSUMMARY:Named", broken_rule],
+            vec!["Moved", "Named", "Weekly"],
+        ),
+        (
+            vec![
+                "UID:untitled@example.com\r\nSUMMARY:Named",
+                "UID:rule@example.com\r\nSUMMARY:Weekly\r\nRRULE:FREQ=WEEKLY",
+                "UID:rule@example.com\r\nRECURRENCE-ID:soon\r\nSUMMARY:Moved",
+            ],
+            vec!["Moved", "Named", "Weekly"],
+        ),
+        (
+            vec!["UID:untitled@example.com\r\nSUMMARY:Named"],
+            vec!["Named"],
+        ),
+    ] {
+        *server.answer.lock().unwrap() = (200, calendar(&events), "next".into());
+        ok(user
+            .post(&path, json!({"url": server.url}))
+            .await
+            .expect_status(200));
+        let rows = stored(&app.db).await;
+        assert_eq!(titles(&rows), expected);
+        assert!(
+            rows.iter()
+                .all(|(id, _)| first.iter().any(|(known, _)| known == id)),
+            "stored events keep their rows"
+        );
+    }
 }
 
 #[tokio::test]

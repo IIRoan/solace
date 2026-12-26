@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   UserPlus,
   Copy,
@@ -70,7 +70,6 @@ function InviteRow({
   revoking: boolean;
 }) {
   const [copied, setCopied] = useState(false);
-  const revokeRef = useRef<HTMLButtonElement>(null);
   const isActive = isInviteActive(invite);
   const isExpired = isActive && isInviteExpired(invite);
   const isInactive = invite.status === "revoked" || isExpired;
@@ -130,18 +129,13 @@ function InviteRow({
       {isActive && !isExpired && (
         <PaletteButton
           variant="destructive"
-          ref={revokeRef}
           onClick={() =>
             confirmActionToast({
-              id: `confirm-revoke-invite-${invite.id}`,
               title: `Revoke the invite for “${invite.email}”?`,
               description:
                 "Their invite token stops working, so they can’t use it to sign up.",
               confirmLabel: "Revoke invite",
-              destructive: true,
               onConfirm: () => onRevoke(invite.id),
-              onCancel: () =>
-                requestAnimationFrame(() => revokeRef.current?.focus()),
             })
           }
           disabled={revoking}

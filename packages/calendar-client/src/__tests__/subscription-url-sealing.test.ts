@@ -269,16 +269,12 @@ describe("sealed feed URLs", () => {
     );
   });
 
-  it("syncs only due sealed feeds, each with its decrypted URL", async () => {
+  it("syncs only due feeds, each with its decrypted URL", async () => {
     const { post, service } = setup([
       feed("due"),
       feed("recent", { lastSyncAt: "2026-11-14T11:55:00.000Z" }),
       feed("weekly", { syncIntervalMinutes: 10080 }),
       feed("paused", { isActive: false }),
-      feed("readable", {
-        url: "https://example.com/readable.ics",
-        encryptedUrl: null,
-      }),
     ]);
 
     await expect(service.syncDueSubscriptions(now)).resolves.toEqual({
@@ -313,6 +309,9 @@ describe("sealed feed URLs", () => {
     });
 
     expect(subscription?.url).toBe("sealed:other-key");
+    await expect(service.syncSubscription({ id: "other-key", url: "sealed:other-key" })).rejects.toMatchObject({
+      message: "This calendar's address could not be opened on this device.",
+    });
     expect(post).not.toHaveBeenCalled();
   });
 });

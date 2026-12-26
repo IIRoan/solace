@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useFeedSync } from "@workspace/calendar-client/use-feed-sync";
 import {
-  feedSyncUrl,
   formatIcsImportSummary,
   getErrorMessage,
   type CalendarSubscription,
@@ -96,7 +95,7 @@ export function useSyncSubscription() {
   const { toast } = useToast();
   return useMutation({
     mutationFn: (subscription: CalendarSubscription) =>
-      calendarApiService.syncSubscription(subscription.id, feedSyncUrl(subscription)),
+      calendarApiService.syncSubscription(subscription),
     onSuccess: () => {
       invalidateCalendarData(queryClient, { subscriptions: true });
       toast("Calendar synced");
