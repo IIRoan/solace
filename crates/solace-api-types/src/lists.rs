@@ -194,16 +194,22 @@ pub struct ListSearchRequest {
     pub source: ListSearchSource,
 }
 
-/// The site one search asks, so each site's titles show as soon as it answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum ListSearchSource {
-    Imdb,
-    Myanimelist,
-    Steam,
-    Igdb,
-    Bgg,
-}
+crate::text_enums!(
+    /// The site one search asks, so each site's titles show as soon as it answers.
+    ListSearchSource {
+        Imdb = "imdb",
+        Myanimelist = "myanimelist",
+        Steam = "steam",
+        Igdb = "igdb",
+        Bgg = "bgg",
+    }
+
+    /// The map style matching the app's appearance.
+    ListMapColorScheme {
+        Light = "light",
+        Dark = "dark",
+    }
+);
 
 /// A title the search found; adding it reads `url` like a pasted link.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -323,14 +329,6 @@ pub struct ListPlaceSearchResults {
     /// The principal city of the account's time zone, which places were ranked near and are measured from, such as "Amsterdam".
     #[schema(required = true)]
     pub near: Option<String>,
-}
-
-/// The map style matching the app's appearance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum ListMapColorScheme {
-    Light,
-    Dark,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
