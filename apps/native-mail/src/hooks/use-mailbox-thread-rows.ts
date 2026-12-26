@@ -12,7 +12,7 @@ import {
   getPrimaryMailboxId,
   uniqueMessagesById,
 } from "@/lib/mail/mail-helpers";
-import { buildMailboxThreadRows } from "@/lib/mail/conversation-thread";
+import { buildMailboxThreadRows, type MailConversation } from "@/lib/mail/conversation-thread";
 import { useConversationListExtras } from "@/lib/mail/use-conversation-thread";
 import { isNativeTitleIndexEnabled } from "@workspace/native-core/lib/search/title-index-store";
 import { loadStoredMailDocuments } from "@/lib/search/stored-mail-documents";
@@ -56,7 +56,7 @@ function companionMailboxIdFor(
 /** With `onlyFiles` the rows left once each encrypted mail's files are known. */
 function useRowsWithFiles(
   runtime: MailRuntime | undefined,
-  rows: ReturnType<typeof buildMailboxThreadRows>,
+  rows: MailConversation[],
   onlyFiles: boolean,
 ) {
   const queryClient = useQueryClient();
@@ -69,7 +69,7 @@ function useRowsWithFiles(
       return readMailHasFile(queryClient, runtime, message);
     },
   });
-  const holdsFile = (row: (typeof rows)[number]) => row.messages.some((entry) => messageHasVisibleAttachments(entry, files.get(entry.id)));
+  const holdsFile = (row: MailConversation) => row.messages.some((entry) => messageHasVisibleAttachments(entry, files.get(entry.id)));
   return {
     rows: onlyFiles ? rows.filter((row) => row.messages.some((entry) => mayHoldMailFile(entry, files))) : rows,
     found: onlyFiles ? rows.filter(holdsFile).length : 0,
