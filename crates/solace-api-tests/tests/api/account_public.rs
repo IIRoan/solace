@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use solace_api_tests::client::ResponseResult;
 use solace_api_types::account::{AuthStatus, EmailAvailability, SignupConfig};
 
-use crate::helpers::{TestApp, count, expect_unknown_field, hex, ok};
+use crate::helpers::{TestApp, auth_key, count, expect_unknown_field, hex, ok};
 
 #[tokio::test]
 async fn signup_config_names_the_mail_domain() {
@@ -208,6 +208,14 @@ async fn invite_validation_explains_why_a_token_cannot_be_used() {
         body,
         json!({"valid": true, "inviteId": invite_id, "email": email, "inviterName": "Suite Root"})
     );
+    // A claim whose sign-up never finished leaves the invite usable.
+    let claimed = invite_with_status(&app, "claimed", "7 days").await;
+    let body = ok(agent
+        .get(&validate_path(&claimed))
+        .await
+        .expect_status(200)
+        .value());
+    assert_eq!(body["valid"], json!(true), "{body}");
 
     let cases = [
         (
@@ -221,10 +229,6 @@ async fn invite_validation_explains_why_a_token_cannot_be_used() {
         (
             invite_with_status(&app, "accepted", "7 days").await,
             "This invite has already been used.",
-        ),
-        (
-            invite_with_status(&app, "claimed", "7 days").await,
-            "This invite has already been claimed.",
         ),
         (
             invite_with_status(&app, "pending", "-1 minute").await,
@@ -276,19 +280,6 @@ async fn claiming_reserves_the_chosen_email_for_fifteen_minutes() {
         ("claimed", Some(email.as_str()))
     );
 
-    let again = ok(agent
-        .post(
-            "/api/account/invite/claim",
-            json!({"token": token, "chosenEmail": email}),
-        )
-        .await
-        .expect_status(200)
-        .value());
-    assert_eq!(
-        again,
-        json!({"success": false, "reason": "This invite has already been claimed."})
-    );
-
     sqlx::query("UPDATE invite SET claimed_at = now() - interval '16 minutes' WHERE token = $1")
         .bind(&token)
         .execute(&app.db)
@@ -316,6 +307,69 @@ async fn claiming_reserves_the_chosen_email_for_fifteen_minutes() {
     );
 }
 
+async fn claim(app: &TestApp, token: &str, email: &str) -> Value {
+    ok(app
+        .anonymous()
+        .post(
+            "/api/account/invite/claim",
+            json!({"token": token, "chosenEmail": email}),
+        )
+        .await
+        .expect_status(200)
+        .value())
+}
+
+async fn sign_up_status(app: &TestApp, email: &str) -> u16 {
+    ok(app
+        .anonymous()
+        .post(
+            "/api/auth/sign-up/email",
+            json!({"email": email, "password": auth_key("solace-test-password", email), "name": "Invited"}),
+        )
+        .await)
+    .status
+    .as_u16()
+}
+
+#[tokio::test]
+async fn an_invite_can_be_claimed_again_until_it_is_used() {
+    let app = TestApp::spawn().await;
+    let token = app.invite_token().await;
+    let domain = &app.env.mail_domain;
+    let (first, second) = (
+        format!("first{}@{domain}", hex(4)),
+        format!("second{}@{domain}", hex(4)),
+    );
+    for email in [&first, &first, &second] {
+        assert_eq!(claim(&app, &token, email).await["success"], json!(true));
+    }
+    assert_eq!(sign_up_status(&app, &first).await, 403, "claim replaced");
+    assert_eq!(sign_up_status(&app, &second).await, 200);
+    assert_eq!(
+        claim(&app, &token, &first).await,
+        json!({"success": false, "reason": "This invite has already been used."})
+    );
+}
+
+#[tokio::test]
+async fn one_invite_creates_one_account_even_with_two_sign_ups_at_once() {
+    let app = TestApp::spawn().await;
+    let token = app.invite_token().await;
+    let email = format!("twice{}@{}", hex(4), app.env.mail_domain);
+    assert_eq!(claim(&app, &token, &email).await["success"], json!(true));
+    let (a, b) = tokio::join!(sign_up_status(&app, &email), sign_up_status(&app, &email));
+    assert_eq!([a, b].iter().filter(|s| **s == 200).count(), 1, "{a} {b}");
+    assert_eq!(
+        count(
+            &app.db,
+            "SELECT count(*) FROM \"user\" WHERE email = $1",
+            &email
+        )
+        .await,
+        1
+    );
+}
+
 #[tokio::test]
 async fn claims_refuse_reserved_taken_and_missing_emails() {
     let app = TestApp::spawn().await;
@@ -325,12 +379,18 @@ async fn claims_refuse_reserved_taken_and_missing_emails() {
     let cases = [
         (
             taken.email.clone(),
-            "That email address already has an account.",
+            "That email address is already in use.".to_owned(),
         ),
-        ("   ".to_owned(), "A Solace email is required."),
+        (
+            "someone@example.com".to_owned(),
+            format!(
+                "Use your @{} email address for Solace sign-up.",
+                app.env.mail_domain
+            ),
+        ),
         (
             format!("k7qd.maple@{}", app.env.mail_domain),
-            "That email address is reserved.",
+            "That email address is reserved.".to_owned(),
         ),
     ];
     for (email, reason) in cases {
@@ -479,38 +539,15 @@ async fn auth_status_forwards_session_cookie_changes() {
 }
 
 #[tokio::test]
-async fn only_one_of_two_concurrent_claims_wins() {
+async fn only_one_of_two_concurrent_claims_can_sign_up() {
     let app = TestApp::spawn().await;
     let token = app.invite_token().await;
-    let claim = |email: String| {
-        let token = token.clone();
-        let mut agent = app.anonymous();
-        async move {
-            ok(agent
-                .post(
-                    "/api/account/invite/claim",
-                    json!({"token": token, "chosenEmail": email}),
-                )
-                .await
-                .expect_status(200)
-                .value())
-        }
-    };
     let domain = app.env.mail_domain.clone();
-    let (a, b) = tokio::join!(
-        claim(format!("race-a{}@{domain}", hex(4))),
-        claim(format!("race-b{}@{domain}", hex(4)))
+    let (first, second) = (
+        format!("race-a{}@{domain}", hex(4)),
+        format!("race-b{}@{domain}", hex(4)),
     );
-    let wins = [&a, &b]
-        .iter()
-        .filter(|r| r["success"] == json!(true))
-        .count();
-    assert_eq!(wins, 1, "{a} {b}");
-    let loser = if a["success"] == json!(true) { &b } else { &a };
-    let reason = loser["reason"].as_str().unwrap_or_default();
-    assert!(
-        reason == "This invite is no longer available."
-            || reason == "This invite has already been claimed.",
-        "{loser}"
-    );
+    tokio::join!(claim(&app, &token, &first), claim(&app, &token, &second));
+    let (a, b) = tokio::join!(sign_up_status(&app, &first), sign_up_status(&app, &second));
+    assert_eq!([a, b].iter().filter(|s| **s == 200).count(), 1, "{a} {b}");
 }
