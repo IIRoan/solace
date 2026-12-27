@@ -2427,7 +2427,7 @@ async fn answering_from_mail_tells_the_organizer() {
             format!("UID:{uid}"),
             format!("ATTENDEE;PARTSTAT={partstat}:mailto:{}", attendee.email),
         ] {
-            assert!(reply.split("\r\n").any(|l| l == line), "{line}: {reply}");
+            assert!(reply.split("\r\n").any(|l| l == line), "{reply}");
         }
     }
 
@@ -2550,7 +2550,7 @@ async fn declining_one_date_from_mail_keeps_the_rest_of_the_series() {
             format!("RECURRENCE-ID:{date}T090000Z"),
             format!("ATTENDEE;PARTSTAT=DECLINED:mailto:{email}"),
         ] {
-            assert!(reply.split("\r\n").any(|l| l == line), "{line}: {reply}");
+            assert!(reply.split("\r\n").any(|l| l == line), "{reply}");
         }
     }
     let series = lookup(&mut attendee, &uid).await.expect("series");
