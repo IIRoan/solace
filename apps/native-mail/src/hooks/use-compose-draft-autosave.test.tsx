@@ -44,7 +44,11 @@ const runtime = {
   identities: [{ id: "identity-1", email: "me@solace.onl", name: "Me" }],
 } as unknown as MailRuntime; // Only the client calls the draft save makes are exercised.
 
-it("saves a draft only as ciphertext sealed to the account's own key", async () => {
+it.each([
+  ["Plans", "Plans"],
+  [" ", ""],
+])("saves a draft with subject %j only as ciphertext sealed to the account's own key", async (subject, savedSubject) => {
+  saveDraft.mockClear();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
   let save: (() => Promise<DraftSaveResult>) | null = null;
@@ -57,7 +61,7 @@ it("saves a draft only as ciphertext sealed to the account's own key", async () 
       to: "ann@example.com",
       cc: "",
       bcc: "",
-      subject: "Plans",
+      subject,
       body: "Meet at the harbour",
       htmlBody: "",
       attachments: NO_ATTACHMENTS,
@@ -102,7 +106,7 @@ it("saves a draft only as ciphertext sealed to the account's own key", async () 
       expect.objectContaining({
         draftsMailboxId: "drafts-1",
         to: ["ann@example.com"],
-        subject: "Plans",
+        subject: savedSubject,
         ciphertext: { blobId: "sealed-draft", size: ARMORED.length },
         inReplyTo: ["parent@example.com"],
         references: ["root@example.com", "parent@example.com"],

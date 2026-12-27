@@ -177,7 +177,7 @@ describe("useComposeDraftAutosave", () => {
         draftsMailboxId: "drafts-1",
         fromEmail: "alice@solace.onl",
         fromName: "Alice",
-        subject: "(No subject)",
+        subject: "",
         ciphertext: { blobId: "sealed-draft", size: 128, type: "text/plain" },
       }),
     );
