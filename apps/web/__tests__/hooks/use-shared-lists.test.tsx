@@ -91,7 +91,8 @@ function mount(board: ListBoard, ownSections?: ListSection[]) {
 
 async function settle() {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // A write's answer reaches the screen a timer or two after it.
+    for (let tick = 0; tick < 3; tick += 1) await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 

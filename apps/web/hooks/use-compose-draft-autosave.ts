@@ -129,7 +129,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
 
     const sizeError = validateOutgoingJmapMessage(
       {
-        subject: draft.subject.trim() || "(No subject)",
+        subject: draft.subject.trim(),
         textBody: plainBody,
         htmlBody: htmlForDraft,
       },
@@ -159,7 +159,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
         to: toAddresses,
         cc: ccAddresses.length ? ccAddresses : undefined,
         bcc: bccAddresses.length ? bccAddresses : undefined,
-        subject: draft.subject.trim() || "(No subject)",
+        subject: draft.subject.trim(),
         ciphertext,
         inReplyTo: draft.replyContext?.inReplyTo,
         references: draft.replyContext?.references,
@@ -182,8 +182,8 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
         previousDraftId,
         preview: {
           id: savedDraftId,
-          subject: draft.subject.trim() || "(No subject)",
-          preview: (plainBody || draft.subject.trim() || "(No subject)").slice(
+          subject: draft.subject.trim(),
+          preview: (plainBody || draft.subject.trim()).slice(
             0,
             256,
           ),

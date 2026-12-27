@@ -155,7 +155,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
           to,
           cc: cc.length ? cc : undefined,
           bcc: bcc.length ? bcc : undefined,
-          subject: input.subject.trim() || "(No subject)",
+          subject: input.subject.trim(),
           ciphertext,
           inReplyTo: input.replyContext?.inReplyTo,
           references: input.replyContext?.references,
