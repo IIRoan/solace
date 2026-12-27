@@ -20,13 +20,13 @@ export const MAIL_SIGNATURE_LIMITS = {
 
 const signatureIdSchema = z.string().min(1).max(32);
 
-const mailSignatureSchema = z.strictObject({
+const mailSignatureSchema = z.object({
   id: signatureIdSchema,
   name: z.string().trim().min(1).max(MAIL_SIGNATURE_LIMITS.name),
   body: z.string().max(MAIL_SIGNATURE_LIMITS.body),
 });
 
-const mailSignatureDefaultSchema = z.strictObject({
+const mailSignatureDefaultSchema = z.object({
   identityId: z.string().min(1).max(64),
   newMessage: signatureIdSchema.nullable(),
   replyForward: signatureIdSchema.nullable(),

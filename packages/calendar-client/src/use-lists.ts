@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient, type Mutation, type QueryClient } from "@tanstack/react-query";
 import {
   CALENDARS_QUERY_KEY,
   EVENTS_QUERY_KEY,
@@ -8,6 +8,7 @@ import {
   LIST_IDEAS_QUERY_KEY,
   LIST_PICTURES_VERSION,
   LIST_SEARCH_SOURCES,
+  LIST_WRITE_MUTATION_KEY,
   getErrorMessage,
   isApiError,
   listContentFromPreview,
@@ -51,6 +52,7 @@ import {
   type ListSearchSource,
   type ListSection,
   type ListShareInviteView,
+  type ListShareView,
   type ListWhereToWatchRequest,
 } from "@workspace/calendar-core";
 import type { CalendarApiService } from "./calendar-api-service";
@@ -100,7 +102,9 @@ const TITLE_SEARCH_DELAY_MS = 500;
 
 export type ListIdeaChange = { id: string; content: ListItemContent };
 
-type IdeasSnapshot = { previous?: ListBoard };
+/** What a write still on its way makes of the ideas; the cache itself holds only what the server confirmed. */
+type PendingWrite = { show: (ideas: ListIdea[]) => ListIdea[] };
+const pendingWrites = { mutationKey: LIST_WRITE_MUTATION_KEY, status: "pending" } as const;
 
 /** A shared board is asked again this often, so the other account's changes arrive while it is open. */
 const SHARED_REFRESH_MS = 30_000;
@@ -236,14 +240,25 @@ export function useListPlaceMap(
   return { image: current ? (map.data ?? null) : null, failed: current && map.isError };
 }
 
-async function changeCachedIdeas(
-  queryClient: QueryClient,
-  change: (ideas: ListIdea[]) => ListIdea[],
-): Promise<IdeasSnapshot> {
-  await queryClient.cancelQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true });
-  const previous = queryClient.getQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY);
-  if (previous) queryClient.setQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY, { ...previous, ideas: change(previous.ideas) });
-  return { previous };
+function pendingWrite(mutation: Mutation): PendingWrite | undefined {
+  return mutation.state.context as PendingWrite | undefined;
+}
+
+/** Every write still on its way over the confirmed ideas, in the order they were made, so an earlier answer never hides a later change. */
+function withPendingWrites(ideas: ListIdea[], pending: readonly (PendingWrite | undefined)[]): ListIdea[] {
+  return pending.reduce((shown, write) => write?.show(shown) ?? shown, ideas);
+}
+
+function showContent(id: string, change: (content: ListItemContent) => ListItemContent): PendingWrite {
+  return {
+    show: (ideas) => ideas.map((idea) => (idea.id === id && idea.content ? { ...idea, content: change(idea.content) } : idea)),
+  };
+}
+
+/** The board falls back to what the server confirmed as the write settles; reading it again brings a change made elsewhere. */
+function writeFailed(platform: ListsPlatform, queryClient: QueryClient, error: unknown, fallback: string) {
+  platform.notify(getErrorMessage(error, fallback), "error");
+  queryClient.invalidateQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true }).catch(() => undefined);
 }
 
 /** Each input gets an opaque lookup id for this mounted session; private input stays out of the query keys. */
@@ -267,6 +282,13 @@ function storeIdea(queryClient: QueryClient, idea: ListIdea) {
     const ideas = known ? board.ideas.map((cached) => (cached.id === idea.id ? idea : cached)) : [...board.ideas, idea];
     return { ...board, ideas };
   });
+  rereadBoard(queryClient);
+}
+
+/** A read under way since before a write was answered may bring back what it replaced, so it starts over. */
+function rereadBoard(queryClient: QueryClient) {
+  const filter = { queryKey: LIST_IDEAS_QUERY_KEY, exact: true };
+  if (queryClient.isFetching(filter)) queryClient.invalidateQueries(filter).catch(() => undefined);
 }
 
 function cachedBoard(queryClient: QueryClient): ListBoard | undefined {
@@ -356,7 +378,8 @@ function useEpisodeProgress(platform: ListsPlatform, queryClient: QueryClient) {
   });
 
   const stepEpisode = (id: string, delta: -1 | 1) => {
-    const content = cachedBoard(queryClient)?.ideas.find((item) => item.id === id)?.content;
+    const writes = queryClient.getMutationCache().findAll(pendingWrites).map(pendingWrite);
+    const content = withPendingWrites(cachedBoard(queryClient)?.ideas ?? [], writes).find((item) => item.id === id)?.content;
     if (!content || !listCountsEpisodes(content)) return;
     // A second tap can land before React renders the first one.
     const previous = pendingEpisode(queryClient, id)?.current ?? content.progress?.current ?? 0;
@@ -364,67 +387,79 @@ function useEpisodeProgress(platform: ListsPlatform, queryClient: QueryClient) {
     if (current !== previous) mutate({ id, current });
   };
 
-  const select = (board: ListBoard) => {
-    if (!pending.length) return board.ideas;
+  const withEpisodes = (ideas: ListIdea[]) => {
+    if (!pending.length) return ideas;
     const counts = new Map(pending.map(({ id, current }) => [id, current]));
-    return board.ideas.map((idea) => {
+    return ideas.map((idea) => {
       const current = counts.get(idea.id);
       if (current === undefined || !idea.content || !listCountsEpisodes(idea.content)) return idea;
       return { ...idea, content: withListProgressCurrent(idea.content, current) };
     });
   };
-  return { select, stepEpisode };
+  return { withEpisodes, stepEpisode };
 }
 
-/** The board's ideas with optimistic writes; a failed write rolls back and reloads the list. */
+/** A field showing the stored text, also when it changes elsewhere, until someone types in it; leaving it saves only what was typed. */
+export function useStoredText(stored: string, save: (text: string) => void) {
+  const [draft, setDraft] = useState<{ text: string; savedOver?: string } | null>(null);
+  // Saved text stays shown until the stored text changes, so the old one never flashes back.
+  const typed = draft && (draft.savedOver === undefined || draft.savedOver === stored) ? draft.text : null;
+  return {
+    text: typed ?? stored,
+    change: (text: string) => setDraft({ text }),
+    leave: () => {
+      if (typed === null) return;
+      setDraft({ text: typed, savedOver: stored });
+      save(typed);
+    },
+  };
+}
+
+/** The board's ideas with optimistic writes; a failed write drops out and reloads the list. */
 export function useListIdeas(platform: ListsPlatform, enabled: boolean) {
   const queryClient = useQueryClient();
-  const { select, stepEpisode } = useEpisodeProgress(platform, queryClient);
+  const { withEpisodes, stepEpisode } = useEpisodeProgress(platform, queryClient);
+  const pending = useMutationState({ filters: pendingWrites, select: pendingWrite });
+  const select = (board: ListBoard) => withEpisodes(withPendingWrites(board.ideas, pending));
   const ideas = useQuery({ ...boardQuery(platform, queryClient, enabled), select });
   const share = useQuery({ ...boardQuery(platform, queryClient, enabled), select: (board: ListBoard) => board.share });
-  const failed = (error: unknown, fallback: string, context: IdeasSnapshot | undefined) => {
-    if (context?.previous) queryClient.setQueryData(LIST_IDEAS_QUERY_KEY, context.previous);
-    platform.notify(getErrorMessage(error, fallback), "error");
-    return queryClient.invalidateQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true });
-  };
 
   const create = useMutation({
+    mutationKey: LIST_WRITE_MUTATION_KEY,
     scope: LIST_WRITES,
     mutationFn: ({ id, content }: ListIdeaChange) =>
       platform.api.createListIdea(id, content, listWriteShare(cachedBoard(queryClient)?.share ?? null)),
-    onMutate: ({ id, content }) => {
+    onMutate: ({ id, content }): PendingWrite => {
       const shareId = listWriteShare(cachedBoard(queryClient)?.share ?? null)?.id ?? null;
-      return changeCachedIdeas(queryClient, (cached) => [
-        ...cached,
-        { id, shareId, content, createdAt: new Date(), updatedAt: new Date() },
-      ]);
+      const idea = { id, shareId, content, createdAt: new Date(), updatedAt: new Date() };
+      return { show: (known) => (known.some((other) => other.id === id) ? known : [...known, idea]) };
     },
     onSuccess: (idea) => storeIdea(queryClient, idea),
-    onError: (error, _change, context) => failed(error, "Failed to save the idea", context),
+    onError: (error) => writeFailed(platform, queryClient, error, "Failed to save the idea"),
   });
 
   const update = useMutation({
+    mutationKey: LIST_WRITE_MUTATION_KEY,
     scope: LIST_WRITES,
     mutationFn: ({ id, content }: ListIdeaChange) =>
       platform.api.updateListIdea(id, content, editShare(cachedBoard(queryClient), id), ideaVersion(cachedBoard(queryClient), id)),
-    onMutate: ({ id, content }) =>
-      changeCachedIdeas(queryClient, (cached) =>
-        cached.map((idea) => (idea.id === id ? { ...idea, content } : idea)),
-      ),
+    onMutate: ({ id, content }) => showContent(id, () => content),
     onSuccess: (idea) => storeIdea(queryClient, idea),
-    onError: (error, _change, context) => failed(error, "Failed to save the idea", context),
+    onError: (error) => writeFailed(platform, queryClient, error, "Failed to save the idea"),
   });
 
   const remove = useMutation({
+    mutationKey: LIST_WRITE_MUTATION_KEY,
     scope: LIST_WRITES,
     mutationFn: (id: string) => platform.api.deleteListIdea(id),
-    onMutate: (id: string) =>
-      changeCachedIdeas(queryClient, (cached) => cached.filter((idea) => idea.id !== id)),
-    onSuccess: (_answer, id) =>
+    onMutate: (id): PendingWrite => ({ show: (known) => known.filter((idea) => idea.id !== id) }),
+    onSuccess: (_answer, id) => {
       queryClient.setQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY, (board) =>
         board ? { ...board, ideas: board.ideas.filter((idea) => idea.id !== id) } : board,
-      ),
-    onError: (error, _id, context) => failed(error, "Failed to delete the idea", context),
+      );
+      rereadBoard(queryClient);
+    },
+    onError: (error) => writeFailed(platform, queryClient, error, "Failed to delete the idea"),
   });
 
   const preview = useMutation({
@@ -437,8 +472,8 @@ export function useListIdeas(platform: ListsPlatform, enabled: boolean) {
 /** Where planned dates go: the account's time zone and default calendar. */
 export type ListPlanSettings = { timezone: string; defaultCalendarId: string | null | undefined };
 
-/** A date idea given a day, a new one, or none when `draft` is null. */
-export type ListPlanChange = { id: string; content: ListItemContent; draft: ListPlanDraft | null };
+/** A date idea given a day, a new one, or none when `draft` is null; `plan` names the planning, so an edit made while it saves keeps it. */
+export type ListPlanChange = { id: string; content: ListItemContent; draft: ListPlanDraft | null; plan: string };
 
 type ListEventsApi = Pick<ListsApi, "createEvent" | "updateEvent" | "deleteEvent" | "listDateEventId">;
 
@@ -543,12 +578,12 @@ export function useListPlan(platform: ListsPlatform, settings: ListPlanSettings)
   const calendars = () =>
     queryClient.fetchQuery({ queryKey: CALENDARS_QUERY_KEY, queryFn: () => platform.api.getCalendars(), staleTime: 60_000 });
   return useMutation({
+    mutationKey: LIST_WRITE_MUTATION_KEY,
     scope: LIST_WRITES,
-    mutationFn: async ({ id, content, draft }: ListPlanChange) => {
+    mutationFn: async ({ id, content, draft, plan }: ListPlanChange) => {
       const range = draft ? listPlanRange(draft, settings.timezone) : null;
       if (range && !listPlanCalendarId(await calendars(), settings.defaultCalendarId))
         throw new Error("Add a calendar first, then plan the date.");
-      const plan = content.planned?.id ?? newClientEntityId();
       const board = cachedBoard(queryClient);
       const cached = board?.ideas.find((idea) => idea.id === id);
       const wording = listPlanWording(cached ? listDateShared(cached, board?.share) : false);
@@ -566,17 +601,12 @@ export function useListPlan(platform: ListsPlatform, settings: ListPlanSettings)
       if (!range) return wording.removed;
       return content.planned?.id ? wording.moved : wording.added;
     },
-    onMutate: ({ id, content, draft }) => {
-      const plan = content.planned?.id;
-      const next = withListPlanned(content, draft ? { ...listPlanRange(draft, settings.timezone), ...(plan ? { id: plan } : {}) } : null);
-      return changeCachedIdeas(queryClient, (cached) => cached.map((idea) => (idea.id === id ? { ...idea, content: next } : idea)));
+    onMutate: ({ id, draft, plan }) => {
+      const planned = draft ? { ...listPlanRange(draft, settings.timezone), id: plan } : null;
+      return showContent(id, (content) => withListPlanned(content, planned));
     },
     onSuccess: (message) => platform.notify(message, "success"),
-    onError: (error, _change, context) => {
-      if (context?.previous) queryClient.setQueryData(LIST_IDEAS_QUERY_KEY, context.previous);
-      platform.notify(getErrorMessage(error, "The date could not be planned."), "error");
-      return queryClient.invalidateQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true });
-    },
+    onError: (error) => writeFailed(platform, queryClient, error, "The date could not be planned."),
   });
 }
 
@@ -587,6 +617,7 @@ export type ListPlannedChange = { id: string; planned: ListPlanned | null };
 export function useListPlanned(platform: ListsPlatform) {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: LIST_WRITE_MUTATION_KEY,
     scope: LIST_WRITES,
     // Read when its turn comes, so edits queued before it are kept.
     mutationFn: async ({ id, planned }: ListPlannedChange) => {
@@ -594,18 +625,11 @@ export function useListPlanned(platform: ListsPlatform) {
       const content = board?.ideas.find((idea) => idea.id === id)?.content;
       return content ? platform.api.updateListIdea(id, withListPlanned(content, planned), editShare(board, id), ideaVersion(board, id)) : null;
     },
-    onMutate: ({ id, planned }) =>
-      changeCachedIdeas(queryClient, (cached) =>
-        cached.map((idea) => (idea.id === id && idea.content ? { ...idea, content: withListPlanned(idea.content, planned) } : idea)),
-      ),
+    onMutate: ({ id, planned }) => showContent(id, (content) => withListPlanned(content, planned)),
     onSuccess: (idea) => {
       if (idea) storeIdea(queryClient, idea);
     },
-    onError: (error, _change, context) => {
-      if (context?.previous) queryClient.setQueryData(LIST_IDEAS_QUERY_KEY, context.previous);
-      platform.notify(getErrorMessage(error, "The date could not keep its day."), "error");
-      return queryClient.invalidateQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true });
-    },
+    onError: (error) => writeFailed(platform, queryClient, error, "The date could not keep its day."),
   });
 }
 
@@ -685,6 +709,10 @@ export function useListSections(platform: ListsPlatform, enabled: boolean, own: 
   const share = useQuery({ ...boardQuery(platform, queryClient, enabled), select: (board: ListBoard) => board.share });
   const shared = share.data?.key ? share.data : null;
   const sections = resolveListSections(shared ? shared.sections : own.saved);
+  const showShare = (id: string, change: Partial<ListShareView>) =>
+    queryClient.setQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY, (board) =>
+      board?.share?.id === id ? { ...board, share: { ...board.share, ...change } } : board,
+    );
 
   const save = useMutation({
     scope: { id: "list-sections" },
@@ -696,23 +724,19 @@ export function useListSections(platform: ListsPlatform, enabled: boolean, own: 
         return;
       }
       const saved = await platform.api.saveListSections(current, change, cached.ideas);
-      queryClient.setQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY, (board) =>
-        board?.share?.id === saved.id ? { ...board, share: saved } : board,
-      );
+      showShare(saved.id, saved);
     },
     onMutate: async (change) => {
       const current = cachedBoard(queryClient)?.share ?? null;
       if (!current || !listWriteShare(current)) return {};
       await queryClient.cancelQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true });
-      const previous = cachedBoard(queryClient);
       const sections = change(resolveListSections(current.sections));
-      if (previous?.share) queryClient.setQueryData<ListBoard>(LIST_IDEAS_QUERY_KEY, { ...previous, share: { ...previous.share, sections } });
-      return { previous };
+      showShare(current.id, { sections });
+      return { current };
     },
     onError: (error, _change, context) => {
-      if (context?.previous) queryClient.setQueryData(LIST_IDEAS_QUERY_KEY, context.previous);
-      platform.notify(getErrorMessage(error, "The sections could not be saved."), "error");
-      return queryClient.invalidateQueries({ queryKey: LIST_IDEAS_QUERY_KEY, exact: true });
+      if (context?.current) showShare(context.current.id, { sections: context.current.sections });
+      writeFailed(platform, queryClient, error, "The sections could not be saved.");
     },
   });
 

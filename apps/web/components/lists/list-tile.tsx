@@ -84,13 +84,13 @@ function tileFacts(content: ListItemContent): string[] {
 
 function TileHead({ content, query }: { content: ListItemContent; query: string }) {
   const title = (
-    <span className="block min-w-0 text-[14.5px] leading-5 font-[600] [overflow-wrap:anywhere]">
+    <span className="block min-w-24 flex-1 text-[14.5px] leading-5 font-[600] [overflow-wrap:anywhere]">
       <Marked text={content.title} query={query} />
     </span>
   );
   if (content.kind === "cook") {
     return (
-      <span className="flex items-center gap-2.5">
+      <span className="flex flex-wrap items-center gap-2.5">
         {content.image ? <ListPicture src={content.image} className="size-12 shrink-0 rounded-full" /> : null}
         {title}
       </span>

@@ -265,7 +265,7 @@ export function ListsBoard({
             {search.query ? (
               <FoundIdeas search={search} sectionLabel={sectionLabel} sections={sections} selectedId={selectedId} actions={actions} onShowAll={onShowAll} />
             ) : (
-              <div ref={boardRef} style={{ "--board-columns": columns } as React.CSSProperties} className="grid grid-cols-(--board-columns) gap-4 @max-[560px]:grid-cols-1">
+              <div ref={boardRef} style={{ "--board-columns": columns } as React.CSSProperties} className="grid grid-cols-(--board-columns) gap-4 @max-[560px]:grid-cols-1 @min-[560px]:min-h-full">
                 {slots.map((slot) =>
                   "rails" in slot ? (
                     <div key="rails" className="flex flex-col gap-2">

@@ -9,6 +9,7 @@ import { useNativeUserSettings } from "./use-native-user-settings";
 
 let mockStored: Partial<UserSettings>;
 let mockSaves: { finish: () => void; fail: () => void }[];
+const mockToast = jest.fn();
 const mockRead = jest.fn(async () => ({ ...mockStored }));
 
 jest.mock("@workspace/native-core/lib/api", () => ({
@@ -27,7 +28,7 @@ jest.mock("@workspace/native-core/lib/api", () => ({
   },
 }));
 jest.mock("@workspace/native-core/providers/ToastProvider", () => ({
-  useToast: () => ({ toast: jest.fn() }),
+  useToast: () => ({ toast: mockToast }),
 }));
 
 const shown: (boolean | undefined)[] = [];
@@ -64,6 +65,7 @@ beforeEach(async () => {
   expect(hook?.settings).toMatchObject({ showWeekNumbers: true, compactView: true });
   shown.length = 0;
   mockRead.mockClear();
+  mockToast.mockClear();
 });
 
 afterEach(async () => {
@@ -81,9 +83,10 @@ it("reads the settings again only once the last of two quick changes is saved", 
   expect(hook?.settings).toMatchObject({ showWeekNumbers: true, compactView: true });
 });
 
-it("takes back only the change that failed", async () => {
+it("takes back only the change that failed and says so", async () => {
   await act(async () => mockSaves[0]?.fail());
   expect(hook?.settings).toMatchObject({ showWeekNumbers: false, compactView: true });
+  expect(mockToast.mock.calls).toEqual([["Setting not saved. Check your connection and try again.", "error"]]);
   await act(async () => mockSaves[1]?.finish());
 
   expect(shown).not.toContain(false);

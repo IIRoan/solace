@@ -4,6 +4,7 @@ import {
   encryptionProtocolHeaders,
   isUnreachableError,
   isUnreachableStatus,
+  isUpstreamError,
   parseApiError,
   reportReachability,
   type ApiError,
@@ -59,6 +60,16 @@ interface RouteRequest extends RequestOptions {
   path?: Record<string, unknown>;
   query?: Record<string, unknown>;
   body?: unknown;
+}
+
+/** A refusal that asks for a longer wait than this is reported, so nothing seems to hang. */
+const MAX_RETRY_AFTER_MS = 5_000;
+
+/** The wait a `Retry-After` header asks for, in seconds or until a date; 0 without one. */
+function retryAfterMs(header: string | null): number {
+  if (!header) return 0;
+  const seconds = parseInt(header, 10);
+  return (isNaN(seconds) ? Date.parse(header) - Date.now() : seconds * 1000) || 0;
 }
 
 const REVIVED_DATE_KEYS = [
@@ -130,8 +141,17 @@ export class HttpClient {
     this.onResponseHeaders = config.onResponseHeaders;
   }
 
-  private async delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  /** Ends early once the caller gives up. */
+  private delay(ms: number, signal?: AbortSignal | null): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      signal?.addEventListener("abort", done, { once: true });
+    });
   }
 
   private errorName(error: unknown): string {
@@ -234,6 +254,7 @@ export class HttpClient {
     for (let attempt = 0; attempt <= retries; attempt++) {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeout);
+      let askedWait = 0;
 
       // Wire external AbortSignal (if provided) to our internal controller
       let abortListener: (() => void) | null = null;
@@ -281,37 +302,8 @@ export class HttpClient {
         );
 
         if (!response.ok) {
-          const retryAfterHeader = response.headers.get("retry-after");
-          const error = await this.parseErrorResponse(response);
-
-          // Don't retry authentication errors
-          if (response.status === 401 || response.status === 403) {
-            throw error;
-          }
-
-          const retryable = this.isRetryableError(error, idempotent);
-          if (attempt < retries && retryable) {
-            let delayMs = this.retryDelay * Math.pow(2, attempt);
-
-            // Respect Retry-After for 429/503 if server provides it
-            if (retryAfterHeader) {
-              const seconds = parseInt(retryAfterHeader, 10);
-              if (!isNaN(seconds)) {
-                delayMs = Math.max(delayMs, seconds * 1000);
-              } else {
-                const targetTime = Date.parse(retryAfterHeader);
-                if (!isNaN(targetTime)) {
-                  delayMs = Math.max(delayMs, targetTime - Date.now());
-                }
-              }
-            }
-
-            const jitter = Math.floor(Math.random() * 250);
-            await this.delay(Math.max(0, delayMs) + jitter);
-            continue;
-          }
-
-          throw error;
+          askedWait = retryAfterMs(response.headers.get("retry-after"));
+          throw await this.parseErrorResponse(response);
         }
 
         // Handle empty responses (like DELETE operations)
@@ -342,14 +334,22 @@ export class HttpClient {
           throw error;
         }
 
-        if (attempt < retries && this.isRetryableError(error, idempotent)) {
-          const delayMs = this.retryDelay * Math.pow(2, attempt);
+        if (
+          attempt < retries &&
+          !externalSignal?.aborted &&
+          askedWait <= MAX_RETRY_AFTER_MS &&
+          this.isRetryableError(error, idempotent)
+        ) {
+          const delayMs = Math.max(this.retryDelay * Math.pow(2, attempt), askedWait);
           const jitter = Math.floor(Math.random() * 250);
-          await this.delay(delayMs + jitter);
+          await this.delay(delayMs + jitter, externalSignal);
           continue;
         }
 
-        if (isUnreachableError(error, externalSignal?.aborted ?? false))
+        // Only a site behind the API failed; Mail cannot open without its server, so there it counts as an outage.
+        if (isUpstreamError(error) && !template.startsWith("/api/mail/"))
+          reportReachability("api", true);
+        else if (isUnreachableError(error, externalSignal?.aborted ?? false))
           reportReachability("api", false);
         throw error;
       } finally {

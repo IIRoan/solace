@@ -15,7 +15,7 @@ import { sanitizeMailSyncedSettings } from "../mail-synced-settings";
 const thanks: MailTemplate = { id: "t1", name: "Thanks", body: "Thanks, got it." };
 
 describe("normalizeMailTemplates", () => {
-  it("keeps valid templates and drops malformed, unknown-key and duplicate entries", () => {
+  it("keeps valid templates and drops malformed and duplicate entries, and only the fields a newer app added", () => {
     expect(
       normalizeMailTemplates([
         thanks,
@@ -26,7 +26,7 @@ describe("normalizeMailTemplates", () => {
         "not a template",
         { id: "t5", name: "Intro", subject: "Hello", body: "Hi there" },
       ]),
-    ).toEqual([thanks, { id: "t5", name: "Intro", subject: "Hello", body: "Hi there" }]);
+    ).toEqual([thanks, { id: "t3", name: "Extra", body: "x" }, { id: "t5", name: "Intro", subject: "Hello", body: "Hi there" }]);
     expect(normalizeMailTemplates("nope")).toEqual([]);
   });
 

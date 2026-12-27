@@ -47,6 +47,7 @@ import {
   listStreamingServiceUrl,
   listTodosSummary,
   listWhereToWatchRequest,
+  newClientEntityId,
   parseListItemContent,
   removeListIngredient,
   removeListLink,
@@ -67,6 +68,7 @@ import {
   type ListPlanDraft,
   type ListSection,
 } from "@workspace/calendar-core";
+import { useStoredText } from "@workspace/calendar-client/use-lists";
 import { getEventColorStyles } from "@workspace/ui/components/calendar";
 import { ShadcnAutocomleteTimePicker } from "@workspace/ui/components/ui/autocompletetimepicker";
 import { Button } from "@workspace/ui/components/ui/button";
@@ -601,6 +603,7 @@ function NotesTab({
   const offered = listOfferedBlocks(content, shown);
   const inputId = (block: ListBlock) => `${baseId}-${block}`;
   const wording = listNoteWording(content.kind);
+  const note = useStoredText(content.note ?? "", (text) => saveText("note", text));
   return (
     <div className="flex flex-col">
       {shown.map((block) => (
@@ -608,11 +611,12 @@ function NotesTab({
       ))}
       <Section title={wording.label}>
         <Textarea
-          defaultValue={content.note ?? ""}
+          value={note.text}
+          onChange={(event) => note.change(event.target.value)}
           aria-label={wording.label}
           maxLength={4000}
           placeholder={wording.placeholder}
-          onBlur={(event) => saveText("note", event.target.value)}
+          onBlur={note.leave}
           className="text-[14px]"
         />
       </Section>
@@ -678,7 +682,8 @@ function PlanWhen({ idea, content }: { idea: ListIdea; content: ListItemContent 
   const [dayOpen, setDayOpen] = useState(false);
   const planned = content.planned;
   const changed = !planned || !sameDraft(draft, listPlanDraft(planned, timezone));
-  const save = (next: ListPlanDraft | null) => plan.mutate({ id: idea.id, content, draft: next });
+  const save = (next: ListPlanDraft | null) =>
+    plan.mutate({ id: idea.id, content, draft: next, plan: planned?.id ?? newClientEntityId() });
   return (
     <div role="group" aria-labelledby={labelId} className="flex flex-col gap-1">
       <span id={labelId} className="text-[13px] text-muted-foreground">
@@ -809,6 +814,7 @@ function TitleInput({ content, save }: { content: ListItemContent; save: Save })
     <textarea
       defaultValue={content.title}
       aria-label="Title"
+      data-large-text
       rows={1}
       maxLength={300}
       onKeyDown={(event) => {
@@ -949,7 +955,7 @@ export function ListDetail({
   return (
     <div className="flex flex-col">
       {header}
-      {content.image ? <ListPicture src={content.image} className="mt-2 aspect-[16/10] w-full rounded-2xl" /> : null}
+      {content.image ? <ListPicture src={content.image} className="mt-2 aspect-[16/10] w-full max-w-md rounded-2xl" /> : null}
       <TitleInput key={`title:${content.title}`} content={content} save={save} />
       {summary ? <p className="mt-1 text-[13.5px] text-muted-foreground">{summary}</p> : null}
       {content.kind === "date" ? <DatePlan idea={idea} content={content} save={save} saveText={saveText} /> : null}

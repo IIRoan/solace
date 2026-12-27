@@ -102,7 +102,7 @@ export function UnifiedSettingsWorkspace({
   const { calendars } = useSharedCalendarData();
   const { trash } = useEventTrash();
   const listsHref = useListsHref();
-  const { settings, loading, updateSettings, resetSettings } = useSettings();
+  const { settings: localSettings, loading, updateSettings, resetSettings } = useSettings();
   const queryClient = useQueryClient();
   const { data: session, isPending: sessionLoading } = useSession();
   const accountsQuery = useLinkedAuthAccounts();
@@ -116,7 +116,6 @@ export function UnifiedSettingsWorkspace({
     string | undefined
   >(undefined);
   const [busy, dispatchBusy] = useReducer(paletteBusyReducer, initialBusyState);
-  const [localSettings, setLocalSettings] = useState<UserSettings | null>(null);
 
   const currentView = navHistory[navHistory.length - 1] ?? "main";
   const linkedAccounts = accountsQuery.data ?? [];
@@ -125,17 +124,6 @@ export function UnifiedSettingsWorkspace({
     busy.localImageOverride !== undefined
       ? busy.localImageOverride
       : (session?.user?.image ?? null);
-
-  useEffect(() => {
-    if (!settings) return;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) setLocalSettings(settings);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [settings]);
 
   const sections = buildUnifiedSettingsSections({
     calendarCount: calendars.length,
@@ -176,19 +164,10 @@ export function UnifiedSettingsWorkspace({
     return () => window.removeEventListener("keydown", handleEscape);
   }, [currentView, onClose, router, backHref, paletteList]);
 
-  const updateSetting = async <K extends keyof UserSettings>(
+  const updateSetting = <K extends keyof UserSettings>(
     key: K,
     value: UserSettings[K],
-  ) => {
-    if (!localSettings || busy.saving) return;
-    const previous = localSettings;
-    const next = { ...localSettings, [key]: value };
-    setLocalSettings(next);
-    dispatchBusy({ type: "setSaving", value: true });
-    const result = await persistSettingsUpdate({ updateSettings, key, value });
-    if (!result.ok) setLocalSettings(previous);
-    dispatchBusy({ type: "setSaving", value: false });
-  };
+  ) => persistSettingsUpdate({ updateSettings, key, value });
 
   const handleReset = async () => {
     dispatchBusy({ type: "setSaving", value: true });

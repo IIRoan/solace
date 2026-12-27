@@ -95,3 +95,15 @@ it("follows a reorder from another device when another idea is changed before it
   show(idea("a", 1), idea("b", 2), idea("c", 9));
   expect(shown()).toEqual(["a", "b", "c"]);
 });
+
+it("moves the gap back home outside every stage, where letting go puts the idea back", async () => {
+  pickUp("c");
+  act(() => drag.context.onDragMove({ over: { id: "doing" }, delta: { x: 0, y: 0 } } as unknown as DragMoveEvent));
+  expect(drag.groups.doing.map(({ id }) => id)).toEqual(["c"]);
+  act(() => drag.context.onDragMove({ over: null, delta: { x: 0, y: 0 } } as unknown as DragMoveEvent));
+  expect(drag.groups.doing).toEqual([]);
+  expect(shown()).toEqual(["a", "b", "c"]);
+  act(() => drag.context.onDragEnd({ active: { id: "c" }, over: null } as unknown as DragEndEvent));
+  await act(flush);
+  expect(saves).toHaveLength(0);
+});

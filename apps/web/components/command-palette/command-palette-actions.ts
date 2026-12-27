@@ -1,4 +1,5 @@
 import { createLogger } from "@workspace/logger";
+import { toast } from "@workspace/ui/lib/toast";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   solaceProfileImageQueryKey,
@@ -32,13 +33,12 @@ export async function persistSettingsUpdate<K extends keyof UserSettings>(input:
   updateSettings: (data: UpdateSettingsRequest) => Promise<unknown>;
   key: K;
   value: UserSettings[K];
-}): Promise<{ ok: true } | { ok: false }> {
+}): Promise<void> {
   try {
     await input.updateSettings({ [input.key]: input.value });
-    return { ok: true };
   } catch (err) {
     log.error("Failed to save settings", sanitizeContext({ error: err }));
-    return { ok: false };
+    toast.error("Setting not saved. Check your connection and try again.");
   }
 }
 
@@ -50,6 +50,7 @@ export async function persistSettingsReset(input: {
     return { ok: true };
   } catch (err) {
     log.error("Failed to reset settings", sanitizeContext({ error: err }));
+    toast.error("Settings not reset. Check your connection and try again.");
     return { ok: false };
   }
 }

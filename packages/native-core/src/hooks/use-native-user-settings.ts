@@ -85,12 +85,14 @@ export function useNativeUserSettings() {
     },
   });
 
-  const { mutate } = updateSettingsMutation;
+  const { mutateAsync } = updateSettingsMutation;
   const updateSetting = useCallback(
     (update: UpdateSettingsRequest) => {
-      mutate({ update });
+      mutateAsync({ update }).catch(() =>
+        toast("Setting not saved. Check your connection and try again.", "error"),
+      );
     },
-    [mutate],
+    [mutateAsync, toast],
   );
 
   return {

@@ -121,6 +121,11 @@ export function isPasskeyStepUpRequiredError(
   return hasCode(value, "PASSKEY_STEP_UP_REQUIRED");
 }
 
+/** The API answered, but a service it asked did not. */
+export function isUpstreamError(value: unknown): value is ApiError {
+  return hasCode(value, "UPSTREAM_SERVICE");
+}
+
 /** The request reached no server. */
 export function isNetworkError(value: unknown): value is ApiError {
   return isApiError(value) && value.statusCode === 0;

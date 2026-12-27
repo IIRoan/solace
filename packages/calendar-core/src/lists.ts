@@ -5,6 +5,7 @@ import * as z from "./zod";
 export const LISTS_ACCESS_QUERY_KEY = ["lists", "access"] as const;
 export const LIST_IDEAS_QUERY_KEY = ["lists", "ideas"] as const;
 export const LIST_EPISODE_MUTATION_KEY = ["lists", "episode"] as const;
+export const LIST_WRITE_MUTATION_KEY = ["lists", "write"] as const;
 const LIST_SEARCH_QUERY_KEY = ["lists", "search"] as const;
 const LIST_PLACE_SEARCH_QUERY_KEY = ["lists", "places"] as const;
 const LIST_PLACE_MAP_QUERY_KEY = ["lists", "place-map"] as const;

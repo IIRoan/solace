@@ -2,7 +2,6 @@
 
 use sea_orm::TransactionTrait;
 use serde_json::Value;
-use solace_api_types::SuccessMessage;
 use solace_api_types::settings::{
     CalendarView, Theme, TimeFormat, UpdateSettingsRequest, UserSettings,
 };
@@ -105,14 +104,6 @@ fn check_working_days(days: &str) -> Result<(), AppError> {
             "workingDays",
         ))
     }
-}
-
-pub async fn reset(state: &AppState, user: &RouteUser) -> Result<SuccessMessage, AppError> {
-    queries::delete(&state.db, &user.id).await?;
-    Ok(SuccessMessage {
-        success: true,
-        message: "User settings reset to defaults".into(),
-    })
 }
 
 /// Everything but `defaultReminder`, which is not part of the public settings.

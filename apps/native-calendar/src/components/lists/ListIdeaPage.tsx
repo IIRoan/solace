@@ -70,6 +70,7 @@ import {
   type ListSection,
   type ListStage,
 } from "@workspace/calendar-core";
+import { useStoredText } from "@workspace/calendar-client/use-lists";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { BottomSheetScrollView, BottomSheetTextInput, type SheetScrollHandle } from "@workspace/native-core/components/BottomSheet";
 import { HeaderIconButton } from "@workspace/native-core/components/layout/HeaderIconButton";
@@ -676,6 +677,7 @@ function NotesTab({
   const shown = listShownBlocks(content, added);
   const offered = listOfferedBlocks(content, shown);
   const wording = listNoteWording(content.kind);
+  const note = useStoredText(content.note ?? "", (text) => saveText("note", text));
 
   return (
     <>
@@ -689,11 +691,12 @@ function NotesTab({
         <SheetSection title={wording.label}>
           <SheetGroup>
             <SheetTextField
-              defaultValue={content.note ?? ""}
+              value={note.text}
+              onChangeText={note.change}
               placeholder={wording.placeholder}
               multiline
               maxLength={4000}
-              onEndEditing={(event) => saveText("note", event.nativeEvent.text)}
+              onEndEditing={note.leave}
               accessibilityLabel={wording.label}
               style={styles.note}
             />

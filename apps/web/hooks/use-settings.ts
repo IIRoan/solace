@@ -46,7 +46,11 @@ export function useSettingsState(): SettingsContextValue {
     retry: false,
   });
 
+  const isLastSave = () =>
+    queryClient.isMutating({ mutationKey: settingsQueryKey }) <= 1;
+
   const updateSettingsMutation = useMutation({
+    mutationKey: settingsQueryKey,
     mutationFn: (input: {
       updates: UpdateSettingsRequest;
       isCurrent?: () => boolean;
@@ -69,12 +73,27 @@ export function useSettingsState(): SettingsContextValue {
     },
     onError: (_error, input, context) => {
       if (input.isCurrent && !input.isCurrent()) return;
-      if (context?.previous)
-        queryClient.setQueryData(settingsQueryKey, context.previous);
+      const previous = context?.previous;
+      if (!previous) return;
+      // Only this change is taken back; another one may still be on its way.
+      const undone = Object.fromEntries(
+        Object.keys(input.updates).map((key) => [
+          key,
+          previous[key as keyof UserSettings],
+        ]),
+      );
+      queryClient.setQueryData<UserSettings>(
+        settingsQueryKey,
+        (current) => current && { ...current, ...undone },
+      );
+      if (isLastSave())
+        return queryClient.invalidateQueries({ queryKey: settingsQueryKey });
     },
     onSuccess: (newSettings: UserSettings, input) => {
       if (input.isCurrent && !input.isCurrent()) return;
-      queryClient.setQueryData<UserSettings>(settingsQueryKey, newSettings);
+      // The answer to an earlier change would show the old value of one still being saved.
+      if (isLastSave())
+        queryClient.setQueryData<UserSettings>(settingsQueryKey, newSettings);
     },
   });
 

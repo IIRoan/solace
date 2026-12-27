@@ -207,7 +207,6 @@ async fn mail_trust_survives_old_settings_writers_and_is_deleted_with_the_accoun
         .put("/api/settings", json!({"theme":"dark"}))
         .await
         .expect_status(200));
-    ok(owner.delete("/api/settings").await.expect_status(200));
     ok(owner
         .put(
             "/api/mail-settings",

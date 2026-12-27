@@ -45,3 +45,19 @@ it("treats an ordinary error answer as a reachable API", async () => {
   jest.runOnlyPendingTimers();
   expect(getReachability().recovered).toEqual([]);
 });
+
+it("does not call the API unreachable when only a site it asked was down, except for Mail's own server", async () => {
+  globalThis.fetch = jest.fn(async () =>
+    Response.json(
+      { error: "Upstream Service Error", code: "UPSTREAM_SERVICE", message: "Unavailable", statusCode: 503 },
+      { status: 503 },
+    ),
+  );
+  await expect(
+    client.post("/api/lists/places", { body: { query: "market" }, retries: 0 }),
+  ).rejects.toMatchObject({ statusCode: 503 });
+  expect(getReachability().unreachable).toEqual([]);
+
+  await expect(client.get("/api/mail/config", { retries: 0 })).rejects.toMatchObject({ statusCode: 503 });
+  expect(getReachability().unreachable).toEqual(["api"]);
+});

@@ -60,13 +60,13 @@ function SiteSection({
           maxLength={2048}
           onEndEditing={(event) => {
             const value = event.nativeEvent.text.trim();
+            setError(null);
             if (value === preferences[field]) return;
             const parsed = listsPreferencesSchema.shape[field].safeParse(value);
             if (!parsed.success) {
               setError(parsed.error.issues[0]?.message ?? "Enter a web address that starts with http or https.");
               return;
             }
-            setError(null);
             save({ [field]: parsed.data });
           }}
           accessibilityLabel={title}
