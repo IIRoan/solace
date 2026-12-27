@@ -1,5 +1,5 @@
 import { useMailInvitationEvent } from "@workspace/calendar-client/use-mail-invitation-event";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   CalendarEvent,
@@ -81,11 +81,21 @@ export function useMailCalendarInvitation({
   const [inviteDeclined, setInviteDeclined] = useState(false);
 
   // Reset during render when the message changes, so a declined invite never sticks to the next one.
-  const [renderedMessageId, setRenderedMessageId] = useState(message?.id);
-  if (renderedMessageId !== message?.id) {
-    setRenderedMessageId(message?.id);
+  const messageId = message?.id;
+  const [renderedMessageId, setRenderedMessageId] = useState(messageId);
+  if (renderedMessageId !== messageId) {
+    setRenderedMessageId(messageId);
+    setInviteResponsePending(null);
     setInviteDeclined(false);
   }
+  const openMessageIdRef = useRef(messageId);
+  useEffect(() => {
+    openMessageIdRef.current = messageId;
+  }, [messageId]);
+  // An answer that comes late says nothing about the invitation opened meanwhile.
+  const ifStillOpen = (apply: () => void) => {
+    if (openMessageIdRef.current === messageId) apply();
+  };
 
   const hasCalendarInvitationHint = (message ? hasCalendarInvitationMetadata(message) : false);
 
@@ -174,12 +184,14 @@ export function useMailCalendarInvitation({
       .then(async (outcome) => {
         void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
         await invalidateInvitationLookup();
-        setInviteDeclined(outcome.declined);
-        setCalendarInviteEvent({
-          eventId: mailCalendarInviteUid,
-          event: outcome.event,
-          loading: false,
-          error: null,
+        ifStillOpen(() => {
+          setInviteDeclined(outcome.declined);
+          setCalendarInviteEvent({
+            eventId: mailCalendarInviteUid,
+            event: outcome.event,
+            loading: false,
+            error: null,
+          });
         });
         return { ok: true as const, message: outcome.message };
       })
@@ -187,7 +199,7 @@ export function useMailCalendarInvitation({
         ok: false as const,
         error: mailErrorMessage(error, "Failed to update invitation response."),
       }));
-    setInviteResponsePending(null);
+    ifStillOpen(() => setInviteResponsePending(null));
     return response;
   };
 
@@ -201,12 +213,14 @@ export function useMailCalendarInvitation({
       await calendarApiService.deleteEvent(eventId);
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.eventsRoot() });
       await invalidateInvitationLookup();
-      setCalendarInviteEvent({
-        eventId: mailCalendarInviteUid,
-        event: null,
-        loading: false,
-        error: null,
-      });
+      ifStillOpen(() =>
+        setCalendarInviteEvent({
+          eventId: mailCalendarInviteUid,
+          event: null,
+          loading: false,
+          error: null,
+        }),
+      );
       return { ok: true as const, message: "Cancelled event removed from your calendar." };
     } catch (error) {
       return {

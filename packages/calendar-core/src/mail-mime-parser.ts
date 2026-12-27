@@ -1,4 +1,4 @@
-import { base64ToBytes } from "./byte-encoding";
+import { base64ToBytes, bytesToBinaryText } from "./byte-encoding";
 import { htmlPartToText, plainPartToHtml } from "./mail-body-parts";
 import { mailFileName } from "./mail-file-name";
 import { embedCidPictures } from "./mail-inline-pictures";
@@ -320,6 +320,35 @@ function readLeafHeaders(block: string): LeafHeaders {
     contentId: headerValue(headers, "content-id") ?? "",
     isProtectedHeaders: type.value === "text/rfc822-headers" && type.params.has("protected-headers"),
   };
+}
+
+/** Decrypted mail as text; a part sent as is in an older character set is read in that one instead of as UTF-8. */
+export function decodeMailPlaintext(bytes: Uint8Array): string {
+  const text = new TextDecoder().decode(bytes);
+  // Only bytes that are no UTF-8 and the escapes of ISO-2022-JP need their part's character set.
+  const decoded = /[\ufffd\x1b]/.test(text) ? (decodeByPartCharset(bytes) ?? text) : text;
+  return decoded.replace(/\r\n/g, "\n");
+}
+
+function decodeByPartCharset(bytes: Uint8Array): string | null {
+  let decoded = "";
+  let offset = 0;
+  const readTo = (end: number, charset: string) => {
+    decoded += decodeBytes(bytes.subarray(offset, end), charset);
+    offset = end;
+  };
+  try {
+    for (const leaf of readMailMimeLeaves(bytesToBinaryText(bytes))) {
+      const { encoding, charset } = readLeafHeaders(leaf.headers);
+      readTo(leaf.bodyStart, "utf-8");
+      readTo(leaf.end, encoding === "base64" || encoding === "quoted-printable" ? "utf-8" : charset);
+    }
+  } catch {
+    // Not a message this parser can read, so it has no parts to decode.
+    return null;
+  }
+  readTo(bytes.length, "utf-8");
+  return decoded;
 }
 
 const CONTROL_TYPES = new Set([

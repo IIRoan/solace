@@ -4,6 +4,7 @@ import {
   MAX_MAIL_MIME_LINES,
 } from "../mail-mime-limits";
 import {
+  decodeMailPlaintext,
   extractNestedPgpMimeCiphertext,
   MAIL_DRAFT_TEXT_LIMITS,
   parseDecryptedMailContent,
@@ -73,6 +74,33 @@ const alternative = multipart("alternative", "a", [
   plain("P body"),
   html("<p>H body</p>"),
 ]);
+
+describe("decrypted bytes in an older character set", () => {
+  const bytes = (raw: string) => Uint8Array.from(raw, (char) => char.charCodeAt(0));
+  const text = (raw: string) => read(decodeMailPlaintext(bytes(raw))).text;
+
+  it.each([
+    ["ISO-8859-1", "8bit", "Caf\xe9 op \xe9\xe9n adres", "Café op één adres"],
+    ["windows-1252", "8bit", "\x80 25", "€ 25"],
+    ["ISO-2022-JP", "7bit", "\x1b$B$\"$$\x1b(B", "あい"],
+    ["utf-8", "8bit", "Caf\xc3\xa9", "Café"],
+  ])("reads a %s part sent as %s", (charset, encoding, body, expected) => {
+    expect(text(leaf([`Content-Type: text/plain; charset=${charset}`, `Content-Transfer-Encoding: ${encoding}`], body))?.trim()).toBe(expected);
+  });
+
+  it("reads each part of one message in its own character set", () => {
+    const raw = multipart("mixed", "m", [
+      leaf(["Content-Type: text/plain; charset=ISO-8859-1", "Content-Transfer-Encoding: 8bit"], "Caf\xe9"),
+      leaf(["Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: 8bit"], "na\xc3\xafef"),
+      leaf(["Content-Type: text/plain; charset=ISO-8859-1", ...QP], "th=E9"),
+    ]);
+    expect(text(raw)?.split(/\s+/).filter(Boolean)).toEqual(["Café", "naïef", "thé"]);
+  });
+
+  it("keeps text that is no message as it is, with line feeds alone", () => {
+    expect(decodeMailPlaintext(bytes("Hi\r\n\x1b[1mthere"))).toBe("Hi\n\x1b[1mthere");
+  });
+});
 
 // Expected values are what postal-mime 2.7.4 returned for the same input before it was replaced.
 describe("parity with the MIME reader this parser replaced", () => {

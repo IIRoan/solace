@@ -52,6 +52,7 @@ jest.mock("@/hooks/use-compose-form", () => ({ useComposeForm: (input: { signatu
 jest.mock("@/hooks/use-compose-draft-autosave", () => ({ useComposeDraftAutosave: () => ({ saveDraft: jest.fn(), settleDraftSave: jest.fn() }) }));
 jest.mock("@/hooks/use-compose-schedule", () => ({ useComposeSchedule: () => ({ sendAt: null, label: null, open: jest.fn(), clear: jest.fn(), sheet: { key: 0, visible: false, onSchedule: jest.fn(), onDismiss: jest.fn() } }) }));
 jest.mock("@/hooks/use-compose-send", () => ({ useComposeSend: () => ({ send: jest.fn(), sending: false, canSend: true }) }));
+jest.mock("@/hooks/use-forwarded-files", () => ({ useForwardedFiles: () => undefined }));
 jest.mock("@/hooks/use-compose-leave", () => ({ useComposeLeave: () => ({ cancel: jest.fn(), dismiss: jest.fn() }) }));
 jest.mock("expo-document-picker", () => ({ getDocumentAsync: jest.fn() }));
 jest.mock("expo-file-system", () => ({}));

@@ -47,6 +47,16 @@ it("bounds replies and forwards and keeps a visible shortening marker in the quo
   }
 });
 
+it.each([false, true])("a forward says who the mail was sent and copied to (plain text %s)", (plainTextMode) => {
+  localStorage.setItem("mail:composeSettings", JSON.stringify({ plainTextMode }));
+  const { patch } = buildForwardSeed(conversation, HELLO, identities, "primary", DATE_OPTIONS);
+  localStorage.removeItem("mail:composeSettings");
+  for (const line of ["To: me@solace.test, other@solace.test", "Cc: alias@solace.test, copy@solace.test, other@solace.test"]) {
+    expect(patch.composeBody).toContain(`\n${line}\n`);
+    if (!plainTextMode) expect(patch.composeHtmlBody).toContain(`<br>${line}<br>`);
+  }
+});
+
 it("reply all preserves other recipients and Cc while excluding all self identities", () => {
   const seed = buildReplySeed(conversation, HELLO, identities, "primary", DATE_OPTIONS, "reply-all");
 

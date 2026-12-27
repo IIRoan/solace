@@ -47,7 +47,11 @@ export function MessageReaderRecipients({
       trigger={
         <button
           type="button"
-          className="-mx-1 inline-flex min-h-6 min-w-0 max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-left transition-colors hover:text-foreground data-[state=open]:text-foreground"
+          className={cn(
+            "-mx-1 inline-flex min-h-6 min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-left transition-colors hover:text-foreground data-[state=open]:text-foreground",
+            // Beside the sender's address a long name leaves that address some room.
+            standalone ? "max-w-full" : "max-w-[65%] only:max-w-full",
+          )}
         >
           {standalone && <Users aria-hidden className="mr-1 size-4 shrink-0 text-muted-foreground" />}
           <span className="min-w-0 truncate">

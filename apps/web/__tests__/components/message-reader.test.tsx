@@ -16,6 +16,7 @@ import {
 import { createRoot, type Root } from "react-dom/client";
 import { resolveMailSignerReview } from "@workspace/calendar-core";
 import { classifyMessageEncryption } from "@/lib/mail/message-security";
+import { clearQuickReplyDrafts } from "@/lib/mail/quick-reply-drafts";
 import { MessageReaderReplyActions } from "@/components/mail/message-reader/message-reader-reply-actions";
 
 let mockDetailsBeside = false;
@@ -361,6 +362,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearQuickReplyDrafts();
   mockDetailsBeside = false;
   localStorage.removeItem("mail:composeSettings");
   act(() => {
@@ -1850,33 +1852,27 @@ describe("MessageReader — reply bar", () => {
     expect(container.querySelector<HTMLTextAreaElement>("textarea[aria-label*='Reply to']")?.value).toBe("Keep replacement reply");
   });
 
-  it("clears the typed reply when switching to another message", () => {
+  it("keeps a typed reply with its own message, also after the reader closed", () => {
+    const carol = { ...baseMessage, id: "msg-2", subject: "Another message", from: [{ name: "Carol Example", email: "carol@example.com" }] };
+    const replyField = () => container.querySelector<HTMLTextAreaElement>("textarea[aria-label*='Reply to']");
     render();
     expandReplyBar();
-    const textarea = container.querySelector(
-      "textarea[aria-label*='Reply to']",
-    ) as HTMLTextAreaElement;
-
     act(() => {
-      textarea.value = "Draft reply";
-      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      const textarea = replyField();
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(textarea, "Draft reply");
+      textarea?.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-    render({
-      message: {
-        ...baseMessage,
-        id: "msg-2",
-        subject: "Another message",
-        from: [{ name: "Carol Example", email: "carol@example.com" }],
-      } as any,
-    });
+    render({ message: carol });
+    expect(replyField()).toBeNull();
     expandReplyBar();
-
-    const nextTextarea = container.querySelector(
-      "textarea[aria-label*='Reply to Carol Example']",
-    ) as HTMLTextAreaElement;
-    expect(nextTextarea.value).toBe("");
+    expect(replyField()?.value).toBe("");
     expect(container.textContent).toContain("Reply to Carol Example");
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    render();
+    expect(replyField()?.value).toBe("Draft reply");
   });
 });
 

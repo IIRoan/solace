@@ -4,6 +4,7 @@ import { hasUnansweredMailSend, mailErrorMessage } from "@workspace/calendar-cor
 import type { BottomSheetHandle } from "@workspace/native-core/components/BottomSheet";
 import { useUnsavedWork } from "@workspace/native-core/lib/unsaved-work";
 import { useToast } from "@workspace/native-core/providers/ToastProvider";
+import { isForwardedAttachment } from "@/lib/mail/compose-attachments";
 import type { ComposeFormState } from "@/lib/mail/compose-form";
 import type { ComposeMode } from "@/lib/mail/compose-request";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
@@ -17,6 +18,7 @@ type ComposeLeaveInput = {
   form: ComposeFormState;
   hasUserContent: boolean;
   saveDraft: () => Promise<DraftSaveResult>;
+  stopDraftSave: () => Promise<string | null>;
   sheetRef: RefObject<BottomSheetHandle | null>;
   visible: boolean;
   identityPickerOpen: boolean;
@@ -31,6 +33,7 @@ export function useComposeLeave({
   form,
   hasUserContent,
   saveDraft,
+  stopDraftSave,
   sheetRef,
   visible,
   identityPickerOpen,
@@ -39,8 +42,9 @@ export function useComposeLeave({
 }: ComposeLeaveInput) {
   const { toast } = useToast();
   const { moveToTrash } = useMailMutations(runtime);
-  const { draftId, attachments } = form;
-  const isDirty = hasUserContent || attachments.length > 0;
+  const { attachments } = form;
+  // An untouched forward closes without a question, because its files are still with the original.
+  const isDirty = hasUserContent || attachments.some((attachment) => !isForwardedAttachment(attachment));
   useUnsavedWork(() => isDirty);
 
   // A swipe-close saves after the sheet is gone; its late close must not hit a compose opened meanwhile.
@@ -55,12 +59,17 @@ export function useComposeLeave({
     if (mountedRef.current) onClose();
   };
 
+  // A save can replace the draft or store the first one while the question is open, so the newest copy goes.
   const discardDraft = () => {
-    if (!draftId || !runtime) return;
-    moveToTrash.mutate({
-      messageId: draftId,
-      onRemoveFailed: (error) => toast(mailErrorMessage(error, "Could not discard the draft."), "error"),
-    });
+    const discard = async () => {
+      const draftId = await stopDraftSave();
+      if (!draftId || !runtime) return;
+      moveToTrash.mutate({
+        messageId: draftId,
+        onRemoveFailed: (error) => toast(mailErrorMessage(error, "Could not discard the draft."), "error"),
+      });
+    };
+    discard().catch((error: unknown) => toast(mailErrorMessage(error, "Could not discard the draft."), "error"));
   };
 
   const handleDiscard = () => {
@@ -129,7 +138,7 @@ export function useComposeLeave({
 
   // Swipe-down and backdrop taps keep text as a draft; what a draft can't keep or say still prompts.
   const handleSheetDismiss = () => {
-    if (attachments.length > 0 || hasUnansweredMailSend(sendScope)) {
+    if ((isDirty && attachments.length > 0) || hasUnansweredMailSend(sendScope)) {
       sheetRef.current?.snapTo(0);
       handleCancel();
       return;

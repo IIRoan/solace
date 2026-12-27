@@ -85,6 +85,16 @@ describe("assessMailLink", () => {
   });
 });
 
+describe("assessMailLink file names", () => {
+  it.each(["invoice.pdf", "README.md", "Photos.zip", "report.v2.docx"])("reads %s as a file, not as a website", (text) => {
+    expect(assessMailLink("https://drive.example.com/x", text)).toEqual({ host: "drive.example.com", textHost: null, warnings: [] });
+  });
+
+  it.each(["https://update.zip", "www.noi.md", "noi.md/login"])("still reads %s as a website", (text) => {
+    expect(assessMailLink("https://evil.example/", text).warnings).toEqual(["text-mismatch"]);
+  });
+});
+
 describe("describeMailLink", () => {
   it("names the real host and every warning", () => {
     expect(describeMailLink(assessMailLink("https://example.com/", "Hi"))).toEqual({

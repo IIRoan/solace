@@ -324,6 +324,38 @@ it.each([
   }
 });
 
+it("answers with the draft a running save leaves behind, so deleting it leaves no newer copy", async () => {
+  jest.useFakeTimers();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  saveDraft.mockClear();
+  let finish: (id: string) => void = () => undefined;
+  saveDraft.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const root = createRoot(document.createElement("div"));
+  let autosave: ReturnType<typeof useComposeDraftAutosave> | null = null;
+  function Probe({ body }: { body: string }) {
+    const hook = useComposeDraftAutosave({
+      sendScope: "compose:deleted", runtime, enabled: true, to: "ann@example.com", cc: "", bcc: "", subject: "Plans", body, htmlBody: "",
+      attachments: NO_ATTACHMENTS, identityId: "identity-1", answersMasked: false, replyContext: null, draftId: "draft-1",
+      setDraftId: () => undefined, setDraftSaveStatus: () => undefined,
+    });
+    useEffect(() => { autosave = hook; });
+    return null;
+  }
+  const client = new QueryClient();
+  const show = (body: string) => act(async () => root.render(<QueryClientProvider client={client}><Probe body={body} /></QueryClientProvider>));
+  await show("First");
+  await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+  expect(saveDraft).toHaveBeenCalledTimes(1);
+  await show("First and more");
+  const left = autosave!.stopDraftSave();
+  finish("draft-2");
+  await expect(left).resolves.toBe("draft-2");
+  await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+  expect(saveDraft).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+  jest.useRealTimers();
+});
+
 it("saves one version after the other, each replacing the copy before it", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   let stored: ((id: string) => void) | undefined;

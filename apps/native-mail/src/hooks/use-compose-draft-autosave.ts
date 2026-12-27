@@ -205,6 +205,14 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     return promise;
   };
 
+  /** Ends autosaving once a running save is through; answers with the draft it left. */
+  const stopDraftSave = async (): Promise<string | null> => {
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    saveTimeoutRef.current = null;
+    await inflightSaveRef.current;
+    return lastSavedDraftIdRef.current ?? latestRef.current.draftId;
+  };
+
   /** Called before the message being sent is written to this device, so a save that finishes later cannot put older text over it; answers with its newest draft. */
   const beginHandOff = (): string | null => {
     outgoingScopeRef.current = input.sendScope;
@@ -294,5 +302,5 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     [queryClient],
   );
 
-  return { saveDraft, beginHandOff, settleDraftSave, inflightSaveRef };
+  return { saveDraft, stopDraftSave, beginHandOff, settleDraftSave, inflightSaveRef };
 }

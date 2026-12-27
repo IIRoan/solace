@@ -438,6 +438,11 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
   };
   const cancelKeywordReads = () =>
     cancelKeywordQueries(queryClient);
+  /** Undoes a keyword the server refused, also on the open message, which no list read corrects. */
+  const putBackKeyword = (messageId: string, keyword: string, enabled: boolean) => {
+    setMessageKeywordInCaches(queryClient, messageId, keyword, enabled);
+    invalidateMessages();
+  };
 
   const markAsRead = useMutation({
     mutationFn: (messageId: string) => {
@@ -454,7 +459,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
       setMessageKeywordInCaches(queryClient, messageId, "$seen", true);
       return resume;
     },
-    onError: () => invalidateMessages(),
+    onError: (_error, messageId) => putBackKeyword(messageId, "$seen", false),
     onSettled: (_data, _error, _variables, resume) => {
       resume?.().catch(() => undefined);
     },
@@ -474,9 +479,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
       setMessageKeywordInCaches(queryClient, input.messageId, "$flagged", input.flagged);
       return resume;
     },
-    onError: () => {
-      return invalidateMessages();
-    },
+    onError: (_error, input) => putBackKeyword(input.messageId, "$flagged", !input.flagged),
     onSettled: (_data, _error, _variables, resume) => {
       resume?.().catch(() => undefined);
     },
@@ -492,7 +495,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
       setMessageKeywordInCaches(queryClient, messageId, "$seen", false);
       return resume;
     },
-    onError: () => invalidateMessages(),
+    onError: (_error, messageId) => putBackKeyword(messageId, "$seen", true),
     onSettled: (_data, _error, _variables, resume) => {
       resume?.().catch(() => undefined);
     },
@@ -571,7 +574,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
       setMessageKeywordInCaches(queryClient, input.messageId, keywordKey, input.assigned);
       return resume;
     },
-    onError: () => invalidateMessages(),
+    onError: (_error, input) => putBackKeyword(input.messageId, `label:${input.labelId}`, !input.assigned),
     onSettled: (_data, _error, _variables, resume) => {
       resume?.().catch(() => undefined);
     },

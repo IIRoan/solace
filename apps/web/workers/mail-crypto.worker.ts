@@ -13,6 +13,7 @@ import {
   MAX_MAIL_DISPLAY_CHARACTERS,
 } from "@workspace/calendar-core/mail-mime-limits";
 import {
+  decodeMailPlaintext,
   extractNestedPgpMimeCiphertext,
   MAIL_DRAFT_TEXT_LIMITS,
   parseDecryptedMailContent,
@@ -123,6 +124,7 @@ async function handleDecryptMessage(payload: ({ armoredMessage: string } | { raw
         decryptionKeys,
         verificationKeys: keys,
         extractMimeCiphertext: extractNestedPgpMimeCiphertext,
+        decodePlaintext: decodeMailPlaintext,
       },
       openpgp,
     );

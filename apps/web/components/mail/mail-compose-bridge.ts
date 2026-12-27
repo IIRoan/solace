@@ -3,7 +3,7 @@ import type { ComposeDraft, DraftSaveStatus, MailComposeBridge } from "./mail-co
 export type ComposeDraftSaver = {
   save: () => Promise<string | null>;
   flush: () => Promise<string | null>;
-  settle: () => Promise<void>;
+  settle: () => Promise<string | null>;
   cancelPending: () => void;
 };
 
@@ -40,9 +40,9 @@ export async function flushComposeDraftSave(): Promise<string | null> {
   return composeDraftSaveRef.current.flush();
 }
 
-/** Drops a pending autosave and waits for one in flight, so a send replaces the draft that is actually stored. */
-export async function settleComposeDraftSave(): Promise<void> {
-  await composeDraftSaveRef.current?.settle();
+/** Drops a pending autosave and waits for one in flight, whose draft it returns, so a send or discard takes what is actually stored. */
+export async function settleComposeDraftSave(): Promise<string | null> {
+  return (await composeDraftSaveRef.current?.settle()) ?? null;
 }
 
 export function cancelComposeDraftSave(): void {
@@ -57,6 +57,18 @@ export function registerComposeCloseActions(
 
 export function getComposeCloseActionsRef() {
   return composeCloseActionsRef;
+}
+
+const composeSends = new Map<string, Promise<boolean>>();
+
+/** Remembers a send under way: true once the server took the message, false when it is still here to send. */
+export async function trackComposeSend(composeSessionId: string, send: Promise<boolean>): Promise<void> {
+  composeSends.set(composeSessionId, send);
+  await send.finally(() => composeSends.delete(composeSessionId));
+}
+
+export function findComposeSend(composeSessionId: string): Promise<boolean> | undefined {
+  return composeSends.get(composeSessionId);
 }
 
 export type { ComposeDraft, DraftSaveStatus, MailComposeBridge };

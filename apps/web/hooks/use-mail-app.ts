@@ -38,6 +38,7 @@ import {
   mailOriginalBlobId,
   hasMailMimeSignature,
   parsedAddressesToEmails,
+  pickOutgoingAttachmentFiles,
   capIdentitiesForPicker,
   findMailSender,
   resolveMailServerPolicy,
@@ -139,7 +140,7 @@ import {
   isTrashMailboxRole,
 } from "@/lib/mail/mail-mailbox-roles";
 import { mailQueryKeys, type MailMailboxMessagesCache } from "@/lib/mail/mail-query-keys";
-import { getMailComposeBridge, settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
+import { getMailComposeBridge, settleComposeDraftSave, trackComposeSend } from "@/components/mail/mail-compose-bridge";
 import type { ComposeDraft } from "@/components/mail/mail-compose-types";
 import { assertMailVerificationContext, captureMailVerificationContext, resolveMailSenderVerification } from "@/lib/mail/mail-sender-verification";
 import { decryptMessageForCompose } from "@/lib/mail/decrypt-message-for-compose";
@@ -161,6 +162,7 @@ import {
 import type { InlineImageUpload } from "@/components/mail/rich-text-editor";
 import { readMailComposeSettings } from "@/lib/mail/compose-settings";
 import { resolveQuickReply } from "@/lib/mail/quick-reply";
+import { hasUnsentQuickReply } from "@/lib/mail/quick-reply-drafts";
 import { getEmbeddedImagesSizeError, hasDecryptedFile, selfCopyWithEmbeddedImages } from "@workspace/calendar-core";
 import { announceHeldSend } from "@/lib/mail/held-send-toast";
 import { prepareOutgoingImageFiles } from "@/lib/mail/strip-image-metadata";
@@ -1780,7 +1782,7 @@ export function useMailApp() {
     const bridge = getMailComposeBridge();
     const draft = bridge?.getDraft();
     const composeSessionId = bridge?.getComposeSessionId();
-    if (!draft) {
+    if (!draft || composeSessionId == null) {
       toast.error("Compose is not available.");
       return;
     }
@@ -1840,8 +1842,6 @@ export function useMailApp() {
     composeSendInFlightRef.current = true;
     setIsBusy(true);
     const send = async () => {
-      if (composeSessionId == null)
-        throw new Error("Compose is not available.");
       if (!plainTextMode) {
         await waitForQuotedInlineImageHydration();
         if (htmlHasUnhydratedInlinePlaceholders(composeHtmlBody))
@@ -2036,7 +2036,7 @@ export function useMailApp() {
       }
 
       const previousDraftId =
-        getMailComposeBridge()?.getDraftIdRef() ?? composeDraftId ?? undefined;
+        bridge?.getDraftIdRef() ?? composeDraftId ?? undefined;
 
       const sendResult = await mailbox.client.sendMessage(mailbox.session, {
         sendScope: `compose:${composeSessionId}`,
@@ -2127,7 +2127,7 @@ export function useMailApp() {
         loadConversationThread(effectiveThreadId);
       }
     };
-    await send().catch((error: unknown) => {
+    await trackComposeSend(composeSessionId, send().then(() => true, (error: unknown) => {
       log.error("Failed to send mail", {
         error,
         statusCode:
@@ -2146,7 +2146,8 @@ export function useMailApp() {
       });
       toast.error(mailErrorMessage(error, "Could not send the message."));
       if (error instanceof EarlierVersionSentError) announceRefusedRecipients(error);
-    }).finally(() => {
+      return false;
+    })).finally(() => {
       composeSendInFlightRef.current = false;
       setIsBusy(false);
     });
@@ -2254,12 +2255,34 @@ export function useMailApp() {
   const handleReply = () => seedMessageReply("reply");
   const handleReplyAll = () => seedMessageReply("reply-all");
 
+  /** The files the open mail lists; pictures its text shows already travel inside the quote. */
+  const loadForwardedFiles = async (mailbox: ActiveMailboxState): Promise<File[]> => {
+    const listed: MailAttachment[] = (
+      selectedMessageDecryptedAttachments ?? readableParts.attachments ?? selectedMessage?.attachments ?? []
+    ).filter((attachment) => !attachment.shownInline && !attachment.unlisted);
+    const loaded = await Promise.all(listed.map((attachment) =>
+      loadAttachmentBlob(attachment, mailbox).then(
+        ({ blob, filename }) => [new File([blob], filename, { type: attachment.type ?? "" })],
+        (error: unknown) => {
+          log.error("Failed to load a forwarded file", error);
+          toast.error(`Could not attach "${attachment.name?.trim() || "attachment"}". Download it from the original and add it yourself.`);
+          return [];
+        },
+      )));
+    // Size limits apply to the re-encoded files.
+    return pickOutgoingAttachmentFiles(await prepareOutgoingImageFiles(loaded.flat()), {
+      maxBytes: mailbox.mailServerPolicy.limits.maxOutgoingAttachmentBytes,
+      onReject: (error) => toast.error(error),
+    });
+  };
+
   const handleForward = () => {
-    if (!selectedMessage) return;
+    if (!selectedMessage || !activeMailbox) return;
     if (selectedMessageBodyPending) return reportMissingBody();
     getMailComposeBridge()?.seedForward(
       selectedMessage,
       selectedMessageQuoteSource,
+      () => loadForwardedFiles(activeMailbox),
     );
   };
 
@@ -2562,7 +2585,7 @@ export function useMailApp() {
       });
       if (quickReplyScopeRef.current?.scope !== sendScope || !isMailSendScopeOpen(sendScope)) {
         announceSent();
-        return false;
+        return true;
       }
       const effectiveThreadId =
         sendResult?.threadId ?? replyContext.threadId ?? null;
@@ -2603,7 +2626,7 @@ export function useMailApp() {
       const shown = isUnconfirmedMailSend(error) ? new Error(UNKNOWN_SUBMISSION_WITHOUT_DRAFT) : error;
       toast.error(mailErrorMessage(shown, "Could not send reply."));
       if (shown instanceof EarlierVersionSentError) announceRefusedRecipients(shown);
-      throw shown;
+      return false;
     }).finally(() => {
       quickReplySendInFlightRef.current = false;
       setIsBusy(false);
@@ -2989,72 +3012,37 @@ export function useMailApp() {
     });
   };
 
-  const handleBulkMarkAsUnread = async (messageIds: string[]) => {
+  /** Shows mail as read or unread at once, and puts back what changed when the server refuses it. */
+  const markSeen = async (messageIds: string[], seen: boolean) => {
     if (!activeMailbox || messageIds.length === 0) return;
-    const idSet = new Set(messageIds);
-    setActiveMailbox((cur) =>
-      cur
-        ? {
-            ...cur,
-            messages: cur.messages.map((m) => {
-              if (!idSet.has(m.id)) return m;
-              const keywords = { ...(m.keywords ?? {}) };
-              delete keywords["$seen"];
-              return { ...m, keywords };
-            }),
-          }
-        : cur,
+    const { client, session: mailSession } = activeMailbox;
+    const unchangedIds = new Set(
+      activeMailbox.messages.filter((m) => (m.keywords?.["$seen"] === true) === seen).map((m) => m.id),
     );
-    try {
-      await keywordReconciliation.trackWrite(
-        messageIds.map((messageId) => ({
-          messageId,
-          keyword: "$seen",
-          enabled: false,
-        })),
-        () =>
-          activeMailbox.client.bulkMarkAsUnread(
-            activeMailbox.session,
-            messageIds,
-          ),
-      );
-    } catch (error) {
-      log.error("Failed to bulk mark as unread", error);
-    }
+    const changedIds = new Set(messageIds.filter((id) => !unchangedIds.has(id)));
+    const show = (shown: boolean) => {
+      const patch = (messages: JmapEmailMessage[]) =>
+        messages.map((m) =>
+          changedIds.has(m.id)
+            ? withMessageKeywords(m, ({ $seen: _seen, ...keywords }) => (shown ? { ...keywords, $seen: true } : keywords))
+            : m,
+        );
+      setActiveMailbox((cur) => (cur ? { ...cur, messages: patch(cur.messages) } : cur));
+      patchThreadCaches(queryClient, patch);
+    };
+    show(seen);
+    const write = () => (seen ? client.bulkMarkAsRead(mailSession, messageIds) : client.bulkMarkAsUnread(mailSession, messageIds));
+    await keywordReconciliation
+      .trackWrite(messageIds.map((messageId) => ({ messageId, keyword: "$seen", enabled: seen })), write)
+      .catch((error: unknown) => {
+        log.error("Failed to change the read state", error);
+        show(!seen);
+        const mail = messageIds.length === 1 ? "the message" : "the messages";
+        toast.error(mailErrorMessage(error, `Could not mark ${mail} as ${seen ? "read" : "unread"}.`));
+      });
   };
-
-  const handleBulkMarkAsRead = async (messageIds: string[]) => {
-    if (!activeMailbox || messageIds.length === 0) return;
-    const idSet = new Set(messageIds);
-    setActiveMailbox((cur) =>
-      cur
-        ? {
-            ...cur,
-            messages: cur.messages.map((m) =>
-              idSet.has(m.id)
-                ? { ...m, keywords: { ...(m.keywords ?? {}), $seen: true } }
-                : m,
-            ),
-          }
-        : cur,
-    );
-    try {
-      await keywordReconciliation.trackWrite(
-        messageIds.map((messageId) => ({
-          messageId,
-          keyword: "$seen",
-          enabled: true,
-        })),
-        () =>
-          activeMailbox.client.bulkMarkAsRead(
-            activeMailbox.session,
-            messageIds,
-          ),
-      );
-    } catch (error) {
-      log.error("Failed to bulk mark as read", error);
-    }
-  };
+  const handleBulkMarkAsUnread = (messageIds: string[]) => markSeen(messageIds, false);
+  const handleBulkMarkAsRead = (messageIds: string[]) => markSeen(messageIds, true);
 
   const handleMarkMailboxAsRead = async () => {
     const mailboxId = activeMailbox?.selectedMailboxId;
@@ -3101,68 +3089,23 @@ export function useMailApp() {
 
   const handleMarkAsUnread = async (messageId?: string) => {
     const targetId = messageId ?? selectedMessageId;
-    if (!activeMailbox || !targetId) return;
+    if (!targetId) return;
     if (targetId === selectedMessageId) {
       manualUnreadWhileOpenRef.current = targetId;
       bumpAutoReadNonce(autoReadNonceRef.current, targetId);
     }
-    const markUnread = (message: JmapEmailMessage): JmapEmailMessage => {
-      const keywords = { ...(message.keywords ?? {}) };
-      delete keywords["$seen"];
-      return { ...message, keywords };
-    };
-    setActiveMailbox((cur) =>
-      cur
-        ? {
-            ...cur,
-            messages: cur.messages.map((m) =>
-              m.id === targetId ? markUnread(m) : m,
-            ),
-          }
-        : cur,
-    );
-    patchThreadCaches(queryClient, (current) =>
-      current.map((m) => (m.id === targetId ? markUnread(m) : m)),
-    );
-    try {
-      await keywordReconciliation.trackWrite(
-        [{ messageId: targetId, keyword: "$seen", enabled: false }],
-        () => activeMailbox.client.markAsUnread(activeMailbox.session, targetId),
-      );
-    } catch (error) {
-      log.error("Failed to mark message as unread", error);
-    }
+    await markSeen([targetId], false);
   };
 
   const handleMarkAsRead = async (messageId?: string) => {
     const targetId = messageId ?? selectedMessageId;
-    if (!activeMailbox || !targetId) return;
-    const msg = activeMailbox.messages.find((m) => m.id === targetId);
-    if (!msg || msg.keywords?.["$seen"]) return;
+    const msg = activeMailbox?.messages.find((m) => m.id === targetId);
+    if (!targetId || !msg || msg.keywords?.["$seen"]) return;
     if (targetId === selectedMessageId) {
       manualUnreadWhileOpenRef.current = null;
       bumpAutoReadNonce(autoReadNonceRef.current, targetId);
     }
-    setActiveMailbox((cur) =>
-      cur
-        ? {
-            ...cur,
-            messages: cur.messages.map((m) =>
-              m.id === targetId
-                ? { ...m, keywords: { ...(m.keywords ?? {}), $seen: true } }
-                : m,
-            ),
-          }
-        : cur,
-    );
-    try {
-      await keywordReconciliation.trackWrite(
-        [{ messageId: targetId, keyword: "$seen", enabled: true }],
-        () => activeMailbox.client.markAsRead(activeMailbox.session, targetId),
-      );
-    } catch (error) {
-      log.error("Failed to mark message as read", error);
-    }
+    await markSeen([targetId], true);
   };
 
   const applyMailChanges = (accountId: string, result: MailChanges) => {
@@ -3390,7 +3333,7 @@ export function useMailApp() {
   }), [accountUserId, keywordReconciliation, mailMoves]);
 
   useUnsavedWorkCheck(
-    () => composeSendInFlightRef.current || quickReplySendInFlightRef.current || mailMoves.isMoving(),
+    () => composeSendInFlightRef.current || quickReplySendInFlightRef.current || hasUnsentQuickReply() || mailMoves.isMoving(),
   );
 
   const handleSignOut = async () => {

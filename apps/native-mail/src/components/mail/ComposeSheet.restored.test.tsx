@@ -33,6 +33,7 @@ jest.mock("@/hooks/use-mail-settings", () => ({ useMailComposeSettings: () => ({
 jest.mock("@/hooks/use-compose-identity", () => ({ useComposeIdentity: () => ({ identities: [], selectedIdentity: null, selectedIdentityId: "self", changed: false, composeContext: {}, pickerOpen: false, setPickerOpen: jest.fn(), pick: jest.fn() }) }));
 jest.mock("@/hooks/use-compose-schedule", () => ({ useComposeSchedule: () => ({ sendAt: null, label: null, open: jest.fn(), clear: jest.fn(), sheet: { key: 0, visible: false, onSchedule: jest.fn(), onDismiss: jest.fn() } }) }));
 jest.mock("@/hooks/use-compose-send", () => ({ useComposeSend: () => ({ send: jest.fn(), sending: false, canSend: true }) }));
+jest.mock("@/hooks/use-forwarded-files", () => ({ useForwardedFiles: () => undefined }));
 jest.mock("@/hooks/use-compose-quoted-images", () => ({ useComposeQuotedImages: () => ({ finalize: jest.fn() }) }));
 jest.mock("@/lib/mail/compose-pickers", () => ({}));
 jest.mock("./ComposeFields", () => ({ ComposeFields: ({ dispatch }: { dispatch: typeof mockDispatch }) => { mockDispatch = dispatch; return null; } }));

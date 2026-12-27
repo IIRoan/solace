@@ -23,13 +23,15 @@ describe("mail pgp layer helpers", () => {
         decryptionKeys: ["private"],
         verificationKeys: undefined,
         extractMimeCiphertext: () => null,
+        decodePlaintext: (bytes) => new TextDecoder().decode(bytes),
       },
       {
         async readMessage({ armoredMessage, config }) {
           expect(config.maxDecompressedMessageSize).toBe(MAX_PGP_DECRYPT_BYTES);
           return armoredMessage;
         },
-        async decrypt({ message, config, decryptionKeys }) {
+        async decrypt({ message, config, decryptionKeys, format }) {
+          expect(format).toBe("binary");
           expect(message).toBe("sealed");
           expect(decryptionKeys).toEqual(["private"]);
           expect(config.maxDecompressedMessageSize).toBe(MAX_PGP_DECRYPT_BYTES);

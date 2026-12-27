@@ -137,7 +137,7 @@ function Drafts() {
 function Composer({ open, sendScope = "compose:one", to = "peer@solace.test", attachments, htmlBody = "", flushBody }: ComposerProps) {
   const { openCompose } = useMailCompose();
   const form = { ...INITIAL_COMPOSE_FORM, to, subject: "Plans", body: "Typed just now", htmlBody, attachments };
-  const { saveDraft: saveNow, beginHandOff, settleDraftSave } = useComposeDraftAutosave({
+  const { saveDraft: saveNow, stopDraftSave, beginHandOff, settleDraftSave } = useComposeDraftAutosave({
     sendScope,
     ...form,
     runtime,
@@ -173,6 +173,7 @@ function Composer({ open, sendScope = "compose:one", to = "peer@solace.test", at
     form,
     hasUserContent: true,
     saveDraft: saveNow,
+    stopDraftSave,
     sheetRef: useRef(null),
     visible: open,
     identityPickerOpen: false,

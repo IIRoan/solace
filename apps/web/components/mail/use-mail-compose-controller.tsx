@@ -38,8 +38,10 @@ import type { QuotedInlineAttachment } from "@/lib/mail/compose-editor-utils";
 import {
   cancelComposeDraftSave,
   composeBridgeRef,
+  findComposeSend,
   flushComposeDraftSave,
   getComposeCloseActionsRef,
+  settleComposeDraftSave,
 } from "./mail-compose-bridge";
 import {
   buildDraftSeed,
@@ -133,6 +135,7 @@ export function useMailComposeController({
   const explicitCloseRef = useRef(false);
   const closingRef = useRef(false);
   const plainSwitchTextRef = useRef<string | null>(null);
+  const forwardedFilesRef = useRef<ReadonlySet<File>>(new Set());
   const [sendLifetime] = useState(createMailSendScopeLifetime);
   useEffect(() => sendLifetime.activate(() => sendSessionIdRef.current ? `compose:${sendSessionIdRef.current}` : null), [sendLifetime]);
 
@@ -202,6 +205,12 @@ export function useMailComposeController({
     return hasComposeUserContent(toComposeTextFields(current), seed);
   };
 
+  const hasUnsavedFiles = () => {
+    const { attachments } = draftRef.current;
+    return attachments.length > 0 &&
+      (hasUserContent() || attachments.some((file) => !forwardedFilesRef.current.has(file)));
+  };
+
   const closeCompose = (afterClose?: () => void) => {
     if (sendSessionIdRef.current) discardMailSendAttempt(`compose:${sendSessionIdRef.current}`);
     getComposeCloseActionsRef().current?.dismiss();
@@ -214,8 +223,11 @@ export function useMailComposeController({
 
   // Drops the copy autosaved while writing this message; a reopened draft was there before and stays.
   const discardAutosavedDraft = () => {
-    cancelComposeDraftSave();
-    if (draftRef.current.composeMode !== "draft") discardDraft(draftIdRef.current);
+    if (draftRef.current.composeMode === "draft") return cancelComposeDraftSave();
+    const storedDraftId = draftIdRef.current;
+    settleComposeDraftSave()
+      .then((savedDraftId) => discardDraft(savedDraftId ?? storedDraftId))
+      .catch(() => discardDraft(storedDraftId));
   };
 
   const notifyDraftSaved = (draftId: string) => {
@@ -231,6 +243,10 @@ export function useMailComposeController({
   };
 
   const saveDraftAndClose = async (afterClose?: () => void) => {
+    const sent = await findComposeSend(getComposeSessionId());
+    if (sent) return closeCompose(afterClose);
+    // A refused message stays open beside the toast that says why.
+    if (sent === false) return;
     const savedDraftId = await flushComposeDraftSave();
     if (!savedDraftId && hasUserContent()) {
       // Keep compose open so a failed save never silently drops the message.
@@ -243,6 +259,7 @@ export function useMailComposeController({
             closeCompose(afterClose);
           },
         },
+        cancel: undefined,
       });
       return;
     }
@@ -251,10 +268,11 @@ export function useMailComposeController({
       if (savedDraftId) notifyDraftSaved(savedDraftId);
     };
     // Drafts are saved without file attachments, so dropping them needs explicit consent.
-    if (draftRef.current.attachments.length > 0) {
+    if (hasUnsavedFiles()) {
       toast.error("Attachments aren't saved with drafts", {
         id: "compose-draft-saved",
         action: { label: "Close anyway", onClick: finishClose },
+        cancel: undefined,
       });
       return;
     }
@@ -262,11 +280,12 @@ export function useMailComposeController({
   };
 
   const requestComposeClose = (afterClose?: () => void) => {
-    if (!hasUserContent() && draftRef.current.attachments.length === 0) {
+    const isSending = Boolean(findComposeSend(getComposeSessionId()));
+    if (!isSending && !hasUserContent() && !hasUnsavedFiles()) {
       discardAutosavedDraft();
       return true;
     }
-    if (!isComposeDirty() && draftRef.current.attachments.length === 0) {
+    if (!isSending && !isComposeDirty() && !hasUnsavedFiles()) {
       if (draftIdRef.current) notifyDraftSaved(draftIdRef.current);
       return true;
     }
@@ -281,6 +300,12 @@ export function useMailComposeController({
     return false;
   };
 
+  /** Closes the message being written first, so opening another never replaces it. */
+  const closeThenOpen = (open: () => void) => {
+    if (!composeActive) open();
+    else if (requestComposeClose(open)) closeCompose(open);
+  };
+
   // A message that opens as plain text but carries rich HTML (a draft) gets that HTML back on switching to rich, unless edited.
   const rememberPlainSwitch = (draft: ComposeDraft) => {
     plainSwitchTextRef.current = draft.plainTextMode && draft.htmlBody.trim() ? draft.body : null;
@@ -290,6 +315,7 @@ export function useMailComposeController({
     if (sendSessionIdRef.current) discardMailSendAttempt(`compose:${sendSessionIdRef.current}`);
     sendSessionIdRef.current = createMailSendSessionId();
     setPreparingFiles(0);
+    forwardedFilesRef.current = new Set();
     draftIdRef.current = null;
     baselineRef.current = null;
     seedTextRef.current = null;
@@ -402,7 +428,7 @@ export function useMailComposeController({
     decrypted: MailQuoteSource | null,
     mode: "reply" | "reply-all" = "reply",
   ) => {
-    applySeed(
+    closeThenOpen(() => applySeed(
       buildReplySeed(
         message,
         decrypted,
@@ -411,30 +437,43 @@ export function useMailComposeController({
         quoteDateOptions,
         mode,
       ),
-    );
+    ));
   };
 
-  const seedForward = (message: JmapEmailMessage, decrypted: MailQuoteSource | null) => {
-    applySeed(
-      buildForwardSeed(
-        message,
-        decrypted,
-        identities,
-        startIdentityId,
-        quoteDateOptions,
-      ),
-    );
+  const seedForward = (
+    message: JmapEmailMessage,
+    decrypted: MailQuoteSource | null,
+    loadFiles: () => Promise<File[]>,
+  ) => {
+    closeThenOpen(() => {
+      applySeed(
+        buildForwardSeed(
+          message,
+          decrypted,
+          identities,
+          startIdentityId,
+          quoteDateOptions,
+        ),
+      );
+      whilePreparing(loadFiles())
+        .then((files) => {
+          if (!files) return;
+          forwardedFilesRef.current = new Set(files);
+          patchAttachments(dispatch, (attached) => [...files, ...attached]);
+        })
+        .catch(() => toast.error("Could not attach the original's files."));
+    });
   };
 
   const seedNewMessage = (recipient: {
     email: string;
     name?: string | null;
   }) => {
-    applySeed(buildNewMessageSeed(recipient, identities, startIdentityId));
+    closeThenOpen(() => applySeed(buildNewMessageSeed(recipient, identities, startIdentityId)));
   };
 
   const seedMailto = (draft: MailtoDraft) => {
-    applySeed(buildMailtoSeed(draft, identities, startIdentityId));
+    closeThenOpen(() => applySeed(buildMailtoSeed(draft, identities, startIdentityId)));
   };
 
   const openRestored = ({ snapshot, draftId }: RestoredDraft) => {
@@ -564,6 +603,7 @@ export function useMailComposeController({
       seedDraft,
       isComposeDirty,
       hasUserContent,
+      hasUnsavedFiles,
       acknowledgeSavedDraft,
       getDraftIdRef: () => draftIdRef.current,
       setDraftId: (id) => {

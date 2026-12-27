@@ -105,7 +105,7 @@ describe("useMailCompose", () => {
     registerComposeDraftSaver({
       save: async () => flushResult,
       flush: async () => flushResult,
-      settle: async () => {},
+      settle: async () => null,
       cancelPending: () => {},
     });
     return closeActions;
@@ -492,6 +492,40 @@ describe("useMailCompose", () => {
     expect(allowed).toBe(true);
     expect(mockToast).not.toHaveBeenCalled();
     expect(closeActions.discardDraft).not.toHaveBeenCalled();
+  });
+
+  it("holds Send until a forward's files are in, and warns about losing them only once something was written", async () => {
+    let latest: ComposeProbeValue | null = null;
+    const closeActions = registerCloseHarness("draft-9");
+    await act(async () => {
+      root.render(
+        <MailComposeProvider mailServerLimits={fallbackMailServerLimits} quoteDateOptions={{ timeFormat: "24h" }}>
+          <ComposeProbe onReady={(value) => { latest = value; }} />
+        </MailComposeProvider>,
+      );
+    });
+    let arrive: (files: File[]) => void = () => {};
+    const file = new File(["%PDF"], "route.pdf", { type: "application/pdf" });
+    await act(async () => getMailComposeBridge()?.seedForward(
+      { id: "m1", subject: "Route", from: [{ email: "ann@example.com" }] } as never,
+      { text: "Here it is", html: null },
+      () => new Promise((resolve) => { arrive = resolve; }),
+    ));
+    expect(latest!.preparingFiles).toBe(1);
+    await act(async () => arrive([file]));
+    expect(latest!.preparingFiles).toBe(0);
+    expect(getMailComposeBridge()?.getDraft().attachments).toEqual([file]);
+
+    let allowed = false;
+    await act(async () => { allowed = latest!.requestComposeClose(); });
+    expect(allowed).toBe(true);
+    expect(mockToast.error).not.toHaveBeenCalled();
+
+    await act(async () => latest!.setComposeTo("bob@example.com"));
+    await act(async () => { allowed = latest!.requestComposeClose(); });
+    expect(allowed).toBe(false);
+    expect(mockToast.error).toHaveBeenCalledWith("Attachments aren't saved with drafts", expect.anything());
+    expect(closeActions.dismiss).not.toHaveBeenCalled();
   });
 
   it("discards an autosaved draft once its content is cleared", async () => {

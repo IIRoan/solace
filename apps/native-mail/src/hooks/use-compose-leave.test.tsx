@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Alert } from "react-native";
 import { clearMailSendAttempts, getMailSendAttemptStore } from "@workspace/calendar-core";
 import type { BottomSheetHandle } from "@workspace/native-core/components/BottomSheet";
+import { createForwardedAttachment, createPendingComposeAttachment, type PendingComposeAttachment } from "@/lib/mail/compose-attachments";
 import { INITIAL_COMPOSE_FORM } from "@/lib/mail/compose-form";
 import type { MailRuntime } from "@/lib/mail/mail-runtime";
 import type { MailRemovalInput } from "@/lib/mail/use-mail";
@@ -23,18 +24,20 @@ jest.mock("./use-compose-draft-autosave", () => ({ hasDraftContent: () => true }
 
 const snapTo = jest.fn();
 const onClose = jest.fn();
+const stopDraftSave = jest.fn(async (): Promise<string | null> => null);
 const saveDraft = jest.fn(async () => ({ status: "saved" as const, draftId: "draft" }));
 let leave: ReturnType<typeof useComposeLeave>;
 
-function Compose({ hasUserContent, draftId = null }: { hasUserContent: boolean; draftId?: string | null }) {
+function Compose({ hasUserContent, attachments = [] }: { hasUserContent: boolean; attachments?: PendingComposeAttachment[] }) {
   const sheetRef = useRef<BottomSheetHandle | null>({ snapTo, dismiss: () => undefined });
   const exits = useComposeLeave({
     sendScope: "compose:one",
-    runtime: draftId === null ? undefined : ({} as MailRuntime), // Only the mocked mutations use it.
+    runtime: {} as MailRuntime, // Only the mocked mutations use it.
     mode: undefined,
-    form: { ...INITIAL_COMPOSE_FORM, to: "peer@solace.test", body: "Hi", draftId },
+    form: { ...INITIAL_COMPOSE_FORM, to: "peer@solace.test", body: "Hi", attachments },
     hasUserContent,
     saveDraft,
+    stopDraftSave,
     sheetRef,
     visible: true,
     identityPickerOpen: false,
@@ -77,14 +80,35 @@ describe("closing compose", () => {
   });
 
   it("says so when a draft could not be deleted, also once compose has closed", async () => {
-    await act(async () => root.render(<Compose hasUserContent draftId="draft" />));
+    await render(true);
     await act(async () => leave.cancel());
+    // Autosave replaced the draft while the question was open.
+    stopDraftSave.mockResolvedValueOnce("newest");
     await act(async () => jest.mocked(Alert.alert).mock.calls.at(-1)?.[2]?.find(({ text }) => text === "Delete Draft")?.onPress?.());
     expect(onClose).toHaveBeenCalledTimes(1);
     const [removal] = mockTrash.mock.calls[0] ?? [];
-    expect(removal?.messageId).toBe("draft");
+    expect(mockTrash).toHaveBeenCalledTimes(1);
+    expect(removal?.messageId).toBe("newest");
     removal?.onRemoveFailed?.(new Error("Trash folder not found."));
     expect(mockToast.mock.calls).toEqual([["Trash folder not found.", "error"]]);
+  });
+
+  it("closes an untouched forward without a question, but asks before it drops a file the user added", async () => {
+    const file = { name: "route.pdf", type: "application/pdf", bytes: new Uint8Array([1]) };
+    const forwarded = createForwardedAttachment(file);
+    for (const [attachments, hasUserContent, asks] of [
+      [[forwarded], false, false],
+      [[forwarded], true, true],
+      [[forwarded, createPendingComposeAttachment(file)], false, true],
+    ] as const) {
+      for (const exit of ["X", "swipe"] as const) {
+        jest.clearAllMocks();
+        await act(async () => root.render(<Compose hasUserContent={hasUserContent} attachments={[...attachments]} />));
+        await act(async () => exits[exit]());
+        expect(Alert.alert).toHaveBeenCalledTimes(asks ? 1 : 0);
+        expect(onClose).toHaveBeenCalledTimes(asks ? 0 : 1);
+      }
+    }
   });
 
   it("keeps a swiped-away message as a draft without a question once the server answered", async () => {
