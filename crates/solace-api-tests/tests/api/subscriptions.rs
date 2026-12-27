@@ -935,12 +935,6 @@ async fn delete_keeps_events_and_turns_the_calendar_into_an_owned_one() {
         )
         .await;
         let event_id = insert_synced_event(&app, &user, &feed).await;
-        sqlx::query("INSERT INTO calendar_sync_log (id, subscription_id, status) VALUES ($1, $2, 'success')")
-            .bind(format!("suitelog{}", hex(8)))
-            .bind(&feed.subscription_id)
-            .execute(&app.db)
-            .await
-            .expect("insert sync log");
 
         let deleted: DeleteSubscriptionResponse = ok(user
             .delete(&format!(
@@ -970,21 +964,16 @@ async fn delete_keeps_events_and_turns_the_calendar_into_an_owned_one() {
             ("owned", false),
             "{query}"
         );
-        for table in [
-            "calendar_subscription WHERE id",
-            "calendar_sync_log WHERE subscription_id",
-        ] {
-            assert_eq!(
-                count(
-                    &app.db,
-                    &format!("SELECT count(*) FROM {table} = $1"),
-                    &feed.subscription_id
-                )
-                .await,
-                0,
-                "{table} {query}"
-            );
-        }
+        assert_eq!(
+            count(
+                &app.db,
+                "SELECT count(*) FROM calendar_subscription WHERE id = $1",
+                &feed.subscription_id
+            )
+            .await,
+            0,
+            "{query}"
+        );
     }
 }
 
@@ -1163,16 +1152,6 @@ async fn sync_refuses_a_private_url_and_records_the_failure() {
         .await;
     expect_field_error(&response, PRIVATE_NETWORK, "url");
 
-    assert_eq!(
-        count(
-            &app.db,
-            "SELECT count(*) FROM calendar_sync_log WHERE subscription_id = $1",
-            &feed.subscription_id
-        )
-        .await,
-        0,
-        "a sync leaves no history"
-    );
     let state = subscription_state(&app, &feed.subscription_id).await;
     assert_eq!(
         (state.3.as_str(), state.4.as_deref()),

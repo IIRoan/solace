@@ -65,7 +65,6 @@ behavior! {
     calendar: id, created_at, updated_at;
     calendar_event: id, created_at, updated_at;
     calendar_subscription: id, created_at, updated_at;
-    calendar_sync_log: id;
     event_category: id, created_at, updated_at;
     event_notification: id, created_at, updated_at;
     event_participant: id, created_at, updated_at;
