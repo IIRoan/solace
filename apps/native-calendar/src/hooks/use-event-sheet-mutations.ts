@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   getErrorMessage,
+  getOperationWarnings,
+  getReminderMinutes,
   isApiError,
   isEventNotFoundError,
   storedEventId,
@@ -9,6 +11,7 @@ import {
   type RecentContactUsageInput,
   type RecurrenceDeleteScope,
   type RecurrenceEditScope,
+  type WithOperationWarnings,
 } from "@workspace/calendar-core";
 import {
   persistRecurringEventDelete,
@@ -62,6 +65,8 @@ export interface UpdateEventWrite extends EventWrite {
   editScope?: RecurrenceEditScope;
   /** The id a detached occurrence or split-off half takes, kept over retries. */
   newEventId?: string;
+  /** The reminders the form opened with because the saved ones could not be read. */
+  unreadReminders?: number[];
 }
 
 interface EventSaveContext {
@@ -90,6 +95,18 @@ async function createOrFinishEvent({ request, eventId, sharedId }: CreateEventWr
   });
 }
 
+/** Saves an event's reminders beside it; the event then says so when they were not saved. */
+async function saveReminders(
+  saved: CalendarEvent,
+  title: string | undefined,
+  reminders: number[],
+  encryptTitle: ReminderTitleEncryptor,
+): Promise<WithOperationWarnings<CalendarEvent>> {
+  if (await persistEventReminderNotifications(saved.id, title, reminders, encryptTitle)) return saved;
+  const warning = { code: "reminder_schedule_failed", message: "Saved without its reminders. Open the event to add them again." };
+  return { ...saved, warnings: [...getOperationWarnings(saved), warning] };
+}
+
 export function useCreateEventMutation({
   userId,
   userEmail,
@@ -104,13 +121,7 @@ export function useCreateEventMutation({
     // Reminders belong to the same write, so an edit made meanwhile saves its own after them.
     mutationFn: async (write: CreateEventWrite) => {
       const saved = await createOrFinishEvent(write);
-      await persistEventReminderNotifications(
-        saved.id,
-        write.request.title,
-        write.reminders,
-        encryptReminderTitle,
-      );
-      return saved;
+      return saveReminders(saved, write.request.title, write.reminders, encryptReminderTitle);
     },
     onMutate: async ({ request, eventId }) => {
       const optimistic = buildOptimisticEvent(request, userId ?? "", eventId);
@@ -145,6 +156,15 @@ export function useCreateEventMutation({
   });
 }
 
+/** Reminders that were never read and not changed are read again, so the ones not shown are kept; null when that fails too. */
+async function remindersToSave({ event, reminders, unreadReminders }: UpdateEventWrite): Promise<number[] | null> {
+  if (unreadReminders?.join() !== reminders.join()) return reminders;
+  return calendarApiService.getEventNotifications(event.id).then(
+    (response) => getReminderMinutes(response.data?.notifications ?? [], event.reminder),
+    () => null,
+  );
+}
+
 export function useUpdateEventMutation({
   userEmail,
   encryptReminderTitle,
@@ -155,7 +175,8 @@ export function useUpdateEventMutation({
 
   return useMutation({
     scope: EVENT_WRITES,
-    mutationFn: async ({ event: shown, editScope, newEventId, request, reminders }: UpdateEventWrite) => {
+    mutationFn: async (write: UpdateEventWrite) => {
+      const { event: shown, editScope, newEventId, request } = write;
       const event = currentEvent(queryClient, shown, editScope);
       const saved = editScope
         ? await persistRecurringEventEdit(calendarApiService, {
@@ -165,13 +186,8 @@ export function useUpdateEventMutation({
             newEventId,
           })
         : await calendarApiService.updateEvent(event.id, request);
-      await persistEventReminderNotifications(
-        saved.id,
-        request.title,
-        reminders,
-        encryptReminderTitle,
-      );
-      return saved;
+      const reminders = await remindersToSave(write);
+      return reminders ? saveReminders(saved, request.title, reminders, encryptReminderTitle) : saved;
     },
     onMutate: async ({ event, editScope, request }) => {
       const write = beginEventWrite(queryClient, event, editScope);

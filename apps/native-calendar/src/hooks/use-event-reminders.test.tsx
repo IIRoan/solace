@@ -36,10 +36,11 @@ const occurrenceA = {
 // Stands in for the server: reminders live on the stored row, which an occurrence id resolves to.
 const mockServerReminders: Record<string, number[]> = {};
 let mockSaving: Promise<void> | undefined;
+let mockUnreadable = false;
 
 jest.mock("@workspace/native-core/lib/api", () => ({
   calendarApiService: {
-    getEventNotifications: async (id: string) => ({
+    getEventNotifications: async (id: string) => mockUnreadable ? Promise.reject(new Error("unreachable")) : ({
       success: true,
       data: {
         notifications: (mockServerReminders[mockStoredEventId(id)] ?? []).map(
@@ -110,6 +111,7 @@ beforeEach(() => {
   activateSessionData("user-1");
   mockServerReminders[SERIES_ID] = [10];
   mockSaving = undefined;
+  mockUnreadable = false;
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -162,6 +164,40 @@ describe("useEventReminders", () => {
 
     expect(mockServerReminders[SERIES_ID]).toEqual([10, 60]);
     expect(reminders).toEqual([10, 60]);
+  });
+
+  it.each([
+    ["keeps the reminders it never showed", [5], false, [10, 60]],
+    ["writes nothing while they still cannot be read", [5], true, [10, 60]],
+    ["saves the ones chosen instead", [30], false, [30]],
+  ])("%s when an event is saved", async (_name, reminders, unreadable, expected) => {
+    mockServerReminders[SERIES_ID] = [10, 60];
+    mockUnreadable = unreadable;
+    let mutation: UpdateMutation | undefined;
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <Writer onMutation={(next) => { mutation = next; }} />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(async () => {
+      await mutation?.mutateAsync({
+        event: occurrenceA,
+        editScope: "all",
+        fields: {} as EventFormFields,
+        onFailed: () => undefined,
+        request: {
+          title: "Renamed",
+          start: occurrenceA.start.toISOString(),
+          end: occurrenceA.end.toISOString(),
+          calendarId: "cal-1",
+        },
+        reminders,
+        unreadReminders: [5],
+      });
+    });
+    expect(mockServerReminders[SERIES_ID]).toEqual(expected);
   });
 
   it("waits for a change on its way instead of starting from the reminders it replaces", async () => {

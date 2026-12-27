@@ -15,8 +15,8 @@ export function useDiscardGuard(
 
   function requestLeave(action: EventEditorLeave) {
     if (open && (confirms || saving)) {
-      // Asked again, a save may be taking too long to wait for.
-      setHeld({ action, asks: held !== null });
+      // Asked again, a save may be taking too long to wait for; a double click on another event asks once.
+      setHeld({ action, asks: held !== null && !(typeof held.action === "object" && typeof action === "object") });
       return;
     }
     leave(action);
@@ -41,7 +41,8 @@ export function useDiscardGuard(
       onOpenChange: cancel,
       onConfirm: () => {
         discard();
-        if (saving) {
+        // What was asked for may not open anything here, like a link to this page.
+        if (saving || typeof held?.action === "object") {
           closeThenRun();
           return;
         }

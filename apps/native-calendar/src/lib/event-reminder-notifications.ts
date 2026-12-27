@@ -10,12 +10,13 @@ export type ReminderTitleEncryptor = (
   title: string,
 ) => Promise<string | null | undefined>;
 
+/** Saves the reminders with their sealed title; false when they could not be saved. */
 export async function persistEventReminderNotifications(
   eventId: string,
   title: string | undefined,
   reminderMinutes: readonly number[],
   encryptTitle: ReminderTitleEncryptor,
-): Promise<void> {
+): Promise<boolean> {
   const minutes = normalizeReminderMinutes(reminderMinutes);
   const trimmedTitle = title?.trim();
   // `null` clears the stored title; `undefined` leaves a title another device saved untouched.
@@ -37,7 +38,9 @@ export async function persistEventReminderNotifications(
       })),
       { encryptedDisplayTitle },
     );
+    return true;
   } catch (error) {
     log.warn("Failed to persist event reminder notifications:", error);
+    return false;
   }
 }

@@ -10,7 +10,7 @@ export function useEventReminders(
   eventId: string | undefined,
   fallbackReminder: number | null | undefined,
   enabled = true,
-): { reminders: number[]; isLoading: boolean } {
+): { reminders: number[]; isLoading: boolean; isUnread: boolean } {
   const select = useCallback(
     (response: Awaited<ReturnType<typeof calendarApiService.getEventNotifications>>) =>
       getReminderMinutes(response.data?.notifications ?? [], fallbackReminder),
@@ -32,5 +32,6 @@ export function useEventReminders(
   return {
     reminders: data ?? getReminderMinutes([], fallbackReminder),
     isLoading: enabled && !!eventId && isLoading,
+    isUnread: data === undefined,
   };
 }

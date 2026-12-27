@@ -163,40 +163,35 @@ export function EventEditor({
     }
   }, [isMobile, open, resetForm]);
 
-  const isEditingStored = useEffectEvent(
-    (event: CalendarEvent) =>
-      Boolean(event.id) && selectedEvent?.id === event.id && eventViewMode === "edit",
-  );
-
-  useEffect(() => {
+  // Not an effect's dependency, because the form's functions change with every setting and loading again empties a new event.
+  const showEvent = useEffectEvent((event: CalendarEvent, mode: EventEditorProps["initialEventViewMode"]) => {
     // A refreshed copy of the event being edited must not replace the edits.
-    if (!eventToEdit || !open || isEditingStored(eventToEdit)) {
-      return;
-    }
+    if (event.id && selectedEvent?.id === event.id && eventViewMode === "edit") return;
 
-    if (initialEventViewMode === "duplicate") {
-      duplicateEvent(eventToEdit);
+    if (mode === "duplicate") {
+      duplicateEvent(event);
       return;
     }
-    loadEventData(eventToEdit);
-    const canEditEvent = canCurrentUserEditEvent(eventToEdit);
+    loadEventData(event);
     if (
-      eventToEdit.id &&
-      initialEventViewMode === "edit" &&
-      !eventToEdit.isSynced &&
-      !eventToEdit.contentUnavailable &&
-      canEditEvent
+      event.id &&
+      mode === "edit" &&
+      !event.isSynced &&
+      !event.contentUnavailable &&
+      canCurrentUserEditEvent(event)
     ) {
       setEventViewMode("edit");
     }
-  }, [
-    duplicateEvent,
-    eventToEdit,
-    initialEventViewMode,
-    loadEventData,
-    open,
-    setEventViewMode,
-  ]);
+  });
+
+  useEffect(() => {
+    if (eventToEdit && open) showEvent(eventToEdit, initialEventViewMode);
+  }, [eventToEdit, initialEventViewMode, open]);
+
+  const showTimesAgain = useEffectEvent(() => {
+    if (open && selectedEvent?.id && eventViewMode === "view") loadEventData(selectedEvent);
+  });
+  useEffect(() => showTimesAgain(), [localSettings.timezone]);
 
   const canEditSelectedEvent = selectedEvent
     ? canCurrentUserEditEvent(selectedEvent)
@@ -223,7 +218,8 @@ export function EventEditor({
     () => {
       // Either one also cuts the form loose from a save still running, which then can't touch what opens next.
       if (selectedEvent?.id) {
-        loadEventData(selectedEvent);
+        // The event may have changed elsewhere while it was edited here.
+        loadEventData(eventToEdit?.id === selectedEvent.id ? eventToEdit : selectedEvent);
       } else if (eventSaving) {
         resetForm();
       }

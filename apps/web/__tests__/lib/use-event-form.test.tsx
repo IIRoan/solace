@@ -201,6 +201,54 @@ describe("useEventForm reminder hydration", () => {
     expect(latestFormRef.current?.showNotifications).toBe(true);
   });
 
+  describe("when the saved reminders cannot be read", () => {
+    const start = new Date(Date.now() + 86_400_000);
+    const event = { ...baseEvent, reminder: 10, start, end: new Date(start.getTime() + 3_600_000) };
+    const open = async () => {
+      mockGetEventNotifications.mockRejectedValueOnce(new Error("unreachable"));
+      await act(async () => latestFormRef.current?.loadEventData(event));
+      expect(latestFormRef.current?.eventNotifications).toHaveLength(1);
+    };
+    const save = () =>
+      act(async () =>
+        latestFormRef.current?.handleEventSave({ updateEvent: async () => event } as any),
+      );
+    const savedMinutes = () =>
+      mockUpdateEventNotifications.mock.calls.map(([, list]) => list.map((n) => n.minutesBefore));
+
+    it("keeps the ones it never showed when only the title changes", async () => {
+      await open();
+      act(() => latestFormRef.current?.setEventTitle("Renamed"));
+      mockGetEventNotifications.mockResolvedValueOnce({
+        data: {
+          notifications: [10, 60].map((minutesBefore) => ({
+            id: `n-${minutesBefore}`,
+            isEnabled: true,
+            minutesBefore,
+            notificationType: "email",
+          })),
+        },
+        success: true,
+      } as any);
+      await save();
+      expect(savedMinutes()).toEqual([[10, 60]]);
+    });
+
+    it("writes nothing while they still cannot be read", async () => {
+      await open();
+      mockGetEventNotifications.mockRejectedValueOnce(new Error("unreachable"));
+      await save();
+      expect(savedMinutes()).toEqual([]);
+    });
+
+    it("saves the ones chosen instead", async () => {
+      await open();
+      act(() => latestFormRef.current?.setEventReminder(30));
+      await save();
+      expect(savedMinutes()).toEqual([[30]]);
+    });
+  });
+
   it("starts a new event with the account's default reminder", async () => {
     const newEvent = { ...baseEvent, id: "" };
     await act(async () => {

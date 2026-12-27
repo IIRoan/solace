@@ -14,7 +14,7 @@ export function useSaveShortcut(enabled: boolean, onSave: () => void) {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
-        save();
+        if (!event.repeat) save();
       }
     };
 

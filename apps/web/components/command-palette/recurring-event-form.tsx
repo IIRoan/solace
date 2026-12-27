@@ -52,7 +52,7 @@ function WeekdayPicker({
   onToggle: (day: number) => void;
 }) {
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-1 max-md:w-full">
       {WEEKDAYS.map((day) => {
         const active = selected.includes(day.index);
         return (
@@ -63,7 +63,7 @@ function WeekdayPicker({
               aria-label={day.long}
               onClick={() => onToggle(day.index)}
               className={cn(
-                "inline-flex size-8 items-center justify-center rounded-full text-xs font-medium transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "inline-flex size-8 items-center justify-center rounded-full max-md:aspect-square max-md:h-auto max-md:min-h-0 max-md:min-w-0 max-md:flex-1 text-xs font-medium transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 active
                   ? "bg-accent text-accent-foreground"
                   : "bg-hover/60 text-foreground hover:bg-hover",

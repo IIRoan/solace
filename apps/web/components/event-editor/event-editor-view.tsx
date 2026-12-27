@@ -15,6 +15,7 @@ import { EventEditorPopover } from "./event-editor-popover";
 import { EventEditorReadHeader } from "./event-editor-read-header";
 import { EventInvitationAnswer } from "./event-invitation-answer";
 import type { EventEditorViewProps } from "./types";
+import { useEffectEvent as useLatest } from "./use-effect-event";
 import { useSaveShortcut } from "./use-save-shortcut";
 
 /** Cancelling an edit returns to the stored event; a new one goes back to the palette when embedded, else closes. */
@@ -118,6 +119,10 @@ export function EventEditorView({
   const desktop = layout !== "mobile";
   const storedEvent = eventForm.selectedEvent?.id ? eventForm.selectedEvent : null;
   const eventKey = storedEvent?.id ?? "new";
+  // The next event can be open before the sheet of the last one says it is gone.
+  const clearClosed = useLatest(() => {
+    if (!open) eventForm.resetForm();
+  });
   useSaveShortcut(open && keyboardActive && !flags.isViewMode, handleEventSave);
 
   const header = (
@@ -173,9 +178,7 @@ export function EventEditorView({
           open={open}
           onOpenChange={onOpenChange}
           // The form clears only after the slide, so the sheet does not empty while it leaves.
-          onAnimationEnd={(isOpen) => {
-            if (!isOpen) eventForm.resetForm();
-          }}
+          onAnimationEnd={clearClosed}
           direction="bottom"
           modal={true}
           // Swipes and outside taps cannot ask first, so unsaved changes close only through the buttons, which do.

@@ -26,7 +26,7 @@ export function useEventSheetData(
   const { data: settings } = useEventSheetSettings(visible);
   const { data: categories } = useCategories(visible);
   // An occurrence edited alone has a row, and reminders, of its own.
-  const { reminders, isLoading: remindersLoading } = useEventReminders(
+  const { reminders, isLoading: remindersLoading, isUnread: remindersUnread } = useEventReminders(
     event?.id ?? eventId,
     event?.reminder,
     visible && !isCreate,
@@ -42,6 +42,7 @@ export function useEventSheetData(
     categories,
     reminders,
     remindersLoading,
+    remindersUnread,
     timezone: resolveTimezone(settings?.timezone),
     // Create needs no server data; editing waits for saved reminders because the form seeds them once.
     isLoading:

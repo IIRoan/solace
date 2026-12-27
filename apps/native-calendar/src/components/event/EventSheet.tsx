@@ -103,6 +103,8 @@ interface EventSheetEditState {
   formShown: boolean;
   /** A repeat rule in the form on screen was chosen there: it started from a draft or an occurrence's own row, not from a series. */
   ownRule: boolean;
+  /** What the form on screen started from because the saved reminders could not be read. */
+  unreadReminders?: number[];
   /** Saved or deleted and closing, so a second tap does nothing; opening the next event clears it. */
   submitted: boolean;
 }
@@ -173,7 +175,7 @@ export function EventSheet({
   if (editState.mode !== mode) {
     setEditState(editStateForMode(mode));
   }
-  const { viewMode, editScope, draft, openedAt, formShown, ownRule, submitted } = editState;
+  const { viewMode, editScope, draft, openedAt, formShown, ownRule, submitted, unreadReminders } = editState;
 
   const viewing = viewMode === "view";
   const {
@@ -186,6 +188,7 @@ export function EventSheet({
     categories,
     reminders,
     remindersLoading,
+    remindersUnread,
     timezone,
     isLoading: dataLoading,
   } = useEventSheetData(mode, visible, !viewing);
@@ -198,6 +201,7 @@ export function EventSheet({
       ...current,
       formShown: true,
       ownRule: !!current.draft || !!resolveRecurringEventTarget(event)?.detachedEventId,
+      unreadReminders: remindersUnread ? reminders : undefined,
     }));
   }
 
@@ -248,6 +252,7 @@ export function EventSheet({
     openedAt,
     editScope,
     ownRule,
+    unreadReminders,
     onDismiss: finishSheet,
     onReopen: reopenDraft,
   });
