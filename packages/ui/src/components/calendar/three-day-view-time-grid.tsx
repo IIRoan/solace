@@ -94,7 +94,7 @@ export function ThreeDayViewTimeGrid({
                 positionedEvent.event?.id ??
                 `${formatCalendarDayKey(day)}-${positionedEvent.top}-${positionedEvent.left}-${positionedEvent.zIndex}`
               }
-              className="absolute z-10 h-full"
+              className="@container absolute z-10 h-full"
               style={{
                 top: `${positionedEvent.top}px`,
                 height: `${positionedEvent.height}px`,
@@ -105,7 +105,7 @@ export function ThreeDayViewTimeGrid({
               onClick={(mouseEvent) => mouseEvent.stopPropagation()}
             >
               <div className={cn(
-                  "h-full w-full overflow-hidden pb-[3px] sm:pr-[5px] sm:pl-1",
+                  "h-full w-full overflow-hidden pb-[3px] sm:pr-[clamp(2px,6cqw,5px)] sm:pl-[clamp(1px,5cqw,4px)]",
                   days.length > 3 ? "px-px" : "px-[3px]",
                 )}>
                 {positionedEvent.event && (

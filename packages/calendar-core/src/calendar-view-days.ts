@@ -194,13 +194,36 @@ export function buildAgendaSections<T extends EventDateInput>(
   for (let offset = 0; offset < days; offset++) {
     const date = addDays(firstDay, offset);
     const key = formatCalendarDayKey(date);
-    const data = buckets.get(key);
-    if (data && data.length > 0) {
-      sections.push({ key, date, data });
-    }
+    const listed = buckets.get(key);
+    if (!listed) continue;
+    // An event that runs past midnight stands at its time on the day it starts and on top of the days after.
+    const data = sortRankedDayEvents(
+      listed.map((event) => ({
+        event,
+        spanning:
+          event.allDay === true ||
+          !isSamePickerDay(getEventCalendarDayRange(event, timezone).firstDay, date),
+        start: new Date(event.start).getTime(),
+      })),
+    );
+    sections.push({ key, date, data });
   }
 
   return sections;
+}
+
+/** The two time lines of an event listed under `day`; the days after its first name when it ends, not when it began. */
+export function getAgendaEventTimes(
+  event: EventDateInput,
+  day: Date,
+  timezone: string,
+  formatTime: (instant: Date) => string,
+): { start: string; end: string } {
+  if (event.allDay) return { start: "All day", end: "" };
+  const { firstDay, lastDay } = getEventCalendarDayRange(event, timezone);
+  const end = isSamePickerDay(day, lastDay) ? formatTime(new Date(event.end)) : "";
+  if (isSamePickerDay(day, firstDay)) return { start: formatTime(new Date(event.start)), end };
+  return { start: end ? "Until" : "All day", end };
 }
 
 /** Agenda pages advance by the number of days they show. */

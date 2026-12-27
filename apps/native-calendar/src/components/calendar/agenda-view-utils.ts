@@ -2,6 +2,7 @@ import {
   formatClockTime,
   formatEventSpanLabel,
   formatPickerDate,
+  getAgendaEventTimes,
   getEventCalendarDayRange,
   isCancelledCalendarEvent,
   isSamePickerDay,
@@ -10,7 +11,7 @@ import {
   type TimeFormat,
 } from "@workspace/calendar-core";
 
-/** Wall-clock time for the section day: the event's own start, or the day's start when it began earlier. */
+/** The two time lines of an agenda row, in the user's clock format. */
 export function formatAgendaEventTime(
   event: DecoratedCalendarEvent,
   sectionDay: Date,
@@ -18,33 +19,9 @@ export function formatAgendaEventTime(
   timezone?: string | null,
 ): { start: string; end: string } {
   const resolvedTimezone = resolveTimezone(timezone ?? event.timezone);
-
-  if (event.allDay) {
-    return { start: "All day", end: "" };
-  }
-
-  const { firstDay, lastDay } = getEventCalendarDayRange(
-    event,
-    resolvedTimezone,
+  return getAgendaEventTimes(event, sectionDay, resolvedTimezone, (instant) =>
+    formatClockTime(instant, resolvedTimezone, timeFormat),
   );
-  const start = new Date(event.start);
-  const end = new Date(event.end);
-
-  if (isSamePickerDay(firstDay, lastDay)) {
-    return {
-      start: formatClockTime(start, resolvedTimezone, timeFormat),
-      end: formatClockTime(end, resolvedTimezone, timeFormat),
-    };
-  }
-
-  const dayStart = isSamePickerDay(sectionDay, firstDay)
-    ? formatClockTime(start, resolvedTimezone, timeFormat)
-    : "All day";
-  const dayEnd = isSamePickerDay(sectionDay, lastDay)
-    ? formatClockTime(end, resolvedTimezone, timeFormat)
-    : "";
-
-  return { start: dayStart, end: dayEnd };
 }
 
 /** Secondary line under an agenda row title: span for multi-day events, location otherwise. */
@@ -74,7 +51,7 @@ export function describeAgendaEvent(
   return [
     isCancelledCalendarEvent(event) ? "Cancelled" : null,
     formatPickerDate(sectionDay, "EEEE d MMMM"),
-    end === "" ? start : start === "All day" ? `until ${end}` : `${start} to ${end}`,
+    end === "" ? start : start === "Until" ? `until ${end}` : `${start} to ${end}`,
     formatAgendaEventSubtitle(event, timezone),
   ]
     .filter(Boolean)

@@ -76,14 +76,14 @@ export function MonthView({
   });
 
   const bucketsByDay = useMemo(
-    () => getMonthDayBuckets(events, weeks.flat(), resolvedTimezone),
+    () => getMonthDayBuckets(events, weeks, resolvedTimezone),
     [events, resolvedTimezone, weeks],
   );
 
   return (
     <div data-slot="month-view" className="contents">
       <div
-        className={`grid ${showWeekNumbers ? "grid-cols-8" : "grid-cols-7"} border-b border-border/80 pe-[var(--calendar-room,0px)]`}
+        className={`grid ${showWeekNumbers ? "grid-cols-[2.25rem_repeat(7,minmax(0,1fr))]" : "grid-cols-7"} border-b border-border/80 pe-[var(--calendar-room,0px)]`}
       >
         {showWeekNumbers && (
           <div className="py-2.5 text-center text-xs text-muted-foreground sm:text-sm">
@@ -106,7 +106,7 @@ export function MonthView({
           return (
             <div
               key={weekStart.toISOString()}
-              className={`grid ${showWeekNumbers ? "grid-cols-8" : "grid-cols-7"} [&:last-child>*]:border-b-0`}
+              className={`grid ${showWeekNumbers ? "grid-cols-[2.25rem_repeat(7,minmax(0,1fr))]" : "grid-cols-7"} [&:last-child>*]:border-b-0`}
             >
               {showWeekNumbers && (
                 <div className="flex border-r border-b border-border/80 items-center justify-center">
@@ -126,6 +126,9 @@ export function MonthView({
                     day={day}
                     currentDate={calendarDay}
                     buckets={buckets}
+                    previousLaneCount={
+                      bucketsByDay.get(week[dayIndex - 1]?.toISOString() ?? "")?.lanes.length ?? 0
+                    }
                     weekIndex={weekIndex}
                     dayIndex={dayIndex}
                     isMounted={isMounted}

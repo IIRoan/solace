@@ -4,6 +4,7 @@ import {
   createCalendarMap,
   createVisibleCalendarIdSet,
   formatClockTime,
+  getAgendaEventTimes,
   isCancelledCalendarEvent,
   resolveTimezone,
   transformCalendarEvents,
@@ -49,6 +50,9 @@ export function UpcomingAgenda() {
       <h3 className="px-3.5 pt-3 text-[13.5px] font-medium text-muted-foreground">{label}</h3>
       {dayEvents.slice(0, EVENTS_PER_DAY).map((event) => {
         const past = event.end <= now;
+        const time = getAgendaEventTimes(event, day, timezone, (instant) =>
+          formatClockTime(instant, timezone, timeFormat),
+        );
         return (
           <button
             key={event.id}
@@ -66,7 +70,7 @@ export function UpcomingAgenda() {
               {event.title || "Untitled event"}
             </span>
             <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
-              {event.allDay ? "All day" : formatClockTime(event.start, timezone, timeFormat)}
+              {time.start === "Until" ? `Until ${time.end}` : time.start}
             </span>
           </button>
         );

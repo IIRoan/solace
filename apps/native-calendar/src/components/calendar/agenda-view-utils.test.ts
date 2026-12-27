@@ -84,7 +84,7 @@ describe("formatAgendaEventTime", () => {
       end: wallClockToUtc(lastDay, 17, 0, TZ),
     });
     expect(formatAgendaEventTime(event, lastDay, "24h", TZ)).toEqual({
-      start: "All day",
+      start: "Until",
       end: "17:00",
     });
   });

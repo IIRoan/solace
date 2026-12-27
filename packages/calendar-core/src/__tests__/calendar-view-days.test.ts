@@ -3,6 +3,7 @@ import { addDays, differenceInCalendarDays, startOfWeek } from "date-fns";
 
 import {
   buildAgendaSections,
+  getAgendaEventTimes,
   getAgendaLastDay,
   getAgendaPageDate,
   getCalendarWeekNumber,
@@ -361,6 +362,24 @@ describe("buildAgendaSections", () => {
     ]);
   });
 
+  it("lists an event that runs past midnight at its time on its first day and on top the next", () => {
+    const next = new Date(2026, 2, 11);
+    const sections = buildAgendaSections(
+      [
+        timed("train", start, [21, 0], next, [8, 0]),
+        timed("breakfast", start, [8, 30], start, [9, 0]),
+        timed("run", next, [7, 0], next, [7, 30]),
+      ],
+      start,
+      AMSTERDAM,
+    );
+
+    expect(sections.map((section) => section.data.map((e) => e.id))).toEqual([
+      ["breakfast", "train"],
+      ["train", "run"],
+    ]);
+  });
+
   it("excludes events past the last agenda day", () => {
     const outside = timed(
       "outside",
@@ -412,5 +431,26 @@ describe("getAgendaPageDate", () => {
     expect(formatCalendarDayKey(getAgendaPageDate(start, 1))).toBe("2026-04-09");
     expect(formatCalendarDayKey(getAgendaPageDate(start, -1))).toBe("2026-02-08");
     expect(getAgendaPageDate(start, 1).getHours()).toBe(0);
+  });
+});
+
+describe("getAgendaEventTimes", () => {
+  const days = [26, 27, 28].map((day) => new Date(2026, 11, day));
+  const [first, middle, last] = days as [Date, Date, Date];
+  const at = (event: TestEvent, day: Date) =>
+    getAgendaEventTimes(event, day, AMSTERDAM, (instant) => instant.toISOString().slice(11, 16));
+
+  it("names the start on the first day, the whole day between and the end on the last", () => {
+    const train = timed("train", first, [21, 0], last, [8, 0]);
+    expect(days.map((day) => at(train, day))).toEqual([
+      { start: "20:00", end: "" },
+      { start: "All day", end: "" },
+      { start: "Until", end: "07:00" },
+    ]);
+  });
+
+  it("names both times of an event within one day, and none of an all-day one", () => {
+    expect(at(timed("call", first, [9, 0], first, [9, 30]), first)).toEqual({ start: "08:00", end: "08:30" });
+    expect(at(allDay("trip", first, last), middle)).toEqual({ start: "All day", end: "" });
   });
 });

@@ -3,19 +3,16 @@
 import React from "react";
 import {
   getWorkingDayShade,
-  isCancelledCalendarEvent,
   isTodayInTimezone,
   wallClockToUtc,
   type TimeFormat,
 } from "@workspace/calendar-core";
-import { cn } from "@workspace/ui/lib/utils";
 import { format, isSameMonth } from "date-fns";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@workspace/ui/components/ui/popover";
 import { DraggableEvent } from "./draggable-event";
 import { DroppableCell } from "./droppable-cell";
 import { EventItem } from "./event-item";
-import { formatChipTime } from "./event-time-label";
 import {
   getEventSegmentForCalendarDay,
   sortEvents,
@@ -34,6 +31,7 @@ type MonthDayCellProps = {
   day: Date;
   currentDate: Date;
   buckets: MonthDayBuckets;
+  previousLaneCount: number;
   weekIndex: number;
   dayIndex: number;
   isMounted: boolean;
@@ -52,6 +50,7 @@ export function MonthDayCell({
   day,
   currentDate,
   buckets,
+  previousLaneCount,
   weekIndex,
   dayIndex,
   isMounted,
@@ -65,18 +64,13 @@ export function MonthDayCell({
   onEventSelect,
   onEventCreate,
 }: MonthDayCellProps) {
-  const { dayEvents, spanningEvents, allEvents, sortedAllDay } = buckets;
+  const { lanes, allEvents } = buckets;
   const isCurrentMonth = isSameMonth(day, currentDate);
   const shade = getWorkingDayShade(day.getDay(), workingDays);
   const cellId = `month-cell-${day.toISOString()}`;
-  const allDayEvents = [...spanningEvents, ...dayEvents];
   const isReferenceCell = weekIndex === 0 && dayIndex === 0;
-  const visibleCount = isMounted
-    ? getVisibleEventCount(allDayEvents.length)
-    : undefined;
-  const hasMore =
-    visibleCount !== undefined && allDayEvents.length > visibleCount;
-  const remainingCount = hasMore ? allDayEvents.length - visibleCount : 0;
+  const visibleCount = isMounted ? getVisibleEventCount(lanes.length) : 0;
+  const remainingCount = isMounted ? lanes.slice(visibleCount).filter(Boolean).length : 0;
   const isToday = isTodayInTimezone(day, resolvedTimezone);
 
   function handleEventClick(event: CalendarEvent, e: React.MouseEvent) {
@@ -116,75 +110,49 @@ export function MonthDayCell({
               : "min-h-[calc((var(--event-height)+var(--event-gap))*2)] sm:min-h-[calc((var(--event-height)+var(--event-gap))*3)] lg:min-h-[calc((var(--event-height)+var(--event-gap))*4)]"
           }`}
         >
-          {sortedAllDay.map((event, index) => {
+          {lanes.slice(0, visibleCount).map((event, lane) => {
+            if (!event) {
+              return <div key={`free-${lane}`} className="mt-[var(--event-gap)] h-[var(--event-height)]" />;
+            }
             const { isFirstDay, isLastDay } = getEventSegmentForCalendarDay(
               event,
               day,
               resolvedTimezone,
             );
-            const isHidden = isMounted && visibleCount && index >= visibleCount;
-
-            if (!visibleCount) return null;
 
             if (!isFirstDay) {
+              const isNamed = dayIndex === 0 || lane >= getVisibleEventCount(previousLaneCount);
               return (
-                <div
-                  key={`spanning-${event.id}-${day.toISOString().slice(0, 10)}`}
-                  className="aria-hidden:hidden"
-                  aria-hidden={isHidden ? "true" : undefined}
-                >
-                  <EventItem
-                    onClick={(e) => handleEventClick(event, e)}
-                    event={event}
-                    view="month"
-                    isFirstDay={isFirstDay}
-                    isLastDay={isLastDay}
-                    timeFormat={timeFormat}
-                    timezone={timezone}
-                  >
-                    <div className="invisible" aria-hidden={true}>
-                      {!event.allDay && (
-                        <span>
-                          {formatChipTime(
-                            new Date(event.start),
-                            timeFormat,
-                            timezone,
-                          )}{" "}
-                        </span>
-                      )}
-                      <span
-                        className={cn(
-                          isCancelledCalendarEvent(event) && "line-through",
-                        )}
-                      >
-                        {event.title}
-                      </span>
-                    </div>
-                  </EventItem>
-                </div>
-              );
-            }
-
-            return (
-              <div
-                key={event.id}
-                className="aria-hidden:hidden"
-                aria-hidden={isHidden ? "true" : undefined}
-              >
-                <DraggableEvent
+                <EventItem
+                  key={event.id}
+                  onClick={(e) => handleEventClick(event, e)}
                   event={event}
                   view="month"
-                  onClick={(e) => handleEventClick(event, e)}
                   isFirstDay={isFirstDay}
                   isLastDay={isLastDay}
                   timeFormat={timeFormat}
                   timezone={timezone}
-                />
-              </div>
+                >
+                  {isNamed ? null : <></>}
+                </EventItem>
+              );
+            }
+
+            return (
+              <DraggableEvent
+                key={event.id}
+                event={event}
+                view="month"
+                onClick={(e) => handleEventClick(event, e)}
+                isFirstDay={isFirstDay}
+                isLastDay={isLastDay}
+                timeFormat={timeFormat}
+                timezone={timezone}
+              />
             );
           })}
 
-          {hasMore && (
+          {remainingCount > 0 && (
             <Popover modal>
               <PopoverTrigger asChild>
                 <button

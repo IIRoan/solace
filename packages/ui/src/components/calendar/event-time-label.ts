@@ -13,6 +13,13 @@ import { formatInTimeZone } from "date-fns-tz";
 
 import type { CalendarEvent } from "./types";
 
+/** When a multi-day event runs: its days, with the clock times unless it lasts all day. */
+export function formatMultiDayLabel(event: CalendarEvent, timeFormat: TimeFormat, zone: string): string {
+  if (event.allDay) return formatEventSpanLabel(event, zone);
+  const pattern = `MMM d, ${clockTimePattern(timeFormat)}`;
+  return `${formatInUserTimezone(new Date(event.start), zone, pattern)} – ${formatInUserTimezone(new Date(event.end), zone, pattern)}`;
+}
+
 /** Screen readers get the title, the date and full time, and the cancelled state that grid chips show only by position, truncation or strikethrough. */
 export function formatEventAccessibleLabel(
   event: CalendarEvent,
@@ -22,12 +29,11 @@ export function formatEventAccessibleLabel(
   const zone = resolveTimezone(timezone);
   const start = new Date(event.start);
   const end = new Date(event.end);
-  const dateTimePattern = `MMM d, ${clockTimePattern(timeFormat)}`;
   let when = `${formatInUserTimezone(start, zone, "EEEE, MMMM d")}, ${formatClockTimeRange(start, end, zone, timeFormat)}`;
   if (event.allDay) {
-    when = `All day, ${formatEventSpanLabel(event, zone)}`;
+    when = `All day, ${formatMultiDayLabel(event, timeFormat, zone)}`;
   } else if (spansMultipleCalendarDays(start, end, zone)) {
-    when = `${formatInUserTimezone(start, zone, dateTimePattern)} – ${formatInUserTimezone(end, zone, dateTimePattern)}`;
+    when = formatMultiDayLabel(event, timeFormat, zone);
   }
   const parts = [event.title || "Untitled event", when];
   if (isCancelledCalendarEvent(event)) parts.push("cancelled");

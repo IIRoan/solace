@@ -2,7 +2,6 @@
 
 import { createEvent } from "../../../test/calendar-event";
 import {
-  getAgendaEventsForDay,
   getAllEventsForDay,
   getEventsForDay,
   getSpanningEventsForDay,
@@ -83,9 +82,6 @@ describe("calendar timezone helpers", () => {
     ];
 
     expect(getAllEventsForDay(events, calendarDay, timezone).map((e) => e.id)).toEqual(
-      ["overnight"],
-    );
-    expect(getAgendaEventsForDay(events, calendarDay, timezone).map((e) => e.id)).toEqual(
       ["overnight"],
     );
   });

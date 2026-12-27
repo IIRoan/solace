@@ -133,7 +133,7 @@ const AgendaEventRow = memo(function AgendaEventRow({
     >
       <View style={styles.timeColumn}>
         <Text
-          style={time.start === "All day" ? styles.allDayLabel : styles.timeStart}
+          style={time.start === "All day" || time.start === "Until" ? styles.allDayLabel : styles.timeStart}
           numberOfLines={1}
           maxFontSizeMultiplier={AGENDA_COLUMN_MAX_SCALE}
         >

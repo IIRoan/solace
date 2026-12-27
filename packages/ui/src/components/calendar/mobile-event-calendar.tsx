@@ -129,13 +129,15 @@ export function MobileEventCalendar({
       }}
     >
       <div
-        className="flex h-full min-h-0 flex-col"
+        className={cn(
+          "flex h-full min-h-0 flex-col sm:[--calendar-hours-width:62px]",
+          view === "week" ? "[--calendar-hours-width:46px]" : "[--calendar-hours-width:52px]",
+        )}
         style={
           {
             "--event-height": `${compactView ? Math.round(EventHeight * 0.75) : EventHeight}px`,
             "--event-gap": `${compactView ? Math.round(EventGap * 0.5) : EventGap}px`,
             "--week-cells-height": `${compactView ? Math.round(WeekCellsHeight * 0.85) : WeekCellsHeight}px`,
-            "--calendar-hours-width": view === "week" ? "46px" : "52px",
           } as React.CSSProperties
         }
       >

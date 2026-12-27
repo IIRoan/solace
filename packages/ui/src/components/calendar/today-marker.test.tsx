@@ -16,12 +16,7 @@ import { WeekViewDayHeaders } from "./week-view-day-headers";
 const TIMEZONE = "Europe/Amsterdam";
 const today = utcToPickerDate(new Date(), TIMEZONE);
 const days = [addDays(today, -1), today, addDays(today, 1)];
-const EMPTY_BUCKETS = {
-  dayEvents: [],
-  spanningEvents: [],
-  allEvents: [],
-  sortedAllDay: [],
-};
+const EMPTY_BUCKETS = { lanes: [], allEvents: [] };
 
 describe("today in the calendar grids", () => {
   let container: HTMLDivElement;
@@ -60,6 +55,7 @@ describe("today in the calendar grids", () => {
         day={day}
         currentDate={today}
         buckets={EMPTY_BUCKETS}
+        previousLaneCount={0}
         weekIndex={1}
         dayIndex={1}
         isMounted={false}

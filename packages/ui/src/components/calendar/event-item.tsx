@@ -5,8 +5,10 @@ import type { SyntheticListenerMap } from "@dnd-kit/core/dist/hooks/utilities";
 import { differenceInMinutes, isPast } from "date-fns";
 import { MapPin as MapPinIcon } from "lucide-react";
 import {
+  getAgendaEventTimes,
   isAwaitingUserInvitationResponse,
   isCancelledCalendarEvent,
+  resolveTimezone,
   type TimeFormat,
 } from "@workspace/calendar-core";
 
@@ -35,7 +37,6 @@ interface EventWrapperProps {
   className?: string;
   children: React.ReactNode;
   currentTime?: Date;
-  compact?: boolean;
   connectAcrossCells?: boolean;
   dndListeners?: SyntheticListenerMap;
   onMouseDown?: (e: React.MouseEvent) => void;
@@ -52,7 +53,6 @@ function EventWrapper({
   className,
   children,
   currentTime,
-  compact = false,
   connectAcrossCells = true,
   dndListeners,
   onMouseDown,
@@ -75,7 +75,6 @@ function EventWrapper({
       <div
         className={cn(
           "event-chip flex h-full w-full overflow-hidden text-left font-medium select-none",
-          "min-h-[20px] sm:min-h-[24px]",
           "px-[2px] sm:px-2",
           "rounded-[9px] border-2 border-dashed border-current/60",
           "animate-in fade-in-0 duration-300",
@@ -103,9 +102,9 @@ function EventWrapper({
         "data-invitation-ghost:border data-invitation-ghost:border-dashed data-invitation-ghost:border-current/60 data-invitation-ghost:bg-transparent data-invitation-ghost:opacity-75",
         "hover:z-10 hover:brightness-[1.04] dark:hover:brightness-110",
         "touch-manipulation",
-        compact
-          ? "min-h-0 px-1"
-          : "min-h-[20px] sm:min-h-[24px] px-1.5 sm:px-[9px]",
+        // A chip is as tall as its event lasts and as wide as its column, also on phones, where buttons are at least 44px.
+        "min-h-0 min-w-0",
+        "px-[clamp(2px,12cqw-3px,6px)] sm:px-[clamp(2px,12cqw-3px,9px)]",
         getBorderRadiusClasses(isFirstDay, isLastDay, { connectAcrossCells }),
         className,
       )}
@@ -146,6 +145,8 @@ interface EventItemProps {
   onTouchStart?: (e: React.TouchEvent) => void;
   timeFormat: TimeFormat;
   timezone?: string;
+  /** The day an agenda row is listed under. */
+  agendaDay?: Date;
 }
 
 export function EventItem({
@@ -166,6 +167,7 @@ export function EventItem({
   onTouchStart,
   timeFormat,
   timezone,
+  agendaDay,
 }: EventItemProps) {
   const eventColor = event.color;
   const isSelected = useIsSelectedEvent(event.id);
@@ -253,9 +255,8 @@ export function EventItem({
           isLastDay={isLastDay}
           isDragging={dragging}
           onClick={onClick}
-          compact={isCompact}
           className={cn(
-            isCompact ? "" : isSmall ? "py-px" : "py-1 sm:py-[7px]",
+            isCompact ? "" : isSmall ? "py-px" : "py-[clamp(3px,6cqw,4px)] sm:py-[clamp(3px,6cqw,7px)]",
             isCompact || isSmall
               ? "items-center"
               : showStacked
@@ -275,19 +276,24 @@ export function EventItem({
         >
           {showStacked ? (
             <>
-              <div className="flex w-full min-w-0 items-center gap-1">
+              <div className="flex w-full min-w-0 items-center gap-1 @max-[30px]/chip:h-full">
                 <span
                   className={cn(
                     "min-w-0 flex-1 font-semibold",
                     height != null && height >= 84 ? "line-clamp-2" : "truncate",
+                    // A chip squeezed by overlapping events spends its height on the name instead of dots.
+                    "@max-[60px]/chip:line-clamp-(--chip-lines) @max-[60px]/chip:text-[11px] @max-[60px]/chip:leading-[13px] @max-[60px]/chip:font-medium @max-[60px]/chip:wrap-anywhere @max-[60px]/chip:whitespace-normal",
+                    // Too narrow for a few letters a line, the name runs down the chip.
+                    "@max-[30px]/chip:block @max-[30px]/chip:h-full @max-[30px]/chip:text-clip @max-[30px]/chip:whitespace-nowrap @max-[30px]/chip:[writing-mode:vertical-rl]",
                     isCancelledCalendarEvent(event) && "line-through",
                   )}
+                  style={{ "--chip-lines": Math.floor(((height ?? 0) - 9) / 13) } as React.CSSProperties}
                   title={event.title}
                 >
                   {event.title}
                 </span>
               </div>
-              <div className="flex items-center w-full min-w-0">
+              <div className="flex items-center w-full min-w-0 @max-[60px]/chip:hidden">
                 <span className="event-chip-time truncate tabular-nums">
                   {startLabel}
                   <span className="hidden @min-[84px]/chip:inline"> – {endLabel}</span>
@@ -298,7 +304,7 @@ export function EventItem({
             <div className="flex items-baseline gap-1.5 w-full min-w-0 overflow-hidden">
               <span
                 className={cn(
-                  "flex-1 min-w-0 truncate whitespace-nowrap",
+                  "flex-1 min-w-0 truncate whitespace-nowrap @max-[60px]/chip:text-clip",
                   isCompact ? "font-medium" : "font-semibold",
                   isCancelledCalendarEvent(event) && "line-through",
                 )}
@@ -306,7 +312,7 @@ export function EventItem({
               >
                 {event.title}
               </span>
-              {!isCompact && showTime && !event.allDay && (
+              {showTime && !event.allDay && (
                 <span className="event-chip-time hidden shrink-0 text-[11px] whitespace-nowrap tabular-nums @min-[104px]/chip:inline">
                   {startLabel}
                 </span>
@@ -317,15 +323,11 @@ export function EventItem({
       );
     }
 
-    const agendaTimeStart = formatChipTime(
-      new Date(event.start),
-      timeFormat,
-      timezone,
-    );
-    const agendaTimeEnd = formatChipTime(
-      new Date(event.end),
-      timeFormat,
-      timezone,
+    const agendaTime = getAgendaEventTimes(
+      event,
+      agendaDay ?? displayStart,
+      resolveTimezone(timezone),
+      (instant) => formatChipTime(instant, timeFormat, timezone),
     );
     const accentColor = resolveInlineColorValue(eventColor);
     const isInvitationGhost = isAwaitingUserInvitationResponse(event);
@@ -353,20 +355,21 @@ export function EventItem({
         <span className="sr-only">{event.location ? `${label}, ${event.location}` : label}</span>
         <div aria-hidden className="flex items-start gap-3.5 px-3.5 py-3">
           <div className="flex w-[68px] shrink-0 flex-col items-start pt-px tabular-nums">
-            {event.allDay ? (
-              <span className="text-[15px] leading-snug text-muted-foreground">
-                All day
+            <span
+              className={cn(
+                "text-[15px] leading-snug",
+                agendaTime.start === "All day" || agendaTime.start === "Until"
+                  ? "text-muted-foreground"
+                  : "text-foreground",
+              )}
+            >
+              {agendaTime.start}
+            </span>
+            {agendaTime.end ? (
+              <span className="text-[13px] leading-tight text-muted-foreground">
+                {agendaTime.end}
               </span>
-            ) : (
-              <>
-                <span className="text-[15px] leading-snug text-foreground">
-                  {agendaTimeStart}
-                </span>
-                <span className="text-[13px] leading-tight text-muted-foreground">
-                  {agendaTimeEnd}
-                </span>
-              </>
-            )}
+            ) : null}
           </div>
 
           <span
