@@ -1,6 +1,7 @@
 "use client";
 
 import { senderLogoDomainFor, type SenderLogoFields } from "@workspace/calendar-core";
+import { IdentityAvatar } from "@workspace/ui/components/ui/identity-avatar";
 import { SolaceAvatar } from "@/components/solace-avatar";
 
 export function SenderAvatar({
@@ -15,6 +16,8 @@ export function SenderAvatar({
   message?: SenderLogoFields | null;
   className?: string;
 }) {
+  // Nothing can be looked up without an address, so the mark is drawn from the name.
+  if (!email) return <IdentityAvatar name={name} className={className} />;
   return (
     <SolaceAvatar
       email={email}

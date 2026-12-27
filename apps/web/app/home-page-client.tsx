@@ -14,7 +14,7 @@ import { WarpCta } from "@/components/landing/warp-cta";
 
 /** Reserves the preview's rendered height so loading it never shifts the page. */
 function AppPreviewPlaceholder() {
-  return <div aria-hidden className="h-[25.43rem] sm:h-89.5" />;
+  return <div aria-hidden className="h-126 sm:h-113 md:h-102.5" />;
 }
 
 /** Built from the device's clock and time zone, so it renders only in the browser. */

@@ -81,13 +81,16 @@ function resolveBootstrapLock(
   });
 }
 
+const MAX_RETRY_DELAY_MS = 15_000;
+
+/** Tries to open the keys once; false when the server gave no answer to go by. */
 async function runBootstrapCycle(input: {
   userId: string;
   queryClient: ReturnType<typeof useQueryClient>;
   runId: number;
   bootstrapRunIdRef: MutableRefObject<number>;
   isCancelled: () => boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   const { userId, queryClient, runId, bootstrapRunIdRef, isCancelled } = input;
   const isStale = () => isCancelled() || runId !== bootstrapRunIdRef.current;
 
@@ -96,27 +99,39 @@ async function runBootstrapCycle(input: {
   try {
     const result = await ensureE2eeBootstrap(userId);
     if (isStale()) {
-      return;
+      return true;
     }
 
     const lock = resolveBootstrapLock(result);
     if (lock) {
       endLockedSession(lock);
-      return;
+      return true;
     }
 
     if (result.activated) {
       await refreshEncryptedQueries(queryClient);
+      return true;
     }
+    return result.bootstrap !== null;
   } catch (bootstrapError) {
     if (isStale()) {
-      return;
+      return true;
     }
 
     log.warn("Failed to initialize E2EE bootstrap", {
       userId,
       error: bootstrapError,
     });
+    return false;
+  }
+}
+
+/** Without its keys the page shows no mail and no events, so an outage at startup must not outlast itself. */
+async function openKeys(input: Parameters<typeof runBootstrapCycle>[0]): Promise<void> {
+  let retryDelay = 1_000;
+  while (!input.isCancelled() && !(await runBootstrapCycle(input))) {
+    await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY_MS);
   }
 }
 
@@ -161,14 +176,13 @@ export function E2eeBootstrap() {
 
     const runId = ++bootstrapRunIdRef.current;
     let isCancelled = false;
-
-    void runBootstrapCycle({
+    openKeys({
       userId,
       queryClient,
       runId,
       bootstrapRunIdRef,
       isCancelled: () => isCancelled,
-    });
+    }).catch((error: unknown) => log.error("E2EE bootstrap stopped", { error }));
 
     return () => {
       isCancelled = true;

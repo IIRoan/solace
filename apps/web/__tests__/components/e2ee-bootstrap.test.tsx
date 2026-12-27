@@ -268,6 +268,19 @@ describe("E2eeBootstrap component", () => {
     expect(mockEndLockedSession).not.toHaveBeenCalled();
   });
 
+  it("opens the keys once the server answers again after a failed start", async () => {
+    mockEnsureE2eeBootstrap.mockResolvedValue({ activated: false, bootstrap: null });
+    await renderComponent();
+    expect(mockEnsureE2eeBootstrap).toHaveBeenCalledTimes(1);
+
+    mockEnsureE2eeBootstrap.mockResolvedValue({ activated: true, bootstrap: createBootstrap() });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+    });
+    expect(mockEnsureE2eeBootstrap).toHaveBeenCalledTimes(2);
+    expect(mockUpgradeStoredEncryption).toHaveBeenCalledTimes(1);
+  });
+
   it("stays signed in without a prompt when this browser has keys but the account has no envelope", async () => {
     mockEnsureE2eeBootstrap.mockResolvedValue({
       activated: true,

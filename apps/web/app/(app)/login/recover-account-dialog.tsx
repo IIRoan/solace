@@ -128,42 +128,44 @@ function RecoverAccountForm({
   };
 
   return (
-    <form onSubmit={submit} className="space-y-4" noValidate>
-      {FIELDS.map(({ field, label, type, autoComplete }) => (
-        <div key={field} className="space-y-1.5">
-          <Label htmlFor={`${id}-${field}`} className="text-sm font-medium">
-            {label}
+    <form onSubmit={submit} noValidate>
+      <div className="space-y-4 px-5 pt-1 pb-4">
+        {FIELDS.map(({ field, label, type, autoComplete }) => (
+          <div key={field} className="space-y-1.5">
+            <Label htmlFor={`${id}-${field}`} className="text-sm font-medium">
+              {label}
+            </Label>
+            <Input
+              id={`${id}-${field}`}
+              type={type}
+              autoComplete={autoComplete}
+              autoCapitalize={field === "recoveryKey" ? "characters" : "none"}
+              spellCheck={false}
+              value={form[field]}
+              onChange={(event) => dispatch({ type: "edit", field, value: event.target.value })}
+              readOnly={form.pending}
+              aria-invalid={form.error ? true : undefined}
+              aria-describedby={form.error ? `${id}-error` : undefined}
+              className="h-11 rounded-lg"
+            />
+          </div>
+        ))}
+        <div className="flex items-center justify-between gap-3">
+          <Label htmlFor={`${id}-remove-passkeys`} className="text-sm font-medium">
+            Remove passkeys (I lost them)
           </Label>
-          <Input
-            id={`${id}-${field}`}
-            type={type}
-            autoComplete={autoComplete}
-            autoCapitalize={field === "recoveryKey" ? "characters" : "none"}
-            spellCheck={false}
-            value={form[field]}
-            onChange={(event) => dispatch({ type: "edit", field, value: event.target.value })}
-            readOnly={form.pending}
-            aria-invalid={form.error ? true : undefined}
-            aria-describedby={form.error ? `${id}-error` : undefined}
-            className="h-11 rounded-lg"
+          <Switch
+            id={`${id}-remove-passkeys`}
+            checked={form.removePasskeys}
+            onCheckedChange={(value) => dispatch({ type: "remove-passkeys", value })}
+            disabled={form.pending}
           />
         </div>
-      ))}
-      <div className="flex items-center justify-between gap-3">
-        <Label htmlFor={`${id}-remove-passkeys`} className="text-sm font-medium">
-          Remove passkeys (I lost them)
-        </Label>
-        <Switch
-          id={`${id}-remove-passkeys`}
-          checked={form.removePasskeys}
-          onCheckedChange={(value) => dispatch({ type: "remove-passkeys", value })}
-          disabled={form.pending}
-        />
+        <p id={`${id}-error`} role="alert" className="text-sm text-destructive">
+          {form.error}
+        </p>
+        <p className="text-xs text-muted-foreground">{FORGOT_PASSWORD_NOTICE}</p>
       </div>
-      <p id={`${id}-error`} role="alert" className="text-sm text-destructive">
-        {form.error}
-      </p>
-      <p className="text-xs text-muted-foreground">{FORGOT_PASSWORD_NOTICE}</p>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel} disabled={form.pending}>
           Cancel

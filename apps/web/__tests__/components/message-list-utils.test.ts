@@ -25,6 +25,14 @@ describe("list items", () => {
     expect(getThreadAvatarSenders(thread).map((sender) => sender.email)).toEqual(["manon@solace.onl", "me@solace.onl"]);
   });
 
+  it("keeps a sender who gave only a name, once", () => {
+    const named = (id: string, name: string | null) =>
+      ({ id, from: [{ email: "", name }], receivedAt: "2026-11-15T10:00:00Z" }) as unknown as JmapEmailMessage;
+    expect(
+      getThreadAvatarSenders([named("a", "Studio Noord"), named("b", "Studio Noord"), named("c", null)]).map((sender) => sender.name),
+    ).toEqual(["Studio Noord"]);
+  });
+
   it("puts rows under one heading per day and gives each heading its messages", () => {
     const rows = [
       row("t1", [message("a", "x@solace.onl", "2026-11-26T09:00:00Z"), message("b", "y@solace.onl", "2026-11-26T10:00:00Z")]),

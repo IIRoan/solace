@@ -13,6 +13,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
       theme={theme as ToasterProps["theme"]}
       className="toaster group font-sans!"
       position="bottom-right"
+      // Above the buttons at the foot of the event panel, a reply, compose and the phone drawers.
+      offset={{ bottom: 96 }}
+      mobileOffset={{ bottom: 96 }}
       gap={8}
       style={{ "--width": "22rem" } as CSSProperties}
       icons={{
@@ -26,8 +29,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
         duration: 5000,
         unstyled: true,
         classNames: {
+          // Sonner hides the text of a toast stacked behind the front one only in its own style.
           toast:
-            "group pointer-events-auto flex w-[var(--width)] items-center gap-3 rounded-md border border-border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-lg has-[[data-close-button]]:pr-11",
+            "group pointer-events-auto flex w-[var(--width)] items-center gap-3 rounded-md border border-border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-lg has-[[data-close-button]]:pr-11 data-[expanded=false]:data-[front=false]:*:opacity-0",
           content: "flex min-w-0 flex-1 flex-col gap-0.5",
           title: "font-medium leading-snug tracking-tight",
           description: "text-sm leading-snug text-muted-foreground",
