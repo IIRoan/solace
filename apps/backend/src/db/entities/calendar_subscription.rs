@@ -48,8 +48,6 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     Calendar,
-    #[sea_orm(has_many = "super::calendar_sync_log::Entity")]
-    CalendarSyncLog,
     #[sea_orm(
         belongs_to = "super::user::Entity",
         from = "Column::UserId",
@@ -63,12 +61,6 @@ pub enum Relation {
 impl Related<super::calendar::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Calendar.def()
-    }
-}
-
-impl Related<super::calendar_sync_log::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::CalendarSyncLog.def()
     }
 }
 

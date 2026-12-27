@@ -7,7 +7,6 @@ pub mod account_deletion;
 pub mod calendar;
 pub mod calendar_event;
 pub mod calendar_subscription;
-pub mod calendar_sync_log;
 pub mod event_category;
 pub mod event_notification;
 pub mod event_participant;

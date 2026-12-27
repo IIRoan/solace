@@ -349,12 +349,6 @@ async fn fill_account(app: &TestApp, user: &mut TestUser) -> String {
         &[&feed, &user.id, &feed_calendar],
     )
     .await;
-    exec(
-        db,
-        "INSERT INTO calendar_sync_log (id, subscription_id, status) VALUES ($1, $2, 'success')",
-        &[&format!("suitelog{}", hex(8)), &feed],
-    )
-    .await;
     let directory_entry_stalwart = bootstrap_mailbox(app, user).await;
     exec(
         db,
@@ -739,7 +733,6 @@ async fn deleting_an_account_removes_every_row_mailbox_and_avatar_it_owns() {
         "calendar",
         "calendar_event",
         "calendar_subscription",
-        "calendar_sync_log",
         "event_category",
         "event_notification",
         "event_participant",

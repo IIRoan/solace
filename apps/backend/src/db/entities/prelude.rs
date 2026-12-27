@@ -5,7 +5,6 @@ pub use super::account_deletion::Entity as AccountDeletion;
 pub use super::calendar::Entity as Calendar;
 pub use super::calendar_event::Entity as CalendarEvent;
 pub use super::calendar_subscription::Entity as CalendarSubscription;
-pub use super::calendar_sync_log::Entity as CalendarSyncLog;
 pub use super::event_category::Entity as EventCategory;
 pub use super::event_notification::Entity as EventNotification;
 pub use super::event_participant::Entity as EventParticipant;
