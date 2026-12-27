@@ -426,7 +426,9 @@ pub async fn restore(state: &AppState, user: &RouteUser, id: &str) -> Result<Eve
     reinsert::<event_notification::Entity, _>(
         &transaction,
         array(&entry.rows, "reminders").to_vec(),
-        "WHERE NOT is_sent AND notification_time > (now() AT TIME ZONE 'UTC')",
+        // The worker moves a series' reminder on to the next occurrence.
+        "WHERE NOT is_sent AND (notification_time > (now() AT TIME ZONE 'UTC') \
+         OR event_id IN (SELECT id FROM calendar_event WHERE recurrence IS NOT NULL))",
         Vec::new(),
     )
     .await?;

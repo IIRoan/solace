@@ -15,7 +15,7 @@ use crate::auth::guard::RouteUser;
 use crate::db::entities::{calendar_event, event_notification};
 use crate::error::AppError;
 use crate::events::queries as events;
-use crate::events::service::series_id;
+use crate::events::service::{next_start, series_id};
 use crate::instant;
 use crate::state::AppState;
 
@@ -153,7 +153,7 @@ pub async fn set(
         .filter_map(|row| Some((row.minutes_before, row.encrypted_lead?)))
         .collect();
     let now = instant::now();
-    let in_past = event.start <= now;
+    let next = next_start(&transaction, &event, now).await?;
     let mut created = Vec::new();
     let mut rows = Vec::new();
     let mut skipped = Vec::new();
@@ -163,16 +163,16 @@ pub async fn set(
             minutes_before: setting.minutes_before,
             reason,
         };
-        if in_past {
+        let Some(start) = next else {
             skipped.push(skip(SkippedNotificationReason::EventInPast));
             continue;
-        }
+        };
         if !setting.is_enabled {
             skipped.push(skip(SkippedNotificationReason::Disabled));
             continue;
         }
         let schedule = calculator::schedule_upcoming_reminder(
-            instant::unix_millis(event.start),
+            instant::unix_millis(start),
             f64::from(setting.minutes_before),
             Some(&event.timezone),
             instant::unix_millis(now),
@@ -217,7 +217,7 @@ pub async fn set(
     queries::delete_for_event(&transaction, event_id).await?;
     queries::insert(&transaction, rows).await?;
     transaction.commit().await?;
-    let message = if in_past {
+    let message = if next.is_none() {
         "Event is in the past; notifications skipped"
     } else {
         "Event notifications updated successfully"

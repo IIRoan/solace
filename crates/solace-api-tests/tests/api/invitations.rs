@@ -1883,13 +1883,13 @@ async fn imports_with_ciphertext_store_no_plaintext() {
         .expect_status(200)
         .and_then(|r| r.dto()));
     assert_eq!(sealed.title, "");
-    let replies = sent_mail(&app, &owner.email, 1).await;
+    let replies = sent_mail(&app, &owner.email, 2).await;
     assert_eq!(
         replies
             .iter()
             .map(|m| m.subject.as_str())
             .collect::<Vec<_>>(),
-        ["Tentative: Invitation"],
+        ["Accepted: Planning", "Tentative: Invitation"],
         "a sealed copy replies with a generic title"
     );
 }
@@ -2374,4 +2374,295 @@ async fn deleting_a_whole_invited_series_declines_it_once() {
     assert_eq!(replies.len(), 1, "{replies:?}");
     let reply = replies[0].ics.as_deref().map(unfold).expect("a reply");
     assert!(reply.contains("PARTSTAT=DECLINED"), "{reply}");
+}
+
+/// The mail as the client answers it, with content sealed for each external id.
+fn answer(
+    ics: &str,
+    status: InvitationImportStatus,
+    sealed: &[(&str, &str)],
+) -> ImportInvitationRequest {
+    let mut request = import_request(ics.to_owned(), Some(status));
+    let entries = sealed.iter().map(|(uid, id)| bound_entry(uid, id));
+    request.encryption = Some(entries.collect());
+    request
+}
+
+#[tokio::test]
+async fn answering_from_mail_tells_the_organizer() {
+    let app = TestApp::spawn().await;
+    let mut attendee = app.user().await;
+    calendar_id(&mut attendee, "Work").await;
+    let organizer = guest();
+    let uid = format!("{}@example.com", hex(8));
+    let id = hex(16);
+    let ics = request_ics(&uid, "REQUEST", &organizer, &attendee.email);
+    import(&mut attendee, &import_request(ics.clone(), None)).await;
+    let staged = lookup(&mut attendee, &uid).await.expect("copy").id.0;
+    let unsealed = import_request(ics.clone(), Some(InvitationImportStatus::Accepted));
+    assert_eq!(import(&mut attendee, &unsealed).await.errors.len(), 1);
+    assert_no_mail(&app, &organizer).await;
+    for (sent, status, subject, partstat) in [
+        (
+            1,
+            InvitationImportStatus::Accepted,
+            "Accepted: Planning",
+            "ACCEPTED",
+        ),
+        (
+            2,
+            InvitationImportStatus::Tentative,
+            "Tentative: Planning",
+            "TENTATIVE",
+        ),
+    ] {
+        let request = answer(&ics, status, &[(&uid, &staged)]);
+        assert_eq!(import(&mut attendee, &request).await, summary(0, 1, &[]));
+        let replies = sent_mail(&app, &organizer, sent).await;
+        assert_eq!(replies.len(), sent);
+        assert_eq!(replies[sent - 1].subject, subject);
+        let reply = unfold(replies[sent - 1].ics.as_deref().expect("ics"));
+        for line in [
+            "METHOD:REPLY".to_owned(),
+            format!("UID:{uid}"),
+            format!("ATTENDEE;PARTSTAT={partstat}:mailto:{}", attendee.email),
+        ] {
+            assert!(reply.split("\r\n").any(|l| l == line), "{line}: {reply}");
+        }
+    }
+
+    let publisher = guest();
+    let published = request_ics("open-day", "PUBLISH", &publisher, "somebody@example.com");
+    let request = answer(
+        &published,
+        InvitationImportStatus::Accepted,
+        &[("open-day", &id)],
+    );
+    assert_eq!(import(&mut attendee, &request).await, summary(1, 0, &[]));
+    assert_no_mail(&app, &publisher).await;
+}
+
+/// A mail about one date of `series_request`'s series.
+fn one_date(uid: &str, method: &str, date: &str, organizer: &str, attendee: &str) -> String {
+    let at = format!("RECURRENCE-ID:{date}T090000Z");
+    request_ics(uid, method, organizer, attendee)
+        .replace("DTSTAMP:20990101T000000Z", &at)
+        .replace("20990302T", &format!("{date}T"))
+}
+
+/// The days of March and their hours the reader's calendar shows.
+async fn days(user: &mut TestUser) -> Vec<String> {
+    let list = list_events(user, "2099-03-01T00:00:00.000Z", "2099-03-31T00:00:00.000Z").await;
+    let cancelled = |event: &Event| if event.is_cancelled { " cancelled" } else { "" };
+    list.events
+        .iter()
+        .map(|event| format!("{}{}", &event.start.0[8..13], cancelled(event)))
+        .collect()
+}
+
+#[tokio::test]
+async fn cancelling_one_date_keeps_the_rest_of_the_series() {
+    let app = TestApp::spawn().await;
+    let mut attendee = app.user().await;
+    let email = attendee.email.clone();
+    let uid = format!("series-{}@example.com", hex(6));
+    let boss = "boss@example.com";
+    let ics = series_request(&uid, boss, &email, true);
+    import(&mut attendee, &import_request(ics, None)).await;
+    assert_eq!(days(&mut attendee).await, ["02T09", "16T14", "23T09"]);
+
+    let monday = one_date(&uid, "CANCEL", "20990323", boss, &email);
+    let request = import_request(monday, None);
+    assert_eq!(import(&mut attendee, &request).await, summary(0, 1, &[]));
+    assert_eq!(days(&mut attendee).await, ["02T09", "16T14"]);
+    assert_eq!(import(&mut attendee, &request).await, summary(0, 0, &[]));
+    assert!(
+        !lookup(&mut attendee, &uid)
+            .await
+            .expect("series")
+            .is_cancelled
+    );
+
+    let moved = one_date(&uid, "CANCEL", "20990316", boss, &email);
+    let request = import_request(moved, None);
+    assert_eq!(import(&mut attendee, &request).await, summary(0, 1, &[]));
+    assert_eq!(days(&mut attendee).await, ["02T09", "16T14 cancelled"]);
+    let own = format!("{uid}::RECURRENCE::2099-03-16T09:00:00.000Z");
+    let date = lookup(&mut attendee, &own).await.expect("the moved date");
+    ok(attendee
+        .delete(&format!("/api/events/{}", date.id))
+        .await
+        .expect_status(200));
+    assert_eq!(days(&mut attendee).await, ["02T09"]);
+
+    let ics = series_request(&uid, boss, &email, true);
+    import(&mut attendee, &import_request(ics, None)).await;
+    let whole = request_ics(&uid, "CANCEL", boss, &email);
+    import(&mut attendee, &import_request(whole, None)).await;
+    let after = days(&mut attendee).await;
+    assert!(
+        after.iter().all(|day| day.ends_with("cancelled")),
+        "{after:?}"
+    );
+}
+
+#[tokio::test]
+async fn cancelling_the_date_a_series_is_kept_as_cancels_it() {
+    let app = TestApp::spawn().await;
+    let mut attendee = app.user().await;
+    let email = attendee.email.clone();
+    let uid = format!("series-{}@example.com", hex(6));
+    let boss = "boss@example.com";
+    let ics = series_request(&uid, boss, &email, true);
+    let numbered = ics.replace("RRULE:FREQ=WEEKLY;COUNT=4", "RRULE:FREQ=MONTHLY;BYDAY=1MO");
+    import(&mut attendee, &import_request(numbered, None)).await;
+    let first = one_date(&uid, "CANCEL", "20990302", boss, &email);
+    assert_eq!(
+        import(&mut attendee, &import_request(first, None)).await,
+        summary(0, 1, &[])
+    );
+    assert_eq!(days(&mut attendee).await, ["02T09 cancelled", "16T14"]);
+}
+
+#[tokio::test]
+async fn declining_one_date_from_mail_keeps_the_rest_of_the_series() {
+    let app = TestApp::spawn().await;
+    let mut attendee = app.user().await;
+    let email = attendee.email.clone();
+    let organizer = guest();
+    let uid = format!("series-{}@example.com", hex(6));
+    let ics = series_request(&uid, &organizer, &email, true);
+    import(&mut attendee, &import_request(ics, None)).await;
+    for (sent, date, left) in [
+        (1, "20990323", &["02T09", "16T14"][..]),
+        (2, "20990316", &["02T09"][..]),
+    ] {
+        let mail = one_date(&uid, "REQUEST", date, &organizer, &email);
+        ok(attendee
+            .post(DECLINE, json!({"icsContent": mail}))
+            .await
+            .expect_status(200));
+        assert_eq!(days(&mut attendee).await, left);
+        let replies = sent_mail(&app, &organizer, sent).await;
+        let reply = unfold(replies[sent - 1].ics.as_deref().expect("ics"));
+        for line in [
+            format!("UID:{uid}"),
+            format!("RECURRENCE-ID:{date}T090000Z"),
+            format!("ATTENDEE;PARTSTAT=DECLINED:mailto:{email}"),
+        ] {
+            assert!(reply.split("\r\n").any(|l| l == line), "{line}: {reply}");
+        }
+    }
+    let series = lookup(&mut attendee, &uid).await.expect("series");
+    assert!(people(&series).contains(&person(&email, "attendee", "pending")));
+}
+
+#[tokio::test]
+async fn an_answer_to_a_series_covers_the_dates_moved_before_it() {
+    let app = TestApp::spawn().await;
+    let mut attendee = app.user().await;
+    let personal = calendar_id(&mut attendee, "Personal").await;
+    let email = attendee.email.clone();
+    let uid = format!("series-{}@example.com", hex(6));
+    let ics = series_request(&uid, "boss@example.com", &email, true);
+    import(&mut attendee, &import_request(ics.clone(), None)).await;
+    let series = lookup(&mut attendee, &uid).await.expect("series").id.0;
+    let own = format!("{uid}::RECURRENCE::2099-03-16T09:00:00.000Z");
+    let moved = lookup(&mut attendee, &own).await.expect("moved date").id.0;
+    let rsvp = format!("/api/events/{series}/rsvp");
+    ok(attendee
+        .post(&rsvp, json!({"status": "accepted"}))
+        .await
+        .expect_status(200));
+    let copy = lookup(&mut attendee, &own).await.expect("moved date");
+    assert_eq!(copy.calendar.id.0, personal);
+    assert!(people(&copy).contains(&person(&email, "attendee", "accepted")));
+
+    ok(attendee
+        .post(DECLINE, json!({"icsContent": ics}))
+        .await
+        .expect_status(200));
+    assert!(
+        days(&mut attendee).await.is_empty(),
+        "the moved date goes with its series"
+    );
+
+    let status = InvitationImportStatus::Accepted;
+    let request = answer(&ics, status, &[(&uid, &series), (&own, &moved)]);
+    assert_eq!(import(&mut attendee, &request).await.errors, [""; 0]);
+    assert_eq!(days(&mut attendee).await, ["02T09", "16T14", "23T09"]);
+}
+
+#[tokio::test]
+async fn mail_about_an_event_its_reader_made_changes_nothing() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let guest = guest();
+    let invited = invite(&mut owner, &guest).await;
+    let calendar = invited.calendar.id.0.clone();
+    let alone = create_event(
+        &mut owner,
+        &encrypted_event(&calendar, FUTURE_START, FUTURE_END),
+    )
+    .await;
+    for event in [invited, alone] {
+        let uid = event.external_id.clone().expect("uid");
+        for method in ["CANCEL", "REQUEST"] {
+            let ics = request_ics(&uid, method, "somebody@example.com", &owner.email);
+            import(&mut owner, &import_request(ics, None)).await;
+        }
+        let ics = request_ics(&uid, "REQUEST", "somebody@example.com", &owner.email);
+        ok(owner
+            .post(DECLINE, json!({"icsContent": ics}))
+            .await
+            .expect_status(200));
+        let kept = lookup(&mut owner, &uid).await.expect("event");
+        assert_eq!(
+            (
+                kept.is_cancelled,
+                &kept.calendar.id.0,
+                &kept.start,
+                people(&kept)
+            ),
+            (false, &calendar, &event.start, people(&event))
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_sealed_copy_takes_the_text_of_the_newest_answered_mail() {
+    let app = TestApp::spawn().await;
+    let mut attendee = app.user().await;
+    calendar_id(&mut attendee, "Personal").await;
+    let uid = format!("versions-{}", hex(6));
+    let file = request_ics(&uid, "REQUEST", "boss@example.com", &attendee.email);
+    let first = version(&file, "09", 0, "20990101T000000Z");
+    let id = hex(16);
+    let accepted = InvitationImportStatus::Accepted;
+    let mut open = async |ics: &str, status| {
+        let mut request = answer(ics, accepted, &[(&uid, &id)]);
+        request.status = status;
+        let sealed = request.encryption.as_ref().unwrap()[0]
+            .encrypted_content
+            .clone();
+        assert_eq!(import(&mut attendee, &request).await.errors, [""; 0]);
+        let stored = stored_content(&app.db, &id).await;
+        assert_eq!(stored.title, "");
+        stored.encrypted_content == Some(sealed)
+    };
+    assert!(open(&first, Some(accepted)).await);
+    assert!(
+        !open(&first, None).await,
+        "opening a mail again rewrites nothing"
+    );
+    let renamed = version(&file, "14", 1, "20990102T000000Z").replace("Planning", "Retro");
+    assert!(
+        open(&renamed, None).await,
+        "a newer mail brings its own text"
+    );
+    assert!(!open(&renamed, None).await);
+    assert!(
+        open(&renamed, Some(accepted)).await,
+        "so does the one answered"
+    );
 }

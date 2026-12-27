@@ -13,8 +13,8 @@ LAST-MODIFIED:20261014T123456Z
 SUMMARY:Planning sync
 DTSTART:20260527T100000Z
 DTEND:20260527T110000Z
-ORGANIZER;CN=Owner\, \"The Boss\"\; CEO Line:mailto:owner@example.com
-ATTENDEE;CN=Ann \\ Accepted;PARTSTAT=ACCEPTED:mailto:accepted@example.com
+ORGANIZER;CN="Owner, 'The Boss'; CEO Line":mailto:owner@example.com
+ATTENDEE;CN=Ann \ Accepted;PARTSTAT=ACCEPTED:mailto:accepted@example.com
 ATTENDEE;PARTSTAT=DECLINED:mailto:declined@example.com
 ATTENDEE;PARTSTAT=TENTATIVE:mailto:tentative@example.com
 ATTENDEE;CN=Pat;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:pending@example.com

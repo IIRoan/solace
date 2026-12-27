@@ -152,7 +152,7 @@ export function getZonedDateParts(date: Date, timezone: string): ZonedDateParts 
   };
 }
 
-/** Never builds a device-local date: the hour the device's own clock skips would come out an hour late. */
+/** Never builds a device-local date: the hour the device's own clock skips would come out an hour late. A time the zone skips comes as much later. */
 export function zonedDateTimeToUtc(
   parts: Pick<ZonedDateParts, "year" | "month" | "day" | "hours" | "minutes"> & {
     seconds?: number;
@@ -162,7 +162,9 @@ export function zonedDateTimeToUtc(
   const wall = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hours, parts.minutes, parts.seconds ?? 0);
   if (Number.isNaN(wall)) return new Date(Number.NaN);
   const guess = wall - getZoneOffset(wall, timezone);
-  return new Date(wall - getZoneOffset(guess, timezone));
+  const at = wall - getZoneOffset(guess, timezone);
+  const exists = at + getZoneOffset(at, timezone) === wall;
+  return new Date(exists ? at : Math.max(guess, at));
 }
 
 export function utcToPickerDate(utc: Date, timezone: string): Date {

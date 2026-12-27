@@ -27,6 +27,8 @@ pub struct Rule {
     pub by_week_day: Vec<i64>,
     pub by_month_day: Vec<i64>,
     pub by_month: Vec<i64>,
+    /// The day a week starts on, Monday when the rule names none.
+    pub week_start: i64,
     /// The stored JSON, for `validateRecurrenceRule`'s checks on fields as they were written.
     pub raw: Value,
 }
@@ -105,6 +107,10 @@ pub fn parse_rule(json: &str) -> Option<Rule> {
         by_week_day: list_within(field("byWeekDay"), 0.0, 6.0)?,
         by_month_day: list_within(field("byMonthDay"), 1.0, 31.0)?,
         by_month: list_within(field("byMonth"), 1.0, 12.0)?,
+        week_start: match field("weekStart") {
+            None | Some(Value::Null) => 1,
+            Some(day) => whole_within(day, 0.0, 6.0)?,
+        },
         raw: rule,
     })
 }
@@ -414,21 +420,21 @@ fn to_rule_context(time: f64, zone: Option<&jiff::tz::TimeZone>) -> Result<f64, 
     Ok(date_utc(zoned_fields(time, zone)?, milliseconds(time)))
 }
 
-/// Back from the rule's wall clock to an instant, with the same two correction passes across DST changes.
+/// Back from the rule's wall clock to an instant; a time the clocks skip comes as much later.
 fn from_rule_context(time: f64, zone: Option<&jiff::tz::TimeZone>) -> Result<f64, RecurrenceError> {
     let Some(zone) = zone else {
         return Ok(time);
     };
     let ms = milliseconds(time);
     let target = date_utc(utc_fields(time), ms);
-    let mut guess = target;
-    for _ in 0..2 {
-        let actual = date_utc(zoned_fields(guess, zone)?, ms);
-        let diff = target - actual;
-        if diff == 0.0 {
-            break;
+    let (mut previous, mut guess) = (f64::NAN, target);
+    for _ in 0..3 {
+        let next = guess + target - date_utc(zoned_fields(guess, zone)?, ms);
+        // Two guesses that keep correcting each other lie around a time the clocks skip.
+        if next == guess || next == previous {
+            return Ok(guess.max(next));
         }
-        guess += diff;
+        (previous, guess) = (guess, next);
     }
     Ok(guess)
 }
@@ -439,11 +445,12 @@ struct Periods<'a> {
     /// The first occurrence's day and time of day in the rule's wall clock.
     first_day: i64,
     time: i64,
-    first_monday: i64,
+    /// The day the first occurrence's week starts on.
+    first_week: i64,
     /// Months since year 0, its January counted 0.
     first_month: i64,
     first_year: i64,
-    /// Weekdays counted from Monday, the week start (`WKST=MO`).
+    /// Weekdays counted from the week start (`WKST`).
     week_offsets: Vec<i64>,
     month_days: Vec<i64>,
     months: Vec<i64>,
@@ -453,17 +460,22 @@ impl<'a> Periods<'a> {
     fn new(rule: &'a Rule, context: f64) -> Self {
         let first_day = (context / MS_PER_DAY).floor() as i64;
         let (year, month, date) = civil_from_days(first_day);
-        let first_monday = first_day - (weekday(first_day) + 6) % 7;
+        let from_week_start = |day: i64| (day - rule.week_start).rem_euclid(7);
+        let first_week = first_day - from_week_start(weekday(first_day));
         Self {
             rule,
             first_day,
             time: context as i64 - first_day * DAY_MS,
-            first_monday,
+            first_week,
             first_month: year * 12 + month - 1,
             first_year: year,
             week_offsets: sorted_or(
-                rule.by_week_day.iter().map(|day| (day + 6) % 7).collect(),
-                first_day - first_monday,
+                rule.by_week_day
+                    .iter()
+                    .copied()
+                    .map(from_week_start)
+                    .collect(),
+                first_day - first_week,
             ),
             month_days: sorted_or(rule.by_month_day.clone(), date),
             months: sorted_or(rule.by_month.clone(), month),
@@ -486,7 +498,7 @@ impl<'a> Periods<'a> {
             Frequency::Weekly => self
                 .week_offsets
                 .iter()
-                .map(|offset| self.first_monday + 7 * step + offset)
+                .map(|offset| self.first_week + 7 * step + offset)
                 .collect(),
             Frequency::Monthly => self.days_of_month(self.first_month + step),
             Frequency::Yearly => self
@@ -524,7 +536,7 @@ impl<'a> Periods<'a> {
         let interval = self.rule.interval;
         let elapsed = match self.rule.frequency {
             Frequency::Daily => (day - self.first_day).div_euclid(interval),
-            Frequency::Weekly => (day - self.first_monday).div_euclid(7 * interval),
+            Frequency::Weekly => (day - self.first_week).div_euclid(7 * interval),
             Frequency::Monthly => {
                 let (year, month, _) = civil_from_days(day);
                 (year * 12 + month - 1 - self.first_month).div_euclid(interval)

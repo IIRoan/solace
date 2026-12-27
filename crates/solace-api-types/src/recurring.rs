@@ -39,6 +39,10 @@ pub struct RecurrenceRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub by_month: Option<Vec<i32>>,
+    /// The day a week starts on when a weekly rule skips weeks: 0 is Sunday, and absent means Monday.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub week_start: Option<i32>,
 }
 
 /// A rule object, or the JSON text of one as events store it.

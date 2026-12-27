@@ -85,6 +85,7 @@ pub fn patterns() -> RecurrencePatterns {
             by_week_day: weekdays,
             by_month_day: None,
             by_month: None,
+            week_start: None,
         },
         description: description.into(),
     };
@@ -364,6 +365,7 @@ pub async fn edit(
             let (transaction, current) = lock_unmoved_parent(state, &existing.row).await?;
             let row = child_row(&current.row, updates, id, child_id, None, date)?;
             let detached = events::insert(&transaction, row).await?;
+            copy_reminders(&transaction, id, &detached).await?;
             let guests =
                 store_guests(&transaction, user, &detached, updates, Some(&current)).await?;
             queries::insert_exception(
@@ -424,8 +426,7 @@ pub async fn edit(
                     copy_reminders(&transaction, &row.id, &future).await?;
                     remove_detached(&transaction, exception, row).await?;
                 }
-                None if replaces => copy_reminders(&transaction, id, &future).await?,
-                None => {}
+                None => copy_reminders(&transaction, id, &future).await?,
             }
             hand_over_exceptions(&transaction, &current.row, &future, date).await?;
             if !repeats {
@@ -549,16 +550,16 @@ fn assert_ends_after_start(
     Ok(())
 }
 
-/// Reminders hold the instant they are due, so they move with the start.
+/// Reminders hold the instant they are due, so they move with the occurrences.
 async fn move_reminders<C: ConnectionTrait>(
     db: &C,
     before: &calendar_event::Model,
     after: &calendar_event::Model,
 ) -> Result<(), AppError> {
-    if before.start == after.start || before.start.max(after.start) <= instant::now() {
+    if before.start == after.start && before.recurrence == after.recurrence {
         return Ok(());
     }
-    reschedule_reminders(db, &after.id, None, after.start, &after.timezone).await
+    reschedule_reminders(db, after, None).await
 }
 
 /// Exceptions name a day, so after the series moved each one is kept on the occurrence it was made for.
@@ -1059,6 +1060,7 @@ mod tests {
             by_week_day: None,
             by_month_day: None,
             by_month: None,
+            week_start: None,
         };
         assert_eq!(
             validated(&RecurrenceRuleInput::Rule(rule)),

@@ -1,7 +1,9 @@
-//! Due `event_notification` rows become one `notification_job` per channel, in the transaction that marks them sent.
+//! Due `event_notification` rows become one `notification_job` per channel, in the transaction that marks them sent or moves a series on to its next occurrence.
 
 use sea_orm::sqlx::{self, Executor, PgPool, Postgres};
 use serde_json::json;
+use solace_server::instant;
+use solace_server::notifications::calculator::Occurrences;
 use time::PrimitiveDateTime;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,7 +37,11 @@ const CLAIM_DUE: &str = r#"
         EXISTS (
             SELECT 1 FROM mail_directory_entry mde
             WHERE mde.user_id = ce.user_id AND LOWER(mde.email) = LOWER(u.email)
-        )
+        ),
+        ce.start,
+        ce.timezone,
+        ce.recurrence,
+        ARRAY(SELECT exception_date FROM recurrence_exception WHERE parent_event_id = ce.id)
     FROM event_notification en
     INNER JOIN calendar_event ce ON ce.id = en.event_id
     INNER JOIN "user" u ON u.id = ce.user_id
@@ -64,6 +70,10 @@ type DueRow = (
     bool,
     bool,
     bool,
+    PrimitiveDateTime,
+    String,
+    Option<String>,
+    Vec<PrimitiveDateTime>,
 );
 
 /// Claims reminders due by `now` (to the minute) and queues their jobs; returns how many were claimed.
@@ -87,8 +97,36 @@ pub async fn claim_due(db: &PgPool, now: PrimitiveDateTime) -> Result<usize, sql
         push,
         has_push_device,
         own_mailbox,
+        start,
+        timezone,
+        recurrence,
+        exceptions,
     ) in rows
     {
+        let occurrences = Occurrences::new(start, recurrence.as_deref(), exceptions);
+        let next = recurrence.and_then(|_| {
+            let next =
+                occurrences.next_schedule(minutes_before, &timezone, instant::unix_millis(minute));
+            next.ok().flatten()
+        });
+        let next_time = next
+            .as_ref()
+            .and_then(|next| instant::from_unix_millis(next.notification_time_ms));
+        sqlx::query(
+            "UPDATE event_notification SET is_sent = $2 IS NULL, notification_time = COALESCE($2, notification_time), \
+             notification_date_local = COALESCE($3, notification_date_local), updated_at = NOW() WHERE id = $1",
+        )
+        .bind(&id)
+        .bind(next_time)
+        .bind(next.map(|next| next.notification_date_local))
+        .execute(&mut *tx)
+        .await?;
+        if occurrences
+            .reminded_at(instant::unix_millis(due_at), minutes_before)
+            .is_none()
+        {
+            continue;
+        }
         let due = Due {
             id,
             event_id,
@@ -100,12 +138,6 @@ pub async fn claim_due(db: &PgPool, now: PrimitiveDateTime) -> Result<usize, sql
             has_push_device,
             mails_to_own_mailbox: own_mailbox,
         };
-        sqlx::query(
-            "UPDATE event_notification SET is_sent = TRUE, updated_at = NOW() WHERE id = $1 AND is_sent = FALSE",
-        )
-        .bind(&due.id)
-        .execute(&mut *tx)
-        .await?;
         for channel in channels_for(&due) {
             let fallback = channel == "push" && email_deferred_to_push(&due);
             insert_job(

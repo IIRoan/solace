@@ -53,6 +53,7 @@ function toIcsRecurrenceRule(raw?: string | null): IcsRecurrenceRule | undefined
     byWeekDay: parsed.byWeekDay,
     byMonthDay: parsed.byMonthDay,
     byMonth: parsed.byMonth,
+    weekStart: parsed.weekStart,
   };
 }
 

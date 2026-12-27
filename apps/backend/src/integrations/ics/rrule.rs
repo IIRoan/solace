@@ -37,6 +37,9 @@ pub struct Options {
     pub by_month_day: Option<Vec<f64>>,
     /// `parseInt` of each value but RFC 7529 leap months like `5L`, which stay strings; parse-ics keeps 1–12.
     pub by_month: Option<Vec<f64>>,
+    pub wkst: Option<String>,
+    /// The rule has a part Solace cannot repeat by, like the 4 in `BYDAY=4TH`.
+    pub inexact: bool,
     pub tzid: String,
 }
 
@@ -61,6 +64,7 @@ struct Parsed {
     by_month: Option<Vec<f64>>,
     by_set_pos: Option<Vec<f64>>,
     wkst: Option<String>,
+    inexact: bool,
 }
 
 fn undefined_access(method: &str) -> String {
@@ -150,6 +154,7 @@ fn parse_rule(input: &str, start: Option<&str>) -> Result<Parsed, String> {
         by_month: None,
         by_set_pos: None,
         wkst: None,
+        inexact: false,
     };
     let body = rule_line.map(|line| match line.get(..6) {
         Some(head) if head.eq_ignore_ascii_case("RRULE:") => &line[6..],
@@ -168,7 +173,10 @@ fn parse_rule(input: &str, start: Option<&str>) -> Result<Parsed, String> {
             continue;
         }
         match key.to_uppercase().as_str() {
-            "RSCALE" => rscale |= val.is_some_and(|v| !v.is_empty()),
+            "RSCALE" => {
+                rscale |= val.is_some_and(|v| !v.is_empty());
+                parsed.inexact |= val.is_some_and(|v| !v.eq_ignore_ascii_case("GREGORIAN"));
+            }
             "SKIP" => {
                 let upper = val.unwrap_or_default().to_uppercase();
                 if !["OMIT", "BACKWARD", "FORWARD"].contains(&upper.as_str()) {
@@ -196,8 +204,14 @@ fn parse_rule(input: &str, start: Option<&str>) -> Result<Parsed, String> {
                     dtstart_has_tzid || dtstart_is_utc,
                 )?);
             }
-            "BYHOUR" | "BYMINUTE" | "BYSECOND" | "BYYEARDAY" | "BYWEEKNO" => {
+            "BYHOUR" | "BYMINUTE" | "BYSECOND" => {
+                let val = val.ok_or_else(|| undefined_access("split"))?;
+                // A single time is the one the event starts at.
+                parsed.inexact |= val.contains(',');
+            }
+            "BYYEARDAY" | "BYWEEKNO" => {
                 val.ok_or_else(|| undefined_access("split"))?;
+                parsed.inexact = true;
             }
             "BYMONTHDAY" => {
                 let val = val.ok_or_else(|| undefined_access("split"))?;
@@ -385,17 +399,28 @@ fn construct(input: &str, start: Option<&str>) -> Result<Options, String> {
         }
         by_day.push(token);
     }
-    if let Some(wkst) = parsed.wkst.filter(|w| !w.is_empty())
+    let wkst = parsed.wkst.filter(|w| !w.is_empty());
+    if let Some(wkst) = &wkst
         && !WEEKDAYS.contains(&wkst.as_str())
     {
         return Err(format!("Invalid WKST value: {wkst}"));
     }
     if parsed
         .by_set_pos
+        .as_ref()
         .is_some_and(|positions| positions.contains(&0.0))
     {
         return Err("bySetPos may not contain 0".into());
     }
+    let by_month_day = parsed.by_month_day.as_deref().unwrap_or_default();
+    let inexact = parsed.inexact
+        || parsed.by_set_pos.is_some()
+        || match freq.as_str() {
+            "MONTHLY" => !by_day.is_empty() || parsed.by_month.is_some(),
+            "YEARLY" => !by_day.is_empty(),
+            _ => !by_month_day.is_empty() || parsed.by_month.is_some(),
+        }
+        || by_month_day.iter().any(|day| *day < -1.0);
     Ok(Options {
         freq,
         interval,
@@ -404,6 +429,8 @@ fn construct(input: &str, start: Option<&str>) -> Result<Options, String> {
         by_day: (!by_day.is_empty()).then_some(by_day),
         by_month_day: parsed.by_month_day,
         by_month: parsed.by_month,
+        wkst,
+        inexact,
         tzid: parsed.tzid,
     })
 }
@@ -428,6 +455,8 @@ mod tests {
                 by_day: Some(vec!["MO".into(), "1FR".into()]),
                 by_month_day: None,
                 by_month: None,
+                wkst: None,
+                inexact: false,
                 tzid: "Europe/Amsterdam".into(),
             })
         );
@@ -475,5 +504,35 @@ mod tests {
             with_start("FREQ=DAILY;INTERVAL=x", "UTC").map(|o| o.interval.is_nan()),
             Ok(true)
         );
+    }
+
+    #[test]
+    fn rules_solace_cannot_repeat_by_are_marked() {
+        let inexact = |rule: &str| with_start(rule, "UTC").unwrap().inexact;
+        for rule in [
+            "FREQ=YEARLY;BYMONTH=11;BYDAY=4TH",
+            "FREQ=MONTHLY;BYDAY=1MO",
+            "FREQ=MONTHLY;BYDAY=TU",
+            "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
+            "FREQ=MONTHLY;BYMONTHDAY=-2",
+            "FREQ=MONTHLY;BYMONTH=1,2;BYMONTHDAY=1",
+            "FREQ=YEARLY;BYWEEKNO=20",
+            "FREQ=YEARLY;BYYEARDAY=100",
+            "FREQ=DAILY;BYHOUR=9,17",
+            "FREQ=DAILY;BYMONTH=1",
+            "FREQ=WEEKLY;BYDAY=MO;BYMONTH=9",
+            "RSCALE=CHINESE;FREQ=YEARLY",
+        ] {
+            assert!(inexact(rule), "{rule}");
+        }
+        for rule in [
+            "FREQ=YEARLY;BYMONTH=11;BYMONTHDAY=26",
+            "FREQ=MONTHLY;BYMONTHDAY=15,-1",
+            "FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=SU,TU",
+            "FREQ=DAILY;BYDAY=MO;BYHOUR=9;BYMINUTE=0;BYSECOND=0",
+            "RSCALE=GREGORIAN;FREQ=YEARLY;SKIP=OMIT",
+        ] {
+            assert!(!inexact(rule), "{rule}");
+        }
     }
 }

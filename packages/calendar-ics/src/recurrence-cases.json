@@ -79,6 +79,28 @@
     ]
   },
   {
+    "name": "a rule can start its weeks on Sunday",
+    "start": "2026-01-06T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 2, "byWeekDay": [0, 2], "weekStart": 0 },
+    "rangeStart": "2026-01-01T00:00:00.000Z",
+    "rangeEnd": "2026-02-07T23:59:59.999Z",
+    "dates": [
+      "2026-01-06T09:00:00.000Z",
+      "2026-01-18T09:00:00.000Z",
+      "2026-01-20T09:00:00.000Z",
+      "2026-02-01T09:00:00.000Z",
+      "2026-02-03T09:00:00.000Z"
+    ]
+  },
+  {
+    "name": "a week that starts on no day is no rule",
+    "start": "2026-01-06T09:00:00.000Z",
+    "rule": { "frequency": "weekly", "interval": 2, "weekStart": 7 },
+    "rangeStart": "2026-01-01T00:00:00.000Z",
+    "rangeEnd": "2026-02-07T23:59:59.999Z",
+    "dates": []
+  },
+  {
     "name": "weekdays in any order, repeats once",
     "start": "2027-01-04T09:00:00.000Z",
     "rule": { "frequency": "weekly", "interval": 1, "byWeekDay": [3, 1, 3] },
@@ -251,6 +273,30 @@
     "rangeStart": "2026-03-01T00:00:00.000Z",
     "rangeEnd": "2026-03-09T00:00:00.000Z",
     "dates": ["2026-03-01T13:00:00.000Z", "2026-03-08T12:00:00.000Z"]
+  },
+  {
+    "name": "a time New York skips comes an hour later",
+    "start": "2026-03-07T07:30:00.000Z",
+    "rule": { "frequency": "daily", "interval": 1, "timezone": "America/New_York" },
+    "rangeStart": "2026-03-07T00:00:00.000Z",
+    "rangeEnd": "2026-03-09T23:59:59.999Z",
+    "dates": ["2026-03-07T07:30:00.000Z", "2026-03-08T07:30:00.000Z", "2026-03-09T06:30:00.000Z"]
+  },
+  {
+    "name": "a midnight Santiago skips stays on its day",
+    "start": "2026-09-05T04:00:00.000Z",
+    "rule": { "frequency": "daily", "interval": 1, "timezone": "America/Santiago" },
+    "rangeStart": "2026-09-05T00:00:00.000Z",
+    "rangeEnd": "2026-09-07T23:59:59.999Z",
+    "dates": ["2026-09-05T04:00:00.000Z", "2026-09-06T04:00:00.000Z", "2026-09-07T03:00:00.000Z"]
+  },
+  {
+    "name": "a time Amsterdam skips comes an hour later",
+    "start": "2026-03-28T01:30:00.000Z",
+    "rule": { "frequency": "daily", "interval": 1, "timezone": "Europe/Amsterdam" },
+    "rangeStart": "2026-03-28T00:00:00.000Z",
+    "rangeEnd": "2026-03-30T23:59:59.999Z",
+    "dates": ["2026-03-28T01:30:00.000Z", "2026-03-29T01:30:00.000Z", "2026-03-30T00:30:00.000Z"]
   },
   {
     "name": "a count across a DST change",

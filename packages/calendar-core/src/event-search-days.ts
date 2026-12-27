@@ -35,6 +35,11 @@ function nextOccurrence(event: CalendarEvent, from: Date): { start: Date; end: D
     { id: event.id, start, end, recurrence: event.recurrence },
     from,
     new Date(from.getTime() + NEXT_OCCURRENCE_WINDOW_MS),
+    // A deleted date is gone and a moved one is an event of its own.
+    event.recurrenceExceptions?.map(({ exceptionDate, type }) => ({
+      exceptionDate: new Date(exceptionDate),
+      type: type === "modified" ? "modified" : "deleted",
+    })),
   );
   if (!next) return { start, end };
   return { start: next.date, end: new Date(next.date.getTime() + end.getTime() - start.getTime()) };

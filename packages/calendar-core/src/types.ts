@@ -32,7 +32,7 @@ export interface EventSearchCorpusParams {
   limit?: number;
   afterId?: string;
   readableInvitations?: boolean;
-  /** Series carry `recurrenceExceptions`, which a calendar export needs. */
+  /** Series carry `recurrenceExceptions`, which a calendar export and search need. */
   includeExceptions?: boolean;
 }
 

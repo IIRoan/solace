@@ -298,6 +298,67 @@ async fn reminder_mail_says_how_long_is_left_and_stops_when_the_event_is_over() 
     assert_eq!(over, "");
 }
 
+/// `n1` as (is_sent, whether it is due exactly a week after this minute), and how many jobs there are, once one tick mailed what is due.
+async fn series_after(change: &'static str) -> (String, bool, bool, usize) {
+    let (_scratch, mut worker) = offline_worker().await;
+    due_reminder(&worker.db).await;
+    // The third occurrence starts in 15 minutes.
+    exec(
+        &worker.db,
+        r#"UPDATE calendar_event SET recurrence = '{"frequency":"weekly","interval":1}',
+           start = date_trunc('minute', timezone('UTC', NOW())) + interval '15 minutes' - interval '14 days',
+           "end" = date_trunc('minute', timezone('UTC', NOW())) + interval '75 minutes' - interval '14 days'"#,
+    )
+    .await;
+    exec(
+        &worker.db,
+        "UPDATE event_notification SET notification_time = date_trunc('minute', timezone('UTC', NOW()))",
+    )
+    .await;
+    exec(&worker.db, change).await;
+    let fake = answer_mail(&mut worker, "queued", "250 2.1.5 Queued").await;
+    worker.tick().await;
+    let mails = fake
+        .requests()
+        .iter()
+        .map(|request| request.body.clone())
+        .collect();
+    let (sent, moved_on) = sqlx::query_as(
+        "SELECT en.is_sent, en.notification_time = ce.start + interval '21 days' - interval '15 minutes'
+         FROM event_notification en JOIN calendar_event ce ON ce.id = en.event_id",
+    )
+    .fetch_one(&worker.db)
+    .await
+    .unwrap();
+    (mails, sent, moved_on, jobs_of(&worker.db).await.len())
+}
+
+#[tokio::test]
+async fn a_series_reminds_of_each_occurrence_until_it_ends() {
+    let (mail, sent, moved_on, jobs) = series_after("SELECT 1").await;
+    assert!(mail.contains("Your event starts in 1"), "{mail}");
+    assert_eq!((sent, moved_on, jobs), (false, true, 1));
+
+    let (mail, sent, moved_on, jobs) = series_after(
+        "INSERT INTO recurrence_exception (id, parent_event_id, exception_date, type, updated_at)
+         SELECT 'x1', id, start + interval '14 days', 'deleted', NOW() FROM calendar_event",
+    )
+    .await;
+    assert_eq!(mail, "", "today's occurrence was deleted");
+    assert_eq!((sent, moved_on, jobs), (false, true, 0));
+
+    let (mail, sent, moved_on, jobs) = series_after(
+        r#"UPDATE calendar_event SET recurrence = '{"frequency":"weekly","interval":1,"count":3}'"#,
+    )
+    .await;
+    assert!(mail.contains("Your event starts in 1"), "{mail}");
+    assert_eq!(
+        (sent, moved_on, jobs),
+        (true, false, 1),
+        "that was the last"
+    );
+}
+
 /// The push one tick sends for the due reminder, its lead sealed, once `event` changed its event.
 async fn pushed_after(event: &'static str) -> Value {
     use solace_server::integrations::stalwart::fake::Reply;

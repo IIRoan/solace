@@ -43,6 +43,7 @@ export const recurrenceRuleObjectSchema = z
     byWeekDay: z.array(z.number().int().min(0).max(6)).optional(),
     byMonthDay: z.array(z.number().int().min(1).max(31)).optional(),
     byMonth: z.array(z.number().int().min(1).max(12)).optional(),
+    weekStart: z.number().int().min(0).max(6).optional(),
   })
   .strict();
 

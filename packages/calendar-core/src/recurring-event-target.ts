@@ -260,8 +260,9 @@ function shiftNamedDays(
   if (rule.frequency === "daily" || rule.frequency === "weekly") {
     const byWeekDay = rule.byWeekDay ?? [];
     if (byWeekDay.length === 0) return {};
-    // A rule for every second week needs all its days to stay within the same weeks, which start on Monday.
-    const weeks = [first.getUTCDay(), ...byWeekDay].map((day) => Math.floor((((day + 6) % 7) + days) / 7));
+    // A rule for every second week needs all its days to stay within the same weeks.
+    const weekStart = rule.weekStart ?? 1;
+    const weeks = [first.getUTCDay(), ...byWeekDay].map((day) => Math.floor((((day - weekStart + 7) % 7) + days) / 7));
     if (rule.frequency === "weekly" && rule.interval > 1 && new Set(weeks).size > 1) return null;
     return { byWeekDay: byWeekDay.map((day) => (((day + days) % 7) + 7) % 7) };
   }

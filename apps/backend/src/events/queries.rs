@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use sea_orm::sea_query::{CaseStatement, Condition, Expr, ExprTrait, Query, SelectStatement};
+use sea_orm::sea_query::{CaseStatement, Condition, Expr, ExprTrait, Func, Query, SelectStatement};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set, Statement, Value as SqlValue,
@@ -401,6 +401,46 @@ pub async fn set_participant_status<C: ConnectionTrait>(
     active.update(db).await.map(|_| ())
 }
 
+/// The occurrences of a series with rows of their own, not the half a split made.
+pub fn occurrences_of(user_id: &str, series_id: &str) -> Condition {
+    Condition::all()
+        .add(calendar_event::Column::ParentEventId.eq(series_id))
+        .add(calendar_event::Column::Recurrence.is_null())
+        .add(calendar_event::Column::UserId.eq(user_id))
+}
+
+/// The attendee's answer to a series on its occurrences with rows of their own; accepting leaves one answered by itself as it was.
+pub async fn answer_occurrences<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    email: &str,
+    series_id: &str,
+    (previous, status): (&str, &str),
+) -> Result<(), sea_orm::DbErr> {
+    let occurrences = occurrences_of(user_id, series_id);
+    let mut answered = Condition::all();
+    if status != "declined" {
+        answered = answered.add(event_participant::Column::Status.eq(previous));
+    }
+    event_participant::Entity::update_many()
+        .col_expr(event_participant::Column::Status, Expr::value(status))
+        .col_expr(
+            event_participant::Column::UpdatedAt,
+            Expr::value(crate::instant::now()),
+        )
+        .filter(event_participant::Column::EventId.in_subquery(ids_where(occurrences)))
+        .filter(event_participant::Column::Role.ne("organizer"))
+        .filter(answered)
+        .filter(
+            Condition::any()
+                .add(event_participant::Column::UserId.eq(user_id))
+                .add(Func::lower(Expr::col(event_participant::Column::Email)).eq(email)),
+        )
+        .exec(db)
+        .await
+        .map(|_| ())
+}
+
 pub async fn delete_reminders<C: ConnectionTrait>(
     db: &C,
     event_ids: Vec<String>,
@@ -736,10 +776,27 @@ pub async fn search<C: ConnectionTrait>(
     Ok((rows, total))
 }
 
-/// The declined copy moves to the hidden staging calendar, forgets its Stalwart copy and keeps no readable text, as the mailed decline does.
+/// An event with the occurrences it holds in rows of their own.
+pub async fn family<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    id: &str,
+) -> Result<Vec<String>, sea_orm::DbErr> {
+    let mut ids: Vec<String> = calendar_event::Entity::find()
+        .select_only()
+        .column(calendar_event::Column::Id)
+        .filter(occurrences_of(user_id, id))
+        .into_tuple()
+        .all(db)
+        .await?;
+    ids.push(id.to_owned());
+    Ok(ids)
+}
+
+/// The declined copies move to the hidden staging calendar, forget their Stalwart copy and keep no readable text.
 pub async fn stage_declined<C: ConnectionTrait>(
     db: &C,
-    id: &str,
+    ids: Vec<String>,
     staging_calendar_id: &str,
     now: time::PrimitiveDateTime,
 ) -> Result<(), sea_orm::DbErr> {
@@ -766,7 +823,7 @@ pub async fn stage_declined<C: ConnectionTrait>(
             Expr::value(None::<String>),
         )
         .col_expr(calendar_event::Column::UpdatedAt, Expr::value(now))
-        .filter(calendar_event::Column::Id.eq(id))
+        .filter(calendar_event::Column::Id.is_in(ids))
         .exec(db)
         .await
         .map(|_| ())

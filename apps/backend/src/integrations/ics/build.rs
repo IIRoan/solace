@@ -142,11 +142,14 @@ fn escape_text(value: &str) -> String {
         .replace(';', "\\;")
 }
 
-fn escape_param(value: &str) -> String {
-    replace_newlines(&value.replace('\\', "\\\\"), " ")
-        .replace('"', "\\\"")
-        .replace(',', "\\,")
-        .replace(';', "\\;")
+/// Parameters know no backslash escapes: a value with a separator is quoted, and holds no quote itself.
+fn quote_param(value: &str) -> String {
+    let plain = replace_newlines(value, " ").replace('"', "'");
+    if plain.contains([',', ';', ':']) {
+        format!("\"{plain}\"")
+    } else {
+        plain
+    }
 }
 
 /// URIs are not TEXT: only line breaks go.
@@ -287,6 +290,10 @@ fn rrule(rule: &RecurrenceRule) -> String {
     if let Some(months) = list(&rule.by_month, 1..=12, &|month| month.to_string()) {
         segments.push(format!("BYMONTH={months}"));
     }
+    let week_start = rule.week_start.and_then(|day| usize::try_from(day).ok());
+    if let Some(code) = week_start.and_then(|day| WEEKDAY_CODES.get(day)) {
+        segments.push(format!("WKST={code}"));
+    }
     segments.join(";")
 }
 
@@ -379,7 +386,7 @@ fn event_lines(
         .find(|p| p.role == Some(ParticipantRole::Organizer) && !js_trim(&p.email).is_empty());
     if let Some(organizer) = organizer {
         let name = trimmed_text(organizer.display_name.as_deref())
-            .map_or_else(String::new, |name| format!(";CN={}", escape_param(&name)));
+            .map_or_else(String::new, |name| format!(";CN={}", quote_param(&name)));
         lines.push(format!(
             "ORGANIZER{name}:mailto:{}",
             sanitize_uri(js_trim(&organizer.email))
@@ -392,7 +399,7 @@ fn event_lines(
         }
         let mut params = Vec::new();
         if let Some(name) = trimmed_text(participant.display_name.as_deref()) {
-            params.push(format!("CN={}", escape_param(&name)));
+            params.push(format!("CN={}", quote_param(&name)));
         }
         match participant.status {
             Some(ParticipantStatus::Accepted) => params.push("PARTSTAT=ACCEPTED".into()),
@@ -476,7 +483,9 @@ pub(super) mod tests {
             by_week_day: None,
             by_month_day: None,
             by_month: None,
+            week_start: None,
             timezone: None,
+            inexact: false,
         });
         let timed = Event {
             recurrence: weekly.clone(),
@@ -520,7 +529,9 @@ pub(super) mod tests {
             by_week_day: None,
             by_month_day: None,
             by_month: None,
+            week_start: None,
             timezone: Some("Europe/Amsterdam".into()),
+            inexact: false,
         };
         vec![
             Event {
@@ -662,7 +673,9 @@ pub(super) mod tests {
                     by_week_day: numbers(&rule["byWeekDay"]),
                     by_month_day: numbers(&rule["byMonthDay"]),
                     by_month: numbers(&rule["byMonth"]),
+                    week_start: rule["weekStart"].as_i64(),
                     timezone: text(&rule["timezone"]),
+                    inexact: false,
                 }),
             created_at: date(&value["createdAt"]),
             updated_at: date(&value["updatedAt"]),

@@ -76,8 +76,14 @@ pub struct RecurrenceRule {
     pub by_month_day: Option<Vec<i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by_month: Option<Vec<i64>>,
+    /// Sunday is 0; absent for a week that starts on Monday.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub week_start: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timezone: Option<String>,
+    /// The file repeats by a part that is lost here, like the 4 in `BYDAY=4TH`.
+    #[serde(skip)]
+    pub inexact: bool,
 }
 
 impl RecurrenceRule {
@@ -86,8 +92,11 @@ impl RecurrenceRule {
         serde_json::to_string(self).unwrap_or_default()
     }
 
-    /// What a feed or invitation stores: parts the frequency ignores are dropped, UNTIL wins over COUNT, and a rule the API refuses leaves one event.
+    /// What a feed or invitation stores: parts the frequency ignores are dropped, UNTIL wins over COUNT, and a rule the API refuses or would repeat on other days leaves one event.
     pub fn stored_json(&self) -> Option<String> {
+        if self.inexact {
+            return None;
+        }
         let uses = |frequencies: &[Frequency]| frequencies.contains(&self.frequency);
         let rule = Self {
             count: self.count.filter(|_| self.until.is_none()),
@@ -182,15 +191,25 @@ pub fn normalize_timezone(timezone: Option<&str>) -> Option<String> {
     Some(mapped.to_owned())
 }
 
+const OVERRIDE_MARK: &str = "::RECURRENCE::";
+
 /// `buildIcsExternalId`: the UID, plus the RECURRENCE-ID instant for an override.
 pub fn external_id(uid: &str, recurrence_id: Option<&str>) -> String {
     let uid = js_trim(uid);
     match recurrence_id {
         Some(recurrence_id) if !uid.is_empty() && !recurrence_id.is_empty() => {
-            format!("{uid}::RECURRENCE::{recurrence_id}")
+            format!("{uid}{OVERRIDE_MARK}{recurrence_id}")
         }
         _ => uid.to_owned(),
     }
+}
+
+/// The UID in an external id, and the RECURRENCE-ID instant when it names an override.
+pub fn split_external_id(id: &str) -> (&str, Option<&str>) {
+    id.split_once(OVERRIDE_MARK)
+        .map_or((id, None), |(uid, recurrence_id)| {
+            (uid, Some(recurrence_id))
+        })
 }
 
 #[cfg(test)]

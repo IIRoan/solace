@@ -3554,24 +3554,6 @@
             }
           }
         }
-      },
-      "delete": {
-        "tags": [
-          "Settings"
-        ],
-        "summary": "Deletes the caller's settings, so the next read starts from the defaults.",
-        "operationId": "resetSettings",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessMessage"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/subscriptions": {
@@ -9472,6 +9454,11 @@
           },
           "until": {
             "type": "string"
+          },
+          "weekStart": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The day a week starts on when a weekly rule skips weeks: 0 is Sunday, and absent means Monday."
           }
         },
         "additionalProperties": false

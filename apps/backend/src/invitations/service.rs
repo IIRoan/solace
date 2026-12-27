@@ -1,14 +1,15 @@
 //! `MailCalendarIngestionService` and `lib/mail-invitation-calendar.ts`: mailed ICS becomes the attendee's copy, staged until answered.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Set, TransactionSession, TransactionTrait};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use solace_api_types::events::{
     ImportInvitationRequest, InvitationDeclined, InvitationEncryptionEntry, InvitationImportStatus,
-    InvitationImportSummary, ParticipantStatus, RsvpStatus,
+    InvitationImportSummary, ParticipantInput, ParticipantStatus, RecurrenceExceptionKind,
+    RsvpStatus,
 };
 
 use super::queries;
@@ -19,12 +20,13 @@ use crate::db::entities::{calendar, calendar_event, event_participant, user_sett
 use crate::entity_metadata::is_mail_invitation_staging_calendar;
 use crate::error::AppError;
 use crate::events::encryption::{BOUND_EVENT_CONTENT_VERSION, require_bound_content};
-use crate::events::{participants, queries as events};
+use crate::events::{participants, queries as events, rsvp};
 use crate::http::schemas::is_client_entity_id;
 use crate::http::zod::js_trim;
 use crate::instant;
 use crate::integrations::ics::parse::{self, ParsedEvent};
-use crate::integrations::ics::{ParticipantRole, RecurrenceRule, array_index};
+use crate::integrations::ics::{ParticipantRole, RecurrenceRule, array_index, normalize_email};
+use crate::recurring::queries as recurring;
 use crate::settings::queries as settings;
 use crate::state::AppState;
 use crate::subscriptions::service::{
@@ -162,7 +164,40 @@ pub async fn import_ics(
         calendar_id: request.calendar_id.map(|id| id.0),
         encryption: index_encryption(encryption),
     };
-    ingest(state, &user.id, 1, vec![source], options).await
+    let (summary, answered) = ingest(state, &user.id, 1, vec![source], options).await?;
+    if let (Some(event), Some(status)) = (answered, status) {
+        reply(state, user, &event, status).await;
+    }
+    Ok(summary)
+}
+
+/// Tells the organizer named in a mailed invitation of the answer to it.
+async fn reply(state: &AppState, user: &RouteUser, event: &ParsedEvent, status: RsvpStatus) {
+    let organizer = event
+        .participants
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .find(|p| p.role == Some(ParticipantRole::Organizer));
+    let (Some(organizer), Some(email)) = (organizer, own_email(user)) else {
+        return;
+    };
+    rsvp_reply::send(
+        state,
+        &Reply {
+            organizer_email: &organizer.email,
+            attendee_email: &email,
+            attendee_display_name: None,
+            title: &event.title,
+            external_id: &event.uid,
+            start: event.start,
+            end: event.end,
+            all_day: event.all_day,
+            timezone: event.timezone.as_deref(),
+            status,
+        },
+    )
+    .await;
 }
 
 /// `ingestFromEmails`: background mail sync stages every ICS part it finds and sends no scheduling mail.
@@ -185,7 +220,8 @@ pub async fn ingest_from_emails(
     }
     // A receipt and a client sync on different replicas can both try to create the same staging copy.
     let _lock = crate::mail::queries::acquire_provisioning_lock(state, user_id).await?;
-    ingest(state, user_id, emails.len(), sources, Ingest::default()).await
+    let (summary, _) = ingest(state, user_id, emails.len(), sources, Ingest::default()).await?;
+    Ok(summary)
 }
 
 /// Entries by trimmed UID, without blank ones.
@@ -283,17 +319,18 @@ fn own_email(user: &RouteUser) -> Option<String> {
     Some(js_trim(&user.email).to_lowercase()).filter(|email| !email.is_empty())
 }
 
-/// `ingestPayloadSources`: parse errors and per-file failures land in the summary, not in the response status.
+/// `ingestPayloadSources`: parse errors and per-file failures land in the summary, not in the response status. Returns the event whose answer was stored, too.
 async fn ingest(
     state: &AppState,
     user_id: &str,
     messages_scanned: usize,
     sources: Vec<Source>,
     options: Ingest,
-) -> Result<InvitationImportSummary, AppError> {
+) -> Result<(InvitationImportSummary, Option<ParsedEvent>), AppError> {
     let mut summary = summary(messages_scanned, sources.len());
+    let mut answered = None;
     if sources.is_empty() {
-        return Ok(summary);
+        return Ok((summary, answered));
     }
     let settings = settings::find(&state.db, user_id).await?;
     let timezone = timezone_of(settings.as_ref());
@@ -313,7 +350,7 @@ async fn ingest(
         summary
             .errors
             .push("No writable calendar is available for ICS mail imports.".into());
-        return Ok(summary);
+        return Ok((summary, answered));
     };
     // Only the hidden staging calendar holds server-readable copies; other calendars take client-sealed ones.
     let needs_seal = !is_mail_invitation_staging_calendar(
@@ -372,7 +409,11 @@ async fn ingest(
         let outcome = if parsed.method == "CANCEL" {
             cancel(state, user_id, &parsed.events).await.map(|n| (0, n))
         } else {
-            upsert(state, user_id, &place, &parsed.events, &options).await
+            let stored = upsert(state, user_id, &place, &parsed.events, &options).await;
+            if stored.is_ok() && expects_reply(&parsed, options.attendee_email.as_deref()) {
+                answered = parsed.events.into_iter().next();
+            }
+            stored
         };
         match outcome {
             Ok((created, updated)) => {
@@ -395,7 +436,18 @@ async fn ingest(
             "Imported calendar changes from mail"
         );
     }
-    Ok(summary)
+    Ok((summary, answered))
+}
+
+/// Nobody waits for an answer to an event that was only published, unless it names the reader as a guest.
+fn expects_reply(file: &parse::ParseResult, email: Option<&str>) -> bool {
+    file.method == "REQUEST"
+        || file.events.first().is_some_and(|event| {
+            event.participants.iter().flatten().any(|guest| {
+                guest.role != Some(ParticipantRole::Organizer)
+                    && Some(normalize_email(&guest.email).as_str()) == email
+            })
+        })
 }
 
 /// Validation messages are user-safe; anything else would leak database internals.
@@ -406,26 +458,74 @@ fn import_error_message(error: &AppError) -> String {
     }
 }
 
+/// The UIDs a file names, and those of the series its overrides belong to.
+fn named_uids(parsed: &[ParsedEvent]) -> Vec<String> {
+    parsed
+        .iter()
+        .flat_map(|event| [event.uid.clone(), event.source_uid.clone()])
+        .collect()
+}
+
+/// Whether the reader made this event: a mail that names its UID never changes it.
+fn is_own(
+    user_id: &str,
+    event: &calendar_event::Model,
+    people: &[event_participant::Model],
+) -> bool {
+    match people.iter().find(|row| row.role == "organizer") {
+        Some(organizer) => organizer.user_id.as_deref() == Some(user_id),
+        None => people.is_empty() && event.invitation_sequence.is_none(),
+    }
+}
+
 async fn cancel(state: &AppState, user_id: &str, parsed: &[ParsedEvent]) -> Result<u64, AppError> {
-    let uids: Vec<String> = parsed.iter().map(|event| event.uid.clone()).collect();
+    let uids = named_uids(parsed);
     let transaction = state.db.begin().await?;
     queries::lock_copies(&transaction, user_id, uids.clone()).await?;
+    let copies = queries::copies(&transaction, user_id, uids).await?;
+    let ids = copies.iter().map(|copy| copy.id.clone()).collect();
+    let people = events::participants_by_event(&transaction, ids).await?;
+    let copies = rows_by_uid(copies);
+    let mut seen = HashSet::new();
     let mut cancelled = 0;
-    for copy in queries::copies(&transaction, user_id, uids).await? {
-        let named = parsed
-            .iter()
-            .find(|event| copy.external_id.as_ref() == Some(&event.uid));
+    for event in parsed {
+        // A date without a copy of its own is left out of its series.
+        let (copy, date) = match (copies.get(&event.uid), event.occurrence) {
+            (Some(copy), _) => (copy, None),
+            (None, Some(date)) => match copies.get(&event.source_uid) {
+                Some(series) if series.recurrence.is_some() => (series, Some(date)),
+                // Stored without a rule Solace cannot repeat by, it is only its first date.
+                Some(first) if first.start == date => (first, None),
+                _ => continue,
+            },
+            (None, None) => continue,
+        };
+        let guests = people.get(&copy.id).map_or(&[][..], Vec::as_slice);
+        if !seen.insert(&event.uid) || is_own(user_id, copy, guests) {
+            continue;
+        }
         // The organizer invited again after this cancellation.
-        let Some(event) = named.filter(|event| version_order(&copy, event) != Some(Ordering::Less))
-        else {
+        if version_order(copy, event) == Some(Ordering::Less) {
             tracing::info!(event_id = %copy.id, "Skipped a cancellation older than its copy");
             continue;
-        };
-        let mut row: calendar_event::ActiveModel = copy.into();
-        row.is_cancelled = Set(true);
-        row.synced_at = Set(Some(instant::now()));
-        apply_version(&mut row, event);
-        events::update(&transaction, row).await?;
+        }
+        if let Some(date) = date {
+            if recurring::exception(&transaction, &copy.id, date)
+                .await?
+                .is_some()
+            {
+                continue;
+            }
+            let kind = RecurrenceExceptionKind::Deleted;
+            recurring::insert_exception(&transaction, &copy.id, date, kind, None).await?;
+        } else {
+            queries::cancel_occurrences(&transaction, user_id, &copy.id).await?;
+            let mut row: calendar_event::ActiveModel = copy.clone().into();
+            row.is_cancelled = Set(true);
+            row.synced_at = Set(Some(instant::now()));
+            apply_version(&mut row, event);
+            events::update(&transaction, row).await?;
+        }
         cancelled += 1;
     }
     transaction.commit().await?;
@@ -465,7 +565,7 @@ struct LocalData {
     recurrence: Option<String>,
     timezone: String,
     synced_at: time::PrimitiveDateTime,
-    /// Absent when the stored copy is already encrypted.
+    /// Absent when the stored copy is already encrypted and the mail brought no ciphertext for it.
     content: Option<(String, Option<String>, Option<String>)>,
     sealed: Option<Sealed>,
 }
@@ -492,11 +592,10 @@ fn local_data(
         )),
         sealed: None,
     };
-    if existing_state == Some("encrypted") {
-        data.content = None;
-        return data;
-    }
     let Some(entry) = encryption.filter(|e| !js_trim(&e.encrypted_content).is_empty()) else {
+        if existing_state == Some("encrypted") {
+            data.content = None;
+        }
         return data;
     };
     data.content = Some((String::new(), None, None));
@@ -557,11 +656,11 @@ impl LocalData {
     }
 }
 
-/// `isUserDeclinedOnEvent`: the user's own attendee row says declined.
-fn user_declined(user_id: &str, rows: &[event_participant::Model]) -> bool {
+/// The answer on the user's own attendee row.
+fn own_status<'a>(user_id: &str, rows: &'a [event_participant::Model]) -> &'a str {
     rows.iter()
         .find(|row| row.user_id.as_deref() == Some(user_id) && row.role != "organizer")
-        .is_some_and(|row| row.status == "declined")
+        .map_or("pending", |row| row.status.as_str())
 }
 
 /// Whether the organizer changed or revived the event the copy holds, whose sealed text cannot be compared.
@@ -639,14 +738,19 @@ async fn upsert(
             }
         }
     }
-    let uids = parsed_events
-        .iter()
-        .flat_map(|event| [event.uid.clone(), event.source_uid.clone()])
-        .collect();
-    let copies = queries::copies(&transaction, user_id, uids).await?;
-    link_series(&transaction, &rows_by_uid(copies), parsed_events).await?;
+    link_copies(&transaction, user_id, parsed_events).await?;
     transaction.commit().await?;
     Ok((created, updated))
+}
+
+/// Hangs the overrides a file names under their series.
+async fn link_copies(
+    db: &DatabaseTransaction,
+    user_id: &str,
+    parsed: &[ParsedEvent],
+) -> Result<(), AppError> {
+    let copies = queries::copies(db, user_id, named_uids(parsed)).await?;
+    link_series(db, &rows_by_uid(copies), parsed).await
 }
 
 /// A copy of an invitation the account does not have yet.
@@ -684,6 +788,9 @@ async fn change_copy(
     (existing, people): (&calendar_event::Model, &[event_participant::Model]),
     options: &Ingest,
 ) -> Result<bool, AppError> {
+    if is_own(user_id, existing, people) {
+        return Ok(false);
+    }
     let order = version_order(existing, parsed);
     if order == Some(Ordering::Less) {
         tracing::info!(event_id = %existing.id, "Skipped an invitation mail older than its copy");
@@ -699,24 +806,35 @@ async fn change_copy(
     }
     // Opening the mail again never undoes an answer; only a change by the organizer asks for a new one.
     let answered = existing.calendar_id != target.calendar.id && !changed_since(existing, parsed);
-    if options.status.is_none() && (answered || user_declined(user_id, people)) {
+    if options.status.is_none() && (answered || own_status(user_id, people) == "declined") {
         return Ok(false);
     }
     // Content bound to another row id would not open on this copy, so the copy stays readable for the sweep.
+    // A sealed copy takes the text of the mail that is answered or newer than it, not of one opened again.
+    let takes_text = existing.encryption_state != "encrypted"
+        || options.status.is_some()
+        || order == Some(Ordering::Greater);
     let encryption = options
         .encryption
         .get(&parsed.uid)
-        .filter(|entry| entry.event_id.0 == existing.id);
+        .filter(|entry| takes_text && entry.event_id.0 == existing.id);
     let participants_changed =
         parse::participants_differ(&stored_participants(people), parsed.participants.as_deref());
     let data = local_data(parsed, encryption, Some(&existing.encryption_state));
-    let apply_encryption = encryption.is_some() && existing.encryption_state != "encrypted";
+    let apply_encryption = encryption.is_some();
     let revived = existing.is_cancelled && order == Some(Ordering::Greater);
     let event_changed = revived || parse::is_modified(&subscriptions::stored(existing), parsed);
     let should_update = event_changed
         || existing.calendar_id != target.calendar.id
         || options.status.is_some()
         || apply_encryption;
+    if let Some(status) = options.status {
+        let answer = (own_status(user_id, people), status.as_str());
+        let email = options.attendee_email.as_deref().unwrap_or_default();
+        let ids = vec![existing.id.clone()];
+        events::move_occurrences(db, user_id, ids, &target.calendar.id).await?;
+        events::answer_occurrences(db, user_id, email, &existing.id, answer).await?;
+    }
     if should_update {
         let remote_id = existing.stalwart_event_id.clone();
         let mut row: calendar_event::ActiveModel = existing.clone().into();
@@ -759,37 +877,10 @@ pub async fn decline_ics(
     let Some(event) = parsed.events.first() else {
         return Ok(declined);
     };
-    let email = own_email(user);
     let transaction = state.db.begin().await?;
-    record_declined_tombstone(&transaction, &user.id, event, email.as_deref()).await?;
+    record_declined_tombstone(&transaction, &user.id, event, own_email(user).as_deref()).await?;
     transaction.commit().await?;
-    if let Some(email) = email.as_deref() {
-        let organizer = event
-            .participants
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .find(|p| p.role == Some(ParticipantRole::Organizer))
-            .filter(|p| !p.email.is_empty());
-        if let Some(organizer) = organizer {
-            rsvp_reply::send(
-                state,
-                &Reply {
-                    organizer_email: &organizer.email,
-                    attendee_email: email,
-                    attendee_display_name: None,
-                    title: &event.title,
-                    uid: &event.uid,
-                    start: event.start,
-                    end: event.end,
-                    all_day: event.all_day,
-                    timezone: event.timezone.as_deref(),
-                    status: RsvpStatus::Declined,
-                },
-            )
-            .await;
-        }
-    }
+    reply(state, user, event, RsvpStatus::Declined).await;
     Ok(declined)
 }
 
@@ -800,29 +891,38 @@ async fn record_declined_tombstone(
     parsed: &ParsedEvent,
     email: Option<&str>,
 ) -> Result<(), AppError> {
-    queries::lock_copies(db, user_id, vec![parsed.uid.clone()]).await?;
-    let staging = resolve_invitation_staging_calendar(db, user_id).await?;
+    queries::lock_copies(db, user_id, named_uids(std::slice::from_ref(parsed))).await?;
     let mut inputs = participant_inputs(parsed.participants.as_deref());
-    for input in &mut inputs {
-        if email == Some(js_trim(&input.email).to_lowercase().as_str()) {
-            input.status = Some(ParticipantStatus::Declined);
-        }
+    let named = |input: &&mut ParticipantInput| {
+        email == Some(js_trim(&input.email).to_lowercase().as_str())
+    };
+    if let Some(input) = inputs.iter_mut().find(named) {
+        input.status = Some(ParticipantStatus::Declined);
+    } else if let Some(email) = email {
+        // Invited through a list: without a row of the reader's own the copy would still show.
+        inputs.push(ParticipantInput {
+            email: email.to_owned(),
+            display_name: None,
+            role: Some(ParticipantRole::Attendee),
+            status: Some(ParticipantStatus::Declined),
+        });
     }
     // A tombstone only blocks re-importing the invitation, so the declined event's text is not kept.
     let event_id = match events::by_external_id(db, user_id, &parsed.uid).await? {
         Some(existing) => {
-            let id = existing.id.clone();
-            let mut row: calendar_event::ActiveModel = existing.into();
-            row.calendar_id = Set(staging.id);
-            row.stalwart_event_id = Set(None);
-            row.stalwart_synced_at = Set(None);
-            row.title = Set(String::new());
-            row.description = Set(None);
-            row.location = Set(None);
-            events::update(db, row).await?;
-            id
+            let people = events::participants_by_event(db, vec![existing.id.clone()]).await?;
+            let people = people.get(&existing.id).map_or(&[][..], Vec::as_slice);
+            if is_own(user_id, &existing, people) {
+                return Ok(());
+            }
+            let answer = ("", ParticipantStatus::Declined.as_str());
+            let own = email.unwrap_or_default();
+            events::answer_occurrences(db, user_id, own, &existing.id, answer).await?;
+            rsvp::hide_declined(db, user_id, &existing.id).await?;
+            existing.id
         }
         None => {
+            let staging = resolve_invitation_staging_calendar(db, user_id).await?;
             let mut data = local_data(parsed, None, None);
             data.content = Some((String::new(), None, None));
             events::insert(db, data.new_row(parsed, user_id, &staging.id))
@@ -831,7 +931,7 @@ async fn record_declined_tombstone(
         }
     };
     participants::sync(db, &event_id, &inputs, None).await?;
-    Ok(())
+    link_copies(db, user_id, std::slice::from_ref(parsed)).await
 }
 
 #[cfg(test)]

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@jest/globals";
 import { parseIcsImport } from "../ics-import";
-import { describeMailInviteTime, extractMailCalendarInvite, parseMailCalendarInviteFromIcs } from "../mail-calendar-invite";
+import {
+  describeMailInviteTime,
+  extractMailCalendarInvite,
+  parseMailCalendarInviteFromIcs,
+  parseMailCalendarInvitesFromIcs,
+} from "../mail-calendar-invite";
 
 const NOW = new Date("2026-12-03T10:00:00.000Z");
 const ZONE = "Europe/Amsterdam";
@@ -141,5 +146,22 @@ describe("extractMailCalendarInvite", () => {
   it("takes text pasted in a mail for no invitation", () => {
     const message = { id: "m", bodyValues: { text: { value: `Look at this:\n${ics}` } } };
     expect(extractMailCalendarInvite({ message, attachments: [{ name: "notes.txt", type: "text/plain", content: ics }] })).toBeNull();
+  });
+});
+
+describe("an invitation to one date of a series", () => {
+  it.each([
+    ["a UTC time", "RECURRENCE-ID:20261210T140000Z", "2026-12-10T14:00:00.000Z"],
+    ["a wall time in a zone", "RECURRENCE-ID;TZID=America/New_York:20261210T090000", "2026-12-10T14:00:00.000Z"],
+    ["a day", "RECURRENCE-ID;VALUE=DATE:20261210", "2026-12-10T00:00:00.000Z"],
+  ])("is filed under the date it names as %s", (_name, date, instant) => {
+    expect(invite(date, "DTSTART:20261211T090000Z").uid).toBe(`a@example.com::RECURRENCE::${instant}`);
+  });
+
+  it("is about the series when the file holds that too, whatever comes first", () => {
+    const event = (...lines: string[]) => ["BEGIN:VEVENT", "UID:a@example.com", ...lines, "END:VEVENT"];
+    const file = ["BEGIN:VCALENDAR", ...event("RECURRENCE-ID:20261210T140000Z", "SUMMARY:Moved"), ...event("RRULE:FREQ=WEEKLY", "SUMMARY:Weekly"), "END:VCALENDAR"].join("\r\n");
+    expect(parseMailCalendarInviteFromIcs(file)).toMatchObject({ uid: "a@example.com", title: "Weekly" });
+    expect(parseMailCalendarInvitesFromIcs(file).map(({ title }) => title)).toEqual(["Moved", "Weekly"]);
   });
 });

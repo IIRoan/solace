@@ -7,7 +7,7 @@ const rebuilding = new WeakMap<SessionDataScope, ReturnType<typeof loadEventSear
 
 export async function loadIndexCorpus(accountId: string, signal?: AbortSignal) {
   const scope = captureSessionDataScope(accountId);
-  const pending = loadEventSearchCorpus(calendarApiService, {}, signal);
+  const pending = loadEventSearchCorpus(calendarApiService, { includeExceptions: true }, signal);
   if (!scope || signal) return pending;
   rebuilding.set(scope, pending);
   try {
@@ -20,5 +20,5 @@ export async function loadIndexCorpus(accountId: string, signal?: AbortSignal) {
 export function loadPaletteCorpus(signal: AbortSignal) {
   const scope = captureSessionDataScope();
   const pending = scope && rebuilding.get(scope);
-  return pending ?? loadEventSearchCorpus(calendarApiService, {}, signal);
+  return pending ?? loadEventSearchCorpus(calendarApiService, { includeExceptions: true }, signal);
 }

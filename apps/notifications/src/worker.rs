@@ -252,7 +252,7 @@ impl Worker {
             return self.skip(job, "email sending is not configured").await;
         };
         let event_id = job.event_id();
-        let reminder = jobs::load_reminder(&self.db, event_id, &job.user_id).await?;
+        let reminder = jobs::load_reminder(&self.db, job).await?;
         if reminder.user_email.is_empty() {
             return Err(Undelivered::Failed("user email is required".into()));
         }
@@ -337,7 +337,7 @@ impl Worker {
                 if event_id.is_empty() || test {
                     apns::event_reminder(event_id, "", "", now)
                 } else {
-                    let reminder = jobs::load_reminder(&self.db, event_id, &job.user_id).await?;
+                    let reminder = jobs::load_reminder(&self.db, job).await?;
                     let minutes = job.minutes_before();
                     let start = reminder.start.as_second();
                     // The extension would show an all-day event's midnight, and "Starting now" for a zero lead however late.
