@@ -22,6 +22,7 @@ import {
   type EventColor,
 } from "@workspace/ui/components/calendar";
 import { EventCalendarToolbar } from "@workspace/ui/components/calendar/event-calendar-toolbar";
+import { useIsMobile } from "@workspace/ui/hooks/use-mobile";
 import { slideFadeIn } from "@workspace/ui/lib/motion";
 import { SolaceTheme } from "@workspace/ui/solace";
 import { MailMailboxHeader } from "@/components/mail/mail-mailbox-header";
@@ -30,7 +31,11 @@ import type {
   MessageListRowInteraction,
   MessageListRowPresentation,
 } from "@/components/mail/message-list/message-list-types";
-import type { MessageListThreadRow } from "@/components/mail/message-list/message-list-utils";
+import {
+  MOBILE_ROW_HEIGHT,
+  ROW_HEIGHT,
+  type MessageListThreadRow,
+} from "@/components/mail/message-list/message-list-utils";
 import type { JmapEmailMessage } from "@/lib/mail/types";
 
 const WEEK_START_DAY = 1;
@@ -149,6 +154,7 @@ function buildInboxRows(now: Date): MessageListThreadRow[] {
 export function AppPreview() {
   const [now] = useState(() => new Date());
   const rootRef = useRef<HTMLDivElement>(null);
+  const isMobile = useIsMobile();
   const timezone = resolveTimezone(getDeviceTimezone());
   const rows = buildInboxRows(now);
   const presentation: MessageListRowPresentation = {
@@ -184,7 +190,7 @@ export function AppPreview() {
       className="flex flex-col gap-3 sm:grid sm:grid-cols-[56fr_8fr_36fr] sm:items-start sm:gap-0"
     >
       <div
-        className="isolate overflow-hidden rounded-xl bg-background shadow-md ring-1 ring-border sm:col-span-2 sm:col-start-1 sm:row-start-1"
+        className="isolate overflow-hidden rounded-xl bg-background shadow-md ring-1 ring-border [--calendar-hours-width:46px] sm:col-span-2 sm:col-start-1 sm:row-start-1 sm:[--calendar-hours-width:62px]"
         style={CALENDAR_STYLE}
       >
         <div className="max-sm:hidden">
@@ -240,6 +246,7 @@ export function AppPreview() {
               primaryIds={new Set(row.messageIds)}
               interaction={MAIL_INTERACTION}
               presentation={presentation}
+              height={isMobile ? MOBILE_ROW_HEIGHT : ROW_HEIGHT}
             />
           </div>
         ))}

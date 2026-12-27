@@ -23,6 +23,20 @@ export function createPendingComposeAttachment(input: {
   };
 }
 
+const FORWARDED_ID = "forwarded:";
+
+/** A file of the mail being forwarded, which stays with the original when compose closes. */
+export function createForwardedAttachment(
+  input: Parameters<typeof createPendingComposeAttachment>[0],
+): PendingComposeAttachment {
+  const attachment = createPendingComposeAttachment(input);
+  return { ...attachment, id: `${FORWARDED_ID}${attachment.id}` };
+}
+
+export function isForwardedAttachment({ id }: Pick<PendingComposeAttachment, "id">): boolean {
+  return id.startsWith(FORWARDED_ID);
+}
+
 export function formatAttachmentSize(bytes: number): string {
   if (bytes < 1024) {
     return `${bytes} B`;

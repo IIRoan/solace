@@ -32,8 +32,8 @@ use crate::events::queries as events_queries;
 use crate::events::recurrence::in_zone;
 use crate::events::service::assert_recurrence;
 use crate::instant;
-use crate::integrations::ics::Participant;
 use crate::integrations::ics::parse::{self, ParsedEvent, StoredEvent, StoredParticipant};
+use crate::integrations::ics::{Participant, split_external_id};
 use crate::integrations::safe_fetch::{
     BROWSER_USER_AGENT, SafeFetchError, SafeRequest, SafeResponse,
 };
@@ -47,6 +47,8 @@ const DEFAULT_COLOR: &str = "#6366f1";
 /// Holiday feeds change rarely, so they poll weekly.
 const HOLIDAY_SYNC_INTERVAL_MINUTES: i32 = 10080;
 const SYNC_INTERVAL_MINUTES: i32 = 15;
+/// Marks the validators this reader stored; raise it when unchanged feeds have to be read again.
+const READER: &str = "2:";
 const NOT_FOUND: &str = "Subscription not found";
 const CALENDAR_NOT_FOUND: &str = "Calendar not found or not owned by user";
 
@@ -85,6 +87,11 @@ fn fetch_error_message(error: SafeFetchError) -> String {
         ),
         SafeFetchError::RequestFailed => "Could not connect to the calendar server".into(),
     }
+}
+
+/// A stored validator, unless an older reader left it.
+fn current(stored: Option<&str>) -> Option<&str> {
+    stored?.strip_prefix(READER)
 }
 
 /// The browser-like request feeds get, conditional when the last full fetch left validators.
@@ -202,8 +209,8 @@ fn dto(feed: calendar_subscription::Model, calendar: calendar::Model) -> Calenda
         last_sync_at: feed.last_sync_at.map(instant::iso),
         last_sync_status: SyncStatus::parse(&feed.last_sync_status).unwrap_or(SyncStatus::Pending),
         last_error_message: feed.last_error_message,
-        etag: feed.etag,
-        last_modified: feed.last_modified,
+        etag: current(feed.etag.as_deref()).map(str::to_owned),
+        last_modified: current(feed.last_modified.as_deref()).map(str::to_owned),
         user_id: feed.user_id.into(),
         calendar_id: feed.calendar_id.into(),
         created_at: instant::iso(feed.created_at),
@@ -332,22 +339,33 @@ async fn snapshot(
     response: SafeResponse,
 ) -> Result<Snapshot, AppError> {
     let timezone = queries::user_timezone(&state.db, user_id).await?;
-    let mut parsed = parse::subscription(text(response.body), timezone).await?;
+    let parsed = parse::subscription(text(response.body), timezone).await?;
     if !parsed.calendar || (parsed.events.is_empty() && !parsed.unreadable.is_empty()) {
         return Err(AppError::field("The calendar feed is invalid", "url"));
     }
-    for event in &mut parsed.events {
+    let (cancelled, mut events): (Vec<_>, Vec<_>) =
+        parsed.events.into_iter().partition(|event| event.cancelled);
+    let mut left_out: HashMap<String, Vec<_>> = HashMap::new();
+    for event in cancelled {
+        left_out
+            .entry(event.source_uid)
+            .or_default()
+            .extend(event.occurrence);
+    }
+    for event in &mut events {
+        // A cancelled date leaves its series.
+        event
+            .excluded_dates
+            .extend(left_out.remove(&event.uid).unwrap_or_default());
         if let Some(people) = &mut event.participants {
             people.truncate(crate::http::schemas::MAX_EVENT_PARTICIPANTS);
         }
     }
+    let validator = |name| header(&response.headers, name).map(|value| format!("{READER}{value}"));
     Ok(Snapshot {
-        events: parsed.events,
+        events,
         unreadable: parsed.unreadable,
-        validators: (
-            header(&response.headers, ETAG),
-            header(&response.headers, LAST_MODIFIED),
-        ),
+        validators: (validator(ETAG), validator(LAST_MODIFIED)),
     })
 }
 
@@ -449,7 +467,10 @@ async fn mirror(
     feed: &calendar_subscription::Model,
     url: &str,
 ) -> Result<SubscriptionSyncResult, AppError> {
-    let request = feed_request(feed.etag.as_deref(), feed.last_modified.as_deref());
+    let request = feed_request(
+        current(feed.etag.as_deref()),
+        current(feed.last_modified.as_deref()),
+    );
     let response = fetch(state, url, &request).await?;
     let status = response.status;
     if status == StatusCode::NOT_MODIFIED {
@@ -579,7 +600,7 @@ async fn reconcile<C: ConnectionTrait>(
     }
     // An override's unreadable RECURRENCE-ID leaves only its UID, so that keeps the whole series; without a UID it could be any event.
     let unreadable = |uid: &str| {
-        let source = uid.split("::RECURRENCE::").next().unwrap_or(uid);
+        let (source, _) = split_external_id(uid);
         [None, Some(uid.to_owned()), Some(source.to_owned())]
             .iter()
             .any(|lost| fetched.unreadable.contains(lost))
@@ -1123,7 +1144,7 @@ mod tests {
         );
         assert_eq!(
             fixture.feed_state(&feed.id).await,
-            ("success".to_owned(), None, Some("\"v1\"".to_owned()))
+            ("success".to_owned(), None, Some("2:\"v1\"".to_owned()))
         );
         let again = sync_feed(&fixture.state, &feed, &url).await.unwrap();
         assert_eq!(

@@ -149,9 +149,100 @@ END:VEVENT`),
     );
     expect(result.errors).toEqual([
       "Event 1 has invalid dates, participants, or an unsupported recurrence rule.",
-      "Event 2 has invalid dates, participants, or an unsupported recurrence rule.",
     ]);
-    expect(result.events.map((event) => event.sourceUid)).toEqual(["biweekly"]);
+    expect(result.events.map((event) => event.sourceUid)).toEqual(["count-and-until", "biweekly"]);
+    // UNTIL wins over COUNT, as it does in a feed.
+    expect(JSON.parse(result.events[0]?.recurrence ?? "{}")).toEqual({
+      frequency: "daily",
+      interval: 1,
+      until: "2026-06-10T09:00:00.000Z",
+      timezone: "UTC",
+    });
+  });
+
+  const event = (uid: string, ...lines: string[]) =>
+    ["BEGIN:VEVENT", `UID:${uid}`, "SUMMARY:Planned", ...lines, "END:VEVENT"].join("\r\n");
+  const rule = (result: ReturnType<typeof parseIcsImport>) => JSON.parse(result.events[0]?.recurrence ?? "{}");
+
+  it("reads a file with a byte-order mark, a line that holds no property and two calendars", () => {
+    const calendar = (zone: string, uid: string) =>
+      `BEGIN:VCALENDAR\r\nX-WR-TIMEZONE:${zone}\r\nno property\r\n${event(uid, "DTSTART:20260715T090000", "DESCRIPTION;X-LONG=a", " b:Folded before its value")}\r\nEND:VCALENDAR\r\n`;
+    const result = parseIcsImport(`\uFEFF${calendar("Asia/Tokyo", "a")}${calendar("Europe/Amsterdam", "b")}`, "UTC");
+    expect(result.errors).toEqual([]);
+    expect(result.eventsTotal).toBe(2);
+    expect(result.events.map(({ start, description }) => [start, description])).toEqual([
+      ["2026-07-15T00:00:00.000Z", "Folded before its value"],
+      ["2026-07-15T07:00:00.000Z", "Folded before its value"],
+    ]);
+  });
+
+  it("leaves out only a guest without a mail address", () => {
+    const result = parseIcsImport(
+      wrap(event("guests", "DTSTART:20260601T090000Z", "ORGANIZER:invalid:nomail", "ATTENDEE:urn:uuid:1", `ATTENDEE;CN=${"a".repeat(130)}:mailto:guest@example.com`)),
+      "UTC",
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.events[0]?.attendees?.map(({ email, displayName }) => [email, displayName?.length])).toEqual([["guest@example.com", 120]]);
+  });
+
+  it("gives an event that ends as it starts an hour, or its one day", () => {
+    const result = parseIcsImport(
+      wrap([
+        event("timed", "DTSTART:20260601T090000Z", "DTEND:20260601T090000Z"),
+        event("all-day", "DTSTART;VALUE=DATE:20260601", "DTEND;VALUE=DATE:20260601"),
+      ].join("\r\n")),
+      "UTC",
+    );
+    expect(result.errors).toEqual([]);
+    expect(result.events.map(({ end }) => end)).toEqual(["2026-06-01T10:00:00.000Z", "2026-06-01T23:59:59.999Z"]);
+  });
+
+  it("repeats a timed event through the end of the day its rule ends on", () => {
+    const result = parseIcsImport(
+      wrap(event("until", "DTSTART;TZID=Europe/Amsterdam:20260601T090000", "RRULE:FREQ=DAILY;UNTIL=20260603")),
+      "UTC",
+    );
+    expect(rule(result).until).toBe("2026-06-03T21:59:59.000Z");
+  });
+
+  it("keeps the day weeks start on only where it moves a date", () => {
+    const weekStart = (text: string) => rule(parseIcsImport(wrap(event("weeks", "DTSTART:20260106T090000Z", `RRULE:${text}`)), "UTC")).weekStart;
+    expect(weekStart("FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=SU,TU")).toBe(0);
+    expect(weekStart("FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=MO,TU")).toBeUndefined();
+    expect(weekStart("FREQ=WEEKLY;WKST=SU;BYDAY=SU,TU")).toBeUndefined();
+  });
+
+  it("leaves out cancelled events, and a cancelled date out of its series", () => {
+    const result = parseIcsImport(
+      wrap([
+        event("series", "DTSTART:20260601T090000Z", "RRULE:FREQ=WEEKLY", "EXDATE:20260615T090000Z"),
+        event("series", "RECURRENCE-ID:20260608T090000Z", "DTSTART:20260608T110000Z", "STATUS:CANCELLED"),
+        event("gone", "DTSTART:20260601T090000Z", "STATUS:CANCELLED"),
+      ].join("\r\n")),
+      "UTC",
+    );
+    expect(result.eventsTotal).toBe(1);
+    expect(result.events.map(({ sourceUid, excludedDates }) => [sourceUid, excludedDates])).toEqual([
+      ["series", ["2026-06-15T09:00:00.000Z", "2026-06-08T09:00:00.000Z"]],
+    ]);
+  });
+
+  it("reads back the guests and week start of our own export", () => {
+    const people = [
+      { email: "team@example.com", displayName: "Team: Support", role: "organizer" as const },
+      { email: "guest@example.com", displayName: 'A; "B", C', role: "attendee" as const, status: "accepted" as const },
+    ];
+    const recurrence = { frequency: "weekly" as const, interval: 2, byWeekDay: [0, 2], weekStart: 0 };
+    const exported = buildIcsCalendar({
+      calendar: { name: "Work" },
+      events: [{ uid: "guests", title: "Sync", start: new Date("2026-01-06T09:00:00.000Z"), end: new Date("2026-01-06T10:00:00.000Z"), participants: people, recurrence }],
+    });
+    const result = parseIcsImport(exported, "UTC");
+    expect(result.events[0]?.attendees).toEqual([
+      { ...people[0], status: "accepted" },
+      { ...people[1], displayName: "A; 'B', C" },
+    ]);
+    expect(rule(result)).toMatchObject(recurrence);
   });
 
   it("reads floating times in the calendar's zone, else the user's, never a VTIMEZONE's", () => {

@@ -2,7 +2,8 @@ export function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function bytesToBase64(bytes: Uint8Array): string {
+/** One character per byte, so offsets in the text are offsets in the bytes. */
+export function bytesToBinaryText(bytes: Uint8Array): string {
   let binary = "";
   const chunkSize = 0x8000;
 
@@ -12,7 +13,11 @@ export function bytesToBase64(bytes: Uint8Array): string {
     );
   }
 
-  return btoa(binary);
+  return binary;
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  return btoa(bytesToBinaryText(bytes));
 }
 
 export function bytesToBase64Url(bytes: Uint8Array): string {

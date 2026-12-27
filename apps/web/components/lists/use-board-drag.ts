@@ -146,12 +146,16 @@ export function useBoardDrag(ideas: ListIdea[], kind: string | null, sections: r
   const onDragMove = ({ over, delta }: DragMoveEvent) => {
     const board = boardRef.current;
     const start = pickedAt.current;
-    if (!move || !board || !start || !home.current || !isStage(over?.id)) return;
-    const stage = over.id;
-    const index = slotIndex(board, stage, move.id, { x: start.x + delta.x, y: start.y + delta.y });
-    const others = groups[stage].filter((idea) => idea.id !== move.id);
-    const atHome = stage === home.current.stage && index === home.current.index;
-    const order = atHome ? home.current.order : listOrderAt(others, index, Date.parse(move.at));
+    const from = home.current;
+    if (!move || !board || !start || !from) return;
+    // Let go outside every stage it is put back, so its gap goes home too.
+    let { stage, order } = from;
+    if (isStage(over?.id)) {
+      stage = over.id;
+      const index = slotIndex(board, stage, move.id, { x: start.x + delta.x, y: start.y + delta.y });
+      const others = groups[stage].filter((idea) => idea.id !== move.id);
+      if (stage !== from.stage || index !== from.index) order = listOrderAt(others, index, Date.parse(move.at));
+    }
     if (stage === move.stage && order === move.order) return;
     capture();
     setMove({ ...move, stage, order });

@@ -65,9 +65,10 @@ export function getThreadAvatarSenders(
   const senders: { email: string; name?: string; message: JmapEmailMessage }[] = [];
   for (const message of newestFirst) {
     const from = message.from?.[0];
-    const email = from?.email?.toLowerCase();
-    if (!email || senders.some((sender) => sender.email === email)) continue;
-    senders.push({ email, name: from?.name ?? undefined, message });
+    const email = from?.email?.toLowerCase() ?? "";
+    const name = from?.name ?? undefined;
+    if ((!email && !name) || senders.some((sender) => sender.email === email && (email || sender.name === name))) continue;
+    senders.push({ email, name, message });
     if (senders.length === 2) break;
   }
   return senders;

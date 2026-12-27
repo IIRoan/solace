@@ -1,6 +1,6 @@
 //! An attendee's answer to an invitation copy: the reply to the organizer, and the hidden tombstone a decline leaves.
 
-use sea_orm::TransactionTrait;
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use solace_api_types::events::{RsvpDeleted, RsvpRequest, RsvpResult, RsvpStatus};
 
 use super::{queries, view};
@@ -91,13 +91,17 @@ pub async fn respond(
         }
     }
     queries::set_participant_status(&transaction, attendee.clone(), status.as_str()).await?;
+    queries::answer_occurrences(
+        &transaction,
+        &user.id,
+        &user_email,
+        &event.id,
+        (&attendee.status, status.as_str()),
+    )
+    .await?;
     let kept = if status == RsvpStatus::Declined {
-        queries::delete_reminders(&transaction, vec![event.id.clone()]).await?;
-        queries::delete_notification_logs(&transaction, None, vec![event.id.clone()]).await?;
-        if keeps_declined {
-            let staging = resolve_invitation_staging_calendar(&transaction, &user.id).await?;
-            queries::stage_declined(&transaction, &event.id, &staging.id, instant::now()).await?;
-        } else {
+        hide_declined(&transaction, &user.id, &event.id).await?;
+        if !keeps_declined {
             delete_series(&transaction, &user.id, &event.id).await?;
         }
         None
@@ -109,7 +113,7 @@ pub async fn respond(
     };
     transaction.commit().await?;
     // The organizer hears of an answer only once it is stored.
-    let uid = export::uid(&event.id, event.external_id.as_deref());
+    let external_id = export::uid(&event.id, event.external_id.as_deref());
     let organizer = participants
         .iter()
         .map(|(row, _)| row)
@@ -126,7 +130,7 @@ pub async fn respond(
                 } else {
                     &event.title
                 },
-                uid: &uid,
+                external_id: &external_id,
                 start: event.start,
                 end: event.end,
                 all_day: event.all_day,
@@ -140,4 +144,17 @@ pub async fn respond(
         Some(event) => RsvpResult::Event(Box::new(event)),
         None => RsvpResult::Deleted(RsvpDeleted { deleted: true }),
     })
+}
+
+/// Moves a declined copy and the occurrences it holds to the hidden staging calendar, without their text or reminders.
+pub async fn hide_declined<C: ConnectionTrait + TransactionTrait>(
+    db: &C,
+    user_id: &str,
+    event_id: &str,
+) -> Result<(), sea_orm::DbErr> {
+    let staging = resolve_invitation_staging_calendar(db, user_id).await?;
+    let family = queries::family(db, user_id, event_id).await?;
+    queries::delete_reminders(db, family.clone()).await?;
+    queries::delete_notification_logs(db, None, family.clone()).await?;
+    queries::stage_declined(db, family, &staging.id, instant::now()).await
 }

@@ -118,6 +118,15 @@ describe("getZonedDateParts around clock changes", () => {
 });
 
 describe("wall-clock to UTC conversions", () => {
+  it.each([
+    ["America/New_York", [2026, 3, 8, 2, 30], "2026-03-08T07:30:00.000Z"],
+    ["Europe/Amsterdam", [2026, 3, 29, 2, 30], "2026-03-29T01:30:00.000Z"],
+    ["America/Santiago", [2026, 9, 6, 0, 0], "2026-09-06T04:00:00.000Z"],
+    ["America/Havana", [2026, 3, 8, 0, 0], "2026-03-08T05:00:00.000Z"],
+  ] as const)("reads a time %s skips as much later, never on the day before", (timezone, [year, month, day, hours, minutes], instant) => {
+    expect(zonedDateTimeToUtc({ year, month, day, hours, minutes }, timezone).toISOString()).toBe(instant);
+  });
+
   it("keeps a time in another zone that this device's own clock skips", () => {
     expect(new Date(2026, 2, 29, 2, 30).getHours()).toBe(3);
     const start = zonedDateTimeToUtc({ year: 2026, month: 3, day: 29, hours: 2, minutes: 30 }, "Asia/Tokyo");

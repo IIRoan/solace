@@ -553,6 +553,7 @@ jest.mock("@/components/mail/message-reader", () => ({
     onDelete,
     onReply,
     onReplyAll,
+    onForward,
     onSendReply,
     onClose,
     onPreviewAttachment,
@@ -589,6 +590,7 @@ jest.mock("@/components/mail/message-reader", () => ({
         <button type="button" aria-label="Reply all" onClick={onReplyAll}>
           Reply all
         </button>
+        <button type="button" aria-label="Forward" onClick={onForward} />
         <button
           type="button"
           onClick={() => void Promise.resolve(onSendReply?.("Thanks!", mockQuickReplyFiles)).catch(() => undefined)}
@@ -1370,6 +1372,23 @@ describe("MailApp", () => {
       expect(output()?.textContent).toBe(text);
       expect(mockWorkerClient.decryptMessage).not.toHaveBeenCalled();
       expect(mockJmapClient.getBlobAsText).not.toHaveBeenCalledWith(expect.anything(), "original");
+    });
+
+    it("forwards the mail's files along with it, and names one that did not load", async () => {
+      mockJmapClient.getBlobAsText.mockResolvedValue("BEGIN:VCALENDAR");
+      mockJmapClient.downloadBlob.mockImplementation(async (...args: unknown[]) => {
+        if (args[1] === "map") throw new Error("offline");
+        return Object.assign(new Blob(["%PDF-1.7"]), { arrayBuffer: async () => new TextEncoder().encode("GIF89a").buffer });
+      });
+      const output = await open({ attachments: [pdf, logo, { blobId: "map", name: "map.png", type: "image/png" }] });
+      await waitForExpectation(() => expect(output()?.dataset.files).toContain("logo.gif:logo:shown"));
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Forward"]')?.click());
+
+      await waitForExpectation(() => expect(getMailComposeBridge()?.getDraft().attachments).toHaveLength(1));
+      const draft = getMailComposeBridge()?.getDraft();
+      expect(draft).toMatchObject({ composeMode: "forward", subject: "Fwd: Readable" });
+      expect(draft?.attachments[0]).toMatchObject({ name: "route.pdf", type: "application/pdf", size: 8 });
+      expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining('"map.png"'), expect.anything());
     });
 
     it("still names a saved sender when the original cannot be read, and lists what it has", async () => {
@@ -3247,30 +3266,19 @@ describe("MailApp", () => {
     expect(mockJmapClient.sendMessage.mock.calls[1]?.[1].contentFingerprint).toBe(first?.[1].contentFingerprint);
   });
 
-  it("keeps a replacement compose's fields when an older send finishes", async () => {
+  it("opens the next message only once the one being sent is out, so neither replaces the other", async () => {
     const button = await composeWithAttachment("bob@solace.onl");
     let finish: ((value: { emailId: string; threadId: string | null; submissionId: string }) => void) | undefined;
     mockJmapClient.sendMessage.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await act(async () => { button.click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
     await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1));
-    const oldMessage = mockJmapClient.sendMessage.mock.calls[0]?.[1];
     await act(async () => getMailComposeBridge()?.seedNewMessage({ email: "carol@solace.onl", name: "Carol" }));
-    const subject = container.querySelector<HTMLInputElement>('input[placeholder="Subject"]');
-    if (!subject) throw new Error("Replacement compose did not open");
-    setInputValue(subject, "Replacement subject");
-    await act(async () => {
-      const body = container.querySelector("textarea");
-      if (!body) throw new Error("Replacement body is missing");
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(body, "Keep replacement edits");
-      body.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    const replacement = getMailComposeBridge()?.getComposeSessionId();
-    expect(oldMessage?.isCurrent?.()).toBe(true);
-    expect(oldMessage?.isUiCurrent?.()).toBe(false);
-    await act(async () => { finish?.({ emailId: "old-sent", threadId: "old-thread", submissionId: "old-receipt" }); await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(getMailComposeBridge()?.getComposeSessionId()).toBe(replacement);
-    expect(getMailComposeBridge()?.getDraft()).toMatchObject({ to: "Carol <carol@solace.onl>", subject: "Replacement subject", body: "Keep replacement edits" });
-    expect(container.querySelector('input[placeholder="Subject"]')).not.toBeNull();
+    expect(getMailComposeBridge()?.getDraft()).toMatchObject({ subject: "Attachment proof", attachments: [expect.any(File)] });
+    expect(mockJmapClient.sendMessage.mock.calls[0]?.[1].isCurrent?.()).toBe(true);
+
+    await act(async () => { finish?.({ emailId: "sent", threadId: "thread", submissionId: "receipt" }); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await waitForExpectation(() => expect(getMailComposeBridge()?.getDraft()).toMatchObject({ to: "Carol <carol@solace.onl>", subject: "", attachments: [] }));
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 
   it("undoes a held send whose copy it has to look up, and never over the message being written", async () => {
@@ -4250,7 +4258,7 @@ describe("MailApp", () => {
       await openInbox([row("mail-1", { $seen: true })]);
       expect(isUnread()).toBe(false);
       const write = deferred<void>();
-      mockJmapClient.markAsUnread.mockReturnValueOnce(write.promise);
+      mockJmapClient.bulkMarkAsUnread.mockReturnValueOnce(write.promise);
 
       await press("Mark unread mail-1");
       expect(isUnread()).toBe(true);
@@ -4271,6 +4279,14 @@ describe("MailApp", () => {
       await deliverSync([row("mail-1", { $seen: true, $flagged: true })]);
       await waitForExpectation(() => expect(isUnread()).toBe(false));
       expect(isStarred()).toBe(true);
+    });
+
+    it("shows a message as read again and says why when the server refuses to mark it unread", async () => {
+      await openInbox([row("mail-1", { $seen: true })]);
+      mockJmapClient.bulkMarkAsUnread.mockRejectedValueOnce(new Error("The mail server refused it."));
+      await press("Mark unread mail-1");
+      await waitForExpectation(() => expect(mockToastError).toHaveBeenCalledWith("The mail server refused it.", expect.anything()));
+      expect(isUnread()).toBe(false);
     });
 
     it("refreshes from the button before the filter menu and disables it until the mailbox sync finishes", async () => {
@@ -4316,7 +4332,7 @@ describe("MailApp", () => {
       serverKeywords["mail-1"] = { $flagged: true };
       await waitForExpectation(() => {
         expect(mockJmapClient.toggleFlagged).toHaveBeenCalledTimes(1);
-        expect(mockJmapClient.markAsUnread).toHaveBeenCalledTimes(1);
+        expect(mockJmapClient.bulkMarkAsUnread).toHaveBeenCalledTimes(1);
       });
       await press("Trash mail-2");
       expect(listRow("mail-2")).toBeNull();

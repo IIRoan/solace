@@ -185,6 +185,24 @@ describe("mail keyword mutations against stale reads", () => {
     });
   });
 
+  it.each([
+    ["star", { $flagged: true }, (mutations: ReturnType<typeof useMailMutations>) => mutations.toggleFlagged.mutate({ messageId: "a", flagged: false })],
+    ["label", { "label:work": true }, (mutations: ReturnType<typeof useMailMutations>) => mutations.setMessageLabel.mutate({ messageId: "a", labelId: "work", assigned: false })],
+    ["read state", { $seen: true }, (mutations: ReturnType<typeof useMailMutations>) => mutations.markAsUnread.mutate("a")],
+  ])("puts back the open mail's %s when the server refuses the change", async (_name, keywords, change) => {
+    const refuse = jest.fn(async () => { throw new Error("Refused"); });
+    const refusing = { ...runtime, client: { ...client, toggleFlagged: refuse, setMessageLabel: refuse, markAsUnread: refuse } as unknown as MailRuntime["client"] };
+    queryClient.setQueryData(QUERY_KEYS.mailMessage("a"), { id: "a", keywords });
+    function Change() {
+      const mutations = useMailMutations(refusing);
+      return <button onClick={() => change(mutations)}>Change</button>;
+    }
+    await act(async () => root.render(<QueryClientProvider client={queryClient}><Change /></QueryClientProvider>));
+    await act(async () => container.querySelector("button")?.click());
+    expect(refuse).toHaveBeenCalledTimes(1);
+    expect(queryClient.getQueryData(QUERY_KEYS.mailMessage("a"))).toEqual({ id: "a", keywords });
+  });
+
   it("keeps a completed unread mutation when an older list fetch returns seen", async () => {
     let release: (value: MailboxMessagesInfiniteData) => void = () => undefined;
     const staleRead = queryClient

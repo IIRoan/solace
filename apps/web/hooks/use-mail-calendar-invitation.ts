@@ -1,5 +1,5 @@
 import { useMailInvitationEvent } from "@workspace/calendar-client/use-mail-invitation-event";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@workspace/ui/lib/toast";
 import {
@@ -64,10 +64,20 @@ export function useMailCalendarInvitation({
   const [inviteMessageId, setInviteMessageId] = useState(messageId);
   if (messageId !== inviteMessageId) {
     setInviteMessageId(messageId);
+    setInviteResponsePending(null);
     setInviteDeclined(false);
     setInviteCancelled(false);
     setCancelProcessPending(false);
   }
+
+  const openMessageIdRef = useRef(messageId);
+  useEffect(() => {
+    openMessageIdRef.current = messageId;
+  }, [messageId]);
+  // An answer that comes late says nothing about the invitation opened meanwhile.
+  const ifStillOpen = (apply: () => void) => {
+    if (openMessageIdRef.current === messageId) apply();
+  };
 
   useMailInvitationEvent(calendarApiService, {
     enabled,
@@ -120,19 +130,21 @@ export function useMailCalendarInvitation({
       .then(async (outcome) => {
         void queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
         await invalidateInvitationLookup();
-        setInviteDeclined(outcome.declined);
-        setCalendarInviteEvent({
-          eventId: mailCalendarInviteUid,
-          event: outcome.event,
-          loading: false,
-          error: null,
+        ifStillOpen(() => {
+          setInviteDeclined(outcome.declined);
+          setCalendarInviteEvent({
+            eventId: mailCalendarInviteUid,
+            event: outcome.event,
+            loading: false,
+            error: null,
+          });
         });
         toast.success(outcome.message);
       })
       .catch((error: unknown) => {
         toast.error(mailErrorMessage(error, "Response not sent. Check your connection and try again."));
       });
-    setInviteResponsePending(null);
+    ifStillOpen(() => setInviteResponsePending(null));
   };
 
   const handleCancelRemove = async () => {
@@ -145,18 +157,20 @@ export function useMailCalendarInvitation({
       await calendarApiService.deleteEvent(calendarCancellationEventId);
       void queryClient.invalidateQueries({ queryKey: EVENTS_QUERY_KEY });
       await invalidateInvitationLookup();
-      setInviteCancelled(true);
-      setCalendarInviteEvent({
-        eventId: mailCalendarInviteUid,
-        event: null,
-        loading: false,
-        error: null,
+      ifStillOpen(() => {
+        setInviteCancelled(true);
+        setCalendarInviteEvent({
+          eventId: mailCalendarInviteUid,
+          event: null,
+          loading: false,
+          error: null,
+        });
       });
       toast.success("Cancelled event removed from your calendar.");
     } catch (error) {
       toast.error(mailErrorMessage(error, "Event not removed. Check your connection and try again."));
     }
-    setCancelProcessPending(false);
+    ifStillOpen(() => setCancelProcessPending(false));
   };
 
   return {

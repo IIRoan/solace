@@ -1,8 +1,15 @@
 import { afterEach, expect, it, jest } from "@jest/globals";
+import { NoopE2eeProvider } from "@workspace/e2ee";
 
 import { AccountApiService } from "../account-api-service";
 import { CalendarApiService } from "../calendar-api-service";
 import { HttpClient } from "../http-client";
+
+class UnlockedProvider extends NoopE2eeProvider {
+  async captureSessionGuard() {
+    return () => true;
+  }
+}
 
 afterEach(() => {
   jest.restoreAllMocks();
@@ -22,7 +29,7 @@ it.each([
 
 it.each([
   ["deleting a calendar", (client: HttpClient) => new CalendarApiService(client).deleteCalendarAdvanced("calendar-1")],
-  ["resetting settings", (client: HttpClient) => new CalendarApiService(client).resetUserSettings()],
+  ["resetting settings", (client: HttpClient) => new CalendarApiService(client, new UnlockedProvider()).resetUserSettings()],
   ["removing the recovery kit", (client: HttpClient) => new AccountApiService(client).deleteRecoveryKit()],
 ])("asks once when %s gets no answer, so its confirmation can close", async (_action, run) => {
   const request = jest.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));

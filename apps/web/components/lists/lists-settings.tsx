@@ -60,13 +60,13 @@ function SiteInput({
         aria-describedby={error ? errorId : undefined}
         onBlur={(event) => {
           const value = event.target.value.trim();
+          setError(null);
           if (value === preferences[field]) return;
           const parsed = listsPreferencesSchema.shape[field].safeParse(value);
           if (!parsed.success) {
             setError(parsed.error.issues[0]?.message ?? "Enter a web address that starts with http or https.");
             return;
           }
-          setError(null);
           save({ [field]: parsed.data });
         }}
         className={FIELD_CLASS}
@@ -187,15 +187,8 @@ function JoinField({ initialCode }: { initialCode: string | null }) {
 const TEXT_BUTTON_CLASS =
   "cursor-pointer rounded-sm outline-none underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring";
 
-function ShareAction({ share, onStop }: { share: ListShareView | null; onStop: () => void }) {
+function InviteAction({ share }: { share: ListShareView | null }) {
   const { invite } = useListSharing();
-  if (listSharePartner(share)) {
-    return (
-      <PaletteButton type="button" variant="destructive" onClick={onStop}>
-        Stop sharing
-      </PaletteButton>
-    );
-  }
   return (
     <PaletteButton type="button" variant="secondary" disabled={invite.isPending} onClick={() => invite.mutate()}>
       {invite.isPending ? "Making a link…" : share ? "New link" : "Invite"}
@@ -249,18 +242,19 @@ export function ListsSharing({ share, joinCode }: { share: ListShareView | null;
           </h3>
           <p className={cn(HINT_CLASS, "break-words")}>{detail}</p>
         </div>
-        <ShareAction share={share} onStop={askStopSharing} />
+        {partner ? null : <InviteAction share={share} />}
       </div>
       <div className="flex flex-col gap-3 pl-[52px] empty:hidden">
         {link ? <InviteLink link={link} /> : null}
-        {waiting ? (
+        {share ? (
           <div>
             <PaletteButton type="button" variant="destructive" onClick={askStopSharing}>
               Stop sharing
             </PaletteButton>
           </div>
-        ) : null}
-        {share ? null : <JoinLink joinCode={joinCode} />}
+        ) : (
+          <JoinLink joinCode={joinCode} />
+        )}
       </div>
     </section>
   );

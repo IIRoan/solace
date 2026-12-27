@@ -102,14 +102,9 @@ export function MobileThreeDayView({
         { excludeMultiDay: true },
       );
 
-      dayEvents.sort(
-        (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime(),
-      );
-
       return layoutTimelineEvents(dayEvents, day, {
         cellHeight: WeekCellsHeight,
         startHour: StartHour,
-        widthStrategy: "simple-no-overflow",
         timezone: resolvedTimezone,
       });
     });

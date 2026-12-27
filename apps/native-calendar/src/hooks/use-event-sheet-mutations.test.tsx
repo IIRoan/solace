@@ -200,6 +200,16 @@ describe("useCreateEventMutation", () => {
     expect(onFailed).toHaveBeenCalledWith("offline", "never-stored");
   });
 
+  it("says when an event was saved without its reminders", async () => {
+    mockApi.createEvent.mockResolvedValue({ ...event, id: "new-1" });
+    mockApi.updateEvent.mockResolvedValue(event);
+    mockApi.updateEventNotifications.mockRejectedValue(new Error("offline"));
+    await act(async () => probe.create.mutateAsync({ ...draft, reminders: [10] }));
+    await act(async () => probe.update.mutateAsync({ ...editOf({}), reminders: [10] }));
+    const warning = [expect.stringContaining("without its reminders"), "info"];
+    expect(mockToast.mock.calls).toEqual([["Event created"], warning, ["Event updated"], warning]);
+  });
+
   it("finishes an event an earlier try had stored when only its answer was lost", async () => {
     mockApi.createEvent.mockRejectedValueOnce(refusal(0, "", "offline")).mockRejectedValue(refusal(409, "CONFLICT", "Resource already exists"));
     mockApi.updateEvent.mockResolvedValue({ ...event, id: "new-1", title: "New" });

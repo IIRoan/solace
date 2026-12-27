@@ -240,6 +240,7 @@ export function decryptMailLayers<PrivateKey, Key extends VerificationKey, Messa
     decryptionKeys: PrivateKey[];
     verificationKeys: Key | Key[] | undefined;
     extractMimeCiphertext: (plaintext: string) => string | null;
+    decodePlaintext: (bytes: Uint8Array) => string;
   },
   openpgp: {
     readMessage(options: { armoredMessage: string; config: DecompressionLimit }): Promise<Message>;
@@ -247,6 +248,7 @@ export function decryptMailLayers<PrivateKey, Key extends VerificationKey, Messa
       message: Message;
       decryptionKeys: PrivateKey[];
       verificationKeys: Key | Key[] | undefined;
+      format: "binary";
       config: DecompressionLimit;
     }): Promise<{ data: string | Uint8Array; signatures: PgpSignatureVerification[] }>;
   },
@@ -263,10 +265,11 @@ export function decryptMailLayers<PrivateKey, Key extends VerificationKey, Messa
         }),
         decryptionKeys: input.decryptionKeys,
         verificationKeys: input.verificationKeys,
+        format: "binary",
         config: { maxDecompressedMessageSize: MAX_PGP_DECRYPT_BYTES },
       });
       return {
-        plaintext: typeof decrypted.data === "string" ? decrypted.data : new TextDecoder().decode(decrypted.data),
+        plaintext: typeof decrypted.data === "string" ? decrypted.data : input.decodePlaintext(decrypted.data),
         signatures: decrypted.signatures,
         hasVerificationKey: Boolean(input.verificationKeys),
       };

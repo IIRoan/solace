@@ -152,8 +152,11 @@ jest.mock("@workspace/ui/components/calendar", () => ({
 }));
 
 jest.mock("@workspace/ui/components/ui/drawer", () => ({
-  Drawer: ({ children, dismissible }: { children: React.ReactNode; dismissible?: boolean }) => (
-    <div data-testid="drawer" data-dismissible={String(dismissible)}>{children}</div>
+  Drawer: ({ children, dismissible, onAnimationEnd }: { children: React.ReactNode; dismissible?: boolean; onAnimationEnd?: (open: boolean) => void }) => (
+    <div data-testid="drawer" data-dismissible={String(dismissible)}>
+      {children}
+      <button onClick={() => onAnimationEnd?.(false)}>Slid away</button>
+    </div>
   ),
   DrawerContent: ({
     children,
@@ -579,7 +582,7 @@ describe("EventEditor", () => {
     const draft = { ...existingEvent, id: undefined, title: "" };
     const title = () =>
       container.querySelector<HTMLElement>('[data-testid="event-editor-body"]')?.dataset.title;
-    const show = (event: object, open = true) =>
+    const show = (event: object, open = true, settings: object = localSettings) =>
       act(async () => {
         root.render(
           <QueryClientProvider client={queryClient}>
@@ -588,7 +591,7 @@ describe("EventEditor", () => {
               onOpenChange={onOpenChange}
               eventToEdit={event as any}
               onBack={() => {}}
-              localSettings={localSettings as any}
+              localSettings={settings as any}
               closeHandleRef={closeHandle}
             />
           </QueryClientProvider>,
@@ -668,6 +671,50 @@ describe("EventEditor", () => {
       expect(findButton("Discard event")).toBeUndefined();
       await act(async () => findButton("Close anyway").click());
       expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+
+    it("does not take a double click on another event for asking again", async () => {
+      await startSave(draft, { createEvent: () => new Promise(() => {}) });
+      await act(async () => closeHandle.current?.requestLeave(() => {}));
+      await act(async () => closeHandle.current?.requestLeave(() => {}));
+      expect(findButton("Close anyway")).toBeUndefined();
+    });
+
+    it("keeps a new event being typed when a setting changes", async () => {
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      await show(draft, true, { ...localSettings, timezone: "Asia/Tokyo" });
+      expect(title()).toBe("Lunch");
+    });
+
+    it("closes a discarded draft when what was asked for opens nothing", async () => {
+      await show(draft);
+      await act(async () => findButton("Type title").click());
+      const followLink = jest.fn();
+      await act(async () => closeHandle.current?.requestLeave(followLink));
+      await act(async () => findButton("Discard event").click());
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(followLink).toHaveBeenCalledTimes(1);
+    });
+
+    it("returns a cancelled edit to what the event became meanwhile", async () => {
+      await show(existingEvent);
+      await act(async () => findButton("Edit").click());
+      await act(async () => findButton("Type title").click());
+      await show({ ...existingEvent, title: "Moved elsewhere" });
+      expect(title()).toBe("Lunch");
+      await act(async () => findButton("Cancel").click());
+      await act(async () => findButton("Discard changes").click());
+      expect(title()).toBe("Moved elsewhere");
+    });
+
+    it("keeps an event opened on a phone while the last one still slides away", async () => {
+      mockUseIsMobile.mockReturnValue(true);
+      await show(existingEvent);
+      await show(existingEvent, false);
+      await show({ ...existingEvent, id: "event-2", title: "Next" });
+      await act(async () => findButton("Slid away").click());
+      expect(title()).toBe("Next");
     });
 
     it("closes nothing and forgets the text once a save was abandoned", async () => {

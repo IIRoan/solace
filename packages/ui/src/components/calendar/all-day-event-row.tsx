@@ -2,15 +2,12 @@
 
 import { useMemo } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import {
-  formatEventSpanLabel,
-  isCancelledCalendarEvent,
-  type TimeFormat,
-} from "@workspace/calendar-core";
+import { isCancelledCalendarEvent, type TimeFormat } from "@workspace/calendar-core";
 
 import { cn } from "@workspace/ui/lib/utils";
 import { layoutAllDayRowEvents } from "./all-day-layout";
 import { EventItem } from "./event-item";
+import { formatChipTime, formatMultiDayLabel } from "./event-time-label";
 import { isMultiDayEvent } from "./utils";
 import type { CalendarEvent } from "./types";
 import type { WeekEventHandlers } from "./week-view-types";
@@ -53,10 +50,6 @@ export function AllDayEventRow({
 
       {placements.map((placement) => {
         const { event } = placement;
-        const showDateRange = isMultiDayEvent(event, timezone);
-        const spanLabel = showDateRange
-          ? formatEventSpanLabel(event, timezone)
-          : null;
 
         return (
           <div
@@ -74,7 +67,7 @@ export function AllDayEventRow({
               isFirstDay={!placement.continuesBefore}
               isLastDay={!placement.continuesAfter}
               connectAcrossCells={false}
-              className="mt-0 h-6 min-h-[20px] items-center text-[11px] sm:min-h-[20px] sm:text-[12.5px]"
+              className="mt-0 h-6 items-center text-[11px] sm:text-[12.5px]"
               timezone={timezone}
               timeFormat={timeFormat}
             >
@@ -94,14 +87,17 @@ export function AllDayEventRow({
                 >
                   {event.title}
                 </span>
-                {spanLabel ? (
-                  <span
-                    className={cn(
-                      "text-[11px] font-normal tabular-nums leading-none",
-                      placement.span > 1 ? "shrink-0" : "min-w-0 truncate",
-                    )}
-                  >
-                    {spanLabel}
+                {event.allDay ? null : (
+                  <span className="hidden shrink-0 text-[11px] leading-none font-normal tabular-nums @min-[80px]/chip:inline @min-[400px]/chip:hidden">
+                    {formatChipTime(new Date(event.start), timeFormat, timezone)}
+                  </span>
+                )}
+                {isMultiDayEvent(event, timezone) ? (
+                  <span className={cn(
+                    "hidden shrink-0 text-[11px] leading-none font-normal tabular-nums",
+                    event.allDay ? "@min-[260px]/chip:inline" : "@min-[400px]/chip:inline",
+                  )}>
+                    {formatMultiDayLabel(event, timeFormat, timezone)}
                   </span>
                 ) : null}
                 {placement.continuesAfter ? (

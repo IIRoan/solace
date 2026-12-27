@@ -45,7 +45,8 @@ export type MailComposeBridge = {
     decrypted: MailQuoteSource | null,
     mode?: "reply" | "reply-all",
   ) => void;
-  seedForward: (message: JmapEmailMessage, decrypted: MailQuoteSource | null) => void;
+  /** The files the mail lists arrive after compose opens; Send waits for them. */
+  seedForward: (message: JmapEmailMessage, decrypted: MailQuoteSource | null, loadFiles: () => Promise<File[]>) => void;
   seedNewMessage: (recipient: { email: string; name?: string | null }) => void;
   /** Reopens compose from the snapshot taken before an undone send; `draftId` is its sealed copy in Drafts. */
   restoreDraft: (draft: ComposeDraft, draftId: string | null) => void;
@@ -59,6 +60,8 @@ export type MailComposeBridge = {
   isComposeDirty: () => boolean;
   /** True once the user typed beyond the seeded signature/quote; empty composes never become drafts. */
   hasUserContent: () => boolean;
+  /** True when closing would lose files, which a draft never keeps; an untouched forward's files are still with the original. */
+  hasUnsavedFiles: () => boolean;
   acknowledgeSavedDraft: (saved: ComposeDraft) => void;
   getDraftIdRef: () => string | null;
   setDraftId: (id: string | null) => void;

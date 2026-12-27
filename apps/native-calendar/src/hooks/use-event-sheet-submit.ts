@@ -62,6 +62,7 @@ export function useEventSheetSubmit({
   openedAt,
   editScope,
   ownRule,
+  unreadReminders,
   onDismiss,
   onReopen,
 }: {
@@ -71,6 +72,8 @@ export function useEventSheetSubmit({
   editScope?: RecurrenceEditScope;
   /** A repeat rule in the form was chosen there, not taken from the series of the occurrence it opened on. */
   ownRule: boolean;
+  /** The reminders the form opened with because the saved ones could not be read. */
+  unreadReminders?: number[];
   onDismiss: () => void;
   /** `keepWaiting` puts the offer back when another open form is kept instead. */
   onReopen: (mode: EventSheetMode, keepWaiting: () => void) => void;
@@ -146,6 +149,7 @@ export function useEventSheetSubmit({
         event,
         editScope,
         newEventId,
+        unreadReminders,
         onSaved: editing?.onSaved,
         onFailed: (error, missing) => {
           const onSaved = editing?.onSaved;
@@ -169,6 +173,6 @@ export function useEventSheetSubmit({
         },
       });
     },
-    [mode, event, openedAt, editScope, ownRule, onDismiss, onReopen, queryClient, toast, createEvent, updateEvent],
+    [mode, event, openedAt, editScope, ownRule, unreadReminders, onDismiss, onReopen, queryClient, toast, createEvent, updateEvent],
   );
 }

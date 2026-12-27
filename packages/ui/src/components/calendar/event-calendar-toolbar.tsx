@@ -181,7 +181,7 @@ export function EventCalendarToolbar({
                         disabled={loading}
                         onClick={() => onViewChange(value)}
                         className={cn(
-                          "flex h-9 cursor-pointer items-center rounded-[10px] px-[13px] text-[14.5px] font-medium whitespace-nowrap transition-colors duration-150 @max-3xl:px-2 @max-3xl:text-[13px]",
+                          "flex h-9 cursor-pointer items-center rounded-[10px] px-[13px] text-[14.5px] font-medium whitespace-nowrap transition-colors duration-150 @max-4xl:px-2 @max-4xl:text-[13px]",
                           "outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           "disabled:pointer-events-none disabled:opacity-50",
                           active
@@ -200,7 +200,7 @@ export function EventCalendarToolbar({
                   variant="ghost"
                   onClick={onToday}
                   disabled={loading}
-                  className="ml-2 h-[38px] rounded-[10px] bg-muted px-[15px] text-[14.5px] font-medium hover:bg-muted/70 @max-3xl:ml-1 @max-3xl:px-2.5 @max-3xl:text-[13px]"
+                  className="ml-2 h-[38px] rounded-[10px] bg-muted px-[15px] text-[14.5px] font-medium hover:bg-muted/70 @max-4xl:ml-1 @max-4xl:px-2.5 @max-4xl:text-[13px]"
                 >
                   Today
                 </Button>

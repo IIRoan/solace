@@ -40,6 +40,7 @@ export interface IcsRecurrenceRule {
   byWeekDay?: number[];
   byMonthDay?: number[];
   byMonth?: number[];
+  weekStart?: number;
 }
 
 export type IcsParticipantRole = "organizer" | "attendee";
@@ -199,13 +200,10 @@ function escapeIcsText(value: string): string {
     .replace(/;/g, "\\;");
 }
 
-function escapeIcsParamValue(value: string): string {
-  return value
-    .replace(/\\/g, "\\\\")
-    .replace(/\r?\n/g, " ")
-    .replace(/"/g, '\\"')
-    .replace(/,/g, "\\,")
-    .replace(/;/g, "\\;");
+/** Parameters know no backslash escapes: a value with a separator is quoted, and holds no quote itself. */
+function quoteIcsParamValue(value: string): string {
+  const plain = value.replace(/\r?\n/g, " ").replace(/"/g, "'");
+  return /[,;:]/.test(plain) ? `"${plain}"` : plain;
 }
 
 function sanitizeIcsUri(value: string): string {
@@ -549,6 +547,9 @@ function buildRruleString(recurrence: IcsRecurrenceRule): string {
     }
   }
 
+  const weekStart = WEEKDAY_INDEX_TO_CODE[recurrence.weekStart ?? -1];
+  if (weekStart) segments.push(`WKST=${weekStart}`);
+
   return segments.join(";");
 }
 
@@ -616,7 +617,7 @@ function buildEventLines(
   );
   if (organizer) {
     const organizerParams = organizer.displayName?.trim()
-      ? `;CN=${escapeIcsParamValue(organizer.displayName.trim())}`
+      ? `;CN=${quoteIcsParamValue(organizer.displayName.trim())}`
       : "";
     lines.push(
       `ORGANIZER${organizerParams}:mailto:${sanitizeIcsUri(organizer.email.trim())}`,
@@ -632,7 +633,7 @@ function buildEventLines(
     const attendeeParams: string[] = [];
     if (participant.displayName?.trim()) {
       attendeeParams.push(
-        `CN=${escapeIcsParamValue(participant.displayName.trim())}`,
+        `CN=${quoteIcsParamValue(participant.displayName.trim())}`,
       );
     }
 

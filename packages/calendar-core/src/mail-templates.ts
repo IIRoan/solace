@@ -12,7 +12,7 @@ export const MAIL_TEMPLATE_LIMITS = {
   totalBytes: 30_000,
 } as const;
 
-const mailTemplateSchema = z.strictObject({
+const mailTemplateSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().trim().min(1).max(MAIL_TEMPLATE_LIMITS.name),
   subject: z.string().max(MAIL_TEMPLATE_LIMITS.subject).optional(),

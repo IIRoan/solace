@@ -137,7 +137,10 @@ function ListsWorkspace({ lists }: { lists: Lists }) {
       </main>
       {beside ? null : (
         <Drawer open={detail !== null} onOpenChange={(open) => {
-            if (!open) close();
+            if (open) return;
+            // A field saves what was typed when it is left, which closing alone would skip.
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+            close();
           }} direction="bottom">
           <DrawerContent responsive aria-describedby={undefined} className="flex flex-col overflow-hidden bg-card p-0">
             <DrawerTitle className="sr-only">{label}</DrawerTitle>

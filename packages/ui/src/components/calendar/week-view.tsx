@@ -56,16 +56,9 @@ export const WeekView = React.memo(function WeekView({
         { excludeMultiDay: true },
       );
 
-      dayEvents.sort((left, right) => {
-        return (
-          new Date(left.start).getTime() - new Date(right.start).getTime()
-        );
-      });
-
       return layoutTimelineEvents(dayEvents, day, {
         cellHeight: WeekCellsHeight,
         startHour: StartHour,
-        widthStrategy: "no-overflow",
         timezone: resolvedTimezone,
       });
     });

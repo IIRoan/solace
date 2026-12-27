@@ -45,7 +45,7 @@ export function getBorderRadiusClasses(
   const connectAcrossCells = options?.connectAcrossCells !== false;
 
   if (isFirstDay && isLastDay) {
-    return "rounded-[9px]";
+    return "rounded-[min(9px,20cqw)]";
   }
 
   if (isFirstDay) {
@@ -278,122 +278,68 @@ export function getAllEventsForDay(
 }
 
 export type MonthDayBuckets = {
-  dayEvents: CalendarEvent[];
-  spanningEvents: CalendarEvent[];
+  /** What each line of the cell holds; an event keeps its line all week and null keeps a line free for one. */
+  lanes: Array<CalendarEvent | null>;
   allEvents: CalendarEvent[];
-  sortedAllDay: CalendarEvent[];
 };
 
-/** The four per-day lists above for every grid day (keyed by `day.toISOString()`), with each event's day range derived once. */
+/** The events of every grid day (keyed by `day.toISOString()`), with each event's day range derived once. */
 export function getMonthDayBuckets(
   events: CalendarEvent[],
-  days: Date[],
+  weeks: Date[][],
   timezone: string,
 ): Map<string, MonthDayBuckets> {
-  const boundsByDay = new Map<string, { start: Date; end: Date }>();
-  const getDayBounds = (day: Date) => {
-    const key = formatCalendarDayKey(day);
-    const bounds = boundsByDay.get(key) ?? getZonedDayUtcBounds(day, timezone);
-    boundsByDay.set(key, bounds);
-    return bounds;
-  };
-
-  const spans = events.map((event) => {
-    const start = new Date(event.start);
-    const { firstDay, lastDay } = getEventCalendarDayRange(event, timezone);
-    return {
-      event,
-      start,
-      end: new Date(event.end),
-      startParts: event.allDay ? null : getZonedDateParts(start, timezone),
-      firstDay,
-      firstDayTime: startOfDay(firstDay).getTime(),
-      lastDayTime: startOfDay(lastDay).getTime(),
-      multiDay: !isSamePickerDay(firstDay, lastDay),
-      intervalStart: getDayBounds(firstDay).start,
-      intervalEnd: getDayBounds(lastDay).end,
-    };
-  });
-  type EventSpan = (typeof spans)[number];
-  const toEvent = (span: EventSpan) => span.event;
-  const byStart = (a: EventSpan, b: EventSpan) =>
-    a.start.getTime() - b.start.getTime();
+  const spans = events
+    .map((event) => {
+      const { firstDay, lastDay } = getEventCalendarDayRange(event, timezone);
+      return {
+        event,
+        start: new Date(event.start),
+        end: new Date(event.end),
+        firstDayTime: startOfDay(firstDay).getTime(),
+        lastDayTime: startOfDay(lastDay).getTime(),
+        multiDay: !isSamePickerDay(firstDay, lastDay),
+      };
+    })
+    .sort((a, b) =>
+      a.multiDay === b.multiDay ? a.start.getTime() - b.start.getTime() : a.multiDay ? -1 : 1,
+    );
 
   const buckets = new Map<string, MonthDayBuckets>();
-  for (const day of days) {
-    const bounds = getDayBounds(day);
-    const dayTime = startOfDay(day).getTime();
-    const starting: EventSpan[] = [];
-    const spanning: EventSpan[] = [];
-    const allEvents: CalendarEvent[] = [];
+  for (const week of weeks) {
+    const laneOf = new Map<CalendarEvent, number>();
+    for (const day of week) {
+      const bounds = getZonedDayUtcBounds(day, timezone);
+      const dayTime = startOfDay(day).getTime();
+      const lanes: Array<CalendarEvent | null> = [];
+      const joining: CalendarEvent[] = [];
+      const allEvents: CalendarEvent[] = [];
 
-    for (const span of spans) {
-      const { startParts } = span;
-      const startsOnDay = startParts
-        ? startParts.year === day.getFullYear() &&
-          startParts.month === day.getMonth() + 1 &&
-          startParts.day === day.getDate()
-        : isSamePickerDay(span.firstDay, day);
-      if (startsOnDay) starting.push(span);
-
-      if (
-        span.multiDay &&
-        !isSamePickerDay(day, span.firstDay) &&
-        span.intervalStart < bounds.end &&
-        span.intervalEnd > bounds.start
-      ) {
-        spanning.push(span);
+      for (const { event, start, end, firstDayTime, lastDayTime } of spans) {
+        const onDay = dayTime >= firstDayTime && dayTime <= lastDayTime;
+        if (onDay) {
+          const lane = laneOf.get(event);
+          if (lane === undefined) joining.push(event);
+          else lanes[lane] = event;
+        }
+        if (event.allDay ? onDay : timedEventOverlapsBounds(start, end, bounds)) {
+          allEvents.push(event);
+        }
       }
-
-      const overlapsDay =
-        span.event.allDay === true
-          ? dayTime >= span.firstDayTime && dayTime <= span.lastDayTime
-          : timedEventOverlapsBounds(span.start, span.end, bounds);
-      if (overlapsDay) allEvents.push(span.event);
+      for (const event of joining) {
+        let lane = 0;
+        while (lanes[lane]) lane += 1;
+        lanes[lane] = event;
+        laneOf.set(event, lane);
+      }
+      buckets.set(day.toISOString(), {
+        lanes: Array.from(lanes, (event) => event ?? null),
+        allEvents,
+      });
     }
-
-    starting.sort(byStart);
-    buckets.set(day.toISOString(), {
-      dayEvents: starting.map(toEvent),
-      spanningEvents: spanning.map(toEvent),
-      allEvents,
-      sortedAllDay: [...spanning, ...starting]
-        .sort((a, b) => {
-          if (a.multiDay && !b.multiDay) return -1;
-          if (!a.multiDay && b.multiDay) return 1;
-          return byStart(a, b);
-        })
-        .map(toEvent),
-    });
   }
 
   return buckets;
-}
-
-export function getAgendaEventsForDay(
-  events: CalendarEvent[],
-  day: Date,
-  timezone?: string,
-): CalendarEvent[] {
-  if (timezone) {
-    return events
-      .filter((event) => calendarDayOverlapsEvent(event, day, timezone))
-      .sort(
-        (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime(),
-      );
-  }
-
-  return events
-    .filter((event) => {
-      const eventStart = new Date(event.start);
-      const eventEnd = new Date(event.end);
-      return (
-        isSameDay(day, eventStart) ||
-        isSameDay(day, eventEnd) ||
-        (day > eventStart && day < eventEnd)
-      );
-    })
-    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
 }
 
 export function addMinutesToDate(date: Date, minutes: number): Date {

@@ -61,7 +61,7 @@ const ownSiteSchema = z.union([
 ]);
 
 /** Lists settings, sealed with the other app preferences: the country streaming is checked in, own sites for what none of the services carry, and whether Done and On hold are hidden. */
-export const listsPreferencesSchema = z.strictObject({
+export const listsPreferencesSchema = z.object({
   country: z.union([z.literal(""), z.string().refine((code) => listCountryName(code) !== null)]),
   animeSite: ownSiteSchema,
   watchSite: ownSiteSchema,

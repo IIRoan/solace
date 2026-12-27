@@ -158,10 +158,13 @@ export function buildForwardSeed(
     from?.name && from.email && from.name !== from.email
       ? `${from.name} <${from.email}>`
       : (from?.email || from?.name || sender);
-  const plainForward = `${FORWARDED_MESSAGE_HEADER}\nFrom: ${fromFull}\nDate: ${date}\nSubject: ${subject}\n\n${body}`;
+  const to = addressesToCsv(message.to);
+  const cc = addressesToCsv(message.cc);
+  const recipientLines = `${to ? `To: ${to}\n` : ""}${cc ? `Cc: ${cc}\n` : ""}`;
+  const plainForward = `${FORWARDED_MESSAGE_HEADER}\nFrom: ${fromFull}\nDate: ${date}\n${recipientLines}Subject: ${subject}\n\n${body}`;
   const signed = signQuote(
     {
-      html: buildForwardQuoteHtml({ from: fromFull, date, subject, quoteHtml: prepareQuotedComposeHtml({ text: body, html }) }),
+      html: buildForwardQuoteHtml({ from: fromFull, date, to, cc, subject, quoteHtml: prepareQuotedComposeHtml({ text: body, html }) }),
       plain: `\n\n${plainForward}`,
     },
     signatureIdentity,

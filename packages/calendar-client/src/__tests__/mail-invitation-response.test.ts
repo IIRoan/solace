@@ -41,14 +41,15 @@ describe("respondToMailInvitation", () => {
     expect(api.getInvitationByExternalId).toHaveBeenCalledWith("uid-1", { syncRemote: false });
   });
 
-  it("declines over ICS and removes an unsynced local copy", async () => {
+  it("declines over ICS once, leaving the hidden copy that keeps the mail from bringing it back", async () => {
     const api = fakeApi();
     await expect(respond(api, { status: "declined", event: imported })).resolves.toEqual({
       event: null,
       declined: true,
       message: "Invitation declined.",
     });
-    expect(api.deleteEvent).toHaveBeenCalledWith("evt-1");
+    expect(api.declineInvitationIcs).toHaveBeenCalledTimes(1);
+    expect(api.deleteEvent).not.toHaveBeenCalled();
     expect(api.respondToInvitation).not.toHaveBeenCalled();
   });
 

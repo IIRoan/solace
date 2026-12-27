@@ -71,7 +71,8 @@ export function CalendarColumn({ className }: { className?: string }) {
   return (
     <div className={cn("flex min-h-0 flex-col", className)}>
       <CalendarHeader className="h-[74px] pt-1 pr-1 pl-3.5" />
-      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:none]">
+      {/* Positioned, so text only screen readers get scrolls with it instead of making the page itself scroll. */}
+      <div className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-width:none]">
         <SidebarCalendar
           className="px-3.5 pb-2"
           getCachedEventsForRange={calendarData.getCachedEventsForRange}

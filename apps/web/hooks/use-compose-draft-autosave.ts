@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type RefObject } from "react";
 import { createLogger } from "@workspace/logger";
+import { toast } from "@workspace/ui/lib/toast";
 import type { StalwartJmapClient } from "@/lib/mail/jmap-client";
 import type { JmapEmailMessage, JmapSession, UserKeyVault } from "@/lib/mail/types";
 import {
+  findComposeSend,
   getMailComposeBridge,
   registerComposeDraftSaver,
 } from "@/components/mail/mail-compose-bridge";
@@ -13,6 +15,7 @@ import {
   useMailComposeChrome,
 } from "@/components/mail/mail-compose-context";
 import {
+  continueMailSendInBackground,
   findMailSender,
   getPrimaryMailboxId,
   MASKED_REPLY_KEYWORD,
@@ -23,6 +26,7 @@ import {
 } from "@workspace/calendar-core";
 import type { MailServerPolicy } from "@workspace/calendar-core";
 import { useUnsavedWorkCheck } from "@/hooks/use-unsaved-work";
+import { isAuthNavigationPending } from "@/lib/auth-navigation";
 import { createMailSealer } from "@/lib/mail/mail-app-helpers";
 
 const log = createLogger("compose-draft-autosave");
@@ -84,10 +88,12 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedDataRef = useRef<string>("");
 
-  const saveDraftOnce = async (): Promise<string | null> => {
-    const bridge = getMailComposeBridge();
+  const saveDraftOnce = async (bridge = getMailComposeBridge()): Promise<string | null> => {
     if (!bridge || !client || !session || !unlockedVault) return null;
 
+    const composeSessionId = bridge.getComposeSessionId();
+    // Another message may have been opened while this one was being saved.
+    const isStillOpen = () => bridge.getComposeSessionId() === composeSessionId;
     const draft = bridge.getDraft();
     const toAddresses = splitRecipientList(draft.to);
     const ccAddresses = splitRecipientList(draft.cc);
@@ -161,13 +167,15 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
         answersMasked,
       });
 
-      bridge.setDraftId(savedDraftId);
-      lastSavedDataRef.current = payloadKey;
-      bridge.acknowledgeSavedDraft(draft);
-      bridge.setDraftSaveStatus("saved");
-      window.setTimeout(() => {
-        bridge.setDraftSaveStatus("idle");
-      }, 2000);
+      if (isStillOpen()) {
+        bridge.setDraftId(savedDraftId);
+        lastSavedDataRef.current = payloadKey;
+        bridge.acknowledgeSavedDraft(draft);
+        bridge.setDraftSaveStatus("saved");
+        window.setTimeout(() => {
+          if (isStillOpen()) bridge.setDraftSaveStatus("idle");
+        }, 2000);
+      }
 
       onDraftSaved?.({
         savedDraftId,
@@ -191,7 +199,7 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     };
     return persistDraft().catch((error: unknown) => {
       log.error("Failed to auto-save draft", error);
-      bridge.setDraftSaveStatus("error");
+      if (isStillOpen()) bridge.setDraftSaveStatus("error");
       return null;
     });
   };
@@ -219,15 +227,15 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     return promise;
   };
 
-  const settleDraftSave = async (): Promise<void> => {
+  const settleDraftSave = async (): Promise<string | null> => {
     cancelPendingSave();
     // A prior failure already surfaced through the save status.
-    await inflightSaveRef.current?.catch(() => null);
+    return (await inflightSaveRef.current?.catch(() => null)) ?? null;
   };
 
-  const flushDraftSave = async (): Promise<string | null> => {
+  const flushDraftSave = async (bridge = getMailComposeBridge()): Promise<string | null> => {
     await settleDraftSave();
-    return saveDraftOnce();
+    return saveDraftOnce(bridge);
   };
 
   // Re-registered every commit, so the compose bridge always reaches this render's save functions.
@@ -247,13 +255,35 @@ export function useComposeDraftAutosave(input: ComposeDraftAutosaveInput) {
     });
   });
 
-  // Attachments are never part of a saved draft, so an open message that has any is always unsaved.
+  // Going to Calendar or Home closes the message without asking, so it goes to Drafts, or out when it was being sent.
+  const saveOnLeave = useEffectEvent(() => {
+    const id = "compose-draft-saved";
+    // Its Open button works only in Mail.
+    toast.dismiss(id);
+    const bridge = getMailComposeBridge();
+    if (!bridge || !client || !composeActive || isAuthNavigationPending()) return;
+    const composeSessionId = bridge.getComposeSessionId();
+    const sending = findComposeSend(composeSessionId);
+    const losesFiles = bridge.hasUnsavedFiles();
+    if (!sending && !losesFiles && !(bridge.isComposeDirty() && bridge.hasUserContent())) return;
+    if (sending) continueMailSendInBackground(`compose:${composeSessionId}`);
+    const save = async () => {
+      if (await sending) return;
+      const savedDraftId = await flushDraftSave(bridge);
+      if (!savedDraftId && bridge.hasUserContent()) toast.error("Couldn't save draft", { id });
+      else if (losesFiles) toast.error(savedDraftId ? "Draft saved without its attachments" : "Attachments aren't saved with drafts", { id });
+      else toast("Draft saved", { id });
+    };
+    save().catch((error: unknown) => log.error("Failed to save the draft on leaving", error));
+  });
+  useLayoutEffect(() => () => saveOnLeave(), []);
+
   useUnsavedWorkCheck(() => {
     if (inflightSaveRef.current) return true;
     const bridge = getMailComposeBridge();
     if (!composeActive || !bridge) return false;
     return (
-      bridge.getDraft().attachments.length > 0 ||
+      bridge.hasUnsavedFiles() ||
       (bridge.isComposeDirty() && bridge.hasUserContent())
     );
   });

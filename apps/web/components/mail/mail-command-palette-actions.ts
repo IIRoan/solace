@@ -1,37 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { UpdateSettingsRequest, UserSettings } from "@workspace/calendar-core";
 import {
   persistAccountDeletion,
   persistPasswordChange,
   persistProfileUpdate,
-  persistSettingsUpdate,
 } from "@/components/command-palette/command-palette-actions";
-
-export async function runMailSettingUpdate<K extends keyof UserSettings>(input: {
-  localSettings: UserSettings | null;
-  saving: boolean;
-  key: K;
-  value: UserSettings[K];
-  setLocalSettings: (next: UserSettings) => void;
-  setSaving: (value: boolean) => void;
-  updateSettings: (data: UpdateSettingsRequest) => Promise<unknown>;
-}): Promise<void> {
-  if (!input.localSettings || input.saving) return;
-
-  const previous = input.localSettings;
-  const next = { ...input.localSettings, [input.key]: input.value };
-  input.setLocalSettings(next);
-  input.setSaving(true);
-  const result = await persistSettingsUpdate({
-    updateSettings: input.updateSettings,
-    key: input.key,
-    value: input.value,
-  });
-  if (!result.ok) {
-    input.setLocalSettings(previous);
-  }
-  input.setSaving(false);
-}
 
 export async function runMailAccountDeletion(input: {
   queryClient: QueryClient;

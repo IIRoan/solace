@@ -11,7 +11,7 @@ import {
 } from "@jest/globals";
 import { QueryClient } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
-import { getMailComposeBridge, settleComposeDraftSave } from "@/components/mail/mail-compose-bridge";
+import { getMailComposeBridge, registerComposeCloseActions, settleComposeDraftSave, trackComposeSend } from "@/components/mail/mail-compose-bridge";
 import {
   MailComposeProvider,
   useMailCompose,
@@ -446,5 +446,82 @@ describe("useComposeDraftAutosave", () => {
 
     expect(saveDraft).not.toHaveBeenCalled();
     expect(mockEncryptForRecipients).not.toHaveBeenCalled();
+  });
+
+  describe("when something else takes over", () => {
+    const parent = { id: "parent", subject: "Plans", from: [{ email: "bob@example.com" }], messageId: ["parent@example.com"] };
+    const discardDraft = jest.fn((_draftId: string) => {});
+    let compose: ReturnType<typeof useMailCompose> | null = null;
+    let chrome: ReturnType<typeof useMailComposeChrome> | null = null;
+
+    beforeEach(async () => {
+      discardDraft.mockClear();
+      await act(async () => {
+        root.render(
+          <MailComposeProvider identities={[{ id: "identity-1", email: "alice@solace.onl", name: "Alice" }]} mailServerLimits={fallbackMailServerLimits} quoteDateOptions={{ timeFormat: "24h" }}>
+            <ChromeProbe onReady={(value) => { chrome = value; }} />
+            <ComposeProbe onReady={(value) => { compose = value; }} />
+            <AutosaveProbe onReady={() => {}} />
+          </MailComposeProvider>,
+        );
+      });
+      registerComposeCloseActions({ dismiss: () => chrome!.dismissCompose(), discardDraft });
+      await act(async () => getMailComposeBridge()!.openNewCompose());
+      await act(async () => compose!.setComposeSubject("Offer"));
+    });
+    afterEach(() => registerComposeCloseActions(null));
+
+    it("puts the message being written in Drafts before a reply opens", async () => {
+      await act(async () => {
+        getMailComposeBridge()!.seedReply(parent, { text: "Hello", html: null });
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(saveDraft).toHaveBeenCalledTimes(1);
+      expect(saveDraft.mock.calls[0]?.[1]).toMatchObject({ subject: "Offer" });
+      expect(getMailComposeBridge()!.getDraft().subject).toBe("Re: Plans");
+      expect(getMailComposeBridge()!.getDraftIdRef()).toBeNull();
+    });
+
+    it("asks before a reply drops the files of the message being written", async () => {
+      await act(async () => compose!.setComposeAttachments([new File(["x"], "plan.txt")]));
+      await act(async () => {
+        getMailComposeBridge()!.seedNewMessage({ email: "bob@example.com" });
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(getMailComposeBridge()!.getDraft()).toMatchObject({ subject: "Offer", attachments: [expect.any(File)] });
+    });
+
+    it("discards the draft a running save stores after the message was cleared", async () => {
+      let finishSave: (draftId: string) => void = () => {};
+      saveDraft.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
+      await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+      await act(async () => compose!.clearCompose());
+      await act(async () => {
+        finishSave("late-draft");
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(discardDraft).toHaveBeenCalledWith("late-draft");
+      expect(getMailComposeBridge()!.getDraftIdRef()).toBeNull();
+    });
+
+    it("saves the message when Mail is left before the autosave", async () => {
+      await act(async () => root.render(null));
+      await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+      expect(saveDraft).toHaveBeenCalledTimes(1);
+      expect(saveDraft.mock.calls[0]?.[1]).toMatchObject({ subject: "Offer" });
+    });
+
+    it.each([[true, 0], [false, 1]])("leaves a message being sent to its send (sent: %s)", async (sent, saves) => {
+      let answer: (sent: boolean) => void = () => {};
+      void trackComposeSend(getMailComposeBridge()!.getComposeSessionId(), new Promise((resolve) => { answer = resolve; }));
+      await act(async () => root.render(null));
+      await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+      expect(saveDraft).not.toHaveBeenCalled();
+      await act(async () => {
+        answer(sent);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(saveDraft).toHaveBeenCalledTimes(saves);
+    });
   });
 });

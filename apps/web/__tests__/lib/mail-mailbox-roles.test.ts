@@ -5,6 +5,7 @@ import {
   findSpamMailbox,
   getMailboxDisplayName,
   isSpamMailboxRole,
+  sortMailboxesForSidebar,
 } from "@/lib/mail/mail-mailbox-roles";
 
 const mailboxes = [
@@ -23,6 +24,20 @@ describe("mail-mailbox-roles", () => {
   it("finds inbox and spam mailboxes", () => {
     expect(findInboxMailbox([...mailboxes])?.id).toBe("inbox");
     expect(findSpamMailbox([...mailboxes])?.id).toBe("junk");
+  });
+
+  it("puts a new account's folders, which all carry the same order, by role and keeps an order someone chose", () => {
+    const names = (orders: number[]) =>
+      sortMailboxesForSidebar(
+        ["Trash", "Junk", "Drafts", "Sent", "Inbox"].map((name, index) => ({
+          id: name,
+          name,
+          role: name.toLowerCase(),
+          sortOrder: orders[index],
+        })),
+      ).map((mailbox) => mailbox.name);
+    expect(names([0, 0, 0, 0, 0])).toEqual(["Inbox", "Sent", "Drafts", "Junk", "Trash"]);
+    expect(names([0, 1, 2, 3, 4])).toEqual(["Trash", "Junk", "Drafts", "Sent", "Inbox"]);
   });
 
   it("allows empty only for trash and spam", () => {

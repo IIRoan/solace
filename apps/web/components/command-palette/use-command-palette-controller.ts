@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useReducer } from "react";
+import { useEffect, useEffectEvent, useReducer } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSettings } from "@/hooks/use-settings";
 import { useEventTrash } from "@/hooks/use-event-trash";
@@ -63,7 +63,6 @@ export function useCommandPaletteController({
   );
   const currentView = chrome.navHistory[chrome.navHistory.length - 1] ?? "main";
   const [busy, dispatchBusy] = useReducer(paletteBusyReducer, initialBusyState);
-  const [localSettings, setLocalSettings] = useState<UserSettings | null>(null);
 
   const activeSubscriptionEditCalendarId = currentView.startsWith(
     "subscriptions",
@@ -97,37 +96,27 @@ export function useCommandPaletteController({
       ? busy.localImageOverride
       : (session?.user?.image ?? null);
 
-  useEffect(() => {
-    if (!settings) return;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) {
-        setLocalSettings(settings);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [settings]);
-
-  useEffect(() => {
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) {
-        dispatchChrome({ type: "resetHistory", view: initialView as PaletteView });
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [initialView, open]);
-
   const sections = buildUnifiedSettingsSections({
     calendarCount: calendars.length,
     trashCount: trash.data?.length ?? 0,
     hasLists: Boolean(listsHref),
   });
   const rootItems = sections.flatMap((section) => section.items);
+  const initialItem = rootItems.find((item) => item.targetView === initialView);
+
+  // Beside the list, a page of the list is shown by highlighting it there.
+  const showInitialView = useEffectEvent(() =>
+    dispatchChrome({ type: "resetHistory", view: beside && initialItem ? "main" : (initialView as PaletteView) }),
+  );
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) showInitialView();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialView, open]);
   const searchItems = buildUnifiedSettingsSearchItems(sections);
 
   useNumberedShortcuts(
@@ -135,27 +124,10 @@ export function useCommandPaletteController({
     open && currentView === "main",
   );
 
-  const updateSetting = async <K extends keyof UserSettings>(
+  const updateSetting = <K extends keyof UserSettings>(
     key: K,
     value: UserSettings[K],
-  ) => {
-    if (!localSettings || busy.saving) return;
-
-    const previous = localSettings;
-    const newSettings = { ...localSettings, [key]: value };
-    setLocalSettings(newSettings);
-
-    dispatchBusy({ type: "setSaving", value: true });
-    const result = await persistSettingsUpdate({
-      updateSettings,
-      key,
-      value,
-    });
-    if (!result.ok) {
-      setLocalSettings(previous);
-    }
-    dispatchBusy({ type: "setSaving", value: false });
-  };
+  ) => persistSettingsUpdate({ updateSettings, key, value });
 
   const handleReset = async () => {
     dispatchBusy({ type: "setSaving", value: true });
@@ -223,13 +195,14 @@ export function useCommandPaletteController({
     openItem: (item) => goForward(item.targetView as PaletteView),
     showList: showMainView,
     beside,
+    initialSelectedId: initialItem?.id,
   });
 
   return {
     calendars,
     sections,
     loading,
-    localSettings,
+    localSettings: settings,
     currentView,
     busy,
     chrome,

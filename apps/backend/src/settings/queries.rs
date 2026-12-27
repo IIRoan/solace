@@ -139,11 +139,3 @@ pub async fn upsert<C: ConnectionTrait>(
         .exec_with_returning(db)
         .await
 }
-
-pub async fn delete<C: ConnectionTrait>(db: &C, user_id: &str) -> Result<(), sea_orm::DbErr> {
-    user_settings::Entity::delete_many()
-        .filter(user_settings::Column::UserId.eq(user_id))
-        .exec(db)
-        .await?;
-    Ok(())
-}

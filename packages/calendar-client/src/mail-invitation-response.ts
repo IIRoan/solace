@@ -11,7 +11,6 @@ import type { CalendarApiService } from "./calendar-api-service";
 type InvitationResponseApi = Pick<
   CalendarApiService,
   | "declineInvitationIcs"
-  | "deleteEvent"
   | "getInvitationByExternalId"
   | "importInvitationIcs"
   | "respondToInvitation"
@@ -20,7 +19,7 @@ type InvitationResponseApi = Pick<
 
 export interface MailInvitationResponseInput {
   status: InvitationResponseStatus;
-  /** The invitation's ICS UID, which keys its local copy. */
+  /** `MailCalendarInvite.uid`, which keys its local copy. */
   inviteUid: string;
   icsContent: string | null | undefined;
   /** The local copy of the invitation, when one was imported. */
@@ -51,9 +50,6 @@ export async function respondToMailInvitation(
     }
     if (status === "declined") {
       await api.declineInvitationIcs(icsContent);
-      if (eventId) {
-        await api.deleteEvent(eventId);
-      }
       return { event: null, declined: true, message: "Invitation declined." };
     }
 

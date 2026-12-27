@@ -47,6 +47,7 @@ import {
   extractMessageBodies,
 } from "@/lib/mail/message-security";
 import { messageHasLoadedBody } from "@workspace/calendar-core";
+import { updateQuickReplyDraft, useQuickReplyDraft, type QuickReplyDraft } from "@/lib/mail/quick-reply-drafts";
 import { prepareOutgoingImageFiles } from "@/lib/mail/strip-image-metadata";
 import {
   resolveReaderRemoteContent,
@@ -56,7 +57,6 @@ import type { PreparedMailReader } from "@workspace/mail-reader";
 import { useMailReaderDocument } from "./message-reader/use-mail-reader-document";
 import { calendarApiService } from "@/lib/calendar-api-service";
 import { webQueryKeys } from "@/lib/query-keys";
-import { useUnsavedWorkCheck } from "@/hooks/use-unsaved-work";
 import { useMailDetailsBeside } from "@/hooks/use-mail-details-beside";
 import { useMailCalendarInvitation } from "@/hooks/use-mail-calendar-invitation";
 import {
@@ -199,16 +199,18 @@ export function useMessageReaderController(props: MessageReaderProps) {
     initialMessageReaderUiState,
   );
   const {
-    replyText,
-    attachedFiles,
     emojiPickerOpen,
     isSendingReply,
-    isReplyExpanded,
     attachmentHoverPreviews,
     loadingAttachmentPreviewKey,
     showQuote,
   } = messageUi;
-  useUnsavedWorkCheck(() => replyText.trim() !== "" || attachedFiles.length > 0);
+  const { text: replyText, files: attachedFiles } = useQuickReplyDraft(message?.id);
+  // A reply kept from an earlier visit is shown open again.
+  const isReplyExpanded = messageUi.isReplyExpanded || replyText !== "" || attachedFiles.length > 0;
+  const updateReply = (change: (draft: QuickReplyDraft) => Partial<QuickReplyDraft>) => {
+    if (message) updateQuickReplyDraft(message.id, change);
+  };
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const expandedWrapRef = useRef<HTMLDivElement>(null);
@@ -410,14 +412,8 @@ export function useMessageReaderController(props: MessageReaderProps) {
           dispatchMessageUi({ type: "patch", patch: { isSendingReply: false } });
           return;
         }
-        dispatchMessageUi({
-          type: "patch",
-          patch: {
-            replyText: "",
-            attachedFiles: [],
-            isSendingReply: false,
-          },
-        });
+        updateReply(() => ({ text: "", files: [] }));
+        dispatchMessageUi({ type: "patch", patch: { isSendingReply: false } });
       } catch (error) {
         toast.error(
           mailErrorMessage(
@@ -429,7 +425,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
       }
     } else {
       onReply();
-      dispatchMessageUi({ type: "patch", patch: { replyText: "" } });
+      updateReply(() => ({ text: "" }));
     }
   };
 
@@ -441,7 +437,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
           onReject: (error) => toast.error(error),
         });
         if (accepted.length > 0) {
-          dispatchMessageUi({ type: "appendAttachedFiles", files: accepted });
+          updateReply(({ files }) => ({ files: [...files, ...accepted] }));
         }
       })
       .catch(() => toast.error("Could not attach the file."));
@@ -450,13 +446,17 @@ export function useMessageReaderController(props: MessageReaderProps) {
 
   useLayoutEffect(() => {
     const wrap = expandedWrapRef.current;
-    if (!isReplyExpanded || !wrap) return;
-    textareaRef.current?.focus();
+    const textarea = textareaRef.current;
+    if (!isReplyExpanded || !wrap || !textarea) return;
+    textarea.style.height = `${textarea.scrollHeight}px`;
+    // A kept reply opens with its message, which keeps the focus.
+    if (!messageUi.isReplyExpanded || document.activeElement === textarea) return;
+    textarea.focus();
     if (prefersReducedMotion) return;
     // Fade only: tweening height would re-lay out the mail iframe every frame.
     const animation = slideFadeIn(wrap, { y: 4 }, { duration: 160 });
     return () => animation?.cancel();
-  }, [isReplyExpanded, prefersReducedMotion]);
+  }, [message?.id, isReplyExpanded, messageUi.isReplyExpanded, prefersReducedMotion]);
 
   const autoResizeTextarea = () => {
     const el = textareaRef.current;
@@ -645,6 +645,7 @@ export function useMessageReaderController(props: MessageReaderProps) {
     showRawHtmlDialog,
     replyText,
     attachedFiles,
+    updateReply,
     emojiPickerOpen,
     isSendingReply,
     isReplyExpanded,

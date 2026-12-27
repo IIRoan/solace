@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
-use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
 use sea_orm::sqlx::{self, Executor, PgPool, Postgres};
+use solace_server::instant;
+use solace_server::notifications::calculator::Occurrences;
 use time::PrimitiveDateTime;
 
 use crate::payload::{self, Payload};
@@ -218,14 +220,17 @@ pub async fn record_push_delivery(
     Ok(())
 }
 
-/// Whether the job's event has yet to start; none when its schedule no longer stands or the event, taken to last at least 15 minutes, is over.
+/// Whether what the job reminds of has yet to start; none when its schedule no longer stands or the event, taken to last at least 15 minutes, is over.
 pub async fn reminder_upcoming(db: &PgPool, job: &Job) -> Result<Option<bool>, sqlx::Error> {
-    sqlx::query_scalar(
-        r#"SELECT ce.start > timezone('UTC', NOW()) FROM event_notification en JOIN calendar_event ce ON ce.id = en.event_id
+    // A series' schedule has moved on to the next occurrence by the time its job is sent.
+    let row: Option<Times> = sqlx::query_as(
+        r#"SELECT ce.start, ce."end", ce.recurrence,
+          ARRAY(SELECT exception_date FROM recurrence_exception WHERE parent_event_id = ce.id)
+        FROM event_notification en JOIN calendar_event ce ON ce.id = en.event_id
         WHERE en.id = $1 AND en.event_id = $2 AND ce.user_id = $3 AND en.is_enabled
-          AND FLOOR(extract(epoch FROM en.notification_time))::bigint = $4
-          AND en.minutes_before = $5
-          AND GREATEST(ce."end", ce.start + interval '15 minutes') > timezone('UTC', NOW())"#,
+          AND (FLOOR(extract(epoch FROM en.notification_time))::bigint = $4
+            OR (ce.recurrence IS NOT NULL AND extract(epoch FROM en.notification_time) > $4))
+          AND en.minutes_before = $5"#,
     )
     .bind(&job.payload.schedule_id)
     .bind(job.event_id())
@@ -233,7 +238,37 @@ pub async fn reminder_upcoming(db: &PgPool, job: &Job) -> Result<Option<bool>, s
     .bind(job.payload.due_at)
     .bind(job.minutes_before())
     .fetch_optional(db)
-    .await
+    .await?;
+    let now = Timestamp::now();
+    Ok(row
+        .and_then(|times| occurrence(job, times))
+        .filter(|(start, end)| *end.max(&(*start + 15.minutes())) > now)
+        .map(|(start, _)| start > now))
+}
+
+/// An event's start, end, repeat rule and excepted dates.
+type Times = (
+    PrimitiveDateTime,
+    PrimitiveDateTime,
+    Option<String>,
+    Vec<PrimitiveDateTime>,
+);
+
+/// When the occurrence the job reminds of starts and ends; none once its series has no such occurrence.
+fn occurrence(
+    job: &Job,
+    (start, end, recurrence, exceptions): Times,
+) -> Option<(Timestamp, Timestamp)> {
+    let lasts = instant::unix_millis(end) - instant::unix_millis(start);
+    let start = match job.payload.due_at {
+        Some(due_at) => Occurrences::new(start, recurrence.as_deref(), exceptions).reminded_at(
+            due_at * 1000,
+            i32::try_from(job.minutes_before()).unwrap_or_default(),
+        )?,
+        None => instant::unix_millis(start),
+    };
+    let at = |ms| Timestamp::from_millisecond(ms).ok();
+    Some((at(start)?, at(start + lasts)?))
 }
 
 #[derive(Debug, Clone)]
@@ -309,8 +344,9 @@ const LOAD_REMINDER: &str = r#"
             ORDER BY en.updated_at DESC
             LIMIT 1
         ),
-        ce.start, ce."end", ce.all_day,
-        u.email, COALESCE(us.timezone, 'UTC'), ce.timezone, COALESCE(us."timeFormat", '24h')
+        ce.start, ce."end", ce.recurrence,
+        ARRAY(SELECT exception_date FROM recurrence_exception WHERE parent_event_id = ce.id),
+        ce.all_day, u.email, COALESCE(us.timezone, 'UTC'), ce.timezone, COALESCE(us."timeFormat", '24h')
     FROM calendar_event ce
     INNER JOIN "user" u ON u.id = ce.user_id
     LEFT JOIN user_settings us ON us.user_id = u.id
@@ -321,6 +357,8 @@ type ReminderRow = (
     Option<String>,
     PrimitiveDateTime,
     PrimitiveDateTime,
+    Option<String>,
+    Vec<PrimitiveDateTime>,
     bool,
     String,
     String,
@@ -328,21 +366,30 @@ type ReminderRow = (
     String,
 );
 
-pub async fn load_reminder(
-    db: &PgPool,
-    event_id: &str,
-    user_id: &str,
-) -> Result<Reminder, sqlx::Error> {
-    let (title, start, end, all_day, user_email, timezone, event_timezone, time_format): ReminderRow =
-        sqlx::query_as(LOAD_REMINDER)
-            .bind(event_id)
-            .bind(user_id)
-            .fetch_one(db)
-            .await?;
+pub async fn load_reminder(db: &PgPool, job: &Job) -> Result<Reminder, sqlx::Error> {
+    let (
+        title,
+        start,
+        end,
+        recurrence,
+        exceptions,
+        all_day,
+        user_email,
+        timezone,
+        event_timezone,
+        time_format,
+    ): ReminderRow = sqlx::query_as(LOAD_REMINDER)
+        .bind(job.event_id())
+        .bind(&job.user_id)
+        .fetch_one(db)
+        .await?;
+    let times = (start, end, recurrence, exceptions);
+    // Deleted since the job was checked, which its next attempt finds.
+    let (start, end) = occurrence(job, times).ok_or(sqlx::Error::RowNotFound)?;
     Ok(Reminder {
         encrypted_title: title.unwrap_or_default().trim().to_owned(),
-        start: utc(start),
-        end: utc(end),
+        start,
+        end,
         all_day,
         user_email,
         timezone,
@@ -376,11 +423,6 @@ pub async fn load_lead(
         .fetch_optional(db)
         .await?;
     Ok(lead.flatten().unwrap_or_default().trim().to_owned())
-}
-
-/// A `TIMESTAMP(3)` column, which holds UTC.
-pub fn utc(value: PrimitiveDateTime) -> Timestamp {
-    Timestamp::from_nanosecond(value.assume_utc().unix_timestamp_nanos()).unwrap_or_default()
 }
 
 /// The user's zone, or UTC when it is unset or unknown.

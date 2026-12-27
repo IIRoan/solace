@@ -80,6 +80,24 @@ describe("groupEventSearchResultsByDay", () => {
     expect(day?.items[0]?.start.toISOString()).toBe("2026-12-04T20:00:00.000Z");
   });
 
+  it("skips the dates of a series that were deleted or moved", () => {
+    const [day] = groupEventSearchResultsByDay(
+      [
+        found("standup", "2026-09-07T08:30:00.000Z", "2026-09-07T08:45:00.000Z", {
+          recurrence: JSON.stringify({ frequency: "weekly", interval: 1, timezone: TIMEZONE }),
+          recurrenceExceptions: [
+            { exceptionDate: "2026-12-07T09:30:00.000Z", type: "deleted", modifiedEventId: null },
+            { exceptionDate: "2026-12-14T09:30:00.000Z", type: "modified", modifiedEventId: "moved" },
+          ],
+        }),
+      ],
+      NOW,
+      TIMEZONE,
+    );
+
+    expect(day?.label).toBe("Mon 21 Dec");
+  });
+
   it("counts an event already under way as today's", () => {
     const days = groupEventSearchResultsByDay(
       [found("trip", "2026-12-02T00:00:00.000Z", "2026-12-06T00:00:00.000Z", { allDay: true })],

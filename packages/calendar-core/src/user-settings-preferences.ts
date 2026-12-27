@@ -115,7 +115,33 @@ export function pickUserSettingsPreferences(
   ) as UserSettingsPreferences;
 }
 
-type ReadableSettings = Omit<
+/** Sealed beside the preferences, but records of what the account holds rather than choices. */
+const RECORD_FIELDS: ReadonlySet<string> = new Set<keyof UserSettingsPreferences>([
+  "riftboundImportedIds",
+  "eventContentBound",
+  "listSections",
+  "listInvite",
+  "listPicturesVersion",
+  "listDateEvents",
+]);
+
+/** What a reset leaves sealed: the records, and anything a newer app wrote. */
+export function withoutUserSettingsChoices(opened: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(opened).filter(([key]) => !isSealedField(key) || RECORD_FIELDS.has(key)),
+  );
+}
+
+/** The settings the server reads, as a new account has them. */
+export const DEFAULT_READABLE_SETTINGS = {
+  timezone: STARTING_TIMEZONE,
+  timeFormat: "24h",
+  emailNotifications: true,
+  pushNotifications: true,
+  defaultCalendarId: null,
+} as const satisfies ReadableSettings;
+
+export type ReadableSettings = Omit<
   UpdateSettingsRequest,
   keyof UserSettingsPreferences
 >;

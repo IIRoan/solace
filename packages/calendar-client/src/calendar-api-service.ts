@@ -33,18 +33,21 @@ import {
   isConnectionFailure,
   partitionCalendarsByKind,
   shouldSealImportedInvitationEncryption,
-  parseMailCalendarInviteFromIcs,
+  parseMailCalendarInvitesFromIcs,
+  type MailCalendarInvite,
   type InvitationImportEncryptionPayload,
   encryptedIcsImportEventSchema,
   type EncryptedIcsImportEvent,
   MAX_EVENT_CONTENT_LENGTH,
+  DEFAULT_READABLE_SETTINGS,
   USER_SETTINGS_PREFERENCES_AAD,
   pickUserSettingsPreferences,
+  type ReadableSettings,
   readUserSettingsPreferences,
   splitUserSettingsUpdate,
+  withoutUserSettingsChoices,
   STARTING_TIMEZONE,
   getDeviceTimezone,
-  type UserSettingsPreferences,
   storedEventId,
   newClientEntityId,
   EVENT_CONTENT_UNAVAILABLE_MESSAGE,
@@ -636,11 +639,19 @@ export class CalendarApiService {
   private async buildInvitationImportEncryption(
     icsContent: string,
   ): Promise<InvitationImportEncryptionPayload[] | undefined> {
-    const parsed = parseMailCalendarInviteFromIcs(icsContent);
-    if (!parsed || !(await this.e2ee.hasActiveSession())) {
+    const parsed = parseMailCalendarInvitesFromIcs(icsContent);
+    if (!parsed.length || !(await this.e2ee.hasActiveSession())) {
       return undefined;
     }
+    // Each date moved in a series has a copy of its own, and the last one named twice counts.
+    const invites = [...new Map(parsed.map((invite) => [invite.uid, invite])).values()];
+    const sealed = await Promise.all(invites.map((invite) => this.sealInvitation(invite)));
+    return sealed.every((entry) => entry !== undefined) ? sealed : undefined;
+  }
 
+  private async sealInvitation(
+    parsed: MailCalendarInvite,
+  ): Promise<InvitationImportEncryptionPayload | undefined> {
     // An existing copy is sealed only with content bound to its id; a new one takes the id proposed here.
     const existing = await this.getInvitationByExternalId(parsed.uid, {
       syncRemote: false,
@@ -651,6 +662,9 @@ export class CalendarApiService {
         title: parsed.title,
         description: parsed.description,
         location: parsed.location,
+        // The mail's text replaces the copy's sealed content, which holds these choices of the reader too.
+        color: existing?.color ?? undefined,
+        categoryId: existing?.categoryId ?? undefined,
       },
       eventId,
     );
@@ -663,16 +677,14 @@ export class CalendarApiService {
       return undefined;
     }
 
-    return [
-      {
-        externalId: parsed.uid,
-        eventId,
-        encryptedContent: shadow.encryptedContent,
-        ...(shadow.encryptionKeyVersion
-          ? { encryptionKeyVersion: shadow.encryptionKeyVersion }
-          : {}),
-      },
-    ];
+    return {
+      externalId: parsed.uid,
+      eventId,
+      encryptedContent: shadow.encryptedContent,
+      ...(shadow.encryptionKeyVersion
+        ? { encryptionKeyVersion: shadow.encryptionKeyVersion }
+        : {}),
+    };
   }
 
   async declineInvitationIcs(
@@ -813,8 +825,8 @@ export class CalendarApiService {
     }
   }
 
-  /** Re-seals an event bound to its id, moving a readable colour and category inside; false when it cannot be opened here. */
-  async resealEventAttributes(id: string): Promise<boolean> {
+  /** Re-seals an event bound to its id, moving a readable colour and category inside and dropping `withoutCategory`; false when it cannot be opened here. */
+  async resealEventAttributes(id: string, withoutCategory?: string): Promise<boolean> {
     const isCurrent = await this.captureSessionGuard();
     if (!isCurrent()) return false;
     const stored = await this.client.get("/api/events/{id}", {
@@ -842,12 +854,14 @@ export class CalendarApiService {
     )
       return false;
     // The whole value is kept, fields this client does not know included; only a readable colour or category moves in.
+    const next: Record<string, unknown> = {
+      ...content,
+      ...(stored.color ? { color: stored.color } : {}),
+      ...(stored.categoryId ? { categoryId: stored.categoryId } : {}),
+    };
+    if (withoutCategory && next.categoryId === withoutCategory) delete next.categoryId;
     const encryptedContent = await this.e2ee.encryptJson(
-      {
-        ...content,
-        ...(stored.color ? { color: stored.color } : {}),
-        ...(stored.categoryId ? { categoryId: stored.categoryId } : {}),
-      },
+      next,
       eventContentAad(BOUND_EVENT_CONTENT_VERSION, id),
     );
     // The server stores it only over the ciphertext read here, so an edit made meanwhile wins.
@@ -1174,16 +1188,20 @@ export class CalendarApiService {
       };
     });
     // Stop at the first failed write so later events stay untouched on a partial failure.
-    for (const event of assigned) {
-      await this.updateEvent(event.id, {
-        title: event.title,
-        description: event.description ?? "",
-        location: event.location ?? "",
-        color: event.color ?? "",
-        categoryId: "",
-        invited: event.invited ?? [],
-        attendees: event.attendees ?? [],
-      });
+    for (const event of assigned) await this.removeEventCategory(event.id, id);
+  }
+
+  private async removeEventCategory(
+    eventId: string,
+    categoryId: string,
+    attempt = 0,
+  ): Promise<void> {
+    try {
+      await this.resealEventAttributes(eventId, categoryId);
+    } catch (error) {
+      if (attempt >= SETTINGS_WRITE_RETRIES || !isConflict(error)) throw error;
+      // Another device changed the event first, so the category leaves its newer content instead.
+      await this.removeEventCategory(eventId, categoryId, attempt + 1);
     }
   }
 
@@ -1215,7 +1233,7 @@ export class CalendarApiService {
     const generation = this.providerGeneration;
     const current = () => isCurrent() && generation === this.providerGeneration;
     return this.queueSettingsWrite(() =>
-      this.writeUserSettings(settings, 0, current),
+      this.writeUserSettings(settings, current),
     );
   }
 
@@ -1228,42 +1246,47 @@ export class CalendarApiService {
 
   private async writeUserSettings(
     settings: UpdateSettingsRequest,
-    attempt = 0,
-    isCurrent: () => boolean = () => true,
+    isCurrent: () => boolean,
   ): Promise<UserSettings> {
     try {
       const sessionCurrent = await this.captureSessionGuard();
       if (!isCurrent()) throw new Error("Settings update was cancelled.");
       const { readable, preferences } = splitUserSettingsUpdate(settings);
-      if (!preferences) {
-        return await this.openUserSettings(
-          await this.client.put("/api/settings", { body: readable, isCurrent }),
-          sessionCurrent,
-        );
-      }
-      const current = await this.client.get("/api/settings", { isCurrent });
-      const encryptedPreferences = await this.sealUserSettings(
-        current,
-        preferences,
-      );
-      if (!isCurrent()) throw new Error("Settings update was cancelled.");
-      return await this.openUserSettings(
-        await this.client.put("/api/settings", {
-          body: {
-            ...readable,
-            encryptedPreferences,
-            expectedEncryptedPreferences: current.encryptedPreferences ?? null,
-          },
-          isCurrent,
-        }),
-        sessionCurrent,
-      );
+      const stored = preferences
+        ? await this.replaceSealedSettings(
+            readable,
+            (opened) => ({ ...opened, ...preferences }),
+            { isCurrent },
+          )
+        : await this.client.put("/api/settings", { body: readable, isCurrent });
+      return await this.openUserSettings(stored, sessionCurrent);
     } catch (error) {
-      // Another device replaced the preferences first, so the change merges onto its version instead.
-      if (attempt < SETTINGS_WRITE_RETRIES && isConflict(error)) {
-        return this.writeUserSettings(settings, attempt + 1, isCurrent);
-      }
       throw this.transformError(error, "Failed to update user settings");
+    }
+  }
+
+  private async replaceSealedSettings(
+    readable: ReadableSettings,
+    change: (opened: Record<string, unknown>) => Record<string, unknown>,
+    request: { isCurrent: () => boolean; retries?: number },
+    attempt = 0,
+  ): Promise<ApiResponse<"UserSettings">> {
+    const current = await this.client.get("/api/settings", request);
+    const encryptedPreferences = await this.sealUserSettings(current, change);
+    if (!request.isCurrent()) throw new Error("Settings update was cancelled.");
+    try {
+      return await this.client.put("/api/settings", {
+        body: {
+          ...readable,
+          encryptedPreferences,
+          expectedEncryptedPreferences: current.encryptedPreferences ?? null,
+        },
+        ...request,
+      });
+    } catch (error) {
+      if (attempt >= SETTINGS_WRITE_RETRIES || !isConflict(error)) throw error;
+      // Another device replaced the preferences first, so the change is made again over its version.
+      return this.replaceSealedSettings(readable, change, request, attempt + 1);
     }
   }
 
@@ -1349,10 +1372,10 @@ export class CalendarApiService {
     return { ...settings, ...preferences };
   }
 
-  /** The whole blob is replaced, so changes merge onto the current preferences; one that cannot be opened is never overwritten. */
+  /** The whole blob is replaced, so `change` gets everything in it; one that cannot be opened is never overwritten. */
   private async sealUserSettings(
     current: ApiResponse<"UserSettings">,
-    changes: Partial<UserSettingsPreferences>,
+    change: (opened: Record<string, unknown>) => Record<string, unknown>,
   ): Promise<string> {
     const opened = current.encryptedPreferences
       ? await this.e2ee.decryptJson(
@@ -1364,22 +1387,27 @@ export class CalendarApiService {
       throw new Error("Your settings could not be unlocked on this device.");
     }
     return this.e2ee.encryptJson(
-      {
-        // Keys this build does not know stay, so a newer client's preferences survive this write.
-        ...(typeof opened === "object" && !Array.isArray(opened) ? opened : {}),
+      change({
         ...pickUserSettingsPreferences(current),
-        ...readUserSettingsPreferences(opened),
-        ...changes,
-      },
+        // Keys and values this build does not know stay, so a newer client's preferences survive this write.
+        ...(typeof opened === "object" && !Array.isArray(opened) ? opened : {}),
+      }),
       USER_SETTINGS_PREFERENCES_AAD,
     );
   }
 
-  async resetUserSettings(): Promise<Schema<"SuccessMessage">> {
+  /** Puts every choice back to its default; what the account holds, like its Lists sections and planned dates, stays. */
+  async resetUserSettings(): Promise<void> {
     try {
-      const answer = await this.client.delete("/api/settings", { retries: 0 });
+      const isCurrent = await this.captureSessionGuard();
+      await this.queueSettingsWrite(() =>
+        this.replaceSealedSettings(
+          DEFAULT_READABLE_SETTINGS,
+          withoutUserSettingsChoices,
+          { isCurrent, retries: 0 },
+        ),
+      );
       await this.adoptDeviceTimezone().catch(() => undefined);
-      return answer;
     } catch (error) {
       throw this.transformError(error, "Failed to reset user settings");
     }
@@ -1528,6 +1556,9 @@ export class CalendarApiService {
   ): Promise<ListShareView> {
     const target = listWriteShare(share);
     if (!target) throw new Error("This shared list has ended.");
+    // Sections a newer app wrote would be replaced by the defaults shown here.
+    if (share.encryptedSettings && !share.sections)
+      throw new Error("These sections were saved by a newer Solace. Update to change them.");
     const sections = change(resolveListSections(share.sections));
     const encryptedSettings = await this.sealListSections(target, sections);
     try {
@@ -1710,6 +1741,8 @@ export class CalendarApiService {
         "Open every idea on this device before leaving the shared list.",
       );
     }
+    if (board.share?.encryptedSettings && !board.share.sections)
+      throw new Error("Open the sections on this device before leaving the shared list.");
     const own = board.ideas.filter((idea) => idea.shareId === null);
     const ownById = new Map(own.map((idea) => [idea.id, idea]));
     const copies = await Promise.all(

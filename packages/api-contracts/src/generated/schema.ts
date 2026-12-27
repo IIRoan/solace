@@ -1550,8 +1550,7 @@ export interface paths {
         /** Updates the given settings; choosing an encryption mode turns off calendar share links. */
         put: operations["updateSettings"];
         post?: never;
-        /** Deletes the caller's settings, so the next read starts from the defaults. */
-        delete: operations["resetSettings"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3217,6 +3216,11 @@ export interface components {
             interval: number;
             timezone?: string;
             until?: string;
+            /**
+             * Format: int32
+             * @description The day a week starts on when a weekly rule skips weeks: 0 is Sunday, and absent means Monday.
+             */
+            weekStart?: number;
         };
         /** @description A rule object, or the JSON text of one as events store it. */
         RecurrenceRuleInput: string | components["schemas"]["RecurrenceRule"];
@@ -6515,25 +6519,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserSettings"];
-                };
-            };
-        };
-    };
-    resetSettings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SuccessMessage"];
                 };
             };
         };

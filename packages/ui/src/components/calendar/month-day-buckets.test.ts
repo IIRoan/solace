@@ -13,7 +13,7 @@ import {
   getEventsForDay,
   getMonthDayBuckets,
   getSpanningEventsForDay,
-  sortEvents,
+  type MonthDayBuckets,
 } from "./utils";
 
 const MINUTE = 60_000;
@@ -94,6 +94,8 @@ function generateMonthEvents(
 }
 
 const ids = (events: CalendarEvent[]) => events.map((event) => event.id);
+const laneEvents = (buckets: MonthDayBuckets | undefined) =>
+  (buckets?.lanes ?? []).filter((event) => event !== null);
 
 describe("getMonthDayBuckets", () => {
   it.each([
@@ -104,33 +106,35 @@ describe("getMonthDayBuckets", () => {
     "matches the per-day helpers for a generated month in %s",
     (timezone, otherTimezone, month, weekStartDay, seed) => {
       const events = generateMonthEvents(month, timezone, otherTimezone, seed);
-      const days = getMonthGridWeeks(month, weekStartDay).flat();
-      const buckets = getMonthDayBuckets(events, days, timezone);
+      const weeks = getMonthGridWeeks(month, weekStartDay);
+      const buckets = getMonthDayBuckets(events, weeks, timezone);
       const seen = { dayEvents: 0, spanningEvents: 0, allEvents: 0 };
 
-      expect(buckets.size).toBe(days.length);
-      for (const day of days) {
+      expect(buckets.size).toBe(weeks.flat().length);
+      for (const day of weeks.flat()) {
         const dayEvents = getEventsForDay(events, day, timezone);
         const spanningEvents = getSpanningEventsForDay(events, day, timezone);
         const allEvents = getAllEventsForDay(events, day, timezone);
         const actual = buckets.get(day.toISOString());
 
-        expect({
-          dayEvents: ids(actual?.dayEvents ?? []),
-          spanningEvents: ids(actual?.spanningEvents ?? []),
-          allEvents: ids(actual?.allEvents ?? []),
-          sortedAllDay: ids(actual?.sortedAllDay ?? []),
-        }).toEqual({
-          dayEvents: ids(dayEvents),
-          spanningEvents: ids(spanningEvents),
-          allEvents: ids(allEvents),
-          sortedAllDay: ids(
-            sortEvents([...spanningEvents, ...dayEvents], timezone),
-          ),
-        });
+        expect(ids(actual?.allEvents ?? []).sort()).toEqual(ids(allEvents).sort());
+        expect(ids(laneEvents(actual)).sort()).toEqual(
+          ids([...spanningEvents, ...dayEvents]).sort(),
+        );
         seen.dayEvents += dayEvents.length;
         seen.spanningEvents += spanningEvents.length;
         seen.allEvents += allEvents.length;
+      }
+
+      for (const week of weeks) {
+        const laneById = new Map<string, number>();
+        for (const day of week) {
+          buckets.get(day.toISOString())?.lanes.forEach((event, lane) => {
+            if (!event) return;
+            expect(laneById.get(event.id) ?? lane).toBe(lane);
+            laneById.set(event.id, lane);
+          });
+        }
       }
 
       expect(seen.dayEvents).toBeGreaterThan(10);
@@ -138,4 +142,19 @@ describe("getMonthDayBuckets", () => {
       expect(seen.allEvents).toBeGreaterThan(seen.dayEvents);
     },
   );
+
+  it("fills the lines a longer event leaves free without moving that event", () => {
+    const at = (day: number, hour: number) => wallClockToUtc(new Date(2026, 11, day), hour, 0, "UTC");
+    const events = [
+      createEvent({ id: "swim", start: at(30, 8), end: at(30, 9) }),
+      createEvent({ id: "trip", start: at(28, 9), end: at(31, 9) }),
+      createEvent({ id: "school", start: at(28, 8), end: at(29, 9) }),
+    ];
+    const week = Array.from({ length: 7 }, (_, index) => new Date(2026, 11, 28 + index));
+    const buckets = getMonthDayBuckets(events, [week], "UTC");
+
+    expect(
+      week.slice(0, 5).map((day) => buckets.get(day.toISOString())?.lanes.map((event) => event?.id ?? null)),
+    ).toEqual([["school", "trip"], ["school", "trip"], ["swim", "trip"], [null, "trip"], []]);
+  });
 });

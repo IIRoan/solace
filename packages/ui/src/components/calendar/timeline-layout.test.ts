@@ -40,7 +40,7 @@ describe("layoutTimelineEvents", () => {
   const day = new Date("2026-06-16T00:00:00");
   const layoutOptions = {
     cellHeight: 72,
-    widthStrategy: "no-overflow" as const,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
 
   it("uses equal 50% columns when one long event spans two non-overlapping events", () => {
@@ -102,7 +102,19 @@ describe("layoutTimelineEvents", () => {
       zIndex,
     ]);
 
-  it("keeps the exact zoned layout of a busy daylight-saving day", () => {
+  it("draws events at the clock times of the grid on both clock-change days", () => {
+    const top = (start: string, day: Date) =>
+      layoutTimelineEvents(
+        [makeEvent("noon", start, new Date(new Date(start).getTime() + 3_600_000).toISOString())],
+        day,
+        { cellHeight: 60, timezone: "Europe/Amsterdam" },
+      ).map((item) => [item.top, item.height]);
+
+    expect(top("2026-10-25T11:00:00Z", new Date(2026, 9, 25))).toEqual([[720, 60]]);
+    expect(top("2027-03-28T10:00:00Z", new Date(2027, 2, 28))).toEqual([[720, 60]]);
+  });
+
+  it("gives every chip its own column on a busy clock-change day", () => {
     const events = [
       makeEvent("through", "2026-03-28T12:00:00Z", "2026-03-30T12:00:00Z"),
       makeEvent("evening", "2026-03-29T19:00:00Z", "2026-03-29T19:30:00Z"),
@@ -111,55 +123,41 @@ describe("layoutTimelineEvents", () => {
       makeEvent("tie-long", "2026-03-29T07:00:00Z", "2026-03-29T11:00:00Z"),
       makeEvent("tie-mid", "2026-03-29T07:00:00Z", "2026-03-29T09:00:00Z"),
       makeEvent("brief", "2026-03-29T08:00:00Z", "2026-03-29T08:05:00Z"),
-      makeEvent("across-gap", "2026-03-29T00:30:00Z", "2026-03-29T02:00:00Z"),
       makeEvent("late-out", "2026-03-29T20:00:00Z", "2026-03-30T01:00:00Z"),
-      makeEvent("after-tie", "2026-03-29T11:00:00Z", "2026-03-29T12:00:00Z"),
     ];
 
     const positioned = layoutTimelineEvents(events, new Date(2026, 2, 29), {
-      cellHeight: 64,
-      startHour: 1,
-      sortByDurationOnTie: true,
-      widthStrategy: "desktop-cascade",
+      cellHeight: 60,
       timezone: "Europe/Amsterdam",
     });
 
     expect(rows(positioned)).toEqual([
-      ["through", -64, 1472, 0, 0.75, 10],
-      ["overnight-in", -64, 96, 0.15, 0.65, 11],
-      ["across-gap", 32, 96, 0.15, 0.65, 11],
-      ["tie-long", 448, 256, 0.15, 0.65, 11],
-      ["tie-mid", 448, 128, 0.3, 0.55, 12],
-      ["tie-short", 448, 64, 0.44999999999999996, 0.44999999999999996, 13],
-      ["brief", 512, 22, 0.44999999999999996, 0.44999999999999996, 13],
-      ["after-tie", 704, 64, 0.15, 0.65, 11],
-      ["evening", 1216, 32, 0.15, 0.65, 11],
-      ["late-out", 1280, 128, 0.15, 0.65, 11],
+      ["through", 0, 1440, 0, 0.25, 10],
+      ["overnight-in", 0, 90, 0.25, 0.25, 11],
+      ["tie-long", 540, 240, 0.25, 0.25, 11],
+      ["tie-mid", 540, 120, 0.5, 0.25, 12],
+      ["tie-short", 540, 60, 0.75, 0.25, 13],
+      ["brief", 600, 20, 0.75, 0.25, 13],
+      ["evening", 1260, 30, 0.25, 0.25, 11],
+      ["late-out", 1320, 120, 0.25, 0.25, 11],
     ]);
   });
 
-  it("keeps the exact device-zone layout of events that cross midnight", () => {
+  it("puts short events side by side when their chips would cover each other", () => {
     const events = [
-      makeEvent("from-yesterday", "2026-06-15T22:00:00", "2026-06-16T01:30:00"),
-      makeEvent("a", "2026-06-16T09:00:00", "2026-06-16T10:30:00"),
-      makeEvent("b", "2026-06-16T09:30:00", "2026-06-16T11:00:00"),
-      makeEvent("c", "2026-06-16T10:45:00", "2026-06-16T12:00:00"),
-      makeEvent("solo", "2026-06-16T14:00:00", "2026-06-16T14:10:00"),
-      makeEvent("into-tomorrow", "2026-06-16T23:00:00", "2026-06-17T02:00:00"),
+      makeEvent("stand-up", "2026-06-16T09:00:00Z", "2026-06-16T09:15:00Z"),
+      makeEvent("rent", "2026-06-16T09:15:00Z", "2026-06-16T09:30:00Z"),
+      makeEvent("walk", "2026-06-16T10:00:00Z", "2026-06-16T10:20:00Z"),
+      makeEvent("call", "2026-06-16T10:20:00Z", "2026-06-16T10:40:00Z"),
     ];
 
-    const positioned = layoutTimelineEvents(events, day, {
-      cellHeight: 48,
-      widthStrategy: "mobile-cascade",
-    });
+    const positioned = layoutTimelineEvents(events, day, { cellHeight: 60, timezone: "UTC" });
 
     expect(rows(positioned)).toEqual([
-      ["from-yesterday", 0, 72, 0.02, 0.95, 10],
-      ["a", 432, 72, 0.02, 0.92, 10],
-      ["b", 456, 72, 0.18, 0.78, 11],
-      ["c", 516, 60, 0.02, 0.92, 10],
-      ["solo", 672, 22, 0.02, 0.95, 10],
-      ["into-tomorrow", 1104, 48, 0.02, 0.95, 10],
+      ["stand-up", 540, 20, 0, 0.5, 10],
+      ["rent", 555, 20, 0.5, 0.5, 11],
+      ["walk", 600, 20, 0, 1, 10],
+      ["call", 620, 20, 0, 1, 10],
     ]);
   });
 });

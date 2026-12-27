@@ -452,6 +452,16 @@ describe("shared list sections", () => {
     expect(saved.sections?.map((section) => section.id)).toContain(books.id);
   });
 
+  it("never replaces sections a newer app wrote with the defaults shown for them", async () => {
+    const { put, service } = setup();
+    const opened = { id: SHARE_ID, ended: false, members: [], key: LIST_KEY, sections: null, encryptedSettings: "from-later", inviteLink: null };
+
+    await expect(service.saveListSections(opened, (current) => current)).rejects.toMatchObject({
+      message: "These sections were saved by a newer Solace. Update to change them.",
+    });
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("moves an ended shared list's sections into the account's settings before leaving it", async () => {
     const { client, serve, service } = setup();
     ownSections(service, [books]);

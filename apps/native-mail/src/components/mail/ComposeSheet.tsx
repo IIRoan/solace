@@ -58,6 +58,7 @@ import { useComposeForm } from "@/hooks/use-compose-form";
 import { hasComposeHtmlEdits } from "@/lib/mail/compose-form";
 import { useComposeIdentity } from "@/hooks/use-compose-identity";
 import { useComposeLeave } from "@/hooks/use-compose-leave";
+import { useForwardedFiles } from "@/hooks/use-forwarded-files";
 import { useComposeSend } from "@/hooks/use-compose-send";
 import { useComposeSchedule } from "@/hooks/use-compose-schedule";
 import { useComposeQuotedImages } from "@/hooks/use-compose-quoted-images";
@@ -200,7 +201,7 @@ function ComposeSession({
     : hasUserContent ? null : { fields: { to, cc, bcc, subject, body, htmlBody }, identityId: selectedIdentityId };
   const sendSession = useComposeSendSession({ visible, params, draftId: form.draftId, onClose });
   const { closeSendSession } = sendSession;
-  const { saveDraft, beginHandOff, settleDraftSave } = useComposeDraftAutosave({
+  const { saveDraft, stopDraftSave, beginHandOff, settleDraftSave } = useComposeDraftAutosave({
     sendScope: sendSession.scope,
     runtime,
     enabled: visible && Boolean(composeContext) && hasUserContent,
@@ -248,6 +249,7 @@ function ComposeSession({
     form,
     hasUserContent,
     saveDraft,
+    stopDraftSave,
     sheetRef,
     visible,
     identityPickerOpen: identity.pickerOpen,
@@ -272,6 +274,15 @@ function ComposeSession({
     dispatch,
     maxAttachmentBytes: runtime?.mailServerPolicy.limits.maxOutgoingAttachmentBytes,
     stripImageMetadata: composeSettings.stripImageMetadata,
+    setError,
+  });
+  useForwardedFiles({
+    forwards: params.mode === "forward" && !params.restore && composeSettingsLoaded,
+    runtime,
+    sourceMessage,
+    stripImageMetadata: composeSettings.stripImageMetadata,
+    trackRead: bodyTools.trackRead,
+    dispatch,
     setError,
   });
 
@@ -556,6 +567,7 @@ function useComposeBodyTools({
     formatState,
     setFormatState,
     readingFile: reads > 0,
+    trackRead,
     openLink: () => setLinkOpen(true),
     linkSheet: {
       visible: linkOpen,

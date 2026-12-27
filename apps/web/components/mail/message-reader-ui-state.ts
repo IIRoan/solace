@@ -12,8 +12,6 @@ export type AttachmentHoverPreview =
   | null;
 
 export type MessageReaderUiState = {
-  replyText: string;
-  attachedFiles: File[];
   emojiPickerOpen: boolean;
   isSendingReply: boolean;
   isReplyExpanded: boolean;
@@ -23,8 +21,6 @@ export type MessageReaderUiState = {
 };
 
 export const initialMessageReaderUiState: MessageReaderUiState = {
-  replyText: "",
-  attachedFiles: [],
   emojiPickerOpen: false,
   isSendingReply: false,
   isReplyExpanded: false,
@@ -42,9 +38,6 @@ export type MessageReaderUiAction =
         current: MessageReaderUiState["attachmentHoverPreviews"],
       ) => MessageReaderUiState["attachmentHoverPreviews"];
     }
-  | { type: "appendAttachedFiles"; files: File[] }
-  | { type: "removeAttachedFile"; index: number }
-  | { type: "appendReplyText"; value: string }
   | { type: "clearLoadingAttachmentPreviewKeyIf"; previewKey: string };
 
 export function messageReaderUiReducer(
@@ -60,23 +53,6 @@ export function messageReaderUiReducer(
       return {
         ...state,
         attachmentHoverPreviews: action.updater(state.attachmentHoverPreviews),
-      };
-    case "appendAttachedFiles":
-      return {
-        ...state,
-        attachedFiles: [...state.attachedFiles, ...action.files],
-      };
-    case "removeAttachedFile":
-      return {
-        ...state,
-        attachedFiles: state.attachedFiles.filter(
-          (_, index) => index !== action.index,
-        ),
-      };
-    case "appendReplyText":
-      return {
-        ...state,
-        replyText: state.replyText + action.value,
       };
     case "clearLoadingAttachmentPreviewKeyIf":
       return {

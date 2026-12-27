@@ -7,7 +7,10 @@ use crate::email::{self, Message, escape_html};
 use crate::http::zod::js_trim;
 use crate::instant::resolve_timezone;
 use crate::integrations::ics::build::{self, Calendar};
-use crate::integrations::ics::{Participant, ParticipantRole, ParticipantStatus, normalize_email};
+use crate::integrations::ics::parse::named_occurrence;
+use crate::integrations::ics::{
+    Participant, ParticipantRole, ParticipantStatus, normalize_email, split_external_id,
+};
 use crate::integrations::stalwart::mailer::Attachment;
 use crate::state::AppState;
 use solace_api_types::events::RsvpStatus;
@@ -21,14 +24,14 @@ fn label(status: RsvpStatus) -> (&'static str, ParticipantStatus) {
     }
 }
 
-/// What the reply is about; `uid` is the invitation's UID, so the organizer can match it.
+/// What the reply is about; `external_id` holds the invitation's UID and the date of a single occurrence, so the organizer can match it.
 #[derive(Debug, Clone)]
 pub struct Reply<'a> {
     pub organizer_email: &'a str,
     pub attendee_email: &'a str,
     pub attendee_display_name: Option<&'a str>,
     pub title: &'a str,
-    pub uid: &'a str,
+    pub external_id: &'a str,
     pub start: PrimitiveDateTime,
     pub end: PrimitiveDateTime,
     pub all_day: bool,
@@ -38,15 +41,18 @@ pub struct Reply<'a> {
 
 /// `buildEventRsvpReplyIcs`: organizers match a reply by UID and PARTSTAT, so a sealed title stays opaque.
 fn reply_ics(reply: &Reply<'_>, organizer: &str, attendee: &str) -> String {
+    let timezone = resolve_timezone(reply.timezone);
+    let (uid, recurrence_id) = split_external_id(reply.external_id);
+    let recurrence_id = recurrence_id.and_then(|at| named_occurrence(at, reply.all_day, &timezone));
     build::build_calendar(
         &Calendar {
             name: Some("Solace".into()),
-            timezone: Some(resolve_timezone(reply.timezone)),
+            timezone: Some(timezone),
             method: Some("REPLY"),
             ..Calendar::default()
         },
         &[build::Event {
-            uid: Some(reply.uid.to_owned()),
+            uid: Some(uid.to_owned()),
             title: reply.title.to_owned(),
             description: None,
             start: reply.start,
@@ -74,7 +80,7 @@ fn reply_ics(reply: &Reply<'_>, organizer: &str, attendee: &str) -> String {
                     status: Some(label(reply.status).1),
                 },
             ]),
-            recurrence_id: None,
+            recurrence_id,
             recurrence_zone: None,
             excluded_dates: Vec::new(),
         }],
@@ -135,7 +141,7 @@ mod tests {
             attendee_email: "Bee@Example.com",
             attendee_display_name: name,
             title: "Planning",
-            uid: "uid-1@example.com",
+            external_id: "uid-1@example.com",
             start: datetime!(2099-03-02 09:00),
             end: datetime!(2099-03-02 10:00),
             all_day: false,
@@ -162,6 +168,26 @@ mod tests {
         }
         let (_, unnamed) = message(&reply("org@example.com", None)).unwrap();
         assert_eq!(unnamed.text, "bee@example.com tentative the invitation.");
+    }
+
+    #[test]
+    fn a_reply_about_one_occurrence_names_it_beside_the_series_uid() {
+        let mut one = reply("org@example.com", None);
+        one.external_id = "uid-1@example.com::RECURRENCE::2099-03-09T09:00:00.000Z";
+        let timed = reply_ics(&one, "org@example.com", "bee@example.com");
+        assert!(timed.contains("\r\nUID:uid-1@example.com\r\n"), "{timed}");
+        assert!(
+            timed.contains("\r\nRECURRENCE-ID:20990309T090000Z\r\n"),
+            "{timed}"
+        );
+        one.external_id = "uid-1@example.com::RECURRENCE::2099-03-09T00:00:00.000Z";
+        one.all_day = true;
+        one.timezone = Some("America/New_York");
+        let whole_day = reply_ics(&one, "org@example.com", "bee@example.com");
+        assert!(
+            whole_day.contains("\r\nRECURRENCE-ID;VALUE=DATE:20990309\r\n"),
+            "{whole_day}"
+        );
     }
 
     #[test]

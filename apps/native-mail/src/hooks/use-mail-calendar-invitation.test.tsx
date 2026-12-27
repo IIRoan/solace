@@ -21,6 +21,7 @@ const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinit
 const mockInvalidate = jest.spyOn(client, "invalidateQueries");
 const mockLookup = jest.fn(async () => null);
 const mockImport = jest.fn(async () => ({ errors: [] }));
+const mockDecline = jest.fn(async () => {});
 let mockFirstResolution: Promise<CalendarEvent>;
 const mockSeal = jest.fn((event: CalendarEvent) =>
   event.id === "a" ? mockFirstResolution : Promise.resolve(event),
@@ -31,6 +32,7 @@ jest.mock("@workspace/native-core/lib/api", () => ({
     sealImportedInvitationIfNeeded: (event: CalendarEvent) => mockSeal(event),
     getInvitationByExternalId: (uid: string) => uid === "a" ? Promise.resolve(mockEvent("a")) : mockLookup(),
     importInvitationIcs: () => mockImport(),
+    declineInvitationIcs: () => mockDecline(),
   },
 }));
 jest.mock("@/lib/mail/calendar-invite", () => ({
@@ -62,14 +64,19 @@ function Reader({ id, unwanted = false }: { id: string; unwanted?: boolean }) {
 }
 
 function Message({ id, unwanted }: { id: string; unwanted: boolean }) {
-  const { currentCalendarInviteEvent } = useMailCalendarInvitation({
+  const { currentCalendarInviteEvent, inviteDeclined, inviteResponsePending, handleInvitationResponse } = useMailCalendarInvitation({
     message: { id },
     attachments: [],
     runtime: null,
     userId: "owner",
     unwanted,
   });
-  return <output>{currentCalendarInviteEvent?.event?.id ?? "loading"}</output>;
+  return (
+    <>
+      <output>{currentCalendarInviteEvent?.event?.id ?? "loading"}</output>
+      <button type="button" data-state={inviteResponsePending ?? (inviteDeclined ? "declined" : "open")} onClick={() => void handleInvitationResponse("declined")} />
+    </>
+  );
 }
 
 describe("mail invitation sealing lifetime", () => {
@@ -117,6 +124,20 @@ describe("mail invitation sealing lifetime", () => {
     await act(async () => root.render(<Reader id={id} />));
     await settle();
     expect(mockImport).toHaveBeenCalledTimes(1);
+  });
+  it("leaves the next invitation open when the last one's decline is answered late", async () => {
+    let answer: () => void = () => {};
+    mockDecline.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const button = () => container.querySelector("button");
+    client.setQueryData(invitationByExternalIdQueryKey("b"), mockEvent("b"));
+    await act(async () => root.render(<Reader id="REQUEST" />));
+    await act(async () => button()?.click());
+    expect(button()?.dataset.state).toBe("declined");
+    await act(async () => root.render(<Reader id="b" />));
+    expect(button()?.dataset.state).toBe("open");
+    await act(async () => { answer(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(button()?.dataset.state).toBe("open");
+    expect(container.textContent).toBe("b");
   });
   it.each([false, true])(
     "keeps the new invitation when the old seal finishes late (imported=%s)",

@@ -31,7 +31,7 @@ use crate::http::zod::{js_trim, non_blank};
 use crate::instant;
 use crate::integrations::ics::export;
 use crate::invitations::request;
-use crate::notifications::calculator;
+use crate::notifications::calculator::{self, Occurrences};
 use crate::notifications::job_payload::should_schedule_event_reminder;
 use crate::recurring::queries::delete_series;
 use crate::settings::queries as settings;
@@ -253,21 +253,38 @@ pub struct Sealed {
     pub lead: Option<String>,
 }
 
-/// Returns false when the event already started.
+/// When the event next starts after `now`; a series goes on after its first occurrence.
+pub async fn next_start<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    event: &calendar_event::Model,
+    now: time::PrimitiveDateTime,
+) -> Result<Option<time::PrimitiveDateTime>, sea_orm::DbErr> {
+    let exceptions = match &event.recurrence {
+        Some(_) => queries::exceptions(db, vec![event.id.clone()]).await?,
+        None => Vec::new(),
+    };
+    let dates = exceptions.into_iter().map(|row| row.exception_date);
+    let occurrences = Occurrences::new(event.start, event.recurrence.as_deref(), dates);
+    let next = occurrences.first_from(instant::unix_millis(now) + 1);
+    Ok(next.and_then(instant::from_unix_millis))
+}
+
+/// Returns false when the event already started, or a series is over.
 pub async fn insert_reminder<C: sea_orm::ConnectionTrait>(
     db: &C,
-    event_id: &str,
-    start: time::PrimitiveDateTime,
+    event: &calendar_event::Model,
     minutes_before: i32,
-    timezone: &str,
     sealed: Sealed,
     notification_type: &str,
 ) -> Result<bool, AppError> {
     let now = instant::now();
+    let Some(start) = next_start(db, event, now).await? else {
+        return Ok(false);
+    };
     let schedule = calculator::schedule_upcoming_reminder(
         instant::unix_millis(start),
         f64::from(minutes_before),
-        Some(timezone),
+        Some(&event.timezone),
         instant::unix_millis(now),
     )
     .map_err(AppError::internal)?;
@@ -279,7 +296,7 @@ pub async fn insert_reminder<C: sea_orm::ConnectionTrait>(
     queries::insert_reminder(
         db,
         event_notification::ActiveModel {
-            event_id: Set(event_id.to_owned()),
+            event_id: Set(event.id.clone()),
             notification_type: Set(notification_type.to_owned()),
             minutes_before: Set(minutes_before),
             notification_time: Set(notification_time),
@@ -309,10 +326,8 @@ pub async fn copy_reminders<C: sea_orm::ConnectionTrait>(
         if row.is_enabled {
             insert_reminder(
                 db,
-                &to.id,
-                to.start,
+                to,
                 row.minutes_before,
-                &to.timezone,
                 Sealed::default(),
                 &row.notification_type,
             )
@@ -473,16 +488,8 @@ pub async fn create(
     {
         // A savepoint, so a reminder that cannot be stored costs a warning and not the event.
         let savepoint = transaction.begin().await?;
-        let inserted = insert_reminder(
-            &savepoint,
-            &event.id,
-            start,
-            minutes,
-            &timezone,
-            Sealed::default(),
-            "email",
-        )
-        .await;
+        let inserted =
+            insert_reminder(&savepoint, &event, minutes, Sealed::default(), "email").await;
         match inserted {
             Ok(_) => savepoint.commit().await?,
             Err(error) => {
@@ -686,17 +693,19 @@ pub async fn update(
         .map(|content| invitation_event(&updated, content))
         .transpose()?;
     let mut reminder_warning = None;
-    if start.is_some() || end.is_some() || request.reminder.is_some() {
+    if start.is_some()
+        || end.is_some()
+        || request.reminder.is_some()
+        || request.recurrence.is_some()
+    {
         // A savepoint, so reminders that cannot be stored cost a warning and not the edit.
         let savepoint = transaction.begin().await?;
         let rescheduled = reschedule_reminders(
             &savepoint,
-            &id,
+            &updated,
             request.reminder.is_some().then(|| {
                 final_reminder.filter(|m| *m > 0 && schedules_reminders(settings.as_ref()))
             }),
-            final_start,
-            &timezone,
         )
         .await;
         match rescheduled {
@@ -731,21 +740,19 @@ pub async fn update(
     Ok(event)
 }
 
-/// Rebuilds the event's reminders after a time change, or as the one `chosen` when the edit sets it, keeping the encrypted title and leads.
+/// Rebuilds the event's reminders after its times changed, or as the one `chosen` when the edit sets it, keeping the encrypted title and leads.
 pub async fn reschedule_reminders<C: sea_orm::ConnectionTrait>(
     db: &C,
-    event_id: &str,
+    event: &calendar_event::Model,
     chosen: Option<Option<i32>>,
-    start: time::PrimitiveDateTime,
-    timezone: &str,
 ) -> Result<(), AppError> {
     // Moving the event back, as Undo does, needs its reminders again.
-    if chosen.is_none() && start <= instant::now() {
-        return queries::mark_reminders_sent(db, event_id)
+    if chosen.is_none() && next_start(db, event, instant::now()).await?.is_none() {
+        return queries::mark_reminders_sent(db, &event.id)
             .await
             .map_err(Into::into);
     }
-    let existing = queries::reminders(db, event_id).await?;
+    let existing = queries::reminders(db, &event.id).await?;
     let preserved = existing
         .iter()
         .find_map(|n| n.encrypted_display_title.clone());
@@ -783,10 +790,10 @@ pub async fn reschedule_reminders<C: sea_orm::ConnectionTrait>(
             })
             .collect(),
     };
-    queries::delete_reminders(db, vec![event_id.to_owned()]).await?;
+    queries::delete_reminders(db, vec![event.id.clone()]).await?;
     for (kind, minutes, enabled, sealed) in configs {
         if enabled {
-            insert_reminder(db, event_id, start, minutes, timezone, sealed, &kind).await?;
+            insert_reminder(db, event, minutes, sealed, &kind).await?;
         }
     }
     Ok(())
@@ -1039,16 +1046,8 @@ async fn duplicate(
         let synced = participants::sync(&state.db, &copy.id, &attendees, Some(user)).await?;
         if let Some(minutes) = event.reminder.filter(|m| *m > 0)
             && schedules_reminders(settings.as_ref())
-            && let Err(error) = insert_reminder(
-                &state.db,
-                &copy.id,
-                copy.start,
-                minutes,
-                &copy.timezone,
-                Sealed::default(),
-                "email",
-            )
-            .await
+            && let Err(error) =
+                insert_reminder(&state.db, &copy, minutes, Sealed::default(), "email").await
         {
             tracing::error!(error = %redact_pii(&error.to_string()), "Failed to create notifications for a duplicated event");
         }

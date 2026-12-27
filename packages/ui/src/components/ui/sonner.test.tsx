@@ -26,6 +26,7 @@ it("keeps our colours and font where sonner's own unlayered rules would win", as
   expect(document.querySelector("[data-close-button]")?.className.split(" ")).toEqual(
     expect.arrayContaining(["bg-transparent!", "text-muted-foreground!", "hover:text-foreground!"]),
   );
+  expect(document.querySelector("[data-sonner-toast]")?.className).toContain("data-[expanded=false]:data-[front=false]:*:opacity-0");
   await act(async () => root.unmount());
   container.remove();
 });

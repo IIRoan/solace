@@ -206,6 +206,7 @@ mod tests {
             by_week_day: None,
             by_month_day: None,
             by_month: None,
+            week_start: None,
         };
         let parsed = parse_input(&RecurrenceRuleInput::Rule(object)).unwrap();
         assert_eq!(
@@ -244,12 +245,12 @@ mod tests {
                 "the day before {at} keeps its occurrence"
             );
         }
-        // New York's clocks skip 02:30 on 14 March 2027, so that day's occurrence comes at 01:30.
+        // New York's clocks skip 02:30 on 14 March 2027, so that day's occurrence comes at 03:30.
         let daily = r#"{"frequency":"daily","interval":1,"timezone":"America/New_York"}"#;
         let ended = split_from(
             daily,
             "2027-03-10T07:30:00.000Z",
-            "2027-03-14T06:30:00.000Z",
+            "2027-03-14T07:30:00.000Z",
         );
         let ended: Value = serde_json::from_str(&ended.unwrap()).unwrap();
         assert_eq!(

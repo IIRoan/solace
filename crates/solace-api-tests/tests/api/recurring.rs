@@ -15,8 +15,8 @@ use sqlx::Connection;
 
 use crate::event_fixtures::{
     StoredContent, assert_no_mail, calendar_id, create_event, encrypted_event, insert_calendar,
-    insert_plaintext_event, insert_staging_calendar, list_events, row_snapshot, sent_mail,
-    stored_content, to_json, unfold,
+    insert_plaintext_event, insert_staging_calendar, iso_from_now, list_events, row_snapshot,
+    sent_mail, stored_content, to_json, unfold,
 };
 use crate::helpers::{
     TestApp, TestUser, at_once, count, expect_unauthorized, expect_unknown_field, hex, hold, ok,
@@ -40,6 +40,7 @@ fn rule(frequency: RecurrenceFrequency, interval: i32) -> RecurrenceRule {
         by_week_day: None,
         by_month_day: None,
         by_month: None,
+        week_start: None,
     }
 }
 
@@ -457,8 +458,8 @@ async fn editing_one_occurrence_detaches_it_with_its_own_ciphertext() {
             &detached.id.0
         )
         .await,
-        0,
-        "detaching does not schedule reminders"
+        1,
+        "it keeps the reminder it had in its series"
     );
 
     let moved = edit(
@@ -2579,6 +2580,99 @@ async fn a_series_moved_into_the_past_and_back_keeps_its_reminder() {
     edit(&mut owner, &series.id.0, &edit_request("all", None, back)).await;
     assert_eq!(reminders(&app, &series.id.0).await, stored);
     assert_eq!(unsent().await, 1);
+}
+
+#[tokio::test]
+async fn a_running_series_reminds_of_its_next_occurrence() {
+    let app = TestApp::spawn().await;
+    let mut owner = app.user().await;
+    let calendar = calendar_id(&mut owner, "Work").await;
+    let day = 24 * 60 * 60;
+    // Weekly since 13 days ago, so the next two occurrences are tomorrow and in eight days.
+    let mut request = encrypted_event(
+        &calendar,
+        &iso_from_now(&app.db, -13 * day).await,
+        &iso_from_now(&app.db, -13 * day + 3600).await,
+    );
+    request.recurrence = Some(r#"{"frequency":"weekly","interval":1,"timezone":"UTC"}"#.into());
+    let series = create_event(&mut owner, &request).await.id.0;
+    let saved = ok(owner
+        .put(
+            &format!("/api/notifications/event/{series}"),
+            json!({"notifications": [{"notificationType": "email", "minutesBefore": 10, "isEnabled": true}]}),
+        )
+        .await
+        .expect_status(200).and_then(|r| r.json::<Value>()));
+    assert_eq!(saved["data"]["created"], 1, "{saved}");
+    let pending = async |event: &str| {
+        sqlx::query_scalar::<_, i32>(
+            "SELECT ROUND(EXTRACT(EPOCH FROM notification_time - (now() AT TIME ZONE 'UTC')) / 86400)::int \
+             FROM event_notification WHERE event_id = $1 AND NOT is_sent",
+        )
+        .bind(event)
+        .fetch_all(&app.db)
+        .await
+        .expect("pending")
+    };
+    assert_eq!(pending(&series).await, [1]);
+
+    let events = list_events(
+        &mut owner,
+        &iso_from_now(&app.db, 0).await,
+        &iso_from_now(&app.db, 9 * day).await,
+    )
+    .await
+    .events;
+    let dates: Vec<&str> = events.iter().map(|event| event.start.0.as_str()).collect();
+    let mut moved = edit_request("this_only", Some(dates[0]), RecurringUpdates::default());
+    moved.updates.start = Some(iso_from_now(&app.db, 2 * day).await);
+    moved.updates.end = Some(iso_from_now(&app.db, 2 * day + 3600).await);
+    let own = edit(&mut owner, &series, &moved).await;
+    assert_eq!(
+        pending(&own.id.0).await,
+        [2],
+        "it reminds of the time it was moved to"
+    );
+
+    let split = edit_request(
+        "this_and_future",
+        Some(dates[1]),
+        RecurringUpdates::default(),
+    );
+    let half = edit(&mut owner, &series, &split).await;
+    assert_eq!(pending(&half.id.0).await, [8]);
+
+    let daily = RecurringUpdates {
+        recurrence: Some(r#"{"frequency":"daily","interval":3,"timezone":"UTC"}"#.into()),
+        ..Default::default()
+    };
+    edit(&mut owner, &series, &edit_request("all", None, daily)).await;
+    assert_eq!(
+        pending(&series).await,
+        [2],
+        "another rule has another next date"
+    );
+
+    sqlx::query("UPDATE event_notification SET notification_time = created_at + interval '1 ms' WHERE event_id = $1")
+        .bind(&series)
+        .execute(&app.db)
+        .await
+        .expect("overdue");
+    let deleted = ok(owner
+        .delete(&format!("/api/events/{series}"))
+        .await
+        .expect_status(200)
+        .and_then(|r| r.json::<Value>()));
+    let entry = deleted["trashId"].as_str().expect("an entry").to_owned();
+    ok(owner
+        .post(&format!("/api/events/trash/{entry}/restore"), json!({}))
+        .await
+        .expect_status(200));
+    assert_eq!(
+        pending(&series).await.len(),
+        1,
+        "the worker moves it on from the date it missed in the trash"
+    );
 }
 
 #[tokio::test]

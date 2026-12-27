@@ -1,8 +1,7 @@
-//! `/api/settings`: defaults on first read, validated updates, reset, and per-user isolation.
+//! `/api/settings`: defaults on first read, validated updates, and per-user isolation.
 
 use serde_json::json;
 use solace_api_tests::seed::fake_envelope;
-use solace_api_types::SuccessMessage;
 use solace_api_types::settings::{CalendarView, Theme, UserSettings};
 
 use crate::helpers::{
@@ -17,7 +16,6 @@ async fn anonymous_callers_are_refused() {
     expect_unauthorized(&ok(anon
         .put("/api/settings", json!({"theme": "dark"}))
         .await));
-    expect_unauthorized(&ok(anon.delete("/api/settings").await));
 }
 
 #[tokio::test]
@@ -408,49 +406,6 @@ async fn the_default_calendar_must_be_an_own_editable_calendar() {
         .expect_status(200)
         .and_then(|r| r.dto()));
     assert_eq!(cleared.default_calendar_id, None, "null clears the default");
-}
-
-#[tokio::test]
-async fn reset_deletes_the_row_and_the_next_read_recreates_defaults() {
-    let app = TestApp::spawn().await;
-    let mut user = app.user().await;
-    let changed: UserSettings = ok(user
-        .put("/api/settings", json!({"theme": "dark"}))
-        .await
-        .dto());
-
-    let reset: SuccessMessage = ok(user
-        .delete("/api/settings")
-        .await
-        .expect_status(200)
-        .and_then(|r| r.dto()));
-    assert_eq!(
-        reset,
-        SuccessMessage {
-            success: true,
-            message: "User settings reset to defaults".into()
-        }
-    );
-    assert_eq!(
-        count(
-            &app.db,
-            "SELECT count(*) FROM user_settings WHERE user_id = $1",
-            &user.id
-        )
-        .await,
-        0
-    );
-
-    let fresh: UserSettings = ok(user.get("/api/settings").await.dto());
-    assert_eq!(fresh.theme, Theme::Light);
-    assert_ne!(fresh.id, changed.id);
-
-    let again: SuccessMessage = ok(user
-        .delete("/api/settings")
-        .await
-        .expect_status(200)
-        .and_then(|r| r.dto()));
-    assert!(again.success, "resetting twice is fine");
 }
 
 #[tokio::test]

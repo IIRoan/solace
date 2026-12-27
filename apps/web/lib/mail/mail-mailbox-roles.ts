@@ -54,7 +54,8 @@ const SIDEBAR_ROLE_ORDER = [
 /** Sidebar order, which drag and the mailbox settings' move buttons both reorder. */
 export function sortMailboxesForSidebar(mailboxes: JmapMailbox[]): JmapMailbox[] {
   return Array.from(mailboxes).sort((a, b) => {
-    if (a.sortOrder !== undefined && b.sortOrder !== undefined) {
+    // A new account's folders all carry the same order, so their roles decide.
+    if (a.sortOrder !== undefined && b.sortOrder !== undefined && a.sortOrder !== b.sortOrder) {
       return a.sortOrder - b.sortOrder;
     }
     const ai = SIDEBAR_ROLE_ORDER.indexOf(normalizeMailboxRole(a.role));

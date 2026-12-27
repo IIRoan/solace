@@ -34,7 +34,7 @@ const sealed: MailSignatureSettings = {
 const QUOTE = "\n\nOn Monday, Sam wrote:\n> Hello";
 
 describe("normalizing stored signatures", () => {
-  it("keeps valid entries and drops malformed, unknown-key, duplicate and oversized ones", () => {
+  it("keeps valid entries and drops malformed, duplicate and oversized ones, and only the fields a newer app added", () => {
     expect(
       normalizeMailSignatures([
         work,
@@ -44,7 +44,7 @@ describe("normalizing stored signatures", () => {
         { id: "z", name: "Long", body: "x".repeat(MAIL_SIGNATURE_LIMITS.body + 1) },
         short,
       ]),
-    ).toEqual([work, short]);
+    ).toEqual([work, { id: "y", name: "Html", body: "x" }, short]);
     expect(normalizeMailSignatures("nope")).toEqual([]);
     const many = Array.from({ length: 15 }, (_, index) => ({ id: `s${index}`, name: `S${index}`, body: "x" }));
     expect(normalizeMailSignatures(many)).toHaveLength(MAIL_SIGNATURE_LIMITS.count);

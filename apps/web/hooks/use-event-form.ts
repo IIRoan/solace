@@ -229,7 +229,7 @@ interface UseEventFormReturn {
   handleEndTimeChange: (newEndTime: string) => void;
   handleNotificationChange: (notifications: EventNotification[]) => void;
   applyQuickAdd: (result: QuickAddResult) => void;
-  loadEventData: (event: CalendarEvent) => void;
+  loadEventData: (event: CalendarEvent) => Promise<void>;
   canDuplicate: boolean;
   duplicateEvent: (event: CalendarEvent) => void;
   resetForm: () => void;
@@ -259,19 +259,18 @@ async function acceptsRecurrence(recurrence: string): Promise<boolean> {
   }
 }
 
-/** The event's email reminders, or null when the server sent no reminder list. */
-async function fetchEmailNotifications(
+/** The event's email reminders, or the single one kept on the event itself when it has no list. */
+async function readReminders(
   queryClient: QueryClient,
-  eventId: string,
-): Promise<EventNotification[] | null> {
+  { id: eventId, reminder }: Pick<CalendarEvent, "id" | "reminder">,
+): Promise<EventNotification[]> {
   const response = await queryClient.fetchQuery({
     // Occurrences share their series' reminders, so a save through one occurrence refreshes them all.
     queryKey: eventNotificationsQueryKey(storedEventId(eventId)),
     queryFn: () => calendarApiService.getEventNotifications(eventId),
     staleTime: 1000 * 60 * 5,
   });
-  if (!response.success || !response.data?.notifications) return null;
-  return response.data.notifications.flatMap((n) =>
+  const notifications = (response.data?.notifications ?? []).flatMap((n) =>
     n.notificationType === "email"
       ? [
         {
@@ -283,6 +282,7 @@ async function fetchEmailNotifications(
       ]
       : [],
   );
+  return notifications.length > 0 ? notifications : getFallbackNotifications(reminder);
 }
 
 export function useEventForm({
@@ -335,6 +335,8 @@ export function useEventForm({
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [showNotifications, setShowNotificationsState] = useState(false);
   const [loadedSnapshot, setLoadedSnapshot] = useState<string | null>(null);
+  // The event whose saved reminders were not read, and the payload of those shown instead.
+  const [unreadReminders, setUnreadReminders] = useState<{ event: CalendarEvent; shown: string } | null>(null);
   // Bumped by every load and reset, so a late reminders fetch or save never lands on another event's form.
   const loadGenerationRef = useRef(0);
   const startGeneration = () => {
@@ -406,10 +408,10 @@ export function useEventForm({
 
   const loadEventData = async (
     event: CalendarEvent,
-    copiedNotifications?: EventNotification[],
+    copyOf?: CalendarEvent,
   ) => {
-    const isNewEvent = !event.id || event.id === "" || event.id === undefined;
-    const fallbackNotifications = getFallbackNotifications(event.reminder);
+    const isNewEvent = !event.id;
+    const remindersOf = copyOf ?? (isNewEvent ? null : event);
 
     const { startDate, endDate } = getEventPickerDateRange(
       event,
@@ -457,12 +459,11 @@ export function useEventForm({
       });
     // A new event takes the account's default reminder unless it arrives carrying its own.
     const loadedNotifications =
-      copiedNotifications ??
-      (isNewEvent && !("reminder" in event)
-        ? getDefaultReminderMinutes(localSettings.defaultReminderMinutes).map(
+      remindersOf || "reminder" in event
+        ? getFallbackNotifications((remindersOf ?? event).reminder)
+        : getDefaultReminderMinutes(localSettings.defaultReminderMinutes).map(
             createLegacyReminderNotification,
-          )
-        : fallbackNotifications);
+          );
     const generation = startGeneration();
 
     setSelectedEvent(event);
@@ -483,48 +484,33 @@ export function useEventForm({
     setIsRecurring(parsedRule !== null);
     setRecurrenceRule(parsedRule);
     setLoadedSnapshot(snapshotWith(loadedNotifications));
-    setNotificationsLoading(!isNewEvent);
+    setNotificationsLoading(remindersOf !== null);
+    setUnreadReminders(
+      remindersOf && {
+        event: remindersOf,
+        shown: JSON.stringify(normalizeNotificationPayload(loadedNotifications)),
+      },
+    );
+    if (!remindersOf) return;
 
-    if (!isNewEvent && event.id) {
-      const emailNotifications = await fetchEmailNotifications(
-        queryClient,
-        event.id,
-      ).catch((error: unknown) => {
-        log.error("Failed to load event notifications:", error);
-        return [];
-      });
-      if (generation !== loadGenerationRef.current) return;
-      if (emailNotifications) {
-        const notificationsToUse =
-          emailNotifications.length > 0
-            ? emailNotifications
-            : fallbackNotifications;
-        setEventNotifications(notificationsToUse);
-        setShowNotifications(notificationsToUse.length > 0);
-        setLoadedSnapshot(snapshotWith(notificationsToUse));
-      }
-      setNotificationsLoading(false);
-    }
+    const reminders = await readReminders(queryClient, remindersOf).catch((error: unknown) => {
+      log.error("Failed to load event notifications:", error);
+      return null;
+    });
+    if (generation !== loadGenerationRef.current) return;
+    setNotificationsLoading(false);
+    if (!reminders) return;
+    setEventNotifications(reminders);
+    setShowNotifications(reminders.length > 0);
+    setLoadedSnapshot(snapshotWith(reminders));
+    setUnreadReminders(null);
   };
 
   /** Opens an unsaved copy of `source` for creating, with its saved reminders. */
   const duplicateEvent = (source: CalendarEvent) => {
     const copy = buildEventDuplicate(source, calendarsRef.current ?? []);
     if (!copy) return;
-    const generation = startGeneration();
-    const loadCopy = async () => {
-      const saved = await fetchEmailNotifications(queryClient, source.id).catch(
-        () => null,
-      );
-      if (generation !== loadGenerationRef.current) return;
-      await loadEventData(
-        copy,
-        saved && saved.length > 0 ? saved : getFallbackNotifications(source.reminder),
-      );
-    };
-    loadCopy().catch((error: unknown) => {
-      log.error("Failed to duplicate event:", error);
-    });
+    loadEventData(copy, source).catch((error: unknown) => log.error("Failed to duplicate the event:", error));
   };
 
   const resetForm = () => {
@@ -559,6 +545,7 @@ export function useEventForm({
     setShowNotifications(false);
     setNotificationsLoading(false);
     setLoadedSnapshot(null);
+    setUnreadReminders(null);
   };
 
   const setPickedEnd = (end: string) => {
@@ -802,32 +789,29 @@ export function useEventForm({
         }
       }
 
-      if (savedEventId) {
+      const saveReminders = async (eventId: string) => {
+        // Reminders that were never read and not changed here are read again, so the ones not shown are kept.
+        const reminders =
+          unreadReminders?.shown === JSON.stringify(notificationData)
+            ? normalizeNotificationPayload(await readReminders(queryClient, unreadReminders.event))
+            : notificationData;
         // Past events skip future reminders but still send an empty update to clear existing rows.
-        const now = new Date();
-        const startsInFuture = new Date(eventData.start) > now;
-        const shouldSyncNotifications =
-          notificationData.length === 0 || startsInFuture;
-        if (shouldSyncNotifications) {
-          try {
-            await updateNotificationsMutation.mutateAsync({
-              eventId: savedEventId,
-              data: notificationData,
-              title: eventTitle,
-            });
-          } catch (notifError) {
-            log.warn(
-              "Failed to update event notifications (non-fatal):",
-              notifError,
-            );
-            // Do not block saving the event on notification failures
-            toast.warning?.("Saved event without notifications", {
-              description:
-                "Notification settings could not be updated right now.",
-              position: "bottom-left",
-            });
-          }
-        }
+        if (reminders.length > 0 && eventData.start <= new Date()) return;
+        await updateNotificationsMutation.mutateAsync({ eventId, data: reminders, title: eventTitle });
+      };
+      if (savedEventId) {
+        await saveReminders(savedEventId).catch((notifError: unknown) => {
+          log.warn(
+            "Failed to update event notifications (non-fatal):",
+            notifError,
+          );
+          // Do not block saving the event on notification failures
+          toast.warning?.("Saved event without notifications", {
+            description:
+              "Notification settings could not be updated right now.",
+            position: "bottom-left",
+          });
+        });
       }
 
       if (savedEventId) {

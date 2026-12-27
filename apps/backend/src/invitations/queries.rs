@@ -102,6 +102,20 @@ pub async fn lock_copies<C: ConnectionTrait>(
     events::lock_series(db, user_id, copies).await
 }
 
+/// Occurrences with copies of their own are cancelled with their series.
+pub async fn cancel_occurrences<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+    series_id: &str,
+) -> Result<(), sea_orm::DbErr> {
+    calendar_event::Entity::update_many()
+        .col_expr(calendar_event::Column::IsCancelled, Expr::value(true))
+        .filter(events::occurrences_of(user_id, series_id))
+        .exec(db)
+        .await
+        .map(|_| ())
+}
+
 /// Notes which mail a copy was last read from, which is no change of the event itself.
 pub async fn set_version<C: ConnectionTrait>(
     db: &C,

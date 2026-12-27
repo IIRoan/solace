@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { summarizeLinkedAuthAccounts, type UserSettings } from "@workspace/calendar-core";
 import { authClient, useSession } from "@/lib/auth-client";
@@ -15,11 +15,11 @@ import {
   initialBusyState,
   paletteBusyReducer,
 } from "@/components/command-palette/command-palette-ui-state";
+import { persistSettingsUpdate } from "@/components/command-palette/command-palette-actions";
 import {
   runMailAccountDeletion,
   runMailPasswordChange,
   runMailProfileUpdate,
-  runMailSettingUpdate,
 } from "./mail-command-palette-actions";
 import { buildMailPaletteSearchItems, buildMailPaletteSections } from "./mail-command-palette-items";
 import {
@@ -72,7 +72,6 @@ export function useMailCommandPaletteController({
   );
   const currentView = chrome.navHistory[chrome.navHistory.length - 1] ?? "main";
   const [busy, dispatchBusy] = useReducer(paletteBusyReducer, initialBusyState);
-  const [localSettings, setLocalSettings] = useState<UserSettings | null>(null);
   const privateSearchIndex = usePrivateSearchIndexControls();
 
   const { data: session, isPending: sessionLoading } = useSession();
@@ -87,19 +86,6 @@ export function useMailCommandPaletteController({
     busy.localImageOverride !== undefined
       ? busy.localImageOverride
       : (session?.user?.image ?? null);
-
-  useEffect(() => {
-    if (!settings) return;
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) {
-        setLocalSettings(settings);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [settings]);
 
   useEffect(() => {
     let cancelled = false;
@@ -136,20 +122,10 @@ export function useMailCommandPaletteController({
     dispatchChrome({ type: "goBack" });
   };
 
-  const updateSetting = async <K extends keyof UserSettings>(
+  const updateSetting = <K extends keyof UserSettings>(
     key: K,
     value: UserSettings[K],
-  ) => {
-    await runMailSettingUpdate({
-      localSettings,
-      saving: busy.saving,
-      key,
-      value,
-      setLocalSettings,
-      setSaving: (saving) => dispatchBusy({ type: "setSaving", value: saving }),
-      updateSettings,
-    });
-  };
+  ) => persistSettingsUpdate({ updateSettings, key, value });
 
   const handleDeleteAccount = (password: string) =>
     runMailAccountDeletion({
@@ -214,7 +190,7 @@ export function useMailCommandPaletteController({
   return {
     chrome,
     currentView,
-    localSettings,
+    localSettings: settings,
     privateSearchIndex,
     session,
     sessionLoading,

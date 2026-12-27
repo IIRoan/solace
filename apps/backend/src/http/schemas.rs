@@ -174,6 +174,7 @@ pub fn recurrence_rule_object_schema() -> Schema {
         ("byWeekDay", int_array(0, 6).optional()),
         ("byMonthDay", int_array(1, 31).optional()),
         ("byMonth", int_array(1, 12).optional()),
+        ("weekStart", zod::number().int().min(0).max(6).optional()),
     ])
     .strict()
 }

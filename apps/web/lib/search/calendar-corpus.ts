@@ -7,7 +7,7 @@ export function calendarCorpusQueryOptions(accountId: string | null) {
   return queryOptions({
     queryKey: webQueryKeys.unifiedSearchCalendarCorpus(accountId),
     queryFn: ({ signal }) =>
-      loadEventSearchCorpus(calendarApiService, {}, signal),
+      loadEventSearchCorpus(calendarApiService, { includeExceptions: true }, signal),
     staleTime: 30_000,
   });
 }

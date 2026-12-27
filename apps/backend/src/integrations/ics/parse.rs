@@ -64,6 +64,8 @@ pub struct ParsedEvent {
     pub occurrence: Option<PrimitiveDateTime>,
     /// EXDATE occurrences, as the series' instances start.
     pub excluded_dates: Vec<PrimitiveDateTime>,
+    /// `STATUS:CANCELLED`.
+    pub cancelled: bool,
     /// SEQUENCE, 0 when absent, and DTSTAMP: which of two mails about an event is the newer one.
     pub sequence: i64,
     pub stamp: Option<PrimitiveDateTime>,
@@ -238,12 +240,24 @@ fn occurrence_start(value: &Val, all_day_zone: &str) -> Option<PrimitiveDateTime
     let Val::Date(date) = value else {
         return None;
     };
-    let ms = date.ms?;
-    if !date.date_only {
+    instance_start(date.ms?, date.date_only, all_day_zone)
+}
+
+/// The start of the occurrence the RECURRENCE-ID in an external id names; an all-day one starts at midnight in `zone`.
+pub fn named_occurrence(
+    recurrence_id: &str,
+    all_day: bool,
+    zone: &str,
+) -> Option<PrimitiveDateTime> {
+    instance_start(js::parse_date_string(recurrence_id)?, all_day, zone)
+}
+
+fn instance_start(ms: i64, date_only: bool, zone: &str) -> Option<PrimitiveDateTime> {
+    if !date_only {
         return instant::from_unix_millis(ms);
     }
     let day = js::fields(ms);
-    instant::from_unix_millis(day_boundary(day.year, day.month, day.day, all_day_zone, false).ok()?)
+    instant::from_unix_millis(day_boundary(day.year, day.month, day.day, zone, false).ok()?)
 }
 
 /// `buildUtcDateFromTimeZoneDateParts`: the first (or last) millisecond of a calendar day in `zone`.
@@ -265,11 +279,11 @@ fn day_boundary(
         .map(|ms| ms + millisecond)
         .ok_or("Invalid Date")?;
     let offset = |ms: i64| zones::offset_ms(&tz, ms).ok_or_else(|| "Invalid Date".to_owned());
-    let initial = offset(guess)?;
-    let mut normalized = guess - initial;
-    let adjusted = offset(normalized)?;
-    if adjusted != initial {
-        normalized = guess - adjusted;
+    let first = guess - offset(guess)?;
+    let mut normalized = guess - offset(first)?;
+    if normalized + offset(normalized)? != guess {
+        // The clocks skip midnight here, so the day starts as much later.
+        normalized = normalized.max(first);
     }
     if end_of_day {
         normalized = normalized - normalized.rem_euclid(1000) + 999;
@@ -306,6 +320,14 @@ fn numbers_within(values: Option<&Vec<f64>>, min: f64, max: f64) -> Option<Vec<i
     (!kept.is_empty()).then_some(kept)
 }
 
+/// Sunday is 0.
+fn weekday(code: &str) -> Option<i64> {
+    ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
+        .iter()
+        .position(|day| day.eq_ignore_ascii_case(code))
+        .map(|index| index as i64)
+}
+
 /// `parseRecurrenceRule` over rrule-temporal's options, BYMONTHDAY and BYMONTH included (parse-ics read them under lowercase keys and lost them).
 fn recurrence_rule(value: Option<&Val>) -> Option<RecurrenceRule> {
     let Some(Val::Rrule(options)) = value else {
@@ -325,24 +347,34 @@ fn recurrence_rule(value: Option<&Val>) -> Option<RecurrenceRule> {
         } else {
             token.as_str()
         };
-        let index = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
-            .iter()
-            .position(|day| day.eq_ignore_ascii_case(code));
-        if let Some(index) = index.map(|i| i as i64)
+        if let Some(index) = weekday(code)
             && !by_week_day.contains(&index)
         {
             by_week_day.push(index);
         }
     }
+    // A day past the end of a month falls on its last one, so 31 is what -1 names.
+    let from_end = |day: &f64| if *day == -1.0 { 31.0 } else { *day };
+    let month_days = options.by_month_day.as_ref();
+    let month_days = month_days.map(|days| days.iter().map(from_end).collect());
+    let interval = positive_int(options.interval).unwrap_or(1);
+    let skips_weeks = frequency == Frequency::Weekly && interval > 1;
+    // It matters only to a rule that skips weeks and names a day between it and Monday.
+    let week_start = options.wkst.as_deref().and_then(weekday).filter(|start| {
+        let into_week = |day: i64| (day - start).rem_euclid(7);
+        skips_weeks && by_week_day.iter().any(|day| into_week(*day) < into_week(1))
+    });
     Some(RecurrenceRule {
         frequency,
-        interval: positive_int(options.interval).unwrap_or(1),
+        interval,
         count: options.count.and_then(positive_int),
         until: options.until_ms.map(js::iso_string),
         by_week_day: (!by_week_day.is_empty()).then_some(by_week_day),
-        by_month_day: numbers_within(options.by_month_day.as_ref(), 1.0, 31.0),
+        by_month_day: numbers_within(month_days.as_ref(), 1.0, 31.0),
         by_month: numbers_within(options.by_month.as_ref(), 1.0, 12.0),
+        week_start,
         timezone: normalize_timezone(Some(&options.tzid)),
+        inexact: options.inexact,
     })
 }
 
@@ -537,6 +569,8 @@ fn parse_event(
         participants: participants(event),
         occurrence,
         excluded_dates,
+        cancelled: text_value(event.get("status"))
+            .is_some_and(|status| status.eq_ignore_ascii_case("CANCELLED")),
         sequence: Val::finite(event.get("sequence")) as i64,
         stamp: date_value(event.get("dtstamp")).and_then(instant::from_unix_millis),
     }))
@@ -721,6 +755,7 @@ mod tests {
             participants: None,
             occurrence: None,
             excluded_dates: Vec::new(),
+            cancelled: false,
             sequence: 0,
             stamp: None,
         }
@@ -748,7 +783,9 @@ mod tests {
             by_week_day: None,
             by_month_day: None,
             by_month: None,
+            week_start: None,
             timezone: None,
+            inexact: false,
         }
     }
 
@@ -992,7 +1029,64 @@ mod tests {
         let rule = event(&result, "yearly").recurrence.as_ref().unwrap();
         assert_eq!(
             (rule.by_month_day.as_deref(), rule.by_month.as_deref()),
-            (Some(&[15][..]), Some(&[7][..]))
+            (Some(&[15, 31][..]), Some(&[7][..]))
+        );
+    }
+
+    #[test]
+    fn a_week_start_is_kept_only_where_it_moves_a_day() {
+        let week_start = |rule: &str| {
+            let rule = format!("RRULE:{rule}");
+            let result = parse(
+                &feed(&[
+                    "BEGIN:VEVENT",
+                    "UID:weekly",
+                    "DTSTART:20260106T090000Z",
+                    "SUMMARY:Weekly",
+                    &rule,
+                    "END:VEVENT",
+                ]),
+                "UTC",
+            );
+            let rule = event(&result, "weekly").recurrence.as_ref();
+            rule.and_then(RecurrenceRule::stored_json)
+                .map(|json| serde_json::from_str::<Value>(&json).unwrap()["weekStart"].clone())
+        };
+        let skipping = "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,TU";
+        assert_eq!(week_start(&format!("{skipping};WKST=SU")), Some(json!(0)));
+        assert_eq!(
+            week_start(&format!("{skipping};WKST=MO")),
+            Some(Value::Null)
+        );
+        assert_eq!(
+            week_start("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU;WKST=SU"),
+            Some(Value::Null)
+        );
+        assert_eq!(
+            week_start("FREQ=WEEKLY;BYDAY=SU;WKST=SU"),
+            Some(Value::Null)
+        );
+    }
+
+    #[test]
+    fn an_all_day_event_starts_on_its_day_where_the_clocks_skip_midnight() {
+        let result = parse(
+            &feed(&[
+                "BEGIN:VEVENT",
+                "UID:santiago",
+                "DTSTART;VALUE=DATE:20260906",
+                "SUMMARY:All day",
+                "END:VEVENT",
+            ]),
+            "America/Santiago",
+        );
+        let day = event(&result, "santiago");
+        assert_eq!(
+            (instant::iso(day.start).0, instant::iso(day.end).0),
+            (
+                "2026-09-06T04:00:00.000Z".into(),
+                "2026-09-07T02:59:59.999Z".into()
+            )
         );
     }
 

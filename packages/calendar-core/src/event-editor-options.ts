@@ -52,6 +52,7 @@ function ruleSignature(rule: RecurrenceRule) {
     rule.byMonth ?? [],
     rule.count ?? null,
     rule.until ? new Date(rule.until).getTime() : null,
+    rule.weekStart ?? 1,
   ]);
 }
 

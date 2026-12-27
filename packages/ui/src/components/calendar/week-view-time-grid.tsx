@@ -81,7 +81,7 @@ export function WeekViewTimeGrid({
                 positionedEvent.event?.id ??
                 `${formatCalendarDayKey(day)}-${positionedEvent.top}-${positionedEvent.left}-${positionedEvent.zIndex}`
               }
-              className="absolute z-10 h-full"
+              className="@container absolute z-10 h-full"
               style={{
                 top: `${positionedEvent.top}px`,
                 height: `${positionedEvent.height}px`,
@@ -91,7 +91,7 @@ export function WeekViewTimeGrid({
               }}
               onClick={(mouseEvent) => mouseEvent.stopPropagation()}
             >
-              <div className="h-full w-full pr-[5px] pb-[3px] pl-1">
+              <div className="h-full w-full pr-[clamp(2px,6cqw,5px)] pb-[3px] pl-[clamp(1px,5cqw,4px)]">
                 {positionedEvent.event && (
                   <DraggableEvent
                     event={positionedEvent.event}

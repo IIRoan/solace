@@ -278,6 +278,36 @@ describe("HttpClient retry behavior - Property Tests", () => {
       },
     );
 
+    it("reports a refusal that asks for a long wait instead of seeming to hang", async () => {
+      let attemptCount = 0;
+      globalThis.fetch = async () => {
+        attemptCount++;
+        const answer = mockResponse(429);
+        answer.headers.set("retry-after", "42");
+        return answer;
+      };
+
+      await expect(
+        createClient(3).get("/api/settings"),
+      ).rejects.toMatchObject({ statusCode: 429 });
+      expect(attemptCount).toBe(1);
+    });
+
+    it("sends nothing more once the caller gave up", async () => {
+      const controller = new AbortController();
+      let attemptCount = 0;
+      globalThis.fetch = async () => {
+        attemptCount++;
+        controller.abort();
+        throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+      };
+
+      await expect(
+        createClient(3).get("/api/settings", { signal: controller.signal }),
+      ).rejects.toBeDefined();
+      expect(attemptCount).toBe(1);
+    });
+
     it.each(["put", "delete"] as const)(
       "still repeats an idempotent %s after a 5xx",
       async (method) => {

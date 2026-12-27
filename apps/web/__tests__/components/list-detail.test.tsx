@@ -88,6 +88,31 @@ describe("ListDetail", () => {
     container.remove();
   });
 
+  it("shows a note written elsewhere and never saves the old one back over it", () => {
+    render(idea({ note: "Bring cash" }));
+    const note = () => container.querySelector<HTMLTextAreaElement>("textarea[aria-label=Note]");
+    render(idea({ note: "Bring cash and an umbrella" }));
+    expect(note()?.value).toBe("Bring cash and an umbrella");
+    act(() => note()?.focus());
+    act(() => note()?.blur());
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it("keeps a note being typed when another one arrives, and saves it on leaving", () => {
+    render(idea({ note: "Bring cash" }));
+    const note = container.querySelector<HTMLTextAreaElement>("textarea[aria-label=Note]");
+    if (!note) throw new Error("no note field");
+    act(() => note.focus());
+    type(note, "Book the ferry");
+    render(idea({ note: "Bring an umbrella" }));
+    expect(note.value).toBe("Book the ferry");
+    act(() => note.blur());
+    expect(saved()?.note).toBe("Book the ferry");
+    render(idea({ note: "Book the ferry" }));
+    render(idea({ note: "Ferry booked" }));
+    expect(note.value).toBe("Ferry booked");
+  });
+
   it("adds a block from Add and saves a place typed into its search", () => {
     render(idea({}));
     expect(button("Add a place")).toBeUndefined();

@@ -484,6 +484,41 @@ describe("event content binding", () => {
     ).resolves.toMatchObject({ title: "Planning" });
   });
 
+  it("seals a mailed series and each date moved in it under the ids they are filed under", async () => {
+    const event = (...lines: string[]) => ["BEGIN:VEVENT", "UID:uid-1", ...lines, "END:VEVENT"];
+    const ics = [
+      "BEGIN:VCALENDAR", "METHOD:REQUEST",
+      ...event("DTSTART:20990302T090000Z", "RRULE:FREQ=WEEKLY", "SUMMARY:Weekly"),
+      ...event("RECURRENCE-ID:20990309T090000Z", "DTSTART:20990310T090000Z", "SUMMARY:Moved"),
+      "END:VCALENDAR", "",
+    ].join("\r\n");
+    const { get, post, service } = setup();
+    get.mockResolvedValue({ event: null } as never);
+    post.mockResolvedValue({ errors: [] } as never);
+    await service.importInvitationIcs(ics, { status: "accepted" });
+    const { encryption } = post.mock.calls[0]?.[1] as { encryption: Array<{ externalId: string; eventId: string; encryptedContent: string }> };
+    const opened = await Promise.all(encryption.map(async (entry) => [
+      entry.externalId,
+      (await openEncryptedEvent(e2ee, keys, stored({ id: entry.eventId, encryptedContent: entry.encryptedContent, encryptionKeyVersion: 2 }), true)).title,
+    ]));
+    expect(opened).toEqual([["uid-1", "Weekly"], ["uid-1::RECURRENCE::2099-03-09T09:00:00.000Z", "Moved"]]);
+  });
+
+  it("keeps the reader's colour and category when an answer seals the mail's new text", async () => {
+    const ics = [
+      "BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:uid-1", "DTSTART:20990302T090000Z", "SUMMARY:Retro", "END:VEVENT", "END:VCALENDAR", "",
+    ].join("\r\n");
+    const { get, post, service } = setup();
+    const { encryptedContent } = await encryptEventContentRequest(e2ee, keys, { title: "Planning", color: "red", categoryId: "cat-1" }, "copy");
+    get.mockResolvedValue({ event: stored({ id: "copy", encryptedContent, encryptionKeyVersion: 2 }) } as never);
+    post.mockResolvedValue({ errors: [] } as never);
+    await service.importInvitationIcs(ics, { status: "accepted" });
+    const [entry] = (post.mock.calls[0]?.[1] as { encryption: Array<{ eventId: string; encryptedContent: string }> }).encryption;
+    await expect(
+      openEncryptedEvent(e2ee, keys, stored({ id: "copy", encryptedContent: entry?.encryptedContent, encryptionKeyVersion: 2 }), true),
+    ).resolves.toMatchObject({ title: "Retro", color: "red", categoryId: "cat-1" });
+  });
+
   it("leaves an invitation readable when its sealed content is longer than the API takes", async () => {
     const description = "x".repeat(MAX_EVENT_CONTENT_LENGTH);
     const ics = [

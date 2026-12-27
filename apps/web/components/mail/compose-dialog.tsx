@@ -132,7 +132,7 @@ function DraftSaveIndicator({
   return (
     <output
       className={cn(
-        "inline-flex min-w-0 items-center gap-1 text-[11px]",
+        "inline-flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-[11px]",
         status === "error" ? "text-destructive" : "text-muted-foreground",
       )}
     >
@@ -149,7 +149,7 @@ function DraftSaveIndicator({
       ) : status === "error" ? (
         <>
           <AlertCircle className="size-3 shrink-0" aria-hidden />
-          Draft not saved. Edit to retry.
+          <span>Draft not saved<span className="max-sm:hidden">. Edit to retry.</span></span>
         </>
       ) : null}
     </output>
@@ -776,7 +776,7 @@ export function ComposeForm({
           >
             {composeSubject.trim() || (composeDraftId ? "Draft" : "New mail")}
           </button>
-        ) : (
+        ) : isMobile && draftSaveStatus !== "idle" ? null : (
           <span className="shrink-0 text-sm font-semibold">
             {composeDraftId ? "Draft" : "New mail"}
           </span>

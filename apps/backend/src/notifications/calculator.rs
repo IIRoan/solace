@@ -1,6 +1,9 @@
 //! `NotificationCalculator` from `lib/notification-calculator.ts`: when a reminder fires, and its wall-clock time in the event's zone.
 
-use crate::instant::resolve_timezone;
+use time::PrimitiveDateTime;
+
+use crate::events::recurrence::{Rule, generate_instances, parse_rule};
+use crate::instant::{resolve_timezone, unix_millis};
 
 /// JavaScript's `Date` range: anything beyond it is an invalid date.
 const MAX_TIME_MS: i64 = 8_640_000_000_000_000;
@@ -112,9 +115,120 @@ pub fn schedule_upcoming_reminder(
     }))
 }
 
+/// The starts an event's reminders count back from: its own, or that of every occurrence of a series.
+pub struct Occurrences {
+    start: i64,
+    rule: Option<Rule>,
+    exceptions: Vec<i64>,
+}
+
+impl Occurrences {
+    pub fn new(
+        start: PrimitiveDateTime,
+        recurrence: Option<&str>,
+        exceptions: impl IntoIterator<Item = PrimitiveDateTime>,
+    ) -> Self {
+        Self {
+            start: unix_millis(start),
+            rule: recurrence.and_then(parse_rule),
+            exceptions: exceptions.into_iter().map(unix_millis).collect(),
+        }
+    }
+
+    fn between(&self, from: i64, to: i64) -> Vec<i64> {
+        generate_instances(self.start, self.rule.clone(), from, to, &self.exceptions)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|instance| instance.date_ms)
+            .collect()
+    }
+
+    /// The first start at or after `from`.
+    pub fn first_from(&self, from: i64) -> Option<i64> {
+        if self.rule.is_none() {
+            return (self.start >= from).then_some(self.start);
+        }
+        // Looks far ahead only when nothing is near, so a daily series is not listed for years.
+        [32, 400, 40_000].into_iter().find_map(|days| {
+            self.between(from, from + days * 86_400_000)
+                .first()
+                .copied()
+        })
+    }
+
+    /// The start a reminder due at `due` is for; none once a series has no such occurrence any more.
+    pub fn reminded_at(&self, due: i64, minutes_before: i32) -> Option<i64> {
+        if self.rule.is_none() {
+            return Some(self.start);
+        }
+        let start = due + i64::from(minutes_before) * 60_000;
+        let near = self.between(due, start + 59_999);
+        // One set later than its lead before the start is due at once, nearer to that start.
+        let exact = near.last().filter(|last| **last >= start);
+        exact.or(near.first()).copied()
+    }
+
+    /// The first schedule after `now` that keeps the whole lead.
+    pub fn next_schedule(
+        &self,
+        minutes_before: i32,
+        timezone: &str,
+        now: i64,
+    ) -> Result<Option<Schedule>, CalculatorError> {
+        let from = round_to_minute(now)? + (i64::from(minutes_before) + 1) * 60_000;
+        self.first_from(from)
+            .map(|start| build_schedule(start, f64::from(minutes_before), Some(timezone)))
+            .transpose()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_series_reminds_of_every_occurrence_it_still_has() {
+        let at = |iso: &str| crate::instant::from_unix_millis(ms(iso)).unwrap();
+        let weekly = Occurrences::new(
+            at("2026-03-16T09:00:00Z"),
+            Some(r#"{"frequency":"weekly","interval":1,"timezone":"Europe/Amsterdam"}"#),
+            [at("2026-04-06T08:00:00Z")],
+        );
+        let next = |now| {
+            let schedule = weekly.next_schedule(15, "Europe/Amsterdam", ms(now));
+            schedule.unwrap().unwrap().notification_date_local
+        };
+        assert_eq!(next("2026-03-16T08:45:20Z"), "2026-03-23T09:45:00");
+        assert_eq!(
+            next("2026-03-23T08:45:00Z"),
+            "2026-03-30T09:45:00",
+            "the clocks went forward in between"
+        );
+        assert_eq!(
+            next("2026-03-30T07:45:00Z"),
+            "2026-04-13T09:45:00",
+            "the date in between was deleted"
+        );
+        let reminded = |due, minutes| weekly.reminded_at(ms(due), minutes);
+        assert_eq!(
+            reminded("2026-03-30T07:45:00Z", 15),
+            Some(ms("2026-03-30T08:00:00Z"))
+        );
+        assert_eq!(reminded("2026-04-06T07:45:00Z", 15), None);
+        assert_eq!(
+            reminded("2026-03-30T07:50:00Z", 60),
+            Some(ms("2026-03-30T08:00:00Z")),
+            "set ten minutes before the start"
+        );
+        let ended = Occurrences::new(
+            at("2026-03-16T09:00:00Z"),
+            Some(r#"{"frequency":"weekly","interval":1,"count":2}"#),
+            [],
+        );
+        let after = |now| ended.next_schedule(15, "UTC", ms(now)).unwrap();
+        assert!(after("2026-03-16T08:45:00Z").is_some());
+        assert_eq!(after("2026-03-23T08:45:00Z"), None);
+    }
 
     fn ms(iso: &str) -> i64 {
         iso.parse::<jiff::Timestamp>().unwrap().as_millisecond()

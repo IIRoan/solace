@@ -6,7 +6,6 @@ import { buildDraggedEventUpdate } from "./event-calendar-mutations";
 import type { CalendarEvent } from "./types";
 import { createEvent } from "../../../test/calendar-event";
 import {
-  getAgendaEventsForDay,
   getAllEventsForDay,
   getEventSegmentForCalendarDay,
   getEventsForDay,
@@ -74,7 +73,6 @@ describe("all-day events rendered in another timezone", () => {
           const expected = day.getDate() === 22 ? ["all-day"] : [];
 
           expect(ids(getAllEventsForDay([singleDay], day, viewer))).toEqual(expected);
-          expect(ids(getAgendaEventsForDay([singleDay], day, viewer))).toEqual(expected);
           expect(ids(getEventsForDay([singleDay], day, viewer))).toEqual(expected);
           expect(ids(getSpanningEventsForDay([singleDay], day, viewer))).toEqual([]);
         }

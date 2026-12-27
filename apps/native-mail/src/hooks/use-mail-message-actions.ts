@@ -255,10 +255,10 @@ export function useMailMessageActions({
 
   const handleToggleStar = () => {
     if (!message) return;
-    toggleFlagged.mutate({
-      messageId: message.id,
-      flagged: !isFlagged,
-    });
+    toggleFlagged.mutate(
+      { messageId: message.id, flagged: !isFlagged },
+      { onError: (error) => toast(mailErrorMessage(error, "Could not update the star."), "error") },
+    );
     toast(isFlagged ? "Unstarred" : "Starred");
     setActiveSheetView(null);
   };
@@ -415,7 +415,10 @@ export function useMailMessageActions({
 
   const handleSetLabel = (labelId: string, assigned: boolean) => {
     if (!message) return;
-    setMessageLabel.mutate({ messageId: message.id, labelId, assigned });
+    setMessageLabel.mutate(
+      { messageId: message.id, labelId, assigned },
+      { onError: (error) => toast(mailErrorMessage(error, "Could not update the label."), "error") },
+    );
   };
 
   const handleSimpleLoginAction = (

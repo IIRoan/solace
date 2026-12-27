@@ -35,6 +35,7 @@ export function MessageReaderReplyBar({
     isReplyExpanded,
     replyText,
     attachedFiles,
+    updateReply,
     emojiPickerOpen,
     isSendingReply,
     handleFileSelect,
@@ -108,10 +109,7 @@ export function MessageReaderReplyBar({
             ref={textareaRef}
             value={replyText}
             onChange={(e) => {
-              dispatchMessageUi({
-                type: "patch",
-                patch: { replyText: e.target.value },
-              });
+              updateReply(() => ({ text: e.target.value }));
               autoResizeTextarea();
             }}
             onFocus={() =>
@@ -145,14 +143,7 @@ export function MessageReaderReplyBar({
                   <button
                     type="button"
                     onClick={() =>
-                      dispatchMessageUi({
-                        type: "patch",
-                        patch: {
-                          attachedFiles: attachedFiles.filter(
-                            (attachment) => attachment !== file,
-                          ),
-                        },
-                      })
+                      updateReply(({ files }) => ({ files: files.filter((attachment) => attachment !== file) }))
                     }
                     className="ml-0.5 rounded-sm hover:text-foreground transition-colors"
                     aria-label={`Remove ${file.name}`}
@@ -189,7 +180,7 @@ export function MessageReaderReplyBar({
                       type="button"
                       className="flex items-center justify-center cursor-pointer rounded-md p-0.5 text-base hover:bg-[var(--bg-cell-hover)] transition-colors"
                       onClick={() => {
-                        dispatchMessageUi({ type: "appendReplyText", value: emoji });
+                        updateReply(({ text }) => ({ text: text + emoji }));
                         dispatchMessageUi({
                           type: "patch",
                           patch: { emojiPickerOpen: false },

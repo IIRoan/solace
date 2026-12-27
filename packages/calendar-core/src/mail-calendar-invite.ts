@@ -6,12 +6,13 @@ import { icsFileZoneOffset } from "./ics-file-zone";
 import { findIcsProperty, readIcsComponents, unfoldIcsLines } from "./ics-lines";
 import type { JmapEmailMessage, MailAttachment } from "./mail-jmap-types";
 import { formatClockTime, formatClockTimeRange, formatDateTimeLabel, type TimeFormat } from "./time-format";
-import { isSamePickerDay, parseCalendarDayKey, utcToPickerDate } from "./timezone";
+import { getDeviceTimezone, isSamePickerDay, parseCalendarDayKey, utcToPickerDate } from "./timezone";
 
 /** A date ("2026-12-10") or wall-clock time as the invitation writes it; a null zone is the reader's own. */
 export type MailInviteTime = { wall: string; zone: string | null };
 
 export type MailCalendarInvite = {
+  /** The id its copy is filed under: the UID, and the date of an invitation to one date of a series. */
   uid: string;
   method: "REQUEST" | "CANCEL" | "REPLY" | string;
   title: string;
@@ -21,6 +22,9 @@ export type MailCalendarInvite = {
   end?: MailInviteTime;
   icsContent: string;
 };
+
+/** Between the UID and the date in the id the server files one date of a series under. */
+const ONE_DATE_MARK = "::RECURRENCE::";
 
 export type MailCalendarAttachmentCandidate = {
   blobId: string;
@@ -208,23 +212,38 @@ export function hasCalendarInvitationMetadata(
   );
 }
 
+/** Every event an invitation holds: a series carries the dates moved in it beside itself. */
+export function parseMailCalendarInvitesFromIcs(
+  icsContent: string,
+  fallbackTitle?: string | null,
+): MailCalendarInvite[] {
+  if (!looksLikeCalendarPayload(icsContent)) return [];
+  const lines = unfoldIcsLines(icsContent);
+  return readIcsComponents(lines, "VEVENT").flatMap((event) => readInvite(lines, event, icsContent, fallbackTitle) ?? []);
+}
+
 export function parseMailCalendarInviteFromIcs(
   icsContent: string,
   fallbackTitle?: string | null,
 ): MailCalendarInvite | null {
-  if (!looksLikeCalendarPayload(icsContent)) {
-    return null;
-  }
+  const invites = parseMailCalendarInvitesFromIcs(icsContent, fallbackTitle);
+  return invites.find((invite) => !invite.uid.includes(ONE_DATE_MARK)) ?? invites[0] ?? null;
+}
 
-  const lines = unfoldIcsLines(icsContent);
+function readInvite(
+  lines: readonly string[],
+  eventLines: readonly string[],
+  icsContent: string,
+  fallbackTitle?: string | null,
+): MailCalendarInvite | null {
   const method = (readProperty(lines, "METHOD") ?? "REQUEST").toUpperCase();
-  const eventLines = readIcsComponents(lines, "VEVENT")[0] ?? [];
-
   const uid = readProperty(eventLines, "UID");
   if (!uid) return null;
+  const date = readTime(lines, eventLines, "RECURRENCE-ID");
+  const named = date && inviteInstant({ ...date, zone: date.wall.includes("T") ? date.zone : "UTC" }, getDeviceTimezone());
 
   return {
-    uid,
+    uid: named ? `${uid}${ONE_DATE_MARK}${named.toISOString()}` : uid,
     method,
     title:
       readProperty(eventLines, "SUMMARY") ||

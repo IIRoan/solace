@@ -112,6 +112,40 @@ describe("sealed user settings", () => {
     });
   });
 
+  it("keeps values only a newer client understands, in fields this one knows too", async () => {
+    const listSections = [{ id: "1".repeat(32), label: "Hikes", color: "#112233", icon: "icon-from-later" }];
+    const lists = { country: "NL", animeSite: "", watchSite: "", hideLater: true };
+    const server = statefulServer({ encryptedPreferences: sealed({ listSections, lists }) });
+
+    expect((await server.service.getUserSettings()).lists?.country).toBe("NL");
+    await server.service.updateUserSettings({ compactView: true });
+
+    expect(server.preferences()).toMatchObject({ compactView: true, listSections, lists });
+  });
+
+  it("resets every choice in one write and keeps what the account holds", async () => {
+    const records = {
+      riftboundImportedIds: ["event-1"],
+      eventContentBound: true,
+      listSections: [{ id: "1".repeat(32), label: "Hikes", color: "teal" }],
+      listPicturesVersion: 2,
+      listDateEvents: { ["2".repeat(32)]: { start: "2027-01-10T18:00:00.000Z", end: "2027-01-10T20:00:00.000Z" } },
+      futureKey: 1,
+    };
+    const lists = { country: "NL", animeSite: "", watchSite: "" };
+    const server = statefulServer({
+      timeFormat: "12h",
+      emailNotifications: false,
+      encryptedPreferences: sealed({ theme: "dark", weekStartDay: 0, lists, defaultReminderMinutes: 0, ...records }),
+    });
+
+    await server.service.resetUserSettings();
+
+    expect(server.preferences()).toEqual(records);
+    expect(server.row).toMatchObject({ timeFormat: "24h", emailNotifications: true, defaultCalendarId: null });
+    expect(await server.service.getUserSettings()).toMatchObject({ theme: "light", weekStartDay: 1 });
+  });
+
   it("round-trips the keyboard shortcuts switch sealed", async () => {
     const server = statefulServer({});
 
@@ -349,10 +383,6 @@ function statefulServer(stored: Partial<typeof serverDefaults>) {
   const row = { ...serverDefaults, ...stored };
   let interleave: (() => void) | null = null;
   spyOnRequests(client, "get").mockImplementation(async () => ({ ...row }) as never);
-  spyOnRequests(client, "delete").mockImplementation(async () => {
-    Object.assign(row, serverDefaults, { timezone: "UTC" });
-    return { success: true } as never;
-  });
   spyOnRequests(client, "put").mockImplementation(async (_path: string, body: unknown) => {
     const { expectedEncryptedPreferences, ...changes } = body as Record<string, unknown>;
     interleave?.();

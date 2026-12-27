@@ -10,6 +10,7 @@ import {
   LIST_PICTURES_VERSION,
   changeListSection,
   listContentFromTitle,
+  listPlanDraft,
   resolveListSections,
   type ListBoard,
   type ListIdea,
@@ -19,6 +20,7 @@ import {
 import {
   useListIdeas,
   useListPicturesRefresh,
+  useListPlan,
   useListSections,
   useListSharing,
   type ListsApi,
@@ -136,6 +138,102 @@ describe("shared list writes", () => {
     expect(api.endListShare).not.toHaveBeenCalled();
     expect(api.joinListShare).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith("This is your own invite link. Send it to the person you share with.", "error");
+  });
+});
+
+describe("edits made while an earlier one is saving", () => {
+  const first = idea("a".repeat(32), null);
+  const other = idea("b".repeat(32), null);
+  const withNote = (note: string) => ({ ...content, note });
+
+  function mountSlow() {
+    const mounted = mount({ ideas: [first, other], share: null });
+    const saves: { resolve: () => void; reject: () => void }[] = [];
+    let version = at.getTime();
+    mounted.api.updateListIdea.mockImplementation(
+      (id, saved) =>
+        new Promise((resolve, reject) => {
+          saves.push({
+            resolve: () => resolve({ ...idea(id, null), content: saved, updatedAt: new Date((version += 1)) }),
+            reject: () => reject(new Error("offline")),
+          });
+        }),
+    );
+    const note = (id: string) => mounted.result.current?.ideas.data?.find((item) => item.id === id)?.content?.note;
+    const update = async (id: string, text: string) => {
+      act(() => mounted.result.current?.update.mutate({ id, content: withNote(text) }));
+      await settle();
+    };
+    const answer = async (kind: "resolve" | "reject") => {
+      saves.shift()?.[kind]();
+      await settle();
+    };
+    return { ...mounted, note, update, answer };
+  }
+
+  it("keeps the later edit on screen and saves it over the first one's version", async () => {
+    const { api, note, update, answer } = mountSlow();
+    await update(first.id, "one");
+    await update(first.id, "one, two");
+    await answer("resolve");
+    expect(note(first.id)).toBe("one, two");
+
+    await answer("resolve");
+    expect(note(first.id)).toBe("one, two");
+    expect(api.updateListIdea).toHaveBeenLastCalledWith(first.id, withNote("one, two"), null, new Date(at.getTime() + 1));
+  });
+
+  it("drops only the edit that failed", async () => {
+    const { note, notify, update, answer } = mountSlow();
+    await update(first.id, "never saved");
+    await update(other.id, "saved");
+    await answer("reject");
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect([note(first.id), note(other.id)]).toEqual([undefined, "saved"]);
+
+    await answer("resolve");
+    expect([note(first.id), note(other.id)]).toEqual([undefined, "saved"]);
+  });
+
+  it("never brings a deleted idea back when its earlier edit is answered", async () => {
+    const { api, result, update, answer } = mountSlow();
+    api.deleteListIdea.mockImplementation(() => new Promise(() => undefined));
+    await update(first.id, "one");
+    act(() => result.current?.remove.mutate(first.id));
+    await settle();
+    await answer("resolve");
+    expect(api.deleteListIdea).toHaveBeenCalledTimes(1);
+    expect(result.current?.ideas.data?.map((item) => item.id)).toEqual([other.id]);
+  });
+
+  it("starts a read over that began before a save was answered", async () => {
+    const { api, note, queryClient, update, answer } = mountSlow();
+    api.listListIdeas.mockImplementationOnce(() => new Promise(() => undefined));
+    await update(first.id, "one");
+    act(() => void queryClient.invalidateQueries({ queryKey: LIST_IDEAS_QUERY_KEY }));
+    api.listListIdeas.mockImplementation((held) => Promise.resolve({ ideas: held?.ideas ?? [], share: null }));
+    await answer("resolve");
+    expect(api.listListIdeas).toHaveBeenCalledTimes(2);
+    expect(note(first.id)).toBe("one");
+  });
+
+  it("names a new day's planning at once, so an edit made meanwhile keeps it", async () => {
+    const { queryClient, result } = mountSlow();
+    const planner: { plan?: ReturnType<typeof useListPlan> } = {};
+    const calendars = [{ id: "calendar", kind: "owned", isDefault: true }];
+    const api = { getCalendars: () => Promise.resolve(calendars), updateListIdea: () => new Promise(() => undefined) };
+    // Planning reads the calendars and saves the idea before anything else.
+    const platform: ListsPlatform = { api: api as unknown as ListsApi, notify: jest.fn(), refreshSettings: jest.fn() };
+    function Planner() {
+      planner.plan = useListPlan(platform, { timezone: "UTC", defaultCalendarId: null });
+      return null;
+    }
+    const planRoot = createRoot(document.createElement("div"));
+    act(() => planRoot.render(<QueryClientProvider client={queryClient}><Planner /></QueryClientProvider>));
+    act(() => planner.plan?.mutate({ id: first.id, content, draft: listPlanDraft(undefined, "UTC", at), plan: "9".repeat(32) }));
+    await settle();
+    expect(result.current?.ideas.data?.[0]?.content?.planned?.id).toBe("9".repeat(32));
+    act(() => planRoot.unmount());
   });
 });
 

@@ -62,8 +62,6 @@ export function DayView({
       {
         cellHeight: WeekCellsHeight,
         startHour: StartHour,
-        sortByDurationOnTie: true,
-        widthStrategy: "desktop-cascade",
         timezone: resolvedTimezone,
       },
     );
@@ -136,7 +134,7 @@ export function DayView({
           {positionedEvents.map((positionedEvent) => (
             <div
               key={positionedEvent.event.id}
-              className="absolute z-10 pr-[5px] pb-[3px] pl-1"
+              className="@container absolute z-10"
               style={{
                 top: `${positionedEvent.top}px`,
                 height: `${positionedEvent.height}px`,
@@ -145,7 +143,7 @@ export function DayView({
                 zIndex: positionedEvent.zIndex,
               }}
             >
-              <div className="h-full w-full">
+              <div className="h-full w-full pr-[clamp(2px,6cqw,5px)] pb-[3px] pl-[clamp(1px,5cqw,4px)]">
                 <DraggableEvent
                   event={positionedEvent.event}
                   view="day"

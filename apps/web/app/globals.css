@@ -426,7 +426,7 @@
   /* iOS Safari zooms the page into any field under 16px, so touch screens get 16px text in every editable field but one already larger ([data-large-text]). */
   @media (pointer: coarse) {
     input:not([data-large-text]),
-    textarea,
+    textarea:not([data-large-text]),
     select,
     [contenteditable="true"] {
       font-size: max(1rem, 16px) !important;

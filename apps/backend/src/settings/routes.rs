@@ -1,8 +1,7 @@
-//! `/api/settings`: read, update and reset the caller's settings.
+//! `/api/settings`: read and update the caller's settings.
 
 use axum::Json;
 use axum::extract::State;
-use solace_api_types::SuccessMessage;
 use solace_api_types::settings::{UpdateSettingsRequest, UserSettings};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -41,7 +40,7 @@ request_schema!(UpdateSettingsRequest => zod::object([
 ]).strict());
 
 pub fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(get, update, reset))
+    OpenApiRouter::new().routes(routes!(get, update))
 }
 
 /// The caller's settings, created with the defaults if none exist.
@@ -63,14 +62,4 @@ pub async fn update(
     ValidJson(body): ValidJson<UpdateSettingsRequest>,
 ) -> Result<Json<UserSettings>, AppError> {
     Ok(Json(service::update(&state, &user, body).await?))
-}
-
-/// Deletes the caller's settings, so the next read starts from the defaults.
-#[utoipa::path(delete, path = "/api/settings", tag = "Settings", operation_id = "resetSettings", responses((status = 200, body = SuccessMessage)))]
-#[tracing::instrument(skip_all)]
-pub async fn reset(
-    State(state): State<AppState>,
-    user: RouteUser,
-) -> Result<Json<SuccessMessage>, AppError> {
-    Ok(Json(service::reset(&state, &user).await?))
 }

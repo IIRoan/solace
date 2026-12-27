@@ -220,9 +220,10 @@ export function HomeAppClient() {
           data-home-header
           className="flex items-center justify-between"
         >
-          <span className="dark inline-flex lg:contents">
+          <span className="dark inline-flex lg:hidden">
             <LogoMark className="size-5" label="Solace" />
           </span>
+          <LogoMark className="size-5 max-lg:hidden" label="Solace" />
           <NavUser
             user={{
               name: session.user.name || "Unknown User",

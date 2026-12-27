@@ -132,6 +132,8 @@ it("searches calendar events on the device without sending the search words", as
   await renderSearch("budget");
 
   expect(mockLoadCorpus).toHaveBeenCalledTimes(1);
+  // A deleted or moved date of a series is no next date.
+  expect(mockLoadCorpus.mock.calls[0]?.[1]).toEqual({ includeExceptions: true });
   expect(JSON.stringify(mockLoadCorpus.mock.calls[0]?.slice(0, 2))).not.toContain(
     "budget",
   );

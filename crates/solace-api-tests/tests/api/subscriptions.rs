@@ -1608,15 +1608,13 @@ async fn staged_rules_keep_only_what_event_saves_accept() {
     assert_eq!(
         rules,
         [
-            Some(
-                json!({"frequency": "yearly", "interval": 1, "byMonth": [11], "timezone": "Etc/UTC"})
-            ),
+            None,
             Some(
                 json!({"frequency": "daily", "interval": 1, "until": "2099-03-10T09:00:00.000Z", "timezone": "Etc/UTC"})
             ),
             None,
         ],
-        "weekdays a yearly rule ignores and a COUNT beside UNTIL are dropped; a rule events refuse leaves one event"
+        "a COUNT beside UNTIL is dropped; a rule events refuse or would repeat on other days leaves one event"
     );
 }
 
@@ -2404,7 +2402,7 @@ async fn broken_feeds_preserve_the_mirror_and_validators_but_valid_empty_calenda
                 .fetch_one(&app.db)
                 .await
                 .unwrap();
-        assert_eq!(etag.as_deref(), Some("\"good\""));
+        assert_eq!(etag.as_deref(), Some("2:\"good\""));
     }
     *server.answer.lock().unwrap() = (304, String::new(), "good".into());
     ok(user
@@ -2699,6 +2697,88 @@ async fn an_unchanged_series_feed_rewrites_nothing_and_a_dropped_series_takes_it
         .await,
         1
     );
+}
+
+#[tokio::test]
+async fn a_feed_an_older_version_read_is_read_again_and_loses_its_wrong_rule() {
+    let server = FeedServer::start().await;
+    let app = TestApp::spawn_with_feed().await;
+    let mut user = app.user().await;
+    let thanksgiving = "BEGIN:VEVENT\r\nUID:thanksgiving@example.com\r\nDTSTART;VALUE=DATE:20991126\r\nSUMMARY:Synthetic holiday\r\nRRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=4TH\r\nEND:VEVENT\r\n";
+    server.answer.lock().unwrap().1 = series_feed(&[thanksgiving]);
+    let (id, _) = subscribe(&mut user, &server).await;
+    for change in [
+        r#"UPDATE calendar_event SET recurrence = '{"frequency":"yearly","interval":1,"byMonth":[11]}' WHERE subscription_id = $1"#,
+        r#"UPDATE calendar_subscription SET etag = '"good"' WHERE id = $1"#,
+    ] {
+        sqlx::query(change)
+            .bind(&id)
+            .execute(&app.db)
+            .await
+            .unwrap();
+    }
+    let path = format!("/api/subscriptions/{id}/sync");
+    for conditional in [false, true] {
+        ok(user
+            .post(&path, json!({"url": server.url}))
+            .await
+            .expect_status(200));
+        let request = server.requests.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(
+            request.to_lowercase().contains("if-none-match: \"good\""),
+            conditional,
+            "{request}"
+        );
+        assert_eq!(
+            count(
+                &app.db,
+                "SELECT count(*) FROM calendar_event WHERE subscription_id = $1 AND recurrence IS NULL",
+                &id
+            )
+            .await,
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancelled_feed_events_and_dates_leave_the_calendar() {
+    let server = FeedServer::start().await;
+    let app = TestApp::spawn_with_feed().await;
+    let mut user = app.user().await;
+    server.answer.lock().unwrap().1 = series_feed(&[WEEKLY_SERIES, DAILY_SERIES]);
+    let (id, _) = subscribe(&mut user, &server).await;
+    let cancelled =
+        |event: &str| event.replace("\r\nEND:VEVENT", "\r\nSTATUS:CANCELLED\r\nEND:VEVENT");
+    let (series, moved) =
+        WEEKLY_SERIES.split_at(WEEKLY_SERIES.find("END:VEVENT\r\n").unwrap() + 12);
+    server.answer.lock().unwrap().1 =
+        series_feed(&[series, &cancelled(moved), &cancelled(DAILY_SERIES)]);
+    let synced = ok(user
+        .post(
+            &format!("/api/subscriptions/{id}/sync"),
+            json!({"url": server.url}),
+        )
+        .await
+        .expect_status(200)
+        .and_then(|r| r.value()));
+    assert_eq!(synced["eventsDeleted"], 2, "the moved date and the series");
+    let left: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT e.external_id, x.type, to_char(x.exception_date, 'DD') FROM recurrence_exception x \
+         JOIN calendar_event e ON e.id = x.parent_event_id WHERE e.subscription_id = $1 ORDER BY 3",
+    )
+    .bind(&id)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    let date = |day: &str| {
+        (
+            "weekly@example.com".to_owned(),
+            "deleted".to_owned(),
+            day.to_owned(),
+        )
+    };
+    assert_eq!(left, [date("09"), date("16")]);
 }
 
 #[tokio::test]

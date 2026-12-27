@@ -57,9 +57,14 @@ export type MailLinkAssessment = {
 const TEXT_HOST_PATTERN =
   /^<?(?:https?:\/\/)?((?:[\p{L}\p{N}\p{M}-]+\.)+\p{L}[\p{L}\p{M}]{1,62})\.?(?::\d+)?(?:[/?#]\S*)?>?$/iu;
 
+/** Endings such as .pdf are no domain, and .md or .zip without a scheme, www or path names a file far more often than a site. */
+const FILE_NAME_PATTERN =
+  /^(?!www\.)[^/:?#]+\.(?:avif|bmp|csv|docx?|eml|epub|gif|gz|heic|html?|ics|jpe?g|json|key|md|mp[34]|numbers|od[pst]|pages|pdf|png|pptx?|rar|rtf|svg|tar|txt|vcf|webp|xlsx?|xml|zip)$/i;
+
 /** Format characters (zero-width, soft hyphen, bidi controls) are invisible, so they must not hide a host. */
 function readTextHost(text: string): string | null {
   const visible = text.replace(/\p{Cf}/gu, "").normalize("NFKC").trim();
+  if (FILE_NAME_PATTERN.test(visible)) return null;
   return TEXT_HOST_PATTERN.exec(visible)?.[1]?.toLowerCase() ?? null;
 }
 

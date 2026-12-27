@@ -9,6 +9,8 @@ export interface RecurrenceRule {
   byWeekDay?: number[];
   byMonthDay?: number[];
   byMonth?: number[];
+  /** The day a week starts on when a weekly rule skips weeks; Sunday is 0, and absent means Monday. */
+  weekStart?: number;
 }
 
 export interface RecurrenceInstance {
@@ -170,12 +172,13 @@ class RulePeriods {
   readonly firstDay: number;
   readonly time: number;
   private readonly rule: RecurrenceRule;
-  private readonly firstMonday: number;
+  /** The day the first occurrence's week starts on. */
+  private readonly firstWeek: number;
   /** Months since year 0, its January counted 0. */
   private readonly firstMonth: number;
   private readonly firstYear: number;
   private readonly weekDays: readonly number[];
-  /** Weekdays counted from Monday, the week start (`WKST=MO`). */
+  /** Weekdays counted from the week start (`WKST`). */
   private readonly weekOffsets: number[];
   private readonly monthDays: number[];
   private readonly months: number[];
@@ -185,13 +188,14 @@ class RulePeriods {
     this.firstDay = Math.floor(context / DAY_MS);
     this.time = context - this.firstDay * DAY_MS;
     const { year, month, date } = civilDate(this.firstDay);
-    this.firstMonday = this.firstDay - ((weekday(this.firstDay) + 6) % 7);
+    const fromWeekStart = (day: number) => (day - (rule.weekStart ?? 1) + 7) % 7;
+    this.firstWeek = this.firstDay - fromWeekStart(weekday(this.firstDay));
     this.firstMonth = year * 12 + month - 1;
     this.firstYear = year;
     this.weekDays = rule.byWeekDay || [];
     this.weekOffsets = sortedOr(
-      this.weekDays.map((day) => (day + 6) % 7),
-      this.firstDay - this.firstMonday,
+      this.weekDays.map(fromWeekStart),
+      this.firstDay - this.firstWeek,
     );
     this.monthDays = sortedOr(rule.byMonthDay || [], date);
     this.months = sortedOr(rule.byMonth || [], month);
@@ -209,7 +213,7 @@ class RulePeriods {
       }
       case "weekly":
         return this.weekOffsets.map(
-          (offset) => this.firstMonday + 7 * step + offset,
+          (offset) => this.firstWeek + 7 * step + offset,
         );
       case "monthly":
         return this.daysOfMonth(this.firstMonth + step);
@@ -241,7 +245,7 @@ class RulePeriods {
       return Math.max(0, Math.floor((day - this.firstDay) / interval));
     }
     if (frequency === "weekly") {
-      return Math.max(0, Math.floor((day - this.firstMonday) / (7 * interval)));
+      return Math.max(0, Math.floor((day - this.firstWeek) / (7 * interval)));
     }
     const { year, month } = civilDate(day);
     const elapsed =
@@ -284,6 +288,7 @@ export class RecurrenceEngine {
 
       if (
         !isWholeWithin(rule.interval, 1, 999) ||
+        !isWholeWithin(rule.weekStart ?? 1, 0, 6) ||
         !isListWithin(rule.byWeekDay, 0, 6) ||
         !isListWithin(rule.byMonthDay, 1, 31) ||
         !isListWithin(rule.byMonth, 1, 12)
@@ -410,21 +415,19 @@ export class RecurrenceEngine {
     const desired = getUtcParts(date);
     const milliseconds = date.getUTCMilliseconds();
     const targetTimestamp = partsToTimestamp(desired, milliseconds);
-    let guess = new Date(targetTimestamp);
+    let previous = Number.NaN;
+    let guess = targetTimestamp;
 
-    for (let i = 0; i < 2; i++) {
-      const actual = parseDateParts(guess, timezone);
-      const actualTimestamp = partsToTimestamp(actual, milliseconds);
-      const diff = targetTimestamp - actualTimestamp;
-
-      if (diff === 0) {
-        break;
-      }
-
-      guess = new Date(guess.getTime() + diff);
+    for (let i = 0; i < 3; i++) {
+      const actual = parseDateParts(new Date(guess), timezone);
+      const next = guess + targetTimestamp - partsToTimestamp(actual, milliseconds);
+      // Two guesses that keep correcting each other lie around a time the clocks skip, which comes as much later.
+      if (next === guess || next === previous) return new Date(Math.max(guess, next));
+      previous = guess;
+      guess = next;
     }
 
-    return guess;
+    return new Date(guess);
   }
 
   static validateRecurrenceRule(rule: RecurrenceRule): string[] {

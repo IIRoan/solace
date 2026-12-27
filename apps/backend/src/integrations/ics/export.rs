@@ -118,7 +118,9 @@ fn recurrence(raw: Option<&str>) -> Result<Option<RecurrenceRule>, InvalidUntil>
         by_week_day: integers("byWeekDay"),
         by_month_day: integers("byMonthDay"),
         by_month: integers("byMonth"),
+        week_start: rule.get("weekStart").and_then(Value::as_i64),
         timezone,
+        inexact: false,
     }))
 }
 
@@ -292,7 +294,9 @@ mod tests {
                 by_week_day: Some(vec![1, 3]),
                 by_month_day: Some(vec![1]),
                 by_month: Some(vec![2]),
+                week_start: None,
                 timezone: Some("UTC".into()),
+                inexact: false,
             })
         );
         assert_eq!(full.uid.as_deref(), Some("event-1@solace-calendar.local"));

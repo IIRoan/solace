@@ -1,5 +1,5 @@
-import { describe, expect, it, jest } from "@jest/globals";
-import type { CalendarEvent, UpdateEventRequest } from "@workspace/calendar-core";
+import { describe, expect, it } from "@jest/globals";
+import type { CalendarEvent } from "@workspace/calendar-core";
 import { NoopE2eeProvider, withDecryptedEventContent } from "@workspace/e2ee";
 
 import { CalendarApiService } from "../calendar-api-service";
@@ -7,19 +7,23 @@ import { HttpClient } from "../http-client";
 import { spyOnRequests } from "./spy-on-requests";
 
 class OpeningProvider extends NoopE2eeProvider {
-  async hydrateEncryptedEvent(event: CalendarEvent) {
-    if (!String(event.encryptedContent).startsWith("sealed:")) {
-      throw new Error("cannot open");
-    }
-    return withDecryptedEventContent(
-      event,
-      JSON.parse(String(event.encryptedContent).slice("sealed:".length)),
-    );
+  async captureSessionGuard() {
+    return () => true;
   }
-  async attachEventEncryptionShadow<T>(request: T) {
-    return request as never;
+  async hydrateEncryptedEvent(event: CalendarEvent) {
+    const content = await this.decryptJson(String(event.encryptedContent));
+    if (!content) throw new Error("cannot open");
+    return withDecryptedEventContent(event, content);
+  }
+  async decryptJson(encrypted: string) {
+    return encrypted.startsWith("sealed:") ? JSON.parse(encrypted.slice("sealed:".length)) : null;
+  }
+  async encryptJson(value: unknown) {
+    return `sealed:${JSON.stringify(value)}`;
   }
 }
+
+const sealed = (content: object) => `sealed:${JSON.stringify(content)}`;
 
 const row = (id: string, encryptedContent: string, categoryId: string | null = null) => ({
   id,
@@ -33,59 +37,75 @@ const row = (id: string, encryptedContent: string, categoryId: string | null = n
   end: "2026-11-02T10:00:00.000Z",
 });
 
+/** A fake API that stores a re-seal only over the ciphertext it still holds. */
 function setup(pages: ReturnType<typeof row>[][]) {
   const client = new HttpClient({ baseURL: "https://api.test", retries: 0 });
   const calls: string[] = [];
+  const stored = new Map(pages.flat().map((event) => [event.id, event]));
   spyOnRequests(client, "get").mockImplementation(async (path: string) => {
-    const afterId = new URL(path, "https://api.test").searchParams.get("afterId");
-    const index = pages.findIndex((page) => page.at(-1)?.id === afterId) + 1;
+    const url = new URL(path, "https://api.test");
+    if (!url.pathname.endsWith("/search-corpus")) return { ...stored.get(url.pathname.split("/").pop() ?? "") } as never;
+    const index = pages.findIndex((page) => page.at(-1)?.id === url.searchParams.get("afterId")) + 1;
     return {
       events: pages[index] ?? [],
       nextAfterId: index + 1 < pages.length ? pages[index]?.at(-1)?.id : null,
     } as never;
   });
-  const put = spyOnRequests(client, "put").mockImplementation(async (path: string, body: unknown) => {
-    calls.push(`put ${path}`);
-    return { ...row(path.split("/").pop() ?? "", ""), ...(body as object) } as never;
+  const post = spyOnRequests(client, "post").mockImplementation(async (path: string, body: unknown) => {
+    const id = path.split("/").at(-2) ?? "";
+    const { encryptedContent, expectedEncryptedContent } = body as Record<string, string>;
+    if (stored.get(id)?.encryptedContent !== expectedEncryptedContent) throw { statusCode: 409, error: "Conflict", message: "changed" };
+    calls.push(`seal ${id}`);
+    stored.set(id, row(id, encryptedContent ?? ""));
+    return {} as never;
   });
   spyOnRequests(client, "delete").mockImplementation(async (path: string) => {
     calls.push(`delete ${path}`);
     return { success: true } as never;
   });
-  return { calls, put, service: new CalendarApiService(client, new OpeningProvider()) };
+  const content = (id: string) => JSON.parse(String(stored.get(id)?.encryptedContent).slice("sealed:".length)) as unknown;
+  return { calls, post, stored, content, service: new CalendarApiService(client, new OpeningProvider()) };
 }
 
 describe("deleteCategory", () => {
-  it("re-seals every event that carries the category before deleting it", async () => {
-    const { calls, put, service } = setup([
+  it("takes the category out of every event that carries it before deleting it", async () => {
+    const gym = { title: "Gym", description: "Legs", color: "green", invited: ["guest@example.com"], laterField: 1 };
+    const { calls, content, service } = setup([
       [
-        row("a", `sealed:${JSON.stringify({ title: "Gym", description: "Legs", categoryId: "cat-1", color: "green", invited: ["guest@example.com"] })}`),
-        row("b", `sealed:${JSON.stringify({ title: "Lunch", categoryId: "cat-2" })}`),
+        row("a", sealed({ ...gym, categoryId: "cat-1" })),
+        row("b", sealed({ title: "Lunch", categoryId: "cat-2" })),
       ],
-      [row("c", `sealed:${JSON.stringify({ title: "Run", categoryId: "cat-1" })}`)],
+      [row("c", sealed({ title: "Run", categoryId: "cat-1" }))],
     ]);
 
     await service.deleteCategory("cat-1");
 
-    expect(calls).toEqual(["put /api/events/a", "put /api/events/c", "delete /api/categories/cat-1"]);
-    expect(put.mock.calls[0]?.[1] as UpdateEventRequest).toEqual({
-      title: "Gym",
-      description: "Legs",
-      location: "",
-      color: "green",
-      categoryId: "",
-      invited: ["guest@example.com"],
-      attendees: [],
+    expect(calls).toEqual(["seal a", "seal c", "delete /api/categories/cat-1"]);
+    expect(content("a")).toEqual(gym);
+    expect(content("c")).toEqual({ title: "Run" });
+  });
+
+  it("keeps what another device saved while the category was being deleted", async () => {
+    const newer = { title: "Dentist", location: "New street 99", description: "Bring the card" };
+    const { content, post, stored, service } = setup([[row("a", sealed({ title: "Dentist", location: "Old street 1", categoryId: "cat-1" }))]]);
+    const seal = post.getMockImplementation();
+    post.mockImplementationOnce(async (...request) => {
+      stored.set("a", row("a", sealed({ ...newer, categoryId: "cat-1" })));
+      return seal?.(...request) as never;
     });
+
+    await service.deleteCategory("cat-1");
+
+    expect(content("a")).toEqual(newer);
   });
 
   it("stops before writing the next event or deleting the category if a write fails", async () => {
-    const { service, put, calls } = setup([["a", "b"].map((id) =>
-      row(id, `sealed:${JSON.stringify({ title: id, categoryId: "cat-1" })}`),
+    const { service, post, calls } = setup([["a", "b"].map((id) =>
+      row(id, sealed({ title: id, categoryId: "cat-1" })),
     )]);
-    put.mockRejectedValueOnce(new Error("offline"));
+    post.mockRejectedValueOnce(new Error("offline"));
     await expect(service.deleteCategory("cat-1")).rejects.toBeDefined();
-    expect(put).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledTimes(1);
     expect(calls).toEqual([]);
   });
 
