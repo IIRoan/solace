@@ -11,7 +11,6 @@ import { PushProvider } from "@workspace/native-core/providers/PushProvider";
 import { ThemeProvider } from "@workspace/native-core/providers/ThemeProvider";
 import { AppErrorBoundary } from "@workspace/native-core/components/AppErrorBoundary";
 import { AppUpdateProvider } from "@workspace/native-core/providers/AppUpdateProvider";
-import { AppUpdateScreen } from "@workspace/native-core/components/settings/AppUpdateScreen";
 import { E2eeProvider } from "@workspace/native-core/providers/E2eeProvider";
 import { ToastProvider } from "@workspace/native-core/providers/ToastProvider";
 import { CommandPaletteProvider } from "@workspace/native-core/providers/CommandPaletteProvider";
@@ -19,6 +18,7 @@ import {
   AuthenticatedChrome,
   NavigationGuard,
 } from "@workspace/native-core/providers/NavigationGuard";
+import { AppUpdateToast } from "@workspace/native-core/components/AppUpdateToast";
 import { FirstRunPrompts } from "@workspace/native-core/components/FirstRunPrompts";
 import type { NotificationExtensionSecrets } from "@workspace/native-core/hooks/use-notification-extension-sync";
 import {
@@ -61,9 +61,8 @@ function RootLayout() {
         <AuthProvider lifecycle={CALENDAR_AUTH_LIFECYCLE}>
           <PushProvider>
             <ThemeProvider>
-              <AppErrorBoundary>
-                <AppUpdateProvider>
-                  <AppUpdateScreen />
+              <AppUpdateProvider>
+                <AppErrorBoundary>
                   <E2eeProvider>
                     <CalendarViewProvider>
                       <NavigationGuard
@@ -97,6 +96,7 @@ function RootLayout() {
                               <AuthenticatedChrome>
                                 <CommandPalette />
                                 <FirstRunPrompts notifications={NOTIFICATION_PRIMER} />
+                                <AppUpdateToast />
                               </AuthenticatedChrome>
                             </CommandPaletteProvider>
                           </SheetProvider>
@@ -104,8 +104,8 @@ function RootLayout() {
                       </NavigationGuard>
                     </CalendarViewProvider>
                   </E2eeProvider>
-                </AppUpdateProvider>
-              </AppErrorBoundary>
+                </AppErrorBoundary>
+              </AppUpdateProvider>
             </ThemeProvider>
           </PushProvider>
         </AuthProvider>

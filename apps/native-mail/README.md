@@ -182,7 +182,7 @@ bun run build:ios
 
 ## OTA updates
 
-When a newer bundle is on the channel, the app shows a full-screen prompt (Install / Later). Later hides that screen; **Settings → App** can still install or restart this session. Updates are not applied automatically on launch.
+Both apps look for a newer bundle at launch and on every return from the background, and download it without asking. A toast then offers **Restart** and stays until it is closed. The app never restarts by itself: without a tap on Restart, the update starts on the next cold launch. **Settings → App** shows the running version and can check or restart at any time.
 
 To publish an update manually to the branch used by the production channel:
 
