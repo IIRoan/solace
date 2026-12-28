@@ -115,7 +115,8 @@ export function createNativeExpoConfig(
     },
     updates: {
       enabled: !isE2e,
-      checkAutomatically: "NEVER",
+      // The app checks by itself; this only lets a launch that crashed fetch a fixed update.
+      checkAutomatically: "ON_ERROR_RECOVERY",
       fallbackToCacheTimeout: 0,
       url: `https://u.expo.dev/${projectId}`,
     },
