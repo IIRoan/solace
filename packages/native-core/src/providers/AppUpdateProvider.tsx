@@ -7,42 +7,32 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import Constants from "expo-constants";
+import * as Linking from "expo-linking";
 import * as Updates from "expo-updates";
 import { useQueryClient } from "@tanstack/react-query";
+import type { ThemeTokens } from "@workspace/design-tokens";
 import {
   formatCheckUnavailableReason,
-  isDevelopmentModeCheckError,
-  resolveAppUpdateAction,
   resolveAppUpdatePhase,
   resolveAppVariant,
-  type AppUpdateCheckOutcome,
-  type AppUpdateCheckStatus,
+  type AppUpdateCheck,
   type AppUpdatePhase,
   type AppUpdateRuntimeInfo,
 } from "@workspace/native-core/lib/app-update";
 import { confirmRestart } from "@workspace/native-core/lib/unsaved-work";
-
-export type AppUpdateCheckOrigin = "silent" | "user";
-
-export type { AppUpdateCheckOutcome };
+import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
 
 type AppUpdateValue = {
   enabled: boolean;
   phase: AppUpdatePhase;
-  action: AppUpdatePhase;
-  checkStatus: AppUpdateCheckStatus;
-  checkError: string | null;
-  channel: string | null;
-  downloadProgress: number | undefined;
-  errorMessage: string | null;
+  /** The last check the user asked for; silent ones never show. */
+  lastCheck: AppUpdateCheck;
   runtime: AppUpdateRuntimeInfo;
-  check: (origin?: AppUpdateCheckOrigin) => Promise<AppUpdateCheckOutcome>;
-  install: () => Promise<void>;
-  /** Asks first while a change or message is unsaved. */
-  restart: () => void;
-  dismiss: () => void;
+  check: () => Promise<void>;
+  /** Asks first while a change or message is unsaved; `onCancel` runs when the user then stays. */
+  restart: (onCancel?: () => void) => void;
 };
 
 const AppUpdateContext = createContext<AppUpdateValue | null>(null);
@@ -80,131 +70,89 @@ function readRuntime(enabled: boolean): AppUpdateRuntimeInfo {
   };
 }
 
+/** Downloads anything newer; expo-updates starts it on the next cold launch by itself. */
+async function downloadLatest(): Promise<AppUpdateCheck> {
+  const result = await Updates.checkForUpdateAsync();
+  if (!result.isAvailable && !result.isRollBackToEmbedded) {
+    return { status: "current", note: formatCheckUnavailableReason(result.reason) };
+  }
+  await Updates.fetchUpdateAsync();
+  return { status: "idle" };
+}
+
+function startUpdate({ colors }: ThemeTokens): Promise<void> {
+  // The link that last opened the app outlives a reload and would be opened again.
+  Linking.clearInitialURL();
+  return Updates.reloadAsync({
+    reloadScreenOptions: {
+      backgroundColor: colors.background,
+      spinner: { color: colors.mutedForeground, size: "small" },
+      fade: true,
+    },
+  });
+}
+
 export function AppUpdateProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const updates = Updates.useUpdates();
-  const [dismissed, setDismissed] = useState(false);
-  const [checkStatus, setCheckStatus] = useState<AppUpdateCheckStatus>("idle");
-  const [checkError, setCheckError] = useState<string | null>(null);
+  const { theme } = useTheme();
+  const { isDownloading, isUpdatePending } = Updates.useUpdates();
+  // expo-updates' own isRestarting stays set after a restart that failed.
+  const [isRestarting, setIsRestarting] = useState(false);
+  const [lastCheck, setLastCheck] = useState<AppUpdateCheck>({ status: "idle" });
   const enabled = Updates.isEnabled && Platform.OS !== "web";
-
-  const snapshot = {
+  const phase = resolveAppUpdatePhase({
     enabled,
-    isRestarting: updates.isRestarting,
-    isDownloading: updates.isDownloading,
-    isUpdatePending: updates.isUpdatePending,
-    isUpdateAvailable: updates.isUpdateAvailable,
-    downloadError: Boolean(updates.downloadError),
-    dismissed,
-  };
-  const phase = resolveAppUpdatePhase(snapshot);
-  const action = resolveAppUpdateAction(snapshot);
+    isRestarting,
+    isDownloading,
+    isUpdatePending,
+  });
   const runtime = useMemo(() => readRuntime(enabled), [enabled]);
 
-  const check = useCallback(
-    async (origin: AppUpdateCheckOrigin = "silent"): Promise<AppUpdateCheckOutcome> => {
-      if (!enabled) {
-        if (origin === "user") {
-          setCheckStatus("idle");
-          setCheckError(null);
-        }
-        return "disabled";
-      }
-
-      if (origin === "user") {
-        setCheckStatus("checking");
-        setCheckError(null);
-      }
-
-      try {
-        const result = await Updates.checkForUpdateAsync();
-        if (result.isAvailable || result.isRollBackToEmbedded) {
-          if (origin === "user") {
-            setCheckStatus("idle");
-            setCheckError(null);
-          }
-          return "available";
-        }
-
-        if (origin === "user") {
-          const reason = formatCheckUnavailableReason(result.reason);
-          setCheckStatus("current");
-          setCheckError(reason === "You're up to date" ? null : reason);
-        }
-        return "current";
-      } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : "The update server did not respond.";
-        if (origin === "user") {
-          setCheckStatus("failed");
-          setCheckError(message);
-        }
-        return isDevelopmentModeCheckError(message)
-          ? "development-mode"
-          : "failed";
-      }
-    },
-    [enabled],
-  );
-
-  const install = useCallback(async () => {
+  const check = useCallback(async () => {
     if (!enabled) return;
-    setDismissed(false);
-    setCheckStatus("idle");
-    try {
-      await Updates.fetchUpdateAsync();
-    } catch {
-      // downloadError is exposed via useUpdates.
-    }
+    setLastCheck({ status: "checking" });
+    setLastCheck(
+      await downloadLatest().catch((): AppUpdateCheck => ({ status: "failed" })),
+    );
   }, [enabled]);
 
-  const restart = useCallback(() => {
-    if (!enabled) return;
-    confirmRestart(queryClient, () => {
-      // reloadAsync rejects in Expo Go / Metro; Settings already explains that.
-      Updates.reloadAsync().catch(() => undefined);
-    });
-  }, [enabled, queryClient]);
+  const restart = useCallback(
+    (onCancel?: () => void) => {
+      if (!enabled || isRestarting) return;
+      const start = () => {
+        setIsRestarting(true);
+        startUpdate(theme).catch(() => {
+          setIsRestarting(false);
+          Alert.alert(
+            "Couldn't restart",
+            "Close the app and open it again to finish updating.",
+          );
+        });
+      };
+      confirmRestart(queryClient, start, onCancel);
+    },
+    [enabled, isRestarting, queryClient, theme],
+  );
 
   useEffect(() => {
-    void check("silent");
-    const sub = AppState.addEventListener("change", (next) => {
-      if (next === "active") void check("silent");
+    // Once an update waits, another check would only hold up the restart: expo-updates runs them in turn.
+    if (!enabled || isUpdatePending) return;
+    // A silent check that fails is tried again on the next return; one that succeeds clears an old failure.
+    const download = () =>
+      downloadLatest().then(
+        (result) => setLastCheck((last) => (last.status === "failed" ? result : last)),
+        () => undefined,
+      );
+    download();
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") download();
     });
-    return () => sub.remove();
-  }, [check]);
+    return () => subscription.remove();
+  }, [enabled, isUpdatePending]);
 
   const value = useMemo<AppUpdateValue>(
-    () => ({
-      enabled,
-      phase,
-      action,
-      checkStatus,
-      checkError,
-      channel: Updates.channel ?? null,
-      downloadProgress: updates.downloadProgress,
-      errorMessage: updates.downloadError?.message ?? null,
-      runtime,
-      check,
-      install,
-      restart,
-      dismiss: () => setDismissed(true),
-    }),
-    [
-      enabled,
-      phase,
-      action,
-      checkStatus,
-      checkError,
-      updates.downloadProgress,
-      updates.downloadError?.message,
-      runtime,
-      check,
-      install,
-      restart,
-    ],
+    () => ({ enabled, phase, lastCheck, runtime, check, restart }),
+    [enabled, phase, lastCheck, runtime, check, restart],
   );
 
   return (

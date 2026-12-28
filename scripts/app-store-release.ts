@@ -10,6 +10,7 @@ const releaseInputSchema = z.strictObject({
   app: z.enum(["calendar", "mail"]),
   version: z.string().regex(/^\d+\.\d+(?:\.\d+)?$/),
   buildNumber: z.string().regex(/^\d+(?:\.\d+){0,2}$/),
+  whatsNew: z.string().min(1).max(4000).optional(),
 });
 type ReleaseInput = z.infer<typeof releaseInputSchema>;
 type AppleRequest = (
@@ -125,10 +126,11 @@ export function readReleaseInput(environment: NodeJS.ProcessEnv): ReleaseInput {
     app: environment.INPUT_APP,
     version: environment.INPUT_VERSION,
     buildNumber: environment.INPUT_BUILD_NUMBER,
+    whatsNew: environment.INPUT_WHATS_NEW?.trim() || undefined,
   });
   if (!result.success)
     throw new AppStoreReleaseError(
-      "Choose an app and an exact numeric version and build number.",
+      "Choose an app, an exact numeric version and build number, and release notes of at most 4,000 characters.",
     );
   return result.data;
 }
@@ -249,6 +251,50 @@ async function findReviewDraft(
   return { id: emptyDraft, attached: false };
 }
 
+async function createVersion(
+  request: AppleRequest,
+  appId: string,
+  versionString: string,
+): Promise<string> {
+  return parseApple(
+    z.object({ data: linkageSchema }),
+    await request("/v1/appStoreVersions", "POST", {
+      data: {
+        type: "appStoreVersions",
+        attributes: {
+          platform: "IOS",
+          versionString,
+          releaseType: "AFTER_APPROVAL",
+        },
+        relationships: { app: relationship("apps", appId) },
+      },
+    }),
+  ).data.id;
+}
+
+async function saveReleaseNotes(
+  request: AppleRequest,
+  versionId: string,
+  whatsNew: string,
+) {
+  const [listing, ...others] = await listApple(
+    request,
+    `/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations`,
+    linkageSchema,
+  );
+  if (!listing || others.length > 0)
+    throw new AppStoreReleaseError(
+      "Release notes can be set only for a listing in one language; write them in App Store Connect.",
+    );
+  await request(`/v1/appStoreVersionLocalizations/${listing.id}`, "PATCH", {
+    data: {
+      type: "appStoreVersionLocalizations",
+      id: listing.id,
+      attributes: { whatsNew },
+    },
+  });
+}
+
 export async function submitAppStoreBuild(
   input: ReleaseInput,
   appId: string,
@@ -281,12 +327,13 @@ export async function submitAppStoreBuild(
   );
   const version = versions[0];
   if (
-    versions.length !== 1 ||
-    !version ||
-    version.attributes.versionString !== input.version
+    versions.length > 1 ||
+    (version
+      ? version.attributes.versionString !== input.version
+      : !input.whatsNew)
   ) {
     throw new AppStoreReleaseError(
-      "Prepare this exact iOS version and complete its listing in App Store Connect before running the workflow.",
+      "Give release notes to create this version, or prepare exactly this iOS version in App Store Connect.",
     );
   }
   const builds = await listApple(
@@ -311,8 +358,8 @@ export async function submitAppStoreBuild(
       "The exact uploaded iOS version/build was not found for this app.",
     );
   }
-  const state = version.attributes.appVersionState;
-  const attached = version.relationships.build.data?.id === build.id;
+  const state = version?.attributes.appVersionState ?? "PREPARE_FOR_SUBMISSION";
+  const attached = version?.relationships.build.data?.id === build.id;
   const label = `${identities.apps[input.app].name} ${input.version} (${input.buildNumber})`;
   if (
     ["READY_FOR_DISTRIBUTION", "PROCESSING_FOR_DISTRIBUTION"].includes(state)
@@ -326,7 +373,7 @@ export async function submitAppStoreBuild(
   if (
     ["WAITING_FOR_REVIEW", "IN_REVIEW"].includes(state) &&
     attached &&
-    version.attributes.releaseType === "AFTER_APPROVAL"
+    version?.attributes.releaseType === "AFTER_APPROVAL"
   ) {
     return `${label}: already ${state}, with automatic release after approval.`;
   }
@@ -350,11 +397,15 @@ export async function submitAppStoreBuild(
       "Submission requires a processed, unexpired, App Store eligible build.",
     );
   }
-  const draft = await findReviewDraft(request, appId, version.id);
-  await request(`/v1/appStoreVersions/${version.id}`, "PATCH", {
+  const versionId =
+    version?.id ?? (await createVersion(request, appId, input.version));
+  const draft = await findReviewDraft(request, appId, versionId);
+  if (input.whatsNew)
+    await saveReleaseNotes(request, versionId, input.whatsNew);
+  await request(`/v1/appStoreVersions/${versionId}`, "PATCH", {
     data: {
       type: "appStoreVersions",
-      id: version.id,
+      id: versionId,
       attributes: { releaseType: "AFTER_APPROVAL", earliestReleaseDate: null },
       relationships: { build: relationship("builds", build.id) },
     },
@@ -377,7 +428,7 @@ export async function submitAppStoreBuild(
         type: "reviewSubmissionItems",
         relationships: {
           reviewSubmission: relationship("reviewSubmissions", submissionId),
-          appStoreVersion: relationship("appStoreVersions", version.id),
+          appStoreVersion: relationship("appStoreVersions", versionId),
         },
       },
     });
@@ -389,7 +440,7 @@ export async function submitAppStoreBuild(
   );
   if (
     items.length !== 1 ||
-    items[0]?.relationships.appStoreVersion?.data?.id !== version.id
+    items[0]?.relationships.appStoreVersion?.data?.id !== versionId
   ) {
     throw new AppStoreReleaseError(
       "The review submission changed; inspect its items in App Store Connect before retrying.",

@@ -27,7 +27,7 @@ Retired keys remain while any unreadable/unclassified trash, feed URL, reminder,
 
 ## Release and verification
 
-Both Calendar and Mail require **app/runtime 1.0.10**. Rebuild and install both apps with their Swift notification extensions. An OTA update cannot replace the extension. An older installation must open the updated app after installation to refresh the shared Keychain. Until it does, an unavailable key or grant leaves the push generic.
+Both Calendar and Mail require **app/runtime 1.0.10 or newer**. Rebuild and install both apps with their Swift notification extensions. An OTA update cannot replace the extension. An older installation must open the updated app after installation to refresh the shared Keychain. Until it does, an unavailable key or grant leaves the push generic.
 
 Calendar writes the reminder format (`reminder_format`) and the derived keyring (`notification_keys_v2`), including keys for older reminders. Mail uses only `mail_preview_auth_v1`. The app deletes the obsolete single key and full session cookie on launch, even offline. Neither extension reads those items. No account root, mailbox, message, reminder or recovery kit is deleted by the upgrade.
 

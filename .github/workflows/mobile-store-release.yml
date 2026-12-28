@@ -10,13 +10,17 @@ on:
         options: [calendar, mail]
         required: true
       version:
-        description: Version prepared in App Store Connect (for example, 1.0.6)
+        description: Version to submit (for example, 1.0.6), created in App Store Connect when it is missing
         type: string
         required: true
       build_number:
         description: Exact uploaded build number from the production profile (not the testflight profile)
         type: string
         required: true
+      whats_new:
+        description: Release notes in English, required to create a version and kept as they are when empty
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -54,6 +58,7 @@ jobs:
           INPUT_APP: ${{ inputs.app }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_WHATS_NEW: ${{ inputs.whats_new }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}

@@ -1,43 +1,24 @@
-export type AppUpdatePhase =
-  | "idle"
-  | "available"
-  | "downloading"
-  | "ready"
-  | "restarting"
-  | "error";
+export type AppUpdatePhase = "idle" | "downloading" | "ready" | "restarting";
 
-export type AppUpdateSnapshot = {
+export function resolveAppUpdatePhase(updates: {
   enabled: boolean;
   isRestarting: boolean;
   isDownloading: boolean;
   isUpdatePending: boolean;
-  isUpdateAvailable: boolean;
-  downloadError: boolean;
-  dismissed: boolean;
-};
-
-export function resolveAppUpdatePhase(
-  snapshot: AppUpdateSnapshot,
-): AppUpdatePhase {
-  if (!snapshot.enabled) return "idle";
-  if (snapshot.isRestarting) return "restarting";
-  if (snapshot.isDownloading) return "downloading";
-  if (snapshot.downloadError && !snapshot.dismissed) return "error";
-  if (snapshot.isUpdatePending && !snapshot.dismissed) return "ready";
-  if (snapshot.isUpdateAvailable && !snapshot.dismissed) return "available";
-  return "idle";
-}
-
-/** Settings CTA: Later only hides the full-screen dispatch; a pending bundle or failed download can still be installed this session. */
-export function resolveAppUpdateAction(
-  snapshot: AppUpdateSnapshot,
-): AppUpdatePhase {
-  return resolveAppUpdatePhase({ ...snapshot, dismissed: false });
+}): AppUpdatePhase {
+  if (!updates.enabled) return "idle";
+  if (updates.isRestarting) return "restarting";
+  if (updates.isUpdatePending) return "ready";
+  return updates.isDownloading ? "downloading" : "idle";
 }
 
 export type AppVariant = "development" | "preview" | "production";
 
-export type AppUpdateCheckStatus = "idle" | "checking" | "current" | "failed";
+/** What the last check the user asked for found; `note` says why a newer update was not taken. */
+export type AppUpdateCheck = {
+  status: "idle" | "checking" | "current" | "failed";
+  note?: string | null;
+};
 
 export type AppUpdateRuntimeInfo = {
   appVariant: AppVariant;
@@ -93,137 +74,56 @@ export function formatUpdateId(id: string | null | undefined): string {
   return id.length > 12 ? `${id.slice(0, 8)}…` : id;
 }
 
-export function formatDownloadPercent(progress: number | undefined): number {
-  if (progress === undefined || Number.isNaN(progress)) return 0;
-  return Math.max(0, Math.min(100, Math.round(progress * 100)));
-}
+type AppUpdateRow = {
+  label: string;
+  detail: string | null;
+  icon: "info" | "refresh-cw" | "check" | "alert-circle" | "download";
+  busy: boolean;
+};
 
-export function actionLabel(
+/** The one line in Settings that says where updating stands and what a tap does. */
+export function describeAppUpdate(
   enabled: boolean,
   phase: AppUpdatePhase,
-  checkStatus: AppUpdateCheckStatus = "idle",
-): string {
-  if (!enabled) return "Updates off in this build";
-  if (phase === "downloading" || phase === "restarting") return "Installing…";
-  if (phase === "ready") return "Restart to apply";
-  if (phase === "available" || phase === "error") return "Install update";
-  if (checkStatus === "checking") return "Checking…";
-  if (checkStatus === "current") return "You're up to date";
-  if (checkStatus === "failed") return "Check failed — try again";
-  return "Check for update";
-}
-
-export type AppUpdateCheckOutcome =
-  | "disabled"
-  | "available"
-  | "current"
-  | "failed"
-  | "development-mode";
-
-export function alertCopyForUpdateCheck(outcome: AppUpdateCheckOutcome): {
-  title: string;
-  body: string;
-} {
-  switch (outcome) {
-    case "available":
-      return {
-        title: "Update available",
-        body: "A newer Solace bundle is on this channel. Install it, then restart to apply.",
-      };
+  check: AppUpdateCheck,
+): AppUpdateRow {
+  if (!enabled) {
+    return { label: "Updates are off in this build", detail: "Tap to see why.", icon: "info", busy: false };
+  }
+  if (phase === "restarting") {
+    return { label: "Restarting…", detail: null, icon: "refresh-cw", busy: true };
+  }
+  if (phase === "ready") {
+    return {
+      label: "Restart to update",
+      detail: "Or do nothing. It starts the next time the app launches.",
+      icon: "refresh-cw",
+      busy: false,
+    };
+  }
+  if (phase === "downloading") {
+    return { label: "Downloading update…", detail: null, icon: "download", busy: true };
+  }
+  switch (check.status) {
+    case "checking":
+      return { label: "Checking for updates…", detail: null, icon: "download", busy: true };
     case "current":
-      return {
-        title: "You're up to date",
-        body: "No newer bundle is waiting on this channel.",
-      };
+      return { label: "You're up to date", detail: check.note ?? null, icon: "check", busy: false };
     case "failed":
       return {
-        title: "Check failed",
-        body: "The update server did not respond. Try again in a moment.",
+        label: "Couldn't update",
+        detail: "Check your connection, then tap to try again.",
+        icon: "alert-circle",
+        busy: false,
       };
-    case "development-mode":
-    case "disabled":
+    case "idle":
       return {
-        title: "Updates off",
-        body: "This session is not receiving EAS Updates. Open diagnostics for details.",
+        label: "Check for updates",
+        detail: "Updates install on their own.",
+        icon: "download",
+        busy: false,
       };
   }
-}
-
-export type UpdateAccessoryIcon =
-  | "info"
-  | "refresh-cw"
-  | "check"
-  | "alert-circle"
-  | "download";
-
-export function updateAccessoryIcon(
-  enabled: boolean,
-  action: AppUpdatePhase,
-  checkStatus: AppUpdateCheckStatus,
-): UpdateAccessoryIcon {
-  if (!enabled) return "info";
-  if (action === "ready") return "refresh-cw";
-  if (checkStatus === "current") return "check";
-  if (checkStatus === "failed") return "alert-circle";
-  return "download";
-}
-
-export function presentUpdateCheckAlert(
-  outcome: AppUpdateCheckOutcome,
-  actions: {
-    showDiagnostics: () => void;
-    install: () => void;
-    alert: (
-      title: string,
-      body: string,
-      buttons?: {
-        text: string;
-        style?: "cancel" | "destructive" | "default";
-        onPress?: () => void;
-      }[],
-    ) => void;
-  },
-): void {
-  const copy = alertCopyForUpdateCheck(outcome);
-  if (outcome === "disabled" || outcome === "development-mode") {
-    actions.alert(copy.title, copy.body, [
-      { text: "Diagnostics", onPress: actions.showDiagnostics },
-      { text: "OK", style: "cancel" },
-    ]);
-    return;
-  }
-  if (outcome === "available") {
-    actions.alert(copy.title, copy.body, [
-      { text: "Later", style: "cancel" },
-      { text: "Install", onPress: actions.install },
-    ]);
-    return;
-  }
-  actions.alert(copy.title, copy.body);
-}
-
-export function checkStatusDetail(
-  enabled: boolean,
-  phase: AppUpdatePhase,
-  checkStatus: AppUpdateCheckStatus,
-  channelLabel: string | null,
-  errorMessage: string | null,
-): string | null {
-  if (!enabled) {
-    return "Tap for why this binary is not using EAS Updates.";
-  }
-  if (phase !== "idle") return null;
-  const onChannel = channelLabel ? ` on ${channelLabel}` : "";
-  if (checkStatus === "checking") {
-    return `Looking for a newer bundle${onChannel}.`;
-  }
-  if (checkStatus === "current") {
-    return errorMessage?.trim() || `Nothing newer${onChannel}.`;
-  }
-  if (checkStatus === "failed") {
-    return errorMessage?.trim() || "The update server did not respond.";
-  }
-  return null;
 }
 
 export function jsSourceLabel(info: AppUpdateRuntimeInfo): string {
@@ -278,91 +178,19 @@ export function updateDiagnosticsBody(info: AppUpdateRuntimeInfo): string {
   return lines.join("\n");
 }
 
+/** Null for every other reason, which expo-updates also gives when the running app is the newest. */
 export function formatCheckUnavailableReason(
   reason: string | undefined,
-): string {
-  switch (reason) {
-    case "updateRejectedBySelectionPolicy":
-      return "A newer bundle is on the server but it does not match this binary.";
-    case "updatePreviouslyFailed":
-      return "A newer bundle is on the server but a previous install failed on this device.";
-    case "rollbackRejectedBySelectionPolicy":
-      return "The server asked to roll back, but this binary rejected it.";
-    case "rollbackNoEmbeddedConfiguration":
-      return "The server asked to roll back, but this binary has no embedded bundle.";
-    default:
-      return "You're up to date";
-  }
-}
-
-export function isDevelopmentModeCheckError(message: string | null): boolean {
-  if (!message) return false;
-  return /development mode|expo go|updates are (not )?enabled|not enabled/i.test(
-    message,
-  );
-}
-
-export type AppUpdatePhaseCopy = {
-  kicker: string;
-  title: string;
-  body: string;
-  primary?: string;
-  secondary?: string;
-};
-
-export function copyForPhase(
-  phase: AppUpdatePhase,
-  channelLabel: string | null,
-  errorMessage: string | null,
-): AppUpdatePhaseCopy {
-  switch (phase) {
-    case "available":
-      return {
-        kicker: channelLabel ? `Channel ${channelLabel}` : "Available",
-        title: "Update available",
-        body: channelLabel
-          ? "A newer Solace bundle is waiting on this channel. Install it, then restart to apply."
-          : "A newer Solace bundle is ready. Install it, then restart to apply.",
-        primary: "Install update",
-        secondary: "Later",
-      };
-    case "downloading":
-      return {
-        kicker: "Receiving",
-        title: "Installing",
-        body: "Keep Solace open until the download finishes.",
-      };
-    case "ready":
-      return {
-        kicker: "Ready",
-        title: "Restart to apply",
-        body: "The new bundle is on this device. Restart loads it.",
-        primary: "Restart",
-        secondary: "Later",
-      };
-    case "restarting":
-      return {
-        kicker: "Applying",
-        title: "Restarting",
-        body: "Loading the new Solace bundle.",
-      };
-    case "error":
-      return {
-        kicker: "Failed",
-        title: "Update did not land",
-        body: errorMessage?.trim() || "The download did not finish. Try again.",
-        primary: "Try again",
-        secondary: "Later",
-      };
-    default:
-      return { kicker: "", title: "", body: "" };
-  }
+): string | null {
+  return reason === "updatePreviouslyFailed"
+    ? "There is a newer update, but it did not start on this device."
+    : null;
 }
 
 export function formatUpdateStamp(value: Date | null | undefined): string {
   if (!value) return "Embedded build";
   try {
-    return value.toLocaleString();
+    return value.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   } catch {
     return value.toISOString();
   }

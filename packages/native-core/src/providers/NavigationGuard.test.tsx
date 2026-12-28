@@ -34,6 +34,7 @@ const mockRestoreSession = jest.fn(
 let mockBootstrap = jest.fn(() => new Promise<string | null>(() => undefined));
 let mockPlatform: "ios" | "android" = "ios";
 let mockE2eeReady = false;
+let mockUpdate = { phase: "idle", restart: jest.fn() };
 let mockAuth: {
   isAuthenticated: boolean;
   isLoading: boolean;
@@ -78,6 +79,7 @@ jest.mock("@tanstack/react-query", () => ({
 }));
 
 jest.mock("./AuthProvider", () => ({ useAuth: () => mockAuth }));
+jest.mock("./AppUpdateProvider", () => ({ useAppUpdate: () => mockUpdate }));
 
 jest.mock("./E2eeProvider", () => {
   const e2ee = {
@@ -667,6 +669,17 @@ it("starts again at once on Try now and keeps the way out in place while it runs
   await act(async () => finish?.(null));
   expect(container.querySelector('[role="status"]')).toBeNull();
   expect(button("Try now")).toBeNull();
+});
+
+it("starts the waiting update on Try now, for a version that cannot start any more", async () => {
+  mockUpdate = { phase: "ready", restart: jest.fn() };
+  mockBootstrap = jest.fn().mockRejectedValue(new Error("offline"));
+  signIn("fresh");
+  await renderGuard();
+  await act(async () => button("Try now")?.click());
+  expect(mockUpdate.restart).toHaveBeenCalledTimes(1);
+  expect(mockBootstrap).toHaveBeenCalledTimes(1);
+  mockUpdate = { phase: "idle", restart: jest.fn() };
 });
 
 it("offers a way out of a first attempt only once it drags on, and Try now only once it failed", async () => {

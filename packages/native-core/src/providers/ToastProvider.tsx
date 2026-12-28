@@ -58,8 +58,10 @@ const ToastBottomOffsetContext = createContext<
 
 const EXIT_DURATION = 220;
 const LIFT_DURATION = 220;
-const SWIPE_DISMISS_THRESHOLD = 50;
-const SWIPE_VELOCITY_THRESHOLD = 600;
+/** Counted from where the swipe is recognized, so a short flick is enough. */
+const SWIPE_DISMISS_THRESHOLD = 24;
+const SWIPE_VELOCITY_THRESHOLD = 200;
+const SETTLE_SPRING = { damping: 24, stiffness: 320, mass: 0.8 };
 
 function getVariantConfig(
   variant: ToastVariant,
@@ -117,11 +119,7 @@ function ToastItem({
   }, [onDismiss, triggerDismiss]);
 
   const show = useEffectEvent(() => {
-    translateY.value = withSpring(0, {
-      damping: 24,
-      stiffness: 320,
-      mass: 0.8,
-    });
+    translateY.value = withSpring(0, SETTLE_SPRING);
     opacity.value = withTiming(1, { duration: 200 });
     scale.value = withSpring(1, { damping: 20, stiffness: 300 });
 
@@ -150,7 +148,7 @@ function ToastItem({
   }, []);
 
   const panGesture = Gesture.Pan()
-    .activeOffsetY([10, Infinity])
+    .activeOffsetY(10)
     .onUpdate((e) => {
       if (e.translationY > 0) {
         gestureTranslateY.value = e.translationY;
@@ -164,7 +162,7 @@ function ToastItem({
       ) {
         scheduleOnRN(dismissByHand);
       } else {
-        gestureTranslateY.value = withSpring(0, { damping: 20, stiffness: 300 });
+        gestureTranslateY.value = withSpring(0, SETTLE_SPRING);
         opacity.value = withTiming(1, { duration: 150 });
       }
     });

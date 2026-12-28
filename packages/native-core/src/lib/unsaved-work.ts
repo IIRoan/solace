@@ -36,13 +36,17 @@ export function confirmSignOut(queryClient: QueryClient, signOut: () => void): v
 }
 
 /** Restarts right away, unless that would lose unsaved work. */
-export function confirmRestart(queryClient: QueryClient, restart: () => void): void {
+export function confirmRestart(
+  queryClient: QueryClient,
+  restart: () => void,
+  onCancel?: () => void,
+): void {
   if (!hasUnsavedWork(queryClient)) {
     restart();
     return;
   }
   Alert.alert("Restart now?", `${UNSAVED} If you restart now, you may lose them.`, [
-    { text: "Cancel", style: "cancel" },
+    { text: "Cancel", style: "cancel", onPress: onCancel },
     { text: "Restart", style: "destructive", onPress: restart },
   ]);
 }

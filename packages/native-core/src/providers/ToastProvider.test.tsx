@@ -6,6 +6,7 @@ import type { ToastOptions } from "@workspace/native-core/lib/toast-queue";
 import { ToastProvider, useToast } from "./ToastProvider";
 
 const mockSwipes: ((event: { translationY: number; velocityY: number }) => void)[] = [];
+const mockActiveOffsetY = jest.fn();
 
 jest.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibilityWithOptions: jest.fn() },
@@ -18,7 +19,7 @@ jest.mock("react-native", () => ({
 }));
 jest.mock("react-native-gesture-handler", () => {
   const gesture = (onEnd: (handler: never) => void) => {
-    const chain = { activeOffsetY: () => chain, enabled: () => chain, onUpdate: () => chain, onEnd: (handler: never) => { onEnd(handler); return chain; } };
+    const chain = { activeOffsetY: (offset: unknown) => { mockActiveOffsetY(offset); return chain; }, enabled: () => chain, onUpdate: () => chain, onEnd: (handler: never) => { onEnd(handler); return chain; } };
     return chain;
   };
   return {
@@ -76,8 +77,16 @@ describe("closing a toast that holds unsaved work", () => {
     await press("Dismiss");
     expect(onDismiss).toHaveBeenCalledTimes(1);
     await show({ duration: null });
-    await act(async () => mockSwipes.at(-1)?.({ translationY: 80, velocityY: 0 }));
+    await act(async () => mockSwipes.at(-1)?.({ translationY: 30, velocityY: 0 }));
     expect(onDismiss).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes over only once a finger moves down, so a tap that slips still reaches the buttons", async () => {
+    await show({ duration: null });
+    const [offset] = mockActiveOffsetY.mock.lastCall as [number | [number, number]];
+    const [up, down] = Array.isArray(offset) ? offset : [-Infinity, offset];
+    const takesOver = (moved: number) => moved < up || moved > down;
+    expect([-40, -3, 0, 3, 40].map(takesOver)).toEqual([false, false, false, false, true]);
   });
 
   it("shows two at a time and the next one once those are closed", async () => {

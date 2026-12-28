@@ -5,9 +5,9 @@
 !/apps/native-mail/**
 /packages/ui/**
 !/packages/ui/package.json
-!/packages/ui/src/
-!/packages/ui/src/font/
-!/packages/ui/src/font/inter-font/
+!/packages/ui/src
+!/packages/ui/src/font
+!/packages/ui/src/font/inter-font
 !/packages/ui/src/font/inter-font/LICENSE.txt
 
 # Native builds do not use local agent checkouts or server infrastructure.

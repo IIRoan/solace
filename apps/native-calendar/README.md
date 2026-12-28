@@ -182,7 +182,7 @@ bun run build:ios
 
 ## OTA updates
 
-When a newer bundle is on the channel, the app shows a full-screen prompt (Install / Later). Later hides that screen; **Settings → App** can still install or restart this session. Updates are not applied automatically on launch.
+Both apps look for a newer bundle at launch and on every return from the background, and download it without asking. A toast then offers **Restart** and stays until it is closed. The app never restarts by itself: without a tap on Restart, the update starts on the next cold launch. **Settings → App** shows the running version and can check or restart at any time.
 
 To publish an update manually to the branch used by the production channel:
 
@@ -241,4 +241,4 @@ Deployment values are managed only in the shared EAS environment; neither GitHub
 
 Note: PR-triggered publishes are skipped for forked repositories because GitHub does not expose secrets to untrusted PRs.
 
-Native changes (SDK/RN, native dependencies, plugins, permissions, entitlements, extensions or embedded configuration) require updating the shared `version` in `packages/native-core/expo-apps.json` and building a new binary before OTA for that runtime. This checkout uses runtime `1.0.8`, which pairs the cookie-free Mail notification client with the scoped-preview Swift extension. Build and install this binary before publishing its OTA updates; older binaries remain on their matching runtime. Pure JS/assets can update compatible binaries on their configured channel. Do not override the runtime to send incompatible native changes to older installations.
+Native changes (SDK/RN, native dependencies, plugins, permissions, entitlements, extensions or embedded configuration) require updating the shared `version` in `packages/native-core/expo-apps.json` and building a new binary before OTA for that runtime. Runtime `1.0.8` and newer pair the cookie-free Mail notification client with the scoped-preview Swift extension. Build and install the binary of a new runtime before publishing its OTA updates; older binaries remain on their matching runtime. Pure JS/assets can update compatible binaries on their configured channel. Do not override the runtime to send incompatible native changes to older installations.

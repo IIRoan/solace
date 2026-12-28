@@ -28,3 +28,16 @@ test(".easignore covers every pattern git ignores", () => {
     }
   }
 });
+
+// EAS asks about a folder without its slash, so an exception that ends in one leaves the whole folder out.
+test(".easignore writes the folders it keeps without a trailing slash", () => {
+  const kept = fs
+    .readFileSync(path.join(root, ".easignore"), "utf8")
+    .split("\n")
+    .filter((line) => line.startsWith("!"));
+  assert.ok(kept.length > 0);
+  assert.deepEqual(
+    kept.filter((line) => line.trim().endsWith("/")),
+    [],
+  );
+});

@@ -29,6 +29,7 @@ function appleFixture(
     bundleId?: string;
     builds?: boolean;
     versions?: boolean;
+    listings?: string[];
     processing?: string;
     expired?: boolean;
     audience?: string;
@@ -46,6 +47,8 @@ function appleFixture(
       calls.push({ path, method, body });
       const url = new URL(path, "https://api.example.test");
       if (method !== "GET") {
+        if (url.pathname === "/v1/appStoreVersions")
+          return { data: { id: "version-1" } };
         if (url.pathname === "/v1/reviewSubmissionItems") {
           for (const id of options.drafts ?? ["new-review"])
             reviewItems[id] = ["version-1"];
@@ -126,6 +129,8 @@ function appleFixture(
         expect(url.searchParams.get("filter[state]")).toBe("READY_FOR_REVIEW");
         return { data: (options.drafts ?? []).map((id) => ({ id })) };
       }
+      if (url.pathname.endsWith("/appStoreVersionLocalizations"))
+        return { data: (options.listings ?? ["en"]).map((id) => ({ id })) };
       const draftId = url.pathname.split("/")[3] ?? "";
       if (url.pathname.endsWith("/items")) {
         expect(url.searchParams.get("include")).toBe("appStoreVersion");
@@ -156,6 +161,12 @@ function appleFixture(
 describe("App Store release dispatch", () => {
   it("accepts only an explicit default-branch dispatch with an exact numeric version and build", () => {
     expect(readReleaseInput(environment)).toEqual(input);
+    expect(
+      readReleaseInput({ ...environment, INPUT_WHATS_NEW: " Fixes. " }),
+    ).toEqual({ ...input, whatsNew: "Fixes." });
+    expect(readReleaseInput({ ...environment, INPUT_WHATS_NEW: " " })).toEqual(
+      input,
+    );
     for (const patch of [
       { GITHUB_EVENT_NAME: "push" },
       { GITHUB_REF: "refs/heads/testing" },
@@ -165,6 +176,7 @@ describe("App Store release dispatch", () => {
       { INPUT_VERSION: "latest" },
       { INPUT_BUILD_NUMBER: "42\n43" },
       { INPUT_BUILD_NUMBER: "latest" },
+      { INPUT_WHATS_NEW: "a".repeat(4001) },
     ]) {
       expect(() => readReleaseInput({ ...environment, ...patch })).toThrow(
         AppStoreReleaseError,
@@ -235,6 +247,58 @@ describe("App Store release dispatch", () => {
         },
       },
     ]);
+  });
+
+  it("creates a missing version with its release notes before submitting it", async () => {
+    const fixture = appleFixture({ versions: false });
+    await submitAppStoreBuild(
+      { ...input, whatsNew: "Fixes." },
+      "123",
+      fixture.request,
+    );
+    expect(
+      fixture.writes().map(({ method, path }) => `${method} ${path}`),
+    ).toEqual([
+      "POST /v1/appStoreVersions",
+      "PATCH /v1/appStoreVersionLocalizations/en",
+      "PATCH /v1/appStoreVersions/version-1",
+      "POST /v1/reviewSubmissions",
+      "POST /v1/reviewSubmissionItems",
+      "PATCH /v1/reviewSubmissions/new-review",
+    ]);
+    expect(fixture.writes()[0]?.body).toMatchObject({
+      data: {
+        attributes: { platform: "IOS", versionString: "1.0.6" },
+        relationships: { app: { data: { type: "apps", id: "123" } } },
+      },
+    });
+    expect(fixture.writes()[1]?.body).toMatchObject({
+      data: { attributes: { whatsNew: "Fixes." } },
+    });
+  });
+
+  it("creates no version for a build Apple has not processed", async () => {
+    const fixture = appleFixture({ versions: false, processing: "PROCESSING" });
+    await expect(
+      submitAppStoreBuild(
+        { ...input, whatsNew: "Fixes." },
+        "123",
+        fixture.request,
+      ),
+    ).rejects.toThrow("processed");
+    expect(fixture.writes()).toEqual([]);
+  });
+
+  it("leaves a listing in several languages to App Store Connect", async () => {
+    const fixture = appleFixture({ listings: ["en", "nl"] });
+    await expect(
+      submitAppStoreBuild(
+        { ...input, whatsNew: "Fixes." },
+        "123",
+        fixture.request,
+      ),
+    ).rejects.toThrow("one language");
+    expect(fixture.writes()).toEqual([]);
   });
 
   it("supports Calendar with its own bundle identity", async () => {

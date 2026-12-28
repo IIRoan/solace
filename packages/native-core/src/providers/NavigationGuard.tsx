@@ -20,6 +20,7 @@ import {
   UNLOCK_FAILED_NOTICE,
   KEY_RECOVERY_NOTICE,
 } from "@workspace/calendar-core/product-info";
+import { useAppUpdate } from "./AppUpdateProvider";
 import { useAuth } from "./AuthProvider";
 import { useE2ee } from "./E2eeProvider";
 import { PushNotificationNavigation } from "./PushNotificationNavigation";
@@ -198,6 +199,8 @@ function StartupScreen({
   onRetry: () => void;
   signOut: () => Promise<void>;
 }) {
+  const { phase, restart } = useAppUpdate();
+
   useEffect(() => {
     if (!active) return;
     const slow = setTimeout(() => dispatch({ type: "slow" }), SLOW_STARTUP_MS);
@@ -231,9 +234,10 @@ function StartupScreen({
         startup.offersWayOut
           ? {
               canRetry: startup.hasFailed,
-              retrying: startup.isAttempting,
+              retrying: startup.isAttempting || phase === "restarting",
               signingOut: startup.isSigningOut,
-              onRetry,
+              // A version that cannot start any more may only need the update that is waiting.
+              onRetry: phase === "ready" ? () => restart() : onRetry,
               onSignOut: confirmSignOut,
             }
           : null
