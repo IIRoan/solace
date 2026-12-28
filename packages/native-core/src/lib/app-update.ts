@@ -74,7 +74,7 @@ export function formatUpdateId(id: string | null | undefined): string {
   return id.length > 12 ? `${id.slice(0, 8)}…` : id;
 }
 
-export type AppUpdateRow = {
+type AppUpdateRow = {
   label: string;
   detail: string | null;
   icon: "info" | "refresh-cw" | "check" | "alert-circle" | "download";
@@ -178,21 +178,13 @@ export function updateDiagnosticsBody(info: AppUpdateRuntimeInfo): string {
   return lines.join("\n");
 }
 
-/** Null when there simply is nothing newer. */
+/** Null for every other reason, which expo-updates also gives when the running app is the newest. */
 export function formatCheckUnavailableReason(
   reason: string | undefined,
 ): string | null {
-  switch (reason) {
-    case "updateRejectedBySelectionPolicy":
-      return "There is a newer update, but it does not fit this version of the app.";
-    case "updatePreviouslyFailed":
-      return "There is a newer update, but it did not start on this device.";
-    case "rollbackRejectedBySelectionPolicy":
-    case "rollbackNoEmbeddedConfiguration":
-      return "The last update was withdrawn, but this version of the app cannot go back.";
-    default:
-      return null;
-  }
+  return reason === "updatePreviouslyFailed"
+    ? "There is a newer update, but it did not start on this device."
+    : null;
 }
 
 export function formatUpdateStamp(value: Date | null | undefined): string {

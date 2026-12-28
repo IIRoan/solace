@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Linking from "expo-linking";
 import * as Updates from "expo-updates";
@@ -31,8 +31,8 @@ type AppUpdateValue = {
   lastCheck: AppUpdateCheck;
   runtime: AppUpdateRuntimeInfo;
   check: () => Promise<void>;
-  /** Asks first while a change or message is unsaved. */
-  restart: () => void;
+  /** Asks first while a change or message is unsaved; `onCancel` runs when the user then stays. */
+  restart: (onCancel?: () => void) => void;
 };
 
 const AppUpdateContext = createContext<AppUpdateValue | null>(null);
@@ -80,23 +80,24 @@ async function downloadLatest(): Promise<AppUpdateCheck> {
   return { status: "idle" };
 }
 
-function startUpdate({ colors }: ThemeTokens) {
+function startUpdate({ colors }: ThemeTokens): Promise<void> {
   // The link that last opened the app outlives a reload and would be opened again.
   Linking.clearInitialURL();
-  // reloadAsync rejects in Expo Go / Metro; Settings already explains that.
-  Updates.reloadAsync({
+  return Updates.reloadAsync({
     reloadScreenOptions: {
       backgroundColor: colors.background,
       spinner: { color: colors.mutedForeground, size: "small" },
       fade: true,
     },
-  }).catch(() => undefined);
+  });
 }
 
 export function AppUpdateProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const { theme } = useTheme();
-  const { isRestarting, isDownloading, isUpdatePending } = Updates.useUpdates();
+  const { isDownloading, isUpdatePending } = Updates.useUpdates();
+  // expo-updates' own isRestarting stays set after a restart that failed.
+  const [isRestarting, setIsRestarting] = useState(false);
   const [lastCheck, setLastCheck] = useState<AppUpdateCheck>({ status: "idle" });
   const enabled = Updates.isEnabled && Platform.OS !== "web";
   const phase = resolveAppUpdatePhase({
@@ -115,21 +116,39 @@ export function AppUpdateProvider({ children }: { children: ReactNode }) {
     );
   }, [enabled]);
 
-  const restart = useCallback(() => {
-    if (!enabled) return;
-    confirmRestart(queryClient, () => startUpdate(theme));
-  }, [enabled, queryClient, theme]);
+  const restart = useCallback(
+    (onCancel?: () => void) => {
+      if (!enabled || isRestarting) return;
+      const start = () => {
+        setIsRestarting(true);
+        startUpdate(theme).catch(() => {
+          setIsRestarting(false);
+          Alert.alert(
+            "Couldn't restart",
+            "Close the app and open it again to finish updating.",
+          );
+        });
+      };
+      confirmRestart(queryClient, start, onCancel);
+    },
+    [enabled, isRestarting, queryClient, theme],
+  );
 
   useEffect(() => {
-    if (!enabled) return;
-    // A silent check that fails is tried again on the next return.
-    const download = () => downloadLatest().catch(() => undefined);
+    // Once an update waits, another check would only hold up the restart: expo-updates runs them in turn.
+    if (!enabled || isUpdatePending) return;
+    // A silent check that fails is tried again on the next return; one that succeeds clears an old failure.
+    const download = () =>
+      downloadLatest().then(
+        (result) => setLastCheck((last) => (last.status === "failed" ? result : last)),
+        () => undefined,
+      );
     download();
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") download();
     });
     return () => subscription.remove();
-  }, [enabled]);
+  }, [enabled, isUpdatePending]);
 
   const value = useMemo<AppUpdateValue>(
     () => ({ enabled, phase, lastCheck, runtime, check, restart }),

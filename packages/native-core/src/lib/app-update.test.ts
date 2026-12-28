@@ -175,8 +175,8 @@ describe("development diagnostics", () => {
 
   it("explains only a newer update that was not taken", () => {
     expect(formatCheckUnavailableReason("noUpdateAvailableOnServer")).toBeNull();
-    expect(
-      formatCheckUnavailableReason("updateRejectedBySelectionPolicy"),
-    ).toContain("does not fit this version");
+    // A store build made after the last published update gets this one.
+    expect(formatCheckUnavailableReason("updateRejectedBySelectionPolicy")).toBeNull();
+    expect(formatCheckUnavailableReason("updatePreviouslyFailed")).toContain("did not start");
   });
 });

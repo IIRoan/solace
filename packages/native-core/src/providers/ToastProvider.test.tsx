@@ -77,7 +77,7 @@ describe("closing a toast that holds unsaved work", () => {
     await press("Dismiss");
     expect(onDismiss).toHaveBeenCalledTimes(1);
     await show({ duration: null });
-    await act(async () => mockSwipes.at(-1)?.({ translationY: 80, velocityY: 0 }));
+    await act(async () => mockSwipes.at(-1)?.({ translationY: 30, velocityY: 0 }));
     expect(onDismiss).toHaveBeenCalledTimes(2);
   });
 
