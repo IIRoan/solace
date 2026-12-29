@@ -1,4 +1,4 @@
-//! Refuses anything that is not a test resource: every test URL, database, bucket and secret must look like one.
+//! Refuses anything that is not a test resource: every test URL, database and secret must look like one.
 
 use url::Url;
 
@@ -6,8 +6,6 @@ use url::Url;
 pub const TEST_SECRET_PREFIX: &str = "solace-test-";
 /// Prefix of every test database name.
 pub const TEST_NAME_PREFIX: &str = "solace_test";
-/// Prefix of every test bucket name.
-pub const TEST_BUCKET_PREFIX: &str = "solace-test-";
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum GuardError {
@@ -21,8 +19,6 @@ pub enum GuardError {
     NotTestPassword(&'static str),
     #[error("{0} must be a solace-test-* secret")]
     NotTestSecret(&'static str),
-    #[error("{0} must name a solace-test-* bucket")]
-    NotTestBucket(&'static str),
     #[error("{0} must be a .test mail domain")]
     NotTestMailDomain(&'static str),
 }
@@ -82,15 +78,6 @@ pub fn check_minted(name: &'static str, value: &str) -> Result<(), GuardError> {
     }
 }
 
-/// A bucket created for the test environment.
-pub fn check_bucket(name: &'static str, value: &str) -> Result<(), GuardError> {
-    if value.starts_with(TEST_BUCKET_PREFIX) {
-        Ok(())
-    } else {
-        Err(GuardError::NotTestBucket(name))
-    }
-}
-
 /// A mail domain reserved for testing (RFC 2606), so no mailbox can be a real one.
 pub fn check_mail_domain(name: &'static str, value: &str) -> Result<(), GuardError> {
     let domain = value.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -120,7 +107,6 @@ mod tests {
             "https://mail.solace.onl",
             "http://solace-api.solace-mail.svc.cluster.local:8080",
             "http://stalwart-gate.solace.internal:8081",
-            "http://mail-s3.solace-mail.svc.cluster.local:8333",
             "https://example.com",
             "ftp://127.0.0.1",
             "not a url",
@@ -169,12 +155,10 @@ mod tests {
     }
 
     #[test]
-    fn secrets_buckets_and_domains_must_be_test_ones() {
+    fn secrets_and_domains_must_be_test_ones() {
         assert_eq!(check_minted("S", "solace-test-abc"), Ok(()));
         assert!(check_minted("S", "solace-test-").is_err());
         assert!(check_minted("S", "f00dbabe").is_err());
-        assert_eq!(check_bucket("B", "solace-test-avatars-x1y2"), Ok(()));
-        assert!(check_bucket("B", "profile-pictures-abc").is_err());
         assert_eq!(check_mail_domain("D", "solace.test"), Ok(()));
         assert!(check_mail_domain("D", "solace.onl").is_err());
     }

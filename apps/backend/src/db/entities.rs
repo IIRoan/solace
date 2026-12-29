@@ -27,6 +27,7 @@ pub mod notification_job;
 pub mod notification_log;
 pub mod notification_push_delivery;
 pub mod passkey;
+pub mod profile_picture;
 pub mod push_device;
 pub mod rate_limit;
 pub mod recurrence_exception;

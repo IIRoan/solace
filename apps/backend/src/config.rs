@@ -84,8 +84,6 @@ pub struct Config {
     pub mail_maintenance_enabled: bool,
     /// Base64 HMAC key for the per-user Stalwart bridge passwords; mail tokens fail without it.
     pub mail_bridge_hmac_key: Option<String>,
-    /// The private profile-picture bucket; uploads are unavailable without it.
-    pub avatar_bucket: Option<AvatarBucketConfig>,
     /// Twitch app credentials for IGDB; Lists finds games only on Steam without them.
     pub igdb: Option<IgdbConfig>,
     /// The application token BoardGameGeek issued for its XML API; Lists finds no board games without it.
@@ -106,16 +104,6 @@ pub struct AppleMapsConfig {
     pub key_id: String,
     /// The `.p8` key as PKCS#8 PEM, checked when the config is read.
     pub private_key: String,
-}
-
-/// `env.avatarBucket`: an S3-compatible bucket holding only re-encoded avatar variants.
-#[derive(Debug, Clone)]
-pub struct AvatarBucketConfig {
-    pub name: String,
-    pub endpoint: String,
-    pub region: String,
-    pub access_key_id: String,
-    pub secret_access_key: String,
 }
 
 impl Config {
@@ -190,7 +178,6 @@ impl Config {
                 Some(_) => return Err(ConfigError::Invalid("MAIL_MAINTENANCE_ENABLED")),
             },
             mail_bridge_hmac_key: trimmed(&var, "MAIL_BRIDGE_HMAC_KEY"),
-            avatar_bucket: avatar_bucket(&var),
             igdb: igdb(&var),
             bgg_api_token: trimmed(&var, "BGG_API_TOKEN"),
             apple_maps: apple_maps(&var)?,
@@ -231,16 +218,6 @@ fn mailer(
         password,
         from: from.to_owned(),
         from_name: trimmed(var, "EMAIL_FROM_NAME").unwrap_or_else(|| "Solace".into()),
-    })
-}
-
-fn avatar_bucket(var: &impl Fn(&str) -> Option<String>) -> Option<AvatarBucketConfig> {
-    Some(AvatarBucketConfig {
-        name: trimmed(var, "AVATAR_BUCKET")?,
-        endpoint: trimmed(var, "AVATAR_BUCKET_ENDPOINT")?,
-        region: trimmed(var, "AVATAR_BUCKET_REGION").unwrap_or_else(|| "auto".into()),
-        access_key_id: trimmed(var, "AVATAR_BUCKET_ACCESS_KEY_ID")?,
-        secret_access_key: trimmed(var, "AVATAR_BUCKET_SECRET_ACCESS_KEY")?,
     })
 }
 

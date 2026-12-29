@@ -29,7 +29,6 @@ reqwest.workspace = true
 resvg.workspace = true
 rustls-pki-types.workspace = true
 rustls-webpki.workspace = true
-rusty-s3.workspace = true
 scrypt.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true

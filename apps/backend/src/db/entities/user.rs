@@ -61,6 +61,8 @@ pub enum Relation {
     NotificationLog,
     #[sea_orm(has_many = "super::passkey::Entity")]
     Passkey,
+    #[sea_orm(has_many = "super::profile_picture::Entity")]
+    ProfilePicture,
     #[sea_orm(has_many = "super::push_device::Entity")]
     PushDevice,
     #[sea_orm(has_many = "super::session::Entity")]
@@ -186,6 +188,12 @@ impl Related<super::notification_log::Entity> for Entity {
 impl Related<super::passkey::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Passkey.def()
+    }
+}
+
+impl Related<super::profile_picture::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ProfilePicture.def()
     }
 }
 

@@ -111,7 +111,7 @@ async function finishAndroid(): Promise<void> {
   }
   // Maestro reads rendered mail through accessibility as the reader switches WebViews.
   host.run(adb("shell", "echo '_ --force-renderer-accessibility=complete' > /data/local/tmp/webview-command-line"));
-  for (const port of [4001, 59000]) host.run(adb("reverse", `tcp:${port}`, `tcp:${port}`));
+  host.run(adb("reverse", "tcp:4001", "tcp:4001"));
   for (const app of APPS) host.run(adb("install", "-r", join(directory(), `binaries/${app}.apk`)));
 }
 

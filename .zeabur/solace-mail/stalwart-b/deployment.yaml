@@ -51,16 +51,6 @@ spec:
                 secretKeyRef:
                   key: STALWART_PG_PASSWORD
                   name: mail-pg-auth
-            - name: BUCKET_ACCESS_KEY_ID
-              valueFrom:
-                secretKeyRef:
-                  key: BUCKET_ACCESS_KEY_ID
-                  name: mail-object-auth
-            - name: BUCKET_SECRET_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  key: BUCKET_SECRET_ACCESS_KEY
-                  name: mail-object-auth
             - name: STALWART_WEBHOOK_SECRET
               valueFrom:
                 secretKeyRef:

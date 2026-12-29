@@ -14,7 +14,7 @@ use solace_api_types::profiles::{
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::avatars::{self, Picture};
+use super::avatars;
 use super::service::{self, LOOKUP_MAX_EMAILS};
 use crate::auth::guard::RouteUser;
 use crate::error::AppError;
@@ -110,19 +110,19 @@ async fn enforce_write_limit(state: &AppState, user: &RouteUser) -> Result<(), A
     rate_limit::enforce(state, "profile-avatar", &user.id, AVATAR_WRITE_LIMIT).await
 }
 
-fn served(picture: Option<Picture>) -> Response {
+fn served(picture: Option<Vec<u8>>) -> Response {
     let Some(picture) = picture else {
         return StatusCode::NOT_FOUND.into_response();
     };
     (
         [
-            (header::CONTENT_TYPE, picture.content_type),
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/webp")),
             (
                 header::CACHE_CONTROL,
                 HeaderValue::from_static(UPLOADED_CACHE),
             ),
         ],
-        picture.body,
+        picture,
     )
         .into_response()
 }

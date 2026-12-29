@@ -25,6 +25,7 @@ mod m20261225_214500_zone_recurring_rules;
 mod m20261225_214600_invitation_versions;
 mod m20261225_214622_unique_passkey_credentials;
 mod m20261227_021845_drop_calendar_sync_log;
+mod m20261229_120000_profile_picture;
 
 use std::collections::HashSet;
 
@@ -66,6 +67,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_214600_invitation_versions::Migration),
             Box::new(m20261225_214622_unique_passkey_credentials::Migration),
             Box::new(m20261227_021845_drop_calendar_sync_log::Migration),
+            Box::new(m20261229_120000_profile_picture::Migration),
         ]
     }
 }

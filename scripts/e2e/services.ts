@@ -1,4 +1,4 @@
-/** Start, probe and stop the disposable E2E Postgres, Stalwart and S3 services. */
+/** Start, probe and stop the disposable E2E Postgres and Stalwart. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -26,18 +26,6 @@ async function userRoleId(): Promise<string> {
   const role = methodResponses[1][1].list.find(({ description }) => description === "User");
   if (!role) throw new Error("Built-in User role not found");
   return role.id;
-}
-
-async function startS3(privateDir: string): Promise<void> {
-  const env = {
-    ...process.env,
-    COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: "solace-test-avatars",
-    COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: join(privateDir, "avatars"),
-    SERVER_ADDRESS: "127.0.0.1",
-  };
-  const options = ["--server.port=0", "--com.adobe.testing.s3mock.http-port=59000"];
-  spawnManaged("s3", ["java", "-Xmx512m", "-jar", download("s3mock"), ...options], env);
-  await host.waitUrl("http://127.0.0.1:59000/solace-test-avatars");
 }
 
 async function startStalwart(privateDir: string, binary: string, cli: string): Promise<void> {
@@ -116,7 +104,6 @@ async function startMacos(): Promise<void> {
   const architecture = process.arch === "arm64" ? "arm64" : "x86_64";
   const binary = unpack(`stalwart-${architecture}`, "stalwart");
   await startStalwart(privateDir, binary, unpack(`stalwart-cli-${architecture}`, "stalwart-cli"));
-  await startS3(privateDir);
 }
 
 const API_HEALTH = `http://127.0.0.1:${process.env.SOLACE_E2E_API_PORT || "4001"}/api/health`;
@@ -148,7 +135,7 @@ export async function stopServices(): Promise<void> {
     process.kill(pid, "SIGCONT");
     process.kill(pid, "SIGTERM");
   }
-  for (const name of ["emulator", "s3", "stalwart"]) await stopManaged(name);
+  for (const name of ["emulator", "stalwart"]) await stopManaged(name);
   if (process.platform === "darwin") {
     for (const path of glob("device.json", privateDir)) {
       const { id }: { id: string } = JSON.parse(readFileSync(path, "utf8"));
@@ -160,7 +147,7 @@ export async function stopServices(): Promise<void> {
       host.attempt([join(postgresBin(), "pg_ctl"), "-D", data, "-m", "fast", "stop"], { timeout: 60_000 });
     }
   } else if (process.env.GITHUB_ACTIONS === "true") {
-    host.attempt(["podman", "rm", "-f", "solace-test-pg", "solace-test-stalwart", "solace-test-s3"], { timeout: 60_000 });
+    host.attempt(["podman", "rm", "-f", "solace-test-pg", "solace-test-stalwart"], { timeout: 60_000 });
   }
 }
 

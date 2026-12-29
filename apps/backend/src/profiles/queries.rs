@@ -1,12 +1,14 @@
-//! The avatar columns of `user`: the owner lookup by email, the row lock every avatar change takes, and its writes.
+//! Profile pictures: the owner lookup by email, the account's columns and the stored variants.
 
 use sea_orm::sea_query::UnionType;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, PaginatorTrait, QueryFilter,
-    QuerySelect, QueryTrait,
+    ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, QueryFilter, QuerySelect,
+    QueryTrait, Set,
 };
 
-use crate::db::entities::{mail_directory_entry, user};
+use super::service::uploaded_avatar_path;
+use super::variants::Variant;
+use crate::db::entities::{mail_directory_entry, profile_picture, user};
 use crate::instant;
 
 #[derive(Debug, FromQueryResult)]
@@ -41,82 +43,68 @@ pub async fn avatar_owners<C: ConnectionTrait>(
         .await
 }
 
-/// Only ids still attached to an account resolve, so replaced pictures stop serving even if an object lingers.
-pub async fn avatar_attached<C: ConnectionTrait>(
+/// One variant of a picture; only current pictures have rows.
+pub async fn variant<C: ConnectionTrait>(
     db: &C,
     avatar_id: &str,
-) -> Result<bool, sea_orm::DbErr> {
-    Ok(user::Entity::find()
-        .filter(user::Column::AvatarId.eq(avatar_id))
-        .count(db)
-        .await?
-        > 0)
+    size: u32,
+) -> Result<Option<Vec<u8>>, sea_orm::DbErr> {
+    Ok(
+        profile_picture::Entity::find_by_id((avatar_id.to_owned(), size as i32))
+            .one(db)
+            .await?
+            .map(|variant| variant.webp),
+    )
 }
 
-/// `lockAvatarUser`: every avatar change, including its bucket writes and cleanup, holds this row lock.
-pub async fn lock<C: ConnectionTrait>(
+/// Points the account at `avatar_id`, or at no picture. This comes first in a change, since it locks the account.
+pub async fn point_at<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
-) -> Result<user::Model, sea_orm::DbErr> {
-    user::Entity::update_many()
-        .col_expr(user::Column::UpdatedAt, instant::now().into())
-        .filter(user::Column::Id.eq(user_id))
-        .exec_with_returning(db)
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(|| sea_orm::DbErr::RecordNotFound("user".into()))
-}
-
-pub async fn set_pending<C: ConnectionTrait>(
-    db: &C,
-    user_id: &str,
-    pending: Option<&str>,
+    avatar_id: Option<&str>,
 ) -> Result<(), sea_orm::DbErr> {
-    user::Entity::update_many()
+    let updated = user::Entity::update_many()
+        .col_expr(user::Column::AvatarId, avatar_id.map(str::to_owned).into())
         .col_expr(
-            user::Column::PendingAvatarId,
-            pending.map(str::to_owned).into(),
+            user::Column::Image,
+            avatar_id.map(uploaded_avatar_path).into(),
         )
         .col_expr(user::Column::UpdatedAt, instant::now().into())
         .filter(user::Column::Id.eq(user_id))
         .exec(db)
+        .await?;
+    if updated.rows_affected == 0 {
+        return Err(sea_orm::DbErr::RecordNotFound("user".into()));
+    }
+    Ok(())
+}
+
+pub async fn delete_variants<C: ConnectionTrait>(
+    db: &C,
+    user_id: &str,
+) -> Result<(), sea_orm::DbErr> {
+    profile_picture::Entity::delete_many()
+        .filter(profile_picture::Column::UserId.eq(user_id))
+        .exec(db)
         .await
         .map(|_| ())
 }
 
-/// Switches to the stored upload and remembers the previous id for cleanup.
-pub async fn attach_upload<C: ConnectionTrait>(
+pub async fn insert_variants<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
     avatar_id: &str,
-    image: &str,
-    retired: Option<String>,
+    variants: Vec<Variant>,
 ) -> Result<(), sea_orm::DbErr> {
-    user::Entity::update_many()
-        .col_expr(user::Column::AvatarId, Some(avatar_id.to_owned()).into())
-        .col_expr(user::Column::Image, Some(image.to_owned()).into())
-        .col_expr(user::Column::PendingAvatarId, retired.into())
-        .col_expr(user::Column::UpdatedAt, instant::now().into())
-        .filter(user::Column::Id.eq(user_id))
-        .exec(db)
-        .await
-        .map(|_| ())
-}
-
-/// Detaches the uploaded picture and queues `retired` for deletion.
-pub async fn detach<C: ConnectionTrait>(
-    db: &C,
-    user_id: &str,
-    retired: Option<String>,
-) -> Result<(), sea_orm::DbErr> {
-    user::Entity::update_many()
-        .col_expr(user::Column::Image, Option::<String>::None.into())
-        .col_expr(user::Column::AvatarId, Option::<String>::None.into())
-        .col_expr(user::Column::PendingAvatarId, retired.into())
-        .col_expr(user::Column::UpdatedAt, instant::now().into())
-        .filter(user::Column::Id.eq(user_id))
-        .exec(db)
-        .await
-        .map(|_| ())
+    profile_picture::Entity::insert_many(variants.into_iter().map(|variant| {
+        profile_picture::ActiveModel {
+            avatar_id: Set(avatar_id.to_owned()),
+            size: Set(variant.size as i32),
+            user_id: Set(user_id.to_owned()),
+            webp: Set(variant.bytes),
+        }
+    }))
+    .exec_without_returning(db)
+    .await
+    .map(|_| ())
 }

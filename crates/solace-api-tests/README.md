@@ -25,7 +25,7 @@ TEST_DATABASE_URL=postgres://solace_test:solace-test-pg@127.0.0.1:55432/solace_t
   cargo test -p solace-api-tests --test api
 ```
 
-`TEST_DATABASE_URL` is the backend's own database; tests read it for state checks. Avatar uploads go to the `solace-test-avatars` bucket in the local S3 mock that `test-env up` starts (`TEST_AVATAR_BUCKET*` point elsewhere; the suite hands them to the backend as `AVATAR_BUCKET*`). Every URL, database, bucket and secret goes through `src/guard.rs`, which refuses anything that is not a test resource.
+`TEST_DATABASE_URL` is the backend's own database; tests read it for state checks. Every URL, database and secret goes through `src/guard.rs`, which refuses anything that is not a test resource.
 
 The test Stalwart image installs the same checksummed 1.3.2 binary as production, including the PostgreSQL subject-search and local DMARC patches. Its source and build instructions are linked from `apps/stalwart/tests/SUBJECT-SEARCH.md`. The disposable PostgreSQL regression in `apps/stalwart/tests/probe-subject-search.mts --assert-fixed` complements this suite's proxy coverage. Its provisioning key cache uses `$XDG_DATA_HOME/solace-test-tools` when set, otherwise `$HOME/.local/share/solace-test-tools`; set `XDG_DATA_HOME` to a writable test directory in a restricted environment.
 

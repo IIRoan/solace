@@ -71,7 +71,7 @@ const ANDROID_READY = {
   backendAlive: true,
   hostHealthy: true,
   deviceState: "device",
-  reverse: { "4001": true, "59000": true },
+  reverse: { "4001": true },
 };
 
 // A Maestro stand-in: its host child signals readiness, then acts only once the test opens the gate after the parent's deadline.
@@ -159,7 +159,7 @@ function evidence(root: string): string {
 }
 
 /** Answers connectivity checks, fails every other device command, and records them all. */
-function stubDevice({ mapped = [4001, 59000], refusals = 0, state = "device" } = {}) {
+function stubDevice({ mapped = [4001], refusals = 0, state = "device" } = {}) {
   const commands: string[][] = [];
   const ports = new Set(mapped);
   host.attempt = (command) => {
@@ -1740,7 +1740,7 @@ it("a failed journey never replays and keeps its first-attempt evidence", async 
   }
 });
 
-it("Android journeys start only when the API and both port mappings are reachable", async () => {
+it("Android journeys start only when the API and its port mapping are reachable", async () => {
   type Case = {
     mapped?: number[];
     refusals?: number;
@@ -1754,14 +1754,14 @@ it("Android journeys start only when the API and both port mappings are reachabl
   };
   const cases: Record<string, Case> = {
     ready: {},
-    "API mapping restored": { mapped: [59000] },
-    "mappings restored on a later try": { mapped: [], refusals: 2, rounds: 2 },
+    "API mapping restored": { mapped: [] },
+    "mappings restored on a later try": { mapped: [], refusals: 1, rounds: 2 },
     "mapping cannot be restored": {
       mapped: [],
       refusals: Infinity,
       rounds: 5,
       reason: "device-forwarding-missing",
-      connectivity: { reverse: { "4001": false, "59000": false } },
+      connectivity: { reverse: { "4001": false } },
     },
     "backend process gone": { backend: false, reason: "backend-unavailable", connectivity: { backendAlive: false } },
     "API not answering": { healthy: false, reason: "backend-unavailable", connectivity: { hostHealthy: false } },
@@ -1774,7 +1774,7 @@ it("Android journeys start only when the API and both port mappings are reachabl
     "backend suspended on purpose": { healthy: false, backendExpected: false },
   };
   for (const testCase of Object.values(cases)) {
-    const { mapped = [4001, 59000], rounds = 1, backend = true, healthy = true, backendExpected = true, reason = null } = testCase;
+    const { mapped = [4001], rounds = 1, backend = true, healthy = true, backendExpected = true, reason = null } = testCase;
     const root = journeyRoot();
     const { commands } = stubDevice({ ...testCase, mapped });
     host.processArguments = () => (backend ? "xtask e2e serve" : "private-adb-sentinel");
@@ -1793,7 +1793,7 @@ it("Android journeys start only when the API and both port mappings are reachabl
     expect(commands.some(([tool]) => tool === "health")).toBe(backendExpected);
     // A journey that starts does so once, after every check and repair.
     expect(commands.findIndex(([tool]) => tool === "synthetic-maestro")).toBe(reason ? -1 : commands.length - 1);
-    const missing = [4001, 59000].filter((port) => !mapped.includes(port));
+    const missing = [4001].filter((port) => !mapped.includes(port));
     const repairs = commands.filter(([, , , action, argument]) => action === "reverse" && argument !== "--list");
     const round = missing.map((port) => [`tcp:${port}`, `tcp:${port}`]);
     expect(repairs.map((command) => command.slice(4))).toEqual(Array.from({ length: rounds }, () => round).flat());
@@ -1831,7 +1831,7 @@ it("failed Android journey records connectivity without repairing it and iOS is 
       expect("connectivity" in details).toBe(false);
       expect(commands.some(([tool]) => ["adb", "ps", "health"].includes(tool))).toBe(false);
     } else {
-      expect(details.connectivity).toEqual({ ...ANDROID_READY, reverse: { "4001": false, "59000": true } });
+      expect(details.connectivity).toEqual({ ...ANDROID_READY, reverse: { "4001": false } });
       expect(commands.some(([, , , action, argument]) => action === "reverse" && argument !== "--list")).toBe(false);
     }
   }

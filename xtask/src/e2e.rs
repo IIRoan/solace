@@ -25,11 +25,7 @@ pub async fn run(args: &[&str]) -> anyhow::Result<()> {
     let env = TestEnv::from_env()?;
     let port = loopback_port("SOLACE_E2E_API_PORT", 4001)?;
     let app_port = loopback_port("SOLACE_E2E_APP_PORT", 4100)?;
-    for url in [
-        &env.database_url,
-        &env.stalwart_url,
-        &env.avatar_bucket.endpoint,
-    ] {
+    for url in [&env.database_url, &env.stalwart_url] {
         ensure!(is_loopback(url), "E2E services must all use loopback hosts");
     }
     ensure!(

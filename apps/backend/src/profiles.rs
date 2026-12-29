@@ -4,5 +4,6 @@ pub mod avatars;
 mod queries;
 pub mod routes;
 pub mod service;
+mod variants;
 
 pub use routes::routes;
