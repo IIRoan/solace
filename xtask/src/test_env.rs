@@ -19,6 +19,8 @@ const POSTGRES_CONTAINER: &str = "solace-test-pg";
 const POSTGRES_IMAGE: &str = "mirror.gcr.io/library/postgres:18";
 const STALWART_CONTAINER: &str = "solace-test-stalwart";
 const STALWART_IMAGE: &str = "localhost/solace-test-stalwart";
+/// Written by `apps/stalwart/test-env/entrypoint.sh` once Stalwart runs with the test plan.
+const STALWART_READY: &str = "/tmp/solace-test-ready";
 
 pub async fn run(args: &[&str]) -> anyhow::Result<()> {
     match args {
@@ -238,6 +240,15 @@ async fn wait_for_postgres(env: &TestEnv) -> anyhow::Result<()> {
 async fn wait_for_stalwart(env: &TestEnv) -> anyhow::Result<()> {
     let client = reqwest::Client::new();
     for _ in 0..90 {
+        // The container restarts Stalwart after applying the plan, so an answer before this file exists can be the process about to stop.
+        if !Command::new("podman")
+            .args(["exec", STALWART_CONTAINER, "test", "-e", STALWART_READY])
+            .status()?
+            .success()
+        {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        }
         let session = client
             .get(format!("{}/jmap/session", env.stalwart_url))
             .basic_auth(
