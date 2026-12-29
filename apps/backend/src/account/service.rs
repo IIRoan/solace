@@ -17,7 +17,6 @@ use crate::e2ee;
 use crate::error::AppError;
 use crate::invites;
 use crate::mail;
-use crate::profiles::avatars;
 use crate::state::AppState;
 
 pub async fn availability(state: &AppState, email: &str) -> Result<EmailAvailability, AppError> {
@@ -170,7 +169,6 @@ async fn erase(
         .collect();
     emails.dedup();
     let transaction = state.db.begin().await?;
-    avatars::delete_current(state, &transaction, user_id).await?;
     mail::service::delete_mailbox_for_user_locked(state, &transaction, user_id).await?;
     queries::delete_user(&transaction, user_id, &emails).await?;
     transaction.commit().await?;
@@ -308,12 +306,9 @@ pub(crate) fn desired_address(value: &str, domain: &str) -> Result<Desired, Inva
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{ConnectionTrait, Statement};
-
     use super::*;
+    use crate::config::Config;
     use crate::db::scratch::ScratchDatabase;
-    use crate::integrations::storage::tests::LocalBucket;
-    use crate::profiles::avatars::tests::state_with_bucket;
 
     const USER: &str = "account-test-user";
 
@@ -325,48 +320,12 @@ mod tests {
         }
     }
 
-    async fn users(state: &AppState) -> i64 {
-        state
-            .db
-            .query_one_raw(Statement::from_string(
-                state.db.get_database_backend(),
-                format!("SELECT count(*) AS n FROM \"user\" WHERE id = '{USER}'"),
-            ))
-            .await
-            .unwrap()
-            .unwrap()
-            .try_get("", "n")
-            .unwrap()
-    }
-
     #[tokio::test]
     async fn deleting_a_vanished_account_is_not_found() {
         let database = ScratchDatabase::create().await;
-        let state = state_with_bucket(&database, &LocalBucket::default()).await;
+        let config = Config::for_tests(&[("DATABASE_URL", &database.url)]);
+        let state = AppState::new(config, database.db.clone()).unwrap();
         let error = remove(&state, &route_user(), None).await.unwrap_err();
         assert!(matches!(error, AppError::AccountNotFound), "{error:?}");
-    }
-
-    #[tokio::test]
-    async fn a_failed_avatar_deletion_keeps_the_account() {
-        let database = ScratchDatabase::create().await;
-        let bucket = LocalBucket::default();
-        let state = state_with_bucket(&database, &bucket).await;
-        state
-            .db
-            .execute_unprepared(&format!(
-                "INSERT INTO \"user\" (id, name, email, email_verified, avatar_id, created_at, updated_at) \
-                 VALUES ('{USER}', 'Account Test', 'account-test@example.com', true, 'current', now(), now())"
-            ))
-            .await
-            .unwrap();
-        bucket.seed("current");
-        bucket
-            .fail_deletes
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        let error = remove(&state, &route_user(), None).await.unwrap_err();
-        assert!(matches!(error, AppError::Unfinished { .. }), "{error:?}");
-        assert_eq!(users(&state).await, 1);
-        assert!(bucket.ids().contains("current"));
     }
 }

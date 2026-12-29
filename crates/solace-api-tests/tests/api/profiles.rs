@@ -38,49 +38,22 @@ pub(crate) async fn upload_fixture(user: &mut TestUser, name: &str) -> String {
         .to_owned()
 }
 
-/// `(avatar_id, pending_avatar_id, image)` of a user row.
-pub(crate) async fn avatar_state(
-    app: &TestApp,
-    user_id: &str,
-) -> (Option<String>, Option<String>, Option<String>) {
-    sqlx::query_as("SELECT avatar_id, pending_avatar_id, image FROM \"user\" WHERE id = $1")
+/// `(avatar_id, image)` of a user row.
+pub(crate) async fn avatar_state(app: &TestApp, user_id: &str) -> (Option<String>, Option<String>) {
+    sqlx::query_as("SELECT avatar_id, image FROM \"user\" WHERE id = $1")
         .bind(user_id)
         .fetch_one(&app.db)
         .await
         .expect("user row")
 }
 
-/// Whether the bucket still holds an avatar's objects; only attached ids are served, so a scratch account borrows the id.
-pub(crate) async fn stored_objects_exist(
-    app: &TestApp,
-    viewer: &mut TestUser,
-    avatar_id: &str,
-) -> bool {
-    let scratch = format!("suiteavatar{}", hex(8));
-    sqlx::query(
-        "INSERT INTO \"user\" (id, name, email, email_verified, avatar_id, created_at, updated_at) \
-         VALUES ($1, 'Scratch', $2, true, $3, now(), now())",
-    )
-    .bind(&scratch)
-    .bind(format!("{scratch}@example.com"))
-    .bind(avatar_id)
-    .execute(&app.db)
-    .await
-    .expect("borrow avatar id");
-    let status = viewer
-        .get(&format!("{UPLOAD_PREFIX}{avatar_id}"))
+/// Whether any variant of a picture is still in the database.
+pub(crate) async fn stored_variants_exist(app: &TestApp, avatar_id: &str) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM profile_picture WHERE avatar_id = $1)")
+        .bind(avatar_id)
+        .fetch_one(&app.db)
         .await
-        .status;
-    sqlx::query("DELETE FROM \"user\" WHERE id = $1")
-        .bind(&scratch)
-        .execute(&app.db)
-        .await
-        .expect("drop scratch user");
-    match status.as_u16() {
-        200 => true,
-        404 => false,
-        other => panic!("unexpected {other} for a borrowed avatar id"),
-    }
+        .expect("stored variants")
 }
 
 /// Width and height from a WebP header (lossy `VP8 `, lossless `VP8L` or extended `VP8X`).
@@ -195,7 +168,7 @@ async fn an_upload_is_stored_only_as_re_encoded_webp_variants() {
     );
     assert_eq!(
         avatar_state(&app, &user.id).await,
-        (Some(avatar_id.to_owned()), None, Some(path.clone()))
+        (Some(avatar_id.to_owned()), Some(path.clone()))
     );
 
     let served = user.get(&path).await;
@@ -273,7 +246,7 @@ async fn any_signed_in_user_can_see_an_uploaded_avatar() {
 }
 
 #[tokio::test]
-async fn replacing_a_picture_retires_the_previous_objects() {
+async fn replacing_a_picture_deletes_the_previous_one() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     let first = upload_fixture(&mut user, "avatar.png").await;
@@ -283,14 +256,13 @@ async fn replacing_a_picture_retires_the_previous_objects() {
         avatar_state(&app, &user.id).await,
         (
             Some(second.clone()),
-            None,
             Some(format!("{UPLOAD_PREFIX}{second}"))
         )
     );
     expect_no_picture(&user.get(&format!("{UPLOAD_PREFIX}{first}")).await);
     assert!(
-        !stored_objects_exist(&app, &mut user, &first).await,
-        "the replaced picture's objects are deleted"
+        !stored_variants_exist(&app, &first).await,
+        "the replaced picture is deleted"
     );
     expect_webp(
         &user.get(&format!("{UPLOAD_PREFIX}{second}")).await,
@@ -299,7 +271,7 @@ async fn replacing_a_picture_retires_the_previous_objects() {
 }
 
 #[tokio::test]
-async fn removing_a_picture_clears_the_reference_and_its_objects() {
+async fn removing_a_picture_deletes_it() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     let avatar_id = upload_fixture(&mut user, "avatar.png").await;
@@ -310,9 +282,9 @@ async fn removing_a_picture_clears_the_reference_and_its_objects() {
         .expect_status(200)
         .and_then(|r| r.dto()));
     assert_eq!(removed, AvatarResponse { image: None });
-    assert_eq!(avatar_state(&app, &user.id).await, (None, None, None));
+    assert_eq!(avatar_state(&app, &user.id).await, (None, None));
     expect_no_picture(&user.get(&format!("{UPLOAD_PREFIX}{avatar_id}")).await);
-    assert!(!stored_objects_exist(&app, &mut user, &avatar_id).await);
+    assert!(!stored_variants_exist(&app, &avatar_id).await);
     let email = user.email.clone();
     assert!(lookup(&mut user, &[&email]).await.profiles.is_empty());
 
@@ -374,7 +346,7 @@ async fn invalid_pictures_are_rejected_and_the_current_one_kept() {
     assert_eq!(
         avatar_state(&app, &user.id).await,
         before,
-        "failed uploads leave no pending slot"
+        "failed uploads change nothing"
     );
     expect_webp(
         &user.get(&format!("{UPLOAD_PREFIX}{current}")).await,
@@ -383,41 +355,9 @@ async fn invalid_pictures_are_rejected_and_the_current_one_kept() {
 }
 
 #[tokio::test]
-async fn an_interrupted_upload_is_cleaned_before_the_next_one() {
-    let app = TestApp::spawn().await;
-    let mut user = app.user().await;
-    let interrupted = upload_fixture(&mut user, "avatar.png").await;
-    // As if the upload had stored its objects but never committed the switch.
-    sqlx::query(
-        "UPDATE \"user\" SET pending_avatar_id = avatar_id, avatar_id = NULL, image = NULL WHERE id = $1",
-    )
-    .bind(&user.id)
-    .execute(&app.db)
-    .await
-    .expect("simulate an interrupted upload");
-
-    expect_field_error(&upload(&mut user, b"invalid").await, BAD_PICTURE, "image");
-    assert_eq!(
-        avatar_state(&app, &user.id).await.1,
-        Some(interrupted.clone())
-    );
-
-    let next = upload_fixture(&mut user, "avatar-512.png").await;
-    assert_eq!(
-        avatar_state(&app, &user.id).await,
-        (
-            Some(next.clone()),
-            None,
-            Some(format!("{UPLOAD_PREFIX}{next}"))
-        )
-    );
-    assert!(!stored_objects_exist(&app, &mut user, &interrupted).await);
-}
-
-#[tokio::test]
 async fn concurrent_uploads_leave_exactly_one_picture() {
     let app = TestApp::spawn().await;
-    let mut user = app.user().await;
+    let user = app.user().await;
     let picture = STANDARD.encode(fixture("avatar.png"));
     let mut uploads = tokio::task::JoinSet::new();
     for _ in 0..4 {
@@ -429,32 +369,16 @@ async fn concurrent_uploads_leave_exactly_one_picture() {
 
     let mut stored = Vec::new();
     for response in responses.into_iter().map(ok) {
-        match response.status.as_u16() {
-            200 => {
-                let uploaded: AvatarResponse = ok(response.dto());
-                let path = uploaded.image.expect("path");
-                stored.push(path.trim_start_matches(UPLOAD_PREFIX).to_owned());
-            }
-            _ => {
-                ok(response.expect_error(
-                    409,
-                    "Conflict",
-                    "Profile picture changed. Please try again.",
-                ));
-            }
-        }
+        let uploaded: AvatarResponse = ok(response.expect_status(200).and_then(|r| r.dto()));
+        let path = uploaded.image.expect("path");
+        stored.push(path.trim_start_matches(UPLOAD_PREFIX).to_owned());
     }
-    assert!(!stored.is_empty(), "at least one upload wins");
-    let (avatar_id, pending, image) = avatar_state(&app, &user.id).await;
+    let (avatar_id, image) = avatar_state(&app, &user.id).await;
     let avatar_id = avatar_id.expect("a current picture");
     assert!(stored.contains(&avatar_id), "{avatar_id} not in {stored:?}");
-    assert_eq!(pending, None);
     assert_eq!(image, Some(format!("{UPLOAD_PREFIX}{avatar_id}")));
     for retired in stored.iter().filter(|id| **id != avatar_id) {
-        assert!(
-            !stored_objects_exist(&app, &mut user, retired).await,
-            "{retired}"
-        );
+        assert!(!stored_variants_exist(&app, retired).await, "{retired}");
     }
 }
 
@@ -620,14 +544,11 @@ async fn avatar_queries_are_validated() {
 }
 
 #[tokio::test]
-async fn uploaded_avatars_resolve_only_while_attached_and_stored() {
+async fn an_unknown_picture_is_not_found() {
     let app = TestApp::spawn().await;
     let mut user = app.user().await;
     let unknown = "AAAAAAAAAAAAAAAAAAAAAA";
     expect_no_picture(&user.get(&format!("{UPLOAD_PREFIX}{unknown}")).await);
-    // Attached but never stored: the bucket has no variant for it.
-    let never_stored: String = format!("{}{}", hex(8), "_-abcd");
-    assert!(!stored_objects_exist(&app, &mut user, &never_stored).await);
 }
 
 async fn update_user(user: &mut TestUser, body: Value) {
@@ -654,7 +575,7 @@ async fn update_user_renames_but_never_changes_the_picture() {
     }
     assert_eq!(
         avatar_state(&app, &user.id).await,
-        (Some(avatar_id.clone()), None, Some(path.clone()))
+        (Some(avatar_id.clone()), Some(path.clone()))
     );
     expect_webp(&user.get(&path).await, UPLOADED_CACHE);
 }
@@ -714,7 +635,7 @@ async fn avatar_writes_are_rate_limited_per_user() {
         "{:?}",
         limited.headers
     );
-    assert_eq!(avatar_state(&app, &user.id).await, (None, None, None));
+    assert_eq!(avatar_state(&app, &user.id).await, (None, None));
     ok(other
         .delete("/api/profiles/me/avatar")
         .await

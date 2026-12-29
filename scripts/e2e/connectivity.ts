@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { backendPid, host } from "./common.ts";
 
 const HEALTH_URL = "http://127.0.0.1:4001/api/health";
-// The apps reach the disposable API and the S3 mock through these two reverse mappings only.
-const REQUIRED_PORTS = [4001, 59000];
+// The apps reach the disposable API through this reverse mapping only.
+const REQUIRED_PORTS = [4001];
 const DEVICE_STATES = ["device", "offline", "unauthorized"];
 
 export type ConnectivityStatus = {

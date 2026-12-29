@@ -107,6 +107,7 @@ impl ActiveModelBehavior for entities::user_recovery_kit::ActiveModel {}
 
 impl ActiveModelBehavior for entities::list_access::ActiveModel {}
 impl ActiveModelBehavior for entities::notification_push_delivery::ActiveModel {}
+impl ActiveModelBehavior for entities::profile_picture::ActiveModel {}
 
 #[cfg(test)]
 mod tests {

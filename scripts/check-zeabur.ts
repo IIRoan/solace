@@ -178,7 +178,6 @@ function check(flux: string, gatewayDir?: string): void {
         assert.equal(spec.concurrencyPolicy, "Forbid", name);
       }
       checkRedis(docs, network);
-      checkPodSecurity(findResource(docs, "StatefulSet", "mail-s3"), 1000);
       for (const name of ["app-database", "mail-database"]) {
         const { parameters } = findResource(docs, "Cluster", name).spec.postgresql;
         assert.equal(parameters.ssl_min_protocol_version, "TLSv1.3", name);
@@ -381,7 +380,7 @@ function checkPodSecurity(workload: Manifest, volumeOwner?: 999 | 1000): void {
     if (volumeOwner === undefined) {
       assert.ok(effective.runAsUser > 10000 && effective.runAsGroup > 10000, label);
     } else {
-      // Changing the owner of existing Sentinel and SeaweedFS data requires a volume migration.
+      // Changing the owner of existing Sentinel data requires a volume migration.
       assert.equal(effective.runAsUser, volumeOwner, label);
       assert.equal(effective.runAsGroup, volumeOwner, label);
       assert.equal(pod.securityContext.fsGroup, volumeOwner, label);

@@ -10,7 +10,6 @@ use crate::http::origins::OriginPolicy;
 use crate::integrations::safe_fetch::SafeFetch;
 use crate::integrations::stalwart::gate::StalwartGate;
 use crate::integrations::stalwart::mailer::MailerConfig;
-use crate::integrations::storage::AvatarStorage;
 use crate::lists::bgg::Bgg;
 use crate::lists::igdb::Igdb;
 use crate::lists::places::AppleMaps;
@@ -31,8 +30,6 @@ pub struct AppState {
     pub mailer: Option<Arc<MailerConfig>>,
     /// The only client allowed to fetch user-supplied URLs.
     pub safe_fetch: SafeFetch,
-    /// The avatar bucket; `None` when it is not configured.
-    pub avatar_storage: Option<Arc<AvatarStorage>>,
     /// IGDB with its cached app token; `None` without Twitch credentials.
     pub igdb: Option<Arc<Igdb>>,
     /// BoardGameGeek; `None` without its token.
@@ -53,11 +50,6 @@ impl AppState {
             .build()?;
         let http = reqwest::Client::builder().build()?;
         Ok(Self {
-            avatar_storage: config
-                .avatar_bucket
-                .as_ref()
-                .and_then(|bucket| AvatarStorage::new(bucket, http.clone()))
-                .map(Arc::new),
             igdb: config.igdb.as_ref().map(|igdb| Arc::new(Igdb::new(igdb))),
             bgg: config
                 .bgg_api_token

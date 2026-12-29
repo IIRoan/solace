@@ -1,4 +1,4 @@
-//! `DELETE /api/account` removes every row, mailbox and avatar object the user owns; plus the public sign-up helpers under `/api/account`.
+//! `DELETE /api/account` removes every row, mailbox and picture the user owns; plus the public sign-up helpers under `/api/account`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,7 +21,7 @@ use crate::helpers::{
 };
 use crate::mail_support::{bootstrap, bootstrap_request};
 use crate::passkeys::{register, sha256_base64url};
-use crate::profiles::{stored_objects_exist, upload_fixture};
+use crate::profiles::{stored_variants_exist, upload_fixture};
 use crate::recovery_kit::wait_for_database_waiters;
 
 /// A recorded deletion finishes by itself, so its answer never offers to keep the account.
@@ -746,6 +746,7 @@ async fn deleting_an_account_removes_every_row_mailbox_and_avatar_it_owns() {
         "notification_job",
         "notification_log",
         "passkey",
+        "profile_picture",
         "push_device",
         "recurrence_exception",
         "session",
@@ -838,8 +839,8 @@ async fn deleting_an_account_removes_every_row_mailbox_and_avatar_it_owns() {
         "the Stalwart mailbox is deleted"
     );
     assert!(
-        !stored_objects_exist(&app, &mut bystander, &avatar_id).await,
-        "the avatar objects are deleted"
+        !stored_variants_exist(&app, &avatar_id).await,
+        "the picture is deleted"
     );
     let mut stale = session_token_only(&victim.agent);
     expect_unauthorized(&ok(stale.get("/api/settings").await));
@@ -1164,22 +1165,24 @@ async fn auth_status_reports_the_session_and_is_never_cached() {
 }
 
 #[tokio::test]
-async fn failed_account_cleanup_stays_pending_and_retries_without_losing_its_mailbox() {
+async fn failed_account_cleanup_stays_pending_and_retries_on_one_connection() {
     let app = TestApp::spawn_with_config(|config| {
-        config.avatar_bucket = None;
         config.database_pool_size = 1;
     })
     .await;
     let mut mailbox = crate::mail_support::mailbox(&app).await;
-    sqlx::query("UPDATE \"user\" SET avatar_id = $2 WHERE id = $1")
-        .bind(&mailbox.user.id)
-        .bind(hex(16))
-        .execute(&app.db)
-        .await
-        .unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_cleanup() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN RAISE EXCEPTION 'refused'; END $$; \
+         CREATE TRIGGER refuse_cleanup BEFORE DELETE ON mail_directory_entry \
+         FOR EACH ROW EXECUTE FUNCTION refuse_cleanup()",
+    )
+    .execute(&app.db)
+    .await
+    .expect("failing database");
     ok(mailbox.user.delete_account().await.expect_error(
-        503,
-        "Upstream Service Error",
+        500,
+        "Internal Server Error",
         DELETION_STARTED,
     ));
     assert_eq!(
@@ -1207,11 +1210,12 @@ async fn failed_account_cleanup_stays_pending_and_retries_without_losing_its_mai
         "Incorrect password",
         "currentPassword",
     );
-    sqlx::query("UPDATE \"user\" SET avatar_id = NULL WHERE id = $1")
-        .bind(&mailbox.user.id)
-        .execute(&app.db)
-        .await
-        .unwrap();
+    exec(
+        &app.db,
+        "DROP TRIGGER refuse_cleanup ON mail_directory_entry",
+        &[],
+    )
+    .await;
     let retried = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         mailbox.user.delete_account(),

@@ -164,26 +164,6 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: mail-s3
-  namespace: solace-mail
-spec:
-  internalTrafficPolicy: Cluster
-  ipFamilies:
-    - IPv4
-  ipFamilyPolicy: SingleStack
-  ports:
-    - name: s3
-      port: 8333
-      protocol: TCP
-      targetPort: 8333
-  selector:
-    app: mail-s3
-  sessionAffinity: None
-  type: ClusterIP
----
-apiVersion: v1
-kind: Service
-metadata:
   labels:
     app.kubernetes.io/name: solace-api
   name: solace-api
@@ -373,29 +353,6 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: solace-api-object-storage
-  namespace: solace-mail
-spec:
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: solace-api
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: solace-api
-      ports:
-        - port: 8333
-          protocol: TCP
-  podSelector:
-    matchLabels:
-      app: mail-s3
-  policyTypes:
-    - Ingress
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: solace-api-runtime-egress
   namespace: solace-mail
 spec:
@@ -419,13 +376,6 @@ spec:
         - podSelector:
             matchLabels:
               app: stalwart-production
-    - ports:
-        - port: 8333
-          protocol: TCP
-      to:
-        - podSelector:
-            matchLabels:
-              app: mail-s3
     - ports:
         - port: 80
           protocol: TCP
@@ -471,28 +421,6 @@ spec:
   podSelector:
     matchLabels:
       app: stalwart-production
-  policyTypes:
-    - Ingress
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: solace-apps-to-objects
-  namespace: solace-mail
-spec:
-  ingress:
-    - from:
-        - podSelector:
-            matchExpressions:
-              - key: app.kubernetes.io/name
-                operator: In
-                values: [solace-api, solace-api-jobs]
-      ports:
-        - port: 8333
-          protocol: TCP
-  podSelector:
-    matchLabels:
-      app: mail-s3
   policyTypes:
     - Ingress
 ---

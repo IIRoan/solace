@@ -25,6 +25,7 @@ pub use super::notification_job::Entity as NotificationJob;
 pub use super::notification_log::Entity as NotificationLog;
 pub use super::notification_push_delivery::Entity as NotificationPushDelivery;
 pub use super::passkey::Entity as Passkey;
+pub use super::profile_picture::Entity as ProfilePicture;
 pub use super::push_device::Entity as PushDevice;
 pub use super::rate_limit::Entity as RateLimit;
 pub use super::recurrence_exception::Entity as RecurrenceException;
