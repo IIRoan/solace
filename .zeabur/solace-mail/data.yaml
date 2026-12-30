@@ -710,23 +710,8 @@ metadata:
   namespace: solace-mail
 spec:
   affinity:
-    nodeAffinity:
-      preferredDuringSchedulingIgnoredDuringExecution:
-        - preference:
-            matchExpressions:
-              - key: kubernetes.io/hostname
-                operator: In
-                values:
-                  - webdock-1
-          weight: 60
-      requiredDuringSchedulingIgnoredDuringExecution:
-        nodeSelectorTerms:
-          - matchExpressions:
-              - key: kubernetes.io/hostname
-                operator: In
-                values:
-                  - webdock-1
-                  - webdock-mail
+    nodeSelector:
+      roan.dev/solace: 'true'
     podAntiAffinityType: required
     tolerations:
       - effect: NoSchedule
@@ -759,7 +744,7 @@ spec:
   failoverDelay: 0
   imageName: ghcr.io/cloudnative-pg/postgresql:18-standard-trixie@sha256:642f8994614f9cd395c59d29092d2c4b6e8d36694b27c76f16a3a5fecfb0343d
   inheritedMetadata: {}
-  instances: 2
+  instances: 3
   logLevel: info
   maxSyncReplicas: 0
   minSyncReplicas: 0
