@@ -143,7 +143,7 @@ spec:
           envFrom:
             - secretRef:
                 name: mail-live-auth
-          image: zot.zot.svc:5000/chainguard/haproxy:3.2.28-nocaps@sha256:42b5e15b1a148c51b3f2f6dfe674c15e4d05ffc0a71fe096ac4a1e3082e911fe
+          image: docker.io/library/haproxy:3.2.28-alpine@sha256:b3e936bc948e6f0ad5adc6e9871ec3a2b4b5693786340bb2dc41b4d106e98721
           imagePullPolicy: IfNotPresent
           name: gateway
           restartPolicy: Always

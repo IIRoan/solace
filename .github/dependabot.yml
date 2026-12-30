@@ -30,3 +30,22 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: docker
+    directories:
+      - /.zeabur/solace-mail
+      - /.zeabur/solace-mail/stalwart-a
+      - /.zeabur/solace-mail/stalwart-b
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    allow:
+      - dependency-name: library/haproxy
+    # A new HAProxy series can change how the gateways behave; choose it by hand.
+    ignore:
+      - dependency-name: library/haproxy
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      haproxy:
+        patterns: ["*"]

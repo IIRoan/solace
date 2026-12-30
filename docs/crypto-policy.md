@@ -142,7 +142,7 @@ Measured on 2026-12-23 against disposable servers. Every client below offers X25
 | --- | --- | --- |
 | API and worker → application PostgreSQL | sqlx 0.9 with rustls and aws-lc-rs, chosen by the `sqlx-tls` dependency in `Cargo.toml`. SeaORM's own `runtime-tokio-rustls` feature selects ring, which has no ML-KEM, and ring wins when both are on. | Passive capture of the built binaries (`solace-server migrate`, whose connection code `serve` and `jobs` share, and `solace-notifications run`) against PostgreSQL 18: X25519MLKEM768 with the production group list and with a hybrid-only server, X25519 after a retry when nothing else was offered. `sslmode=verify-full` refused another CA. |
 | API and worker → HTTPS: APNs, `SafeFetch` | reqwest with rustls and aws-lc-rs. rustls always puts the hybrid group first from 0.23.48; before that it did so only with a feature these builds leave off. | The first flight of the API's shared client, `SafeFetch` and the worker's APNs client carries the hybrid key share. |
-| Stalwart → mail PostgreSQL | HAProxy 3.2.28 with OpenSSL 4.0.3. | Passive capture in CloudNativePG, next section. |
+| Stalwart → mail PostgreSQL | HAProxy 3.2.28 with OpenSSL 3.5.10, the official Alpine image. | Measured on 2026-12-30 with the production server options: it connects to a server that offers only X25519MLKEM768 and to one that offers only X25519. The passive capture in CloudNativePG, next section, used the earlier image with OpenSSL 4.0.3. |
 
 `crates/solace-api-tests/tests/api/transport.rs` and the worker's unit tests read the first TLS flight of these clients and fail unless its first key share is hybrid, so a dependency update cannot drop it unnoticed.
 

@@ -1,14 +1,15 @@
-ARG GATEWAY_IMAGE=cgr.dev/lunary.roan.zip/haproxy:3.2.28-nocaps@sha256:42b5e15b1a148c51b3f2f6dfe674c15e4d05ffc0a71fe096ac4a1e3082e911fe
-FROM ${GATEWAY_IMAGE} AS gateway
-
-FROM cgr.dev/lunary.roan.zip/haproxy:3.2.28-nocaps-dev@sha256:bac5e6d333b501d8e48d9637b180027d8d8efabfa0b614ddfb1d2ec93b633cf9
+# The HAProxy image of the manifests; its Alpine must be recent enough for the two binaries below.
+ARG GATEWAY_IMAGE
+FROM docker.io/oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS bun
+FROM docker.io/library/node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS node
+FROM ${GATEWAY_IMAGE}
 
 USER root
 # Run the rendered watcher hook at the same path and Node major as the production pod.
-RUN apk add --no-cache nodejs-26 openssl \
+RUN apk add --no-cache libatomic libgcc libstdc++ openssl \
     && mkdir -p /opt && ln -s /gateway /opt/mail
-COPY --from=gateway /usr/bin/haproxy /tmp/production-haproxy
-RUN cmp /tmp/production-haproxy /usr/bin/haproxy && rm /tmp/production-haproxy
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 USER 65532:65532
 
