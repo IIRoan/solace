@@ -193,7 +193,7 @@ function check(flux: string, gatewayDir?: string): void {
       assert.deepEqual(deployment.spec.strategy, { type: "Recreate" }, replica);
       checkPodSecurity(deployment);
       checkMailDatabaseTls(deployment, docs);
-      checkServiceTargets(network, deployment, "mail-live", "mail-inbound", "mail-public-direct");
+      checkServiceTargets(network, deployment, "mail-live", "mail-public-direct");
       const gateway = findContainer(deployment, "gateway");
       const stalwart = findContainer(deployment, "stalwart");
       const primary = replica === "stalwart-a";

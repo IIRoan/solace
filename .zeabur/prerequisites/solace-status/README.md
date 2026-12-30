@@ -16,4 +16,4 @@ Review the rendered ConfigMap and create it in `solace-mail`. Change only the `c
 
 The SQLite trigger records the original event on a second consecutive failure. It leaves Gatus results and events intact. A failed check still counts against uptime. To roll back, restore the previous ConfigMap name. After rollback, the extra table is unused and the trigger can be removed with `DROP TRIGGER IF EXISTS solace_confirm_second_failure`.
 
-Gatus checks one server over SSH, `webdock-1` (`vps-secondary-health`). `solace01` runs Kairos and has no account for this check, so `deployment/solace-status` sets `VPS_MONITOR_SSH_HOST` to an empty value, which leaves `vps-health` out.
+Gatus checks no server over SSH: the servers of Solace run Kairos and have no account for it. `deployment/solace-status` sets `VPS_MONITOR_SSH_USERNAME` to an empty value, which leaves these checks out.
