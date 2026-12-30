@@ -8,11 +8,11 @@ COPY xtask xtask
 COPY scripts/licenses/server.sh scripts/licenses/
 RUN sh scripts/licenses/server.sh > /server-tree
 
-FROM cgr.dev/lunary.roan.zip/bun:1.4.5@sha256:05cee98c75ab6ce837bc0a589e868120560652887add8d4bb253a9f5819c49eb AS bun
+FROM docker.io/oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a AS bun
 
 FROM cgr.dev/chainguard/node:latest@sha256:d33f3c8d96a230358551e4fe707ea41aad4869cee6d139315e888daa455cda05 AS build
 USER 0
-COPY --from=bun /usr/bin/bun /usr/bin/bun
+COPY --from=bun /usr/local/bin/bun /usr/bin/bun
 WORKDIR /source
 COPY package.json bun.lock bunfig.toml ./
 COPY patches/ patches/
@@ -46,7 +46,7 @@ RUN mkdir -p /usr/local/bin && tar -xzf /tmp/nextrs.tar.gz -C /usr/local/bin --s
 WORKDIR /source/apps/web/.next/standalone/apps/web
 RUN mkdir -p node_modules && ln -sf ../../../node_modules/next node_modules/next
 
-FROM bun AS runtime
+FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:a6de5304f0918018c49bb04bc21f39e6ca8495b5dca2db3a4afe2ae85b466763 AS runtime
 COPY --from=build /usr/local/bin/nextrs /usr/local/bin/nextrs
 WORKDIR /app/apps/web
 COPY --from=build --chown=65534:65534 /source/apps/web/.next/standalone/ /app/

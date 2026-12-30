@@ -4,7 +4,7 @@ These manifests define Solace's namespace, services, network policies, applicati
 
 Solace's public Ingress, its certificate and the ExternalName Services it routes to live in the `public-edge` namespace, because the shared proxy may read Secrets only there; keep every other Secret out of `public-edge`. The certificate's `solace-public` ClusterIssuer in `cert-manager` is managed outside this repository.
 
-The frontend build reads Chainguard pull credentials from the existing `chainguard-registry` Secret through `spec.output.pushSecretRef`. Label that Secret `builder.zeabur.com/push-credentials=true` so the builder can read it. Its job combines those credentials with the scoped Zot push token.
+The cluster keeps no login for another registry. The HAProxy image of the gateways is a private Chainguard image, copied into Zot as `chainguard/haproxy` with the same digest: copy a new version there before a manifest names it. Every other base image is public.
 
 Review server-side diffs and preserve the existing field owners, Secret references, volume bindings and resource names. Apply only the resources changed by the deployment. Never reinitialize the live release-image ConfigMap or retarget Stalwart's active Build while applying unrelated prerequisites.
 

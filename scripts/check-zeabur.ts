@@ -378,8 +378,11 @@ function checkStalwartConfig(network: Manifest[], docs: Manifest[]): void {
 
 function checkPodSecurity(workload: Manifest, volumeOwner?: 999 | 1000): void {
   const pod = workload.spec.template.spec;
-  for (const { name, resources, securityContext } of [...(pod.initContainers ?? []), ...pod.containers]) {
+  // A registry login expires; private images come from Zot, which needs none.
+  assert.ok(!("imagePullSecrets" in pod), workload.metadata.name);
+  for (const { name, image, resources, securityContext } of [...(pod.initContainers ?? []), ...pod.containers]) {
     const label = `${workload.metadata.name}/${name}`;
+    assert.ok(!image.startsWith("cgr.dev/") || image.startsWith("cgr.dev/chainguard/"), label);
     const effective = { ...pod.securityContext, ...securityContext };
     assert.equal(effective.runAsNonRoot, true, label);
     if (volumeOwner === undefined) {
