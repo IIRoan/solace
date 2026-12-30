@@ -12,6 +12,12 @@ cp "$src"/confirmation.sql "$src"/kustomization.yaml "$out/"
 kubectl kustomize "$out"
 ```
 
+## Image for Bunny
+
+`build.sh IMAGE [docker|podman]` puts the same files into the image, so it runs without the ConfigMap. The workflow "Solace status image" builds it, starts it with an empty volume, and publishes `ghcr.io/iiroan/solace-status` from `master`. The image is public and holds no keys: `DISCORD_WEBHOOK_URL`, `prometheus_user` and `prometheus_password` are set where it runs. An empty `/data` gets its tables at the first start.
+
+## In the cluster
+
 Review the rendered ConfigMap and create it in `solace-mail`. Change only the `config` volume's ConfigMap name on `deployment/solace-status` to the generated name. Keep the previous name for rollback. Wait for rollout and verify the overview, endpoint history and fresh checks. No change to public routes or Secrets is required.
 
 The SQLite trigger records the original event on a second consecutive failure. It leaves Gatus results and events intact. A failed check still counts against uptime. To roll back, restore the previous ConfigMap name. After rollback, the extra table is unused and the trigger can be removed with `DROP TRIGGER IF EXISTS solace_confirm_second_failure`.

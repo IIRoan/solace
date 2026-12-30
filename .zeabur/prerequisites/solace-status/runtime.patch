@@ -1,5 +1,5 @@
 diff --git a/base/entrypoint.sh b/new/entrypoint.sh
-index b80bc90..1cca80b 100755
+index b80bc90..d68029d 100755
 --- a/base/entrypoint.sh
 +++ b/new/entrypoint.sh
 @@ -1,4 +1,4 @@
@@ -71,13 +71,12 @@ index b80bc90..1cca80b 100755
 +chmod 600 /run/gatus/config.yaml
  inject_basic_auth
  inject_prometheus_auth
-@@ -103,10 +103,40 @@ fi
+@@ -103,10 +103,48 @@ fi
  append_vps_ssh_endpoints
  
 -export GATUS_CONFIG_PATH="${GATUS_CONFIG_PATH:-/data/config.yaml}"
 +python3 - <<'PYTHON'
 +from pathlib import Path
-+import sqlite3
 +import yaml
 +
 +path = Path("/run/gatus/config.yaml")
@@ -98,16 +97,25 @@ index b80bc90..1cca80b 100755
 +    if endpoint["name"] == "website" and endpoint["group"] == "Application" and endpoint["url"] == "https://solace.onl/":
 +        endpoint.setdefault("headers", {})["Connection"] = "close"
 +path.write_text(yaml.safe_dump(config, sort_keys=False))
-+
-+# The existing history volume has the schema from the pinned Gatus image.
-+db = sqlite3.connect("file:/data/gatus.db?mode=rw", uri=True)
-+db.executescript(Path("/config/confirmation.sql").read_text())
-+db.close()
 +PYTHON
 +
 +export GATUS_CONFIG_PATH="${GATUS_CONFIG_PATH:-/run/gatus/config.yaml}"
  export GATUS_INTERNAL_PORT
  
++# An empty volume first gets its tables from a short run of Gatus.
++if [ ! -s /data/gatus.db ]; then
++	PORT="$GATUS_INTERNAL_PORT" timeout 5 /usr/local/bin/gatus || true
++fi
++
++python3 - <<'PYTHON'
++from pathlib import Path
++import sqlite3
++
++db = sqlite3.connect("file:/data/gatus.db?mode=rw", uri=True)
++db.executescript(Path("/config/confirmation.sql").read_text())
++db.close()
++PYTHON
++
  PORT="$GATUS_INTERNAL_PORT" /usr/local/bin/gatus &
  GATUS_PID=$!
 -PORT="$PUBLIC_PORT" python3 /usr/local/lib/solace/stalwart-discord-bridge.py &
