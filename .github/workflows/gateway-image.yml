@@ -19,7 +19,6 @@ jobs:
     env:
       IMAGE: cgr.dev/lunary.roan.zip/haproxy
       CHAINGUARD_IDENTITY: 13f2c5d04b4668842d937b1e4cabda2ca3838efb/29f26ff225bbdaba
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
         with:
@@ -39,20 +38,21 @@ jobs:
           # The tests use the -dev image, which must contain the same HAProxy.
           for tag in 3.2-nocaps 3.2-nocaps-dev; do
             digest=$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{.Manifest.Digest}}')
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No digest for $tag" >&2; exit 1; }
             grep -rlF "$IMAGE:$tag@" .zeabur apps/stalwart/test-env \
               | xargs sed -i -E "s|($IMAGE:$tag@)sha256:[0-9a-f]{64}|\1$digest|"
-            [ "$tag" = 3.2-nocaps ] && echo "BRANCH=gateway-image-${digest:7:8}" >> "$GITHUB_ENV"
           done
           rm -r "$DOCKER_CONFIG"
           git diff --stat
       - name: Open the pull request
+        env:
+          BRANCH: gateway-image
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if git diff --quiet; then echo "Nothing new"; exit 0; fi
-          # Closing a pull request skips that image.
-          if [ "$(gh pr list --head "$BRANCH" --state all --json number --jq length)" != 0 ]; then echo "Already proposed"; exit 0; fi
           main=$(git rev-parse HEAD) title="chore(infra): update the gateway image"
+          # Deleting the branch closes the pull request of last week, if it is still open.
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" --silent 2>/dev/null || true
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$main" --silent
           # GitHub signs commits made through its API.
@@ -63,11 +63,6 @@ jobs:
             variables: {input: {
               branch: {repositoryNameWithOwner: $repository, branchName: $branch}, expectedHeadOid: $main,
               message: {headline: $title}, fileChanges: {additions: .}}}}' | gh api graphql --input - --silent
-          new=$(gh pr create --head "$BRANCH" --base "$GITHUB_REF_NAME" --title "$title" --body "Chainguard has built a newer HAProxy 3.2 for the gateways. Close and reopen this pull request to start the checks: GitHub does not start them for its own pull requests. They run the gateway tests with the new image.
+          gh pr create --head "$BRANCH" --base "$GITHUB_REF_NAME" --title "$title" --body "Chainguard has built a newer HAProxy 3.2 for the gateways. Click **Approve workflows to run** to start the checks: they run the gateway tests with the new image.
 
-          Merging this updates the mail servers, one after the other. Change \`solace-api\`, \`notifications\` and \`solace-api-jobs\` by hand, one at a time.")
-          echo "$new"
-          gh pr list --author "app/github-actions" --json url,headRefName \
-            --jq '.[] | select(.headRefName | startswith("gateway-image-")) | .url' | while read -r old; do
-            [ "$old" = "$new" ] || gh pr close "$old" --delete-branch --comment "Replaced by $new"
-          done
+          Merging this updates the mail servers, one after the other. Change \`solace-api\`, \`notifications\` and \`solace-api-jobs\` by hand, one at a time."

@@ -51,7 +51,7 @@ Provision `solace-mail/solace-build-webhook` with a `secret` key through the ope
 
 When replacing the former `solace-release-controller` CronJob, first suspend it and let its active Job finish, then apply the named `watch` permissions in `prerequisites/production-releases.yaml` before deploying the watcher. Remove the obsolete CronJob patch from the platform's Flux configuration. After the new Deployment is Ready, delete the suspended CronJob explicitly: Flux uses `prune: false` and will retain it otherwise. Keep the old CronJob snapshot and generated code for rollback; scale the watcher Deployment to zero and wait for its pod to terminate before restoring the old schedule.
 
-Third-party images are pinned in the manifests. Changes require compatibility checks for entrypoints, security contexts, persistent data and readiness probes. Registry credentials must be available to both cluster pulls and CI. Monitor their expiry and rotate them through the private operator process.
+Third-party images are pinned in the manifests. Changes require compatibility checks for entrypoints, security contexts, persistent data and readiness probes. Registry credentials must be available to both cluster pulls and CI. The login at Chainguard renews itself, see [the prerequisites](prerequisites/README.md).
 
 The production Stalwart image has its own Docker healthcheck against data-store readiness, including the PROXY header required by its loopback listener. Kubernetes uses the separately declared readiness probes to control routing. The gateway CI image runs a finite test suite and explicitly disables a periodic Docker healthcheck.
 

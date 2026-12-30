@@ -379,12 +379,8 @@ function checkStalwartConfig(network: Manifest[], docs: Manifest[]): void {
 
 function checkPodSecurity(workload: Manifest, volumeOwner?: 999 | 1000): void {
   const pod = workload.spec.template.spec;
-  const images = [...(pod.initContainers ?? []), ...pod.containers].map(({ image }) => image);
-  // The cluster keeps the login in this Secret up to date; a pod with a private image can't start without it.
-  assert.deepEqual(pod.imagePullSecrets, images.some((image) => image.startsWith(PRIVATE_IMAGES)) ? [{ name: "chainguard" }] : undefined, workload.metadata.name);
   for (const { name, image, resources, securityContext } of [...(pod.initContainers ?? []), ...pod.containers]) {
     const label = `${workload.metadata.name}/${name}`;
-    assert.ok(!image.startsWith("cgr.dev/") || image.startsWith("cgr.dev/chainguard/") || image.startsWith(PRIVATE_IMAGES), label);
     const effective = { ...pod.securityContext, ...securityContext };
     assert.equal(effective.runAsNonRoot, true, label);
     if (volumeOwner === undefined) {
@@ -406,6 +402,17 @@ function checkPodSecurity(workload: Manifest, volumeOwner?: 999 | 1000): void {
 // Pods that can start on the other VPS move there when theirs is lost.
 const MOVABLE = ["solace-api-jobs", "solace-release-controller", "stalwart-config"];
 
+/** The cluster keeps the login for the private images in one Secret; without it a pod can't pull them. */
+function checkImages(name: string, pod: Manifest): void {
+  const images: string[] = [...(pod.initContainers ?? []), ...pod.containers].map(({ image }: Manifest) => image);
+  const login = images.some((image) => image.startsWith(PRIVATE_IMAGES)) ? [{ name: "chainguard" }] : undefined;
+  assert.deepEqual(pod.imagePullSecrets, login, name);
+  for (const image of images) {
+    assert.ok(!image.startsWith("cgr.dev/") || image.startsWith("cgr.dev/chainguard/") || image.startsWith(PRIVATE_IMAGES), `${name}: ${image}`);
+    assert.ok(!image.includes("/haproxy") || (image.startsWith(PRIVATE_IMAGES) && PINNED_IMAGE.test(image)), `${name}: ${image}`);
+  }
+}
+
 /** Solace runs only on servers labelled for it; roan-server is a home machine whose outage must never stop mail. */
 function checkPlacement(docs: Manifest[]): void {
   const nodes = new Set(["solace01", "solace02"]);
@@ -421,6 +428,7 @@ function checkPlacement(docs: Manifest[]): void {
       : undefined;
     if (!pod) continue;
     const { name } = doc.metadata;
+    if (doc.kind !== "Cluster") checkImages(name, pod);
     if (["Cluster", "Deployment", "StatefulSet"].includes(doc.kind) && !MOVABLE.includes(name)) {
       for (const key of ["node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"]) {
         const toleration = pod.tolerations.find((entry: Manifest) => entry.key === key);

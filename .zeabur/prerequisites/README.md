@@ -4,7 +4,7 @@ These manifests define Solace's namespace, services, network policies, applicati
 
 Solace's public Ingress, its certificate and the ExternalName Services it routes to live in the `public-edge` namespace, because the shared proxy may read Secrets only there; keep every other Secret out of `public-edge`. The certificate's `solace-public` ClusterIssuer in `cert-manager` is managed outside this repository.
 
-The HAProxy image of the gateways is a private Chainguard image. Its login is the Secret `chainguard` in `solace-mail`, which a job in the cluster renews every 20 minutes; it is managed outside this repository. A pod with that image needs `imagePullSecrets`. Every other base image is public. [`gateway-image.yml`](../../.github/workflows/gateway-image.yml) proposes a newer HAProxy every week.
+The HAProxy image of the gateways is a private Chainguard image. Its login is the Secret `chainguard` in `solace-mail`, which a job in the cluster renews every 20 minutes; it is managed outside this repository. A pod with that image needs `imagePullSecrets`; Flux leaves out `solace-api`, `notifications` and `solace-api-jobs`, so change the image and `imagePullSecrets` there together, by hand. Never delete that Secret: with a new one, the servers pull every image again. Every other base image is public. [`gateway-image.yml`](../../.github/workflows/gateway-image.yml) proposes a newer HAProxy every week.
 
 Review server-side diffs and preserve the existing field owners, Secret references, volume bindings and resource names. Apply only the resources changed by the deployment. Never reinitialize the live release-image ConfigMap or retarget Stalwart's active Build while applying unrelated prerequisites.
 
