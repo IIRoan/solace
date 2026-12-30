@@ -280,13 +280,9 @@ spec:
   ingress:
     - from:
         - ipBlock:
-            cidr: 10.200.31.2/32
-        - ipBlock:
             cidr: 192.168.2.106/32
         - ipBlock:
             cidr: 10.42.214.192/32
-        - ipBlock:
-            cidr: 10.42.133.64/32
       ports:
         - port: 8081
           protocol: TCP

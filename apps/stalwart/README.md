@@ -6,13 +6,13 @@ Solace runs the web app, API, notifications worker and two Stalwart replicas on 
 
 | Namespace | Resource | Role |
 | --- | --- | --- |
-| `solace-mail` | `stalwart-a`, `stalwart-b` | Stalwart and a HAProxy gateway per pod. A runs on `solace01`; B runs on `webdock-1`. The `mail-live` Service selects the ready replicas. |
+| `solace-mail` | `stalwart-a`, `stalwart-b` | Stalwart and a HAProxy gateway per pod. A runs on `solace01`; B runs on `solace02`. The `mail-live` Service selects the ready replicas. |
 | `solace-mail` | `solace-api`, `notifications` | One replica of each on both servers. Each has a local HAProxy route to the private mail gate. |
 | `solace-mail` | `mail-database` | Two-instance CloudNativePG cluster for Stalwart metadata, queues, message bodies and attachments (`Default` blob store). The write Service is `mail-database-rw`; `mail-pg` is a compatibility alias to its primary. |
 | `solace-mail` | `mail-redis`, `mail-redis-replica`, Sentinel | Shared ephemeral state and coordination. A Sentinel runs on each server, with a third as witness on `roan-server`. Stalwart's Redis store reads both passwords from its `REDIS_PASSWORD` and `REDIS_SENTINEL_PASSWORD` environment (`mail-object-auth`, `mail-redis-sentinel-auth`), so a rotation changes only the Secret and restarts Redis, the Sentinels and both Stalwart pods. |
 | `solace-mail` | `app-database` | Two-instance CloudNativePG application database. Resolve `status.currentPrimary` before inspecting client connections. |
 
-Every Solace workload except the Sentinel witness runs on `solace01` (Servury) and `webdock-1` (Webdock) ([placement](../../.zeabur/README.md#placement)). `roan-server` is the control plane and runs the Builder controller. BuildKit limits are 4 CPU and 8 GiB. Build placement is currently unpinned. Verify the Job and BuildKit pod placement separately from the controller.
+Every Solace workload except the Sentinel witness runs on `solace01` and `solace02` ([placement](../../.zeabur/README.md#placement)). `roan-server` is the control plane and runs the Builder controller. BuildKit limits are 4 CPU and 8 GiB. Build placement is currently unpinned. Verify the Job and BuildKit pod placement separately from the controller.
 
 ## Request paths
 
