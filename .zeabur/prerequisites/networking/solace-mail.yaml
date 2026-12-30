@@ -4,6 +4,8 @@ metadata:
   name: mail-live
   namespace: solace-mail
 spec:
+  # The other server is 25 ms away.
+  trafficDistribution: PreferSameNode
   internalTrafficPolicy: Cluster
   ipFamilies:
     - IPv4

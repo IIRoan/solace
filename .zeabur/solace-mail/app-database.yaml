@@ -6,7 +6,7 @@ metadata:
   labels:
     app.kubernetes.io/part-of: solace
 spec:
-  instances: 3
+  instances: 2
   primaryUpdateMethod: switchover
   plugins:
     - enabled: true

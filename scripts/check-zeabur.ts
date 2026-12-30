@@ -238,6 +238,7 @@ function check(flux: string, gatewayDir?: string): void {
 function checkFrontend(network: Manifest[], workloads: Manifest[]): void {
   const web = findResource(workloads, "StatefulSet", "solace-web");
   checkServiceTargets(network, web, "solace-web");
+  checkServiceTargets(network, web, "solace-web-near");
   const service = findResource(network, "Service", web.spec.serviceName);
   assert.equal(service.spec.clusterIP, "None");
   assert.equal(service.spec.publishNotReadyAddresses, true);
@@ -309,7 +310,10 @@ function checkServiceTargets(network: Manifest[], workload: Manifest, ...service
 }
 
 function checkIngressRoutes(network: Manifest[]): void {
-  const { rules, tls } = findResource(network, "Ingress", "solace-public", PUBLIC_EDGE).spec;
+  const { metadata, spec: ingress } = findResource(network, "Ingress", "solace-public", PUBLIC_EDGE);
+  const { rules, tls } = ingress;
+  assert.equal(metadata.annotations["traefik.ingress.kubernetes.io/router.entrypoints"], "tunnel,bunny");
+  assert.equal(metadata.annotations["traefik.ingress.kubernetes.io/router.middlewares"], "no-store@file");
   const expectedPaths = {
     "api.solace.onl": [["/", "Prefix"]],
     "autodiscover.solace.onl": [
@@ -343,7 +347,8 @@ function checkIngressRoutes(network: Manifest[]): void {
     assert.ok(["Ingress", "Certificate"].includes(doc.kind) || doc.spec?.type === "ExternalName", identity(doc));
   }
   assert.deepEqual(tls, [{ hosts: dnsNames, secretName }]);
-  assert.deepEqual(dnsNames, rules.map((rule: Manifest) => rule.host));
+  // The shared proxy routes the website itself and only borrows this certificate.
+  assert.deepEqual(dnsNames, ["solace.onl", ...rules.map((rule: Manifest) => rule.host)]);
 }
 
 function checkGateway(deployment: Manifest, docs: Manifest[], volume: string): Record<string, string> {
@@ -398,11 +403,10 @@ const MOVABLE = ["solace-api-jobs", "solace-release-controller", "stalwart-confi
 
 /** Solace runs only on servers labelled for it; roan-server is a home machine whose outage must never stop mail. */
 function checkPlacement(docs: Manifest[]): void {
-  const nodes = new Set(["webdock-1", "webdock-mail"]);
+  const nodes = new Set(["webdock-1", "solace01", "webdock-mail"]);
   const onVps = (key: string, values: string[]): boolean =>
     values.length > 0 &&
     ((key === "kubernetes.io/hostname" && values.every((value) => nodes.has(value))) ||
-      (key === "roan.dev/provider" && values.every((value) => value === "webdock")) ||
       (key === "roan.dev/solace" && values.every((value) => value === "true")));
   for (const doc of docs) {
     const pod =

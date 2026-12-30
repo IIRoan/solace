@@ -14,6 +14,22 @@ spec:
   ports:
     - {name: http, port: 3000, targetPort: http}
 ---
+# The page on the same server as the proxy; the proxy falls back to solace-web.
+apiVersion: v1
+kind: Service
+metadata:
+  name: solace-web-near
+  namespace: solace-mail
+  labels:
+    app.kubernetes.io/name: solace-web
+    app.kubernetes.io/part-of: solace
+spec:
+  selector:
+    app.kubernetes.io/name: solace-web
+  trafficDistribution: PreferSameNode
+  ports:
+    - {name: http, port: 3000, targetPort: http}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

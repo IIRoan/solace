@@ -108,7 +108,7 @@ spec:
             - stalwart-gate.railway.internal
           ip: 127.0.0.1
       nodeSelector:
-        roan.dev/provider: webdock
+        roan.dev/solace: 'true'
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -300,7 +300,7 @@ spec:
             - stalwart-gate.railway.internal
           ip: 127.0.0.1
       nodeSelector:
-        roan.dev/provider: webdock
+        roan.dev/solace: 'true'
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -450,7 +450,7 @@ spec:
             - stalwart-gate.railway.internal
           ip: 127.0.0.1
       nodeSelector:
-        roan.dev/provider: webdock
+        roan.dev/solace: 'true'
       securityContext:
         fsGroup: 10001
         runAsGroup: 10001
@@ -535,7 +535,7 @@ spec:
                   name: logs
           dnsPolicy: ClusterFirst
           nodeSelector:
-            kubernetes.io/hostname: webdock-mail
+            kubernetes.io/hostname: solace01
           restartPolicy: Never
           schedulerName: default-scheduler
           securityContext:

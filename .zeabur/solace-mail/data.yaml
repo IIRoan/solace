@@ -89,7 +89,7 @@ spec:
               name: redis-runtime
       dnsPolicy: ClusterFirst
       nodeSelector:
-        kubernetes.io/hostname: webdock-mail
+        kubernetes.io/hostname: solace01
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext:
@@ -342,7 +342,7 @@ spec:
               name: state
       dnsPolicy: ClusterFirst
       nodeSelector:
-        kubernetes.io/hostname: webdock-mail
+        kubernetes.io/hostname: solace01
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext:
@@ -744,7 +744,7 @@ spec:
   failoverDelay: 0
   imageName: ghcr.io/cloudnative-pg/postgresql:18-standard-trixie@sha256:642f8994614f9cd395c59d29092d2c4b6e8d36694b27c76f16a3a5fecfb0343d
   inheritedMetadata: {}
-  instances: 3
+  instances: 2
   logLevel: info
   maxSyncReplicas: 0
   minSyncReplicas: 0

@@ -228,7 +228,7 @@ function migrationFixture(status = 201) {
   const envFrom = [{ secretRef: { name: "api-runtime" } }];
   server.spec.template.spec = {
     containers: [{ name: "edge", image: "haproxy" }, { ...server.spec.template.spec.containers[0], env, envFrom, readinessProbe: {} }],
-    affinity: { podAntiAffinity: {} }, nodeSelector: { "roan.dev/provider": "webdock" }, restartPolicy: "Always",
+    affinity: { podAntiAffinity: {} }, nodeSelector: { "roan.dev/solace": "true" }, restartPolicy: "Always",
     tolerations: [MAIL_ONLY, { effect: "NoExecute", key: "node.kubernetes.io/unreachable", operator: "Exists" }],
   };
   const created: [string, { metadata: { name: string }; spec: { ttlSecondsAfterFinished: number; activeDeadlineSeconds: number; backoffLimit: number; template: { spec: Record<string, unknown> } } }][] = [];
@@ -251,7 +251,7 @@ test("run each API revision's migrations as a Job in the API's environment", asy
   assert.equal(job.spec.activeDeadlineSeconds, 3600);
   const pod = JSON.parse(JSON.stringify(job.spec.template.spec));
   assert.deepEqual(pod, {
-    nodeSelector: { "roan.dev/provider": "webdock" }, restartPolicy: "Never", tolerations: [MAIL_ONLY],
+    nodeSelector: { "roan.dev/solace": "true" }, restartPolicy: "Never", tolerations: [MAIL_ONLY],
     containers: [{ name: "migrate", image: builds.api.status.latestImage, args: ["migrate"], env, envFrom }],
   });
 });
