@@ -25,8 +25,6 @@ spec:
         app.kubernetes.io/part-of: solace
     spec:
       automountServiceAccountToken: false
-      imagePullSecrets:
-        - name: chainguard-registry
       containers:
         - args: [run]
           env:
@@ -80,7 +78,7 @@ spec:
           env:
             - name: SOLACE_MAIL_UPSTREAM
               value: mail-live.solace-mail.svc.cluster.local:8081
-          image: cgr.dev/lunary.roan.zip/haproxy:3.2.28-nocaps@sha256:42b5e15b1a148c51b3f2f6dfe674c15e4d05ffc0a71fe096ac4a1e3082e911fe
+          image: zot.zot.svc:5000/chainguard/haproxy:3.2.28-nocaps@sha256:42b5e15b1a148c51b3f2f6dfe674c15e4d05ffc0a71fe096ac4a1e3082e911fe
           imagePullPolicy: IfNotPresent
           name: mail-gate
           resources:
@@ -184,8 +182,6 @@ spec:
         app.kubernetes.io/part-of: solace
     spec:
       automountServiceAccountToken: false
-      imagePullSecrets:
-        - name: chainguard-registry
       containers:
         - command:
             - haproxy
@@ -195,7 +191,7 @@ spec:
           env:
             - name: SOLACE_MAIL_UPSTREAM
               value: mail-live.solace-mail.svc.cluster.local:8081
-          image: cgr.dev/lunary.roan.zip/haproxy:3.2.28-nocaps@sha256:42b5e15b1a148c51b3f2f6dfe674c15e4d05ffc0a71fe096ac4a1e3082e911fe
+          image: zot.zot.svc:5000/chainguard/haproxy:3.2.28-nocaps@sha256:42b5e15b1a148c51b3f2f6dfe674c15e4d05ffc0a71fe096ac4a1e3082e911fe
           imagePullPolicy: IfNotPresent
           lifecycle:
             preStop:
@@ -377,8 +373,6 @@ spec:
         app.kubernetes.io/part-of: solace
     spec:
       automountServiceAccountToken: false
-      imagePullSecrets:
-        - name: chainguard-registry
       containers:
         - args: [jobs]
           env:
@@ -425,7 +419,7 @@ spec:
           env:
             - name: SOLACE_MAIL_UPSTREAM
               value: mail-live.solace-mail.svc.cluster.local:8081
-          image: cgr.dev/lunary.roan.zip/haproxy:3.2.28-nocaps@sha256:42b5e15b1a148c51b3f2f6dfe674c15e4d05ffc0a71fe096ac4a1e3082e911fe
+          image: zot.zot.svc:5000/chainguard/haproxy:3.2.28-nocaps@sha256:42b5e15b1a148c51b3f2f6dfe674c15e4d05ffc0a71fe096ac4a1e3082e911fe
           imagePullPolicy: IfNotPresent
           name: mail-gate
           resources:

@@ -83,6 +83,9 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Checkout
@@ -126,14 +129,19 @@ jobs:
       - name: Verify the deployed Zeabur mail gateway
         if: needs.changes.outputs.mail_gateway == 'true'
         env:
-          CHAINGUARD_DOCKER_CONFIG: ${{ secrets.CHAINGUARD_DOCKER_CONFIG }}
+          # May only pull images, and only for a pull request of this repository.
+          CHAINGUARD_IDENTITY: 13f2c5d04b4668842d937b1e4cabda2ca3838efb/a61236d225307182
         run: |
           set -euo pipefail
-          test -n "$CHAINGUARD_DOCKER_CONFIG"
           export DOCKER_CONFIG="$RUNNER_TEMP/chainguard-auth"
           mkdir -m 700 "$DOCKER_CONFIG"
-          printf '%s\n' "$CHAINGUARD_DOCKER_CONFIG" > "$DOCKER_CONFIG/config.json"
-          chmod 600 "$DOCKER_CONFIG/config.json"
+          github_token=$(curl -fsS --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://issuer.enforce.dev" | jq -er .value)
+          echo "::add-mask::$github_token"
+          registry_token=$(curl -fsS --retry 3 -H "Authorization: Bearer $github_token" \
+            "https://issuer.enforce.dev/sts/exchange?aud=cgr.dev&identity=$CHAINGUARD_IDENTITY" | jq -er .token)
+          echo "::add-mask::$registry_token"
+          printf '%s' "$registry_token" | docker login cgr.dev --username user --password-stdin
           database_ca="$RUNNER_TEMP/solace-test-database-ca"
           gateway="$RUNNER_TEMP/solace-gateway"
           mkdir -p "$database_ca"
@@ -141,6 +149,8 @@ jobs:
             -keyout /dev/null -out "$database_ca/ca.crt"
           printf 'nameserver 127.0.0.1\noptions timeout:1 attempts:1\n' > "$database_ca/resolv.conf"
           while IFS= read -r image; do
+            # The servers pull a copy from their own registry; the same digest is at Chainguard.
+            image="${image/#zot.zot.svc:5000\/chainguard\//cgr.dev/lunary.roan.zip/}"
             docker build --build-arg GATEWAY_IMAGE="$image" -t solace-gateway-check \
               -f apps/stalwart/test-env/Dockerfile.gateway apps/stalwart/test-env
             docker run --rm --network none --user "$(id -u):$(id -g)" \
