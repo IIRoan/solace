@@ -113,6 +113,8 @@ describe("BackendGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY 
       "/mail/config-v1.1.xml",
       "/autodiscover/autodiscover.xml",
       "/autodiscover/autodiscover.json",
+      // Stalwart's login page fetches its texts with `credentials: 'omit'`, so no Solace cookie reaches the admin check.
+      "/ui-l10n-0123456789ab-en-US.json",
     ]) {
       assert.equal(await request(path, { key: "", port: publicPort }), 200, path);
     }
@@ -135,6 +137,10 @@ describe("BackendGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY 
       "/device",
       "/logo",
       "/healthz/ready",
+      "/ui-0123456789ab.js",
+      "/ui-l10n-0123456789ab-en-US.json/admin",
+      "/ui-l10n-../admin.json",
+      "/ui-l10n-%2e%2e%2fadmin.json",
       "/jmap/../admin",
       "/jmap/%2e%2e/admin",
       "/jmap/%2e%2e%2fadmin",
