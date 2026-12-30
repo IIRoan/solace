@@ -36,8 +36,6 @@ spec:
       to:
         - ipBlock:
             cidr: 10.200.31.2/32
-        - ipBlock:
-            cidr: 10.200.31.6/32
   ingress:
     - from:
         - podSelector:
