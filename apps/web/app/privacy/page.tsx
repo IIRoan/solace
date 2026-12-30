@@ -348,7 +348,7 @@ function PrivacyOverview() {
       >
         Overview
       </h2>
-      <p className="mt-2">Last updated 26 December 2026.</p>
+      <p className="mt-2">Last updated 30 December 2026.</p>
       <p className="mt-3">
         This policy covers the Solace website and the Solace Calendar and
         Solace Mail apps. Solace is run by Roan van Westerop, the controller
@@ -489,13 +489,23 @@ function PrivacyRights({ contact }: { contact: string | null }) {
 const SUBPROCESSORS: ReadonlyArray<readonly [string, string, string]> = [
   [
     "Webdock.io ApS",
-    "Denmark (primary hosting)",
+    "Denmark (hosting)",
     "Hosts the website, API, databases, mail, profile pictures and notification service. The mail servers send and receive email and log IP and email addresses for delivery.",
+  ],
+  [
+    "Avalanche Systems Inc. (Servury)",
+    "Canada (server in the Netherlands)",
+    "Hosts the same services as Webdock, on a server with an encrypted disk and encrypted memory.",
+  ],
+  [
+    "BunnyWay d.o.o. (bunny.net)",
+    "Slovenia (servers in the Netherlands)",
+    "Passes connections to the website, API and mail service on to a server that works. It processes your IP address and the name of the service you open, and cannot read what you send or receive.",
   ],
   [
     "Cloudflare, Inc.",
     "United States (global network)",
-    "Provides DNS and routes HTTPS requests to the website, API and mail service. Cloudflare processes your IP address and request data to deliver and protect these services.",
+    "Provides DNS. Until each service moves to bunny.net, and when bunny.net is unavailable, Cloudflare routes its HTTPS requests and processes your IP address and request data.",
   ],
   [
     "Storj",

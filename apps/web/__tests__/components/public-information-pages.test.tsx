@@ -153,6 +153,8 @@ it("names the providers that host, route and back up Solace data", () => {
     rows.find((row) => row.querySelector("th")?.textContent?.includes(name))
       ?.querySelector("td")?.textContent;
   expect(role("Webdock")).toContain("Hosts the website");
+  expect(role("Servury")).toContain("Hosts the same services");
+  expect(role("bunny.net")).toContain("cannot read what you send");
   expect(role("Cloudflare")).toContain("HTTPS");
   expect(role("Cloudflare")).toContain("IP address");
   expect(role("Storj")).toContain("encrypts the backups before uploading");
