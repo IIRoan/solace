@@ -248,18 +248,16 @@ describe("BackendGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BINARY 
     }
   });
 
-  it("tunnel public port keeps Cloudflare client IP", DEPLOYED_ONLY, async () => {
+  it("the port inside the cluster keeps the address which the API passes on", DEPLOYED_ONLY, async () => {
     const headers = { "X-Forwarded-For": "192.0.2.44", "CF-Connecting-IP": "203.0.113.18" };
     assert.equal(await request("/jmap/session", { key: "", headers, port: publicPort }), 200);
     assert.equal(upstream.requests.at(-1)?.source, "203.0.113.18");
   });
 
-  it("private tunnel listener preserves client IP", DEPLOYED_ONLY, async () => {
+  it("a visitor cannot pass for another one with the headers of the former tunnel", DEPLOYED_ONLY, async () => {
     const headers = { "X-Forwarded-For": "192.0.2.44", "CF-Connecting-IP": "203.0.113.18", "X-Solace-Tunnel": "1" };
     assert.equal(await request("/jmap/session", { key: "", headers, port: 8085 }), 200);
-    const forwarded = upstream.requests.at(-1);
-    assert.equal(forwarded?.source, "203.0.113.18");
-    assert.equal(forwarded?.headers["x-solace-tunnel"], undefined);
+    assert.equal(upstream.requests.at(-1)?.source, "192.0.2.44");
   });
 
   it("unconfigured session gate denies direct Stalwart login", async () => {

@@ -92,7 +92,7 @@ function checkApplicationScope(): void {
       if (kind === "Service") assert.equal(spec.externalIPs, undefined, path);
       if (alias) {
         assert.equal(namespace, PUBLIC_EDGE, path);
-        assert.ok(["solace-api-direct", "mail-public-direct", "solace-status"].includes(name), path);
+        assert.ok(["solace-api-direct", "mail-public-direct"].includes(name), path);
         assert.equal(spec.externalName, `${name}.${NAMESPACE}.svc.cluster.local`, path);
       }
       const publicRoute = namespace === PUBLIC_EDGE && (["Ingress", "Certificate"].includes(kind) || alias);
@@ -312,7 +312,7 @@ function checkServiceTargets(network: Manifest[], workload: Manifest, ...service
 function checkIngressRoutes(network: Manifest[]): void {
   const { metadata, spec: ingress } = findResource(network, "Ingress", "solace-public", PUBLIC_EDGE);
   const { rules, tls } = ingress;
-  assert.equal(metadata.annotations["traefik.ingress.kubernetes.io/router.entrypoints"], "tunnel,bunny");
+  assert.equal(metadata.annotations["traefik.ingress.kubernetes.io/router.entrypoints"], "bunny");
   assert.equal(metadata.annotations["traefik.ingress.kubernetes.io/router.middlewares"], "no-store@file");
   const expectedPaths = {
     "api.solace.onl": [["/", "Prefix"]],

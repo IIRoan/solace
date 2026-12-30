@@ -5,7 +5,7 @@ metadata:
   namespace: public-edge
   annotations:
     kubernetes.io/ingress.class: solace-public
-    traefik.ingress.kubernetes.io/router.entrypoints: tunnel,bunny
+    traefik.ingress.kubernetes.io/router.entrypoints: bunny
     traefik.ingress.kubernetes.io/router.middlewares: no-store@file
 spec:
   rules:
