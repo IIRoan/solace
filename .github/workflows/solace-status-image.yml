@@ -1,0 +1,36 @@
+name: Solace status image
+
+on:
+  pull_request:
+    paths: [".zeabur/prerequisites/solace-status/**", ".github/workflows/solace-status-image.yml"]
+  push:
+    branches: [master]
+    paths: [".zeabur/prerequisites/solace-status/**", ".github/workflows/solace-status-image.yml"]
+
+permissions: {}
+
+jobs:
+  image:
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build
+        run: .zeabur/prerequisites/solace-status/build.sh ghcr.io/iiroan/solace-status:latest docker
+      - name: Start with an empty volume
+        run: |
+          docker run -d --name status -p 8080:8080 ghcr.io/iiroan/solace-status:latest
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://127.0.0.1:8080/health || { docker logs status; exit 1; }
+      - name: Publish
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          printf %s "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push ghcr.io/iiroan/solace-status:latest
