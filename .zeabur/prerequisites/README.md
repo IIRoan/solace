@@ -101,4 +101,4 @@ API and notifications use Keel independently; disable their auto-deployment befo
 
 Verify the website, API health, authentication CORS preflight, JMAP and both MX STARTTLS listeners. Correct the pending source revision before scaling the release-controller Deployment back to one replica, so it cannot immediately redeploy the failed image.
 
-See [Solace status](solace-status/) for the Gatus status page and monitoring intervals.
+The [status page](solace-status/) runs at bunny.net, outside the cluster.
