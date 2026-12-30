@@ -27,7 +27,7 @@ describe("StalwartPlanTests", () => {
   });
 
   it("it holds no secret values", () => {
-    assert.doesNotMatch(readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8"), /"(secret|privateKey)":/);
+    assert.doesNotMatch(readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8"), /"(secret|privateKey)":(?!\{"@type":"EnvironmentVariable")/);
   });
 });
 
@@ -55,7 +55,8 @@ describe("AlertPlanTests", () => {
   const plan = readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8");
   const alerts = Object.entries(planEntry<Record<string, Alert>>("Alert").value);
   const webhooks = alerts.filter(([, { channel }]) => channel["@type"] === "Webhook");
-  const render = (address?: string) => renderPlan(plan, { [VARIABLE]: address }).trim().split("\n");
+  const KEY = { BUNNY_DNS_KEY: "dns-key" };
+  const render = (address?: string) => renderPlan(plan, { ...KEY, [VARIABLE]: address }).trim().split("\n");
   const rendered = (address?: string) => {
     const operation = render(address).map((line): AlertOperation => JSON.parse(line)).find(({ object }) => object === "Alert");
     return Object.entries(operation?.value ?? {});
@@ -123,7 +124,9 @@ describe("AlertPlanTests", () => {
     assert.doesNotMatch(plan, /api\/webhooks/);
     const expected = alerts.map(([id, alert]) => (alert.channel.url ? [id, { ...alert, channel: { ...alert.channel, url: ADDRESS } }] : [id, alert]));
     assert.deepEqual(rendered(`${ADDRESS}\n`), expected);
-    assert.deepEqual(render(ADDRESS).slice(0, -1), plan.trim().split("\n").slice(0, -1));
+    const others = plan.replace('{"@type":"EnvironmentVariable","variableName":"BUNNY_DNS_KEY"}', '{"@type":"Value","secret":"dns-key"}');
+    assert.notEqual(others, plan);
+    assert.deepEqual(render(ADDRESS).slice(0, -1), others.trim().split("\n").slice(0, -1));
     assert.equal(rendered(ADDRESS.replace("discord.com", "discordapp.com")).length, alerts.length);
   });
 
@@ -132,6 +135,10 @@ describe("AlertPlanTests", () => {
     assert.equal(email.length, 5);
     for (const address of [undefined, "", "\n"]) assert.deepEqual(rendered(address), email);
     assert.equal(render().length, readPlan().length);
+  });
+
+  it("applies nothing without the DNS key", () => {
+    for (const key of [undefined, "", "\n"]) assert.throws(() => renderPlan(plan, { BUNNY_DNS_KEY: key }), { message: "BUNNY_DNS_KEY is not set" });
   });
 
   it("refuses an address that is not a Discord webhook without repeating it", () => {

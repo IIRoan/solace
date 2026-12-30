@@ -1,14 +1,23 @@
-/** Fills the secret addresses of alert webhooks into the settings plan. An alert whose address is not set is left out. */
+/** Fills the DNS key and the secret addresses of alert webhooks into the settings plan. An alert whose address is not set is left out. */
 import { readFileSync, writeFileSync } from "node:fs";
 
 type Alert = { channel: { url?: { variableName: string } } };
+type DnsServer = { secret: { variableName: string } };
 
 const DISCORD_WEBHOOK = /^https:\/\/discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/;
 
-/** Stalwart takes a webhook address only as text, so its variable has to be resolved before the plan is applied. */
+/** Stalwart takes a webhook address only as text, and reads a variable for the DNS key only after a restart, so both are resolved before the plan is applied. */
 export function renderPlan(plan: string, env: Record<string, string | undefined>): string {
   const render = (line: string): string => {
     const operation = JSON.parse(line);
+    if (operation.object === "DnsServer") {
+      const servers = Object.entries<DnsServer>(operation.value).map(([id, server]) => {
+        const secret = env[server.secret.variableName]?.trim();
+        if (!secret) throw new Error(`${server.secret.variableName} is not set`);
+        return [id, { ...server, secret: { "@type": "Value", secret } }];
+      });
+      return JSON.stringify({ ...operation, value: Object.fromEntries(servers) });
+    }
     if (operation.object !== "Alert") return line;
     const alerts = Object.entries<Alert>(operation.value).flatMap(([id, alert]): [string, object][] => {
       const variable = alert.channel.url?.variableName;

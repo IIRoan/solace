@@ -55,7 +55,7 @@ await withTarget(values.image, async ({ base, network, server }) => {
 
   // Creating an ACME provider contacts Let's Encrypt.
   const settings = (webhook?: string) => {
-    const rendered = renderPlan(readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8"), { STALWART_DISCORD_WEBHOOK_URL: webhook });
+    const rendered = renderPlan(readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8"), { BUNNY_DNS_KEY: PASSWORD, STALWART_DISCORD_WEBHOOK_URL: webhook });
     const plan: ReturnType<typeof readPlan> = rendered.trim().split("\n").map((line) => JSON.parse(line));
     const domain = plan.find(({ object }) => object === "Domain");
     for (const body of Object.values(domain?.value ?? {})) body.certificateManagement = { "@type": "Manual" };
