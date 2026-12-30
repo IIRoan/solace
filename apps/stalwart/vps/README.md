@@ -9,7 +9,7 @@ After DNS or certificate changes, run `bun scripts/probe-solace-edge.ts` from th
 
 Each server runs a Stalwart replica and a `solace-edge` pod, which owns port 25 of the server. Internet MTAs connect to its HAProxy. HAProxy forwards the original client address in one PROXY v2 header and passes the SMTP session through to Stalwart, which presents the STARTTLS certificate. It prefers the local replica and can use the peer. Its config is managed outside this repository and names the two fixed Stalwart addresses.
 
-Reverse DNS of both is set through Servury's API.
+Reverse DNS is set through Servury's API. Only the name of `solace02` is public so far, which decides [who sends](#direct-delivery).
 
 Both MXs check JMAP discovery on each gateway's PROXY v2 health listener at port 18080. The [Stalwart rollout hook](../../../.zeabur/solace-mail/gateway/rollout/kustomization.yaml) closes that listener 18 seconds before shutdown so each MX can move new sessions to the peer. Keep the health-check interval and failure threshold short enough to mark the draining gateway down within that window.
 

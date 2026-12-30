@@ -2,6 +2,31 @@
 
 This directory contains Solace's Kubernetes configuration for Zeabur OSS. It includes workload manifests, staged deployments and Solace-specific prerequisites. Shared platform configuration is managed outside this repository.
 
+```mermaid
+flowchart LR
+  visitors["Browsers and apps"] -- 443 --> bunny["bunny.net, 2 x HAProxy"]
+  mta["Other mail servers"] -- 25 --> edge
+  bunny -- "9444, inside TLS" --> edge
+  subgraph server ["solace01 and solace02"]
+    edge["solace-edge"] --> traefik["Traefik, holds the certificate"]
+    edge --> stalwart["Stalwart"]
+    traefik --> web["Website"]
+    traefik --> api["API"]
+    traefik --> stalwart
+    api --> stalwart
+    api --> databases["Databases"]
+    stalwart --> databases
+  end
+```
+
+| What | Where |
+| --- | --- |
+| Way in for the website, the API and public JMAP | bunny.net, which chooses a server that works and doesn't decrypt anything |
+| Way in for mail | Port 25 of both servers, `mx.solace.onl` and `mx2.solace.onl`. Their port 443 is closed |
+| DNS of `solace.onl` and the [status page](prerequisites/solace-status/README.md) | bunny.net. Stalwart writes the mail records there itself |
+| Backups | Storj, encrypted before the upload |
+| Builds, image registry and control plane | `roan-server`, see [Placement](#placement) |
+
 | Path | Purpose |
 | --- | --- |
 | [solace-mail/](solace-mail/) | Application workloads, databases, mail gateways, Stalwart settings and storage |
@@ -9,7 +34,7 @@ This directory contains Solace's Kubernetes configuration for Zeabur OSS. It inc
 
 ## Placement
 
-Solace runs only on servers with the label `roan.dev/solace=true`: never on `roan-server`, a home machine. The Redis Sentinel witness is the only exception. Those are `solace01` and `solace02`, two Kairos servers at Servury in Amsterdam, half a millisecond apart. The workloads tolerate `roan.dev/apps-only` and `roan.dev/mail-only`. This covers the release controller, the Stalwart settings applier, the production status reporter, the Flux controllers in `solace-gitops`, the CloudNativePG operator and the Solace database backup gateway. `scripts/check-zeabur.ts` refuses any pod spec placed elsewhere.
+Solace runs only on servers with the label `roan.dev/solace=true`: never on `roan-server`, a home machine. The Redis Sentinel witness is the only exception. Those are `solace01` and `solace02`, two Kairos servers at Servury in Amsterdam with encrypted disks and encrypted memory, half a millisecond apart. The workloads tolerate `roan.dev/apps-only` and `roan.dev/mail-only`. This covers the release controller, the Stalwart settings applier, the production status reporter, the Flux controllers in `solace-gitops`, the CloudNativePG operator and the Solace database backup gateway. `scripts/check-zeabur.ts` refuses any pod spec placed elsewhere.
 
 The witness runs on `roan-server`. It votes on which Redis is the master and stores no Solace data. With one Sentinel on each of three servers, losing any one of them leaves two of three votes, and a VPS that is cut off from the others cannot elect its own master. While `roan-server` is down, mail keeps running, but Redis fails over only if both servers are up.
 
