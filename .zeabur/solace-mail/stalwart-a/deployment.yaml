@@ -19,7 +19,7 @@ spec:
   template:
     metadata:
       annotations:
-        cni.projectcalico.org/ipAddrs: '["10.42.162.249"]'
+        cni.projectcalico.org/ipAddrs: '["10.42.135.250"]'
       labels:
         app: stalwart-production
         app.kubernetes.io/name: stalwart-a
@@ -178,7 +178,7 @@ spec:
               name: gateway-tmp
       dnsPolicy: ClusterFirst
       nodeSelector:
-        kubernetes.io/hostname: webdock-mail
+        kubernetes.io/hostname: solace01
       restartPolicy: Always
       schedulerName: default-scheduler
       securityContext:
