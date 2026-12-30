@@ -149,8 +149,6 @@ jobs:
             -keyout /dev/null -out "$database_ca/ca.crt"
           printf 'nameserver 127.0.0.1\noptions timeout:1 attempts:1\n' > "$database_ca/resolv.conf"
           while IFS= read -r image; do
-            # The servers pull a copy from their own registry; the same digest is at Chainguard.
-            image="${image/#zot.zot.svc:5000\/chainguard\//cgr.dev/lunary.roan.zip/}"
             docker build --build-arg GATEWAY_IMAGE="$image" -t solace-gateway-check \
               -f apps/stalwart/test-env/Dockerfile.gateway apps/stalwart/test-env
             docker run --rm --network none --user "$(id -u):$(id -g)" \
