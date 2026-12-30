@@ -7,7 +7,7 @@
 
 After DNS or certificate changes, run `bun scripts/probe-solace-edge.ts` from the repository root to verify public HTTPS and both MX hosts’ SMTP STARTTLS.
 
-Each server runs a Stalwart replica and a `solace-edge` pod, which owns port 25 of the server. Internet MTAs connect to its HAProxy. HAProxy forwards the original client address in one PROXY v2 header and passes the SMTP session through to Stalwart, which presents the STARTTLS certificate. It prefers the local replica and can use the peer. Its config is in [`IIRoan/zeabur`](https://github.com/IIRoan/zeabur/tree/main/clusters/production/platform/solace-edge) and names the two fixed Stalwart addresses.
+Each server runs a Stalwart replica and a `solace-edge` pod, which owns port 25 of the server. Internet MTAs connect to its HAProxy. HAProxy forwards the original client address in one PROXY v2 header and passes the SMTP session through to Stalwart, which presents the STARTTLS certificate. It prefers the local replica and can use the peer. Its config is managed outside this repository and names the two fixed Stalwart addresses.
 
 Reverse DNS of both is set through Servury's API.
 
@@ -15,7 +15,7 @@ Both MXs check JMAP discovery on each gateway's PROXY v2 health listener at port
 
 ## Direct delivery
 
-The [Stalwart plan](../../../.zeabur/solace-mail/stalwart-config/plan.ndjson) selects the built-in `local` route for local recipients and `mx` for everyone else. Either replica can deliver queued mail. Both send through `solace02` and greet as `mx2.solace.onl`, because the address of `solace01` has no public reverse name yet and other mail servers refuse mail from such an address. The server settings in `IIRoan/zeabur` (`mail-way-out.service`) route it there; while `solace02` is down, outgoing mail waits in the queue. Keep the node placement, public egress IP, forward and reverse DNS and SPF authorization aligned. The inbound MX priority does not select an outbound worker.
+The [Stalwart plan](../../../.zeabur/solace-mail/stalwart-config/plan.ndjson) selects the built-in `local` route for local recipients and `mx` for everyone else. Either replica can deliver queued mail. Both send through `solace02` and greet as `mx2.solace.onl`, because the address of `solace01` has no public reverse name yet and other mail servers refuse mail from such an address. The server settings route it there; while `solace02` is down, outgoing mail waits in the queue. Keep the node placement, public egress IP, forward and reverse DNS and SPF authorization aligned. The inbound MX priority does not select an outbound worker.
 
 The [network policy](../../../.zeabur/prerequisites/networking/solace-mail.yaml) permits public IPv4 SMTP from the Stalwart pods. The isolated development stack retains its blackhole route. Only the disposable delivery probe replaces it, inside a private network with synthetic DNS.
 
