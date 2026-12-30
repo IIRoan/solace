@@ -1,0 +1,68 @@
+# Opens a pull request when Chainguard has built a newer HAProxy for the gateways. No key: GitHub vouches for this
+# workflow, and Chainguard gives it a login for one hour that can only pull.
+name: Gateway image
+on:
+  schedule: [{cron: "23 5 * * 1"}]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: gateway-image
+jobs:
+  pull-request:
+    name: Look for a new gateway image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      pull-requests: write
+    env:
+      IMAGE: cgr.dev/lunary.roan.zip/haproxy
+      CHAINGUARD_IDENTITY: 13f2c5d04b4668842d937b1e4cabda2ca3838efb/29f26ff225bbdaba
+    steps:
+      - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Update the digests
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/chainguard-auth"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          github_token=$(curl -fsS --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://issuer.enforce.dev" | jq -er .value)
+          echo "::add-mask::$github_token"
+          registry_token=$(curl -fsS --retry 3 -H "Authorization: Bearer $github_token" \
+            "https://issuer.enforce.dev/sts/exchange?aud=cgr.dev&identity=$CHAINGUARD_IDENTITY" | jq -er .token)
+          echo "::add-mask::$registry_token"
+          printf '%s' "$registry_token" | docker login cgr.dev --username user --password-stdin
+          # The tests use the -dev image, which must contain the same HAProxy.
+          for tag in 3.2-nocaps 3.2-nocaps-dev; do
+            digest=$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{.Manifest.Digest}}')
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No digest for $tag" >&2; exit 1; }
+            grep -rlF "$IMAGE:$tag@" .zeabur apps/stalwart/test-env \
+              | xargs sed -i -E "s|($IMAGE:$tag@)sha256:[0-9a-f]{64}|\1$digest|"
+          done
+          rm -r "$DOCKER_CONFIG"
+          git diff --stat
+      - name: Open the pull request
+        env:
+          BRANCH: gateway-image
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then echo "Nothing new"; exit 0; fi
+          main=$(git rev-parse HEAD) title="chore(infra): update the gateway image"
+          # Deleting the branch closes the pull request of last week, if it is still open.
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" --silent 2>/dev/null || true
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$main" --silent
+          # GitHub signs commits made through its API.
+          git diff --name-only | while read -r file; do
+            jq -n --arg path "$file" --rawfile text "$file" '{path: $path, contents: ($text | @base64)}'
+          done | jq -s --arg repository "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg main "$main" --arg title "$title" '{
+            query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+            variables: {input: {
+              branch: {repositoryNameWithOwner: $repository, branchName: $branch}, expectedHeadOid: $main,
+              message: {headline: $title}, fileChanges: {additions: .}}}}' | gh api graphql --input - --silent
+          gh pr create --head "$BRANCH" --base "$GITHUB_REF_NAME" --title "$title" --body "Chainguard has built a newer HAProxy 3.2 for the gateways. Click **Approve workflows to run** to start the checks: they run the gateway tests with the new image.
+
+          Merging this updates the mail servers, one after the other. Change \`solace-api\`, \`notifications\` and \`solace-api-jobs\` by hand, one at a time."
