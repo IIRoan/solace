@@ -1,9 +1,10 @@
-/** Check Solace HTTPS and SMTP with certificate validation, over public DNS or pinned to each Webdock worker. */
+/** Check Solace HTTPS and SMTP with certificate validation, over public DNS or pinned to an address. */
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 
 const MX_HOSTS = ["mx.solace.onl", "mx2.solace.onl"];
 const HTTPS_ROUTES = [
+  "solace.onl/",
   "api.solace.onl/api/health",
   "api.solace.onl/api/health/mail-jmap",
   "mail.solace.onl/jmap/session",

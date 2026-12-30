@@ -62,6 +62,7 @@ metadata:
   name: solace-api-direct
   namespace: solace-mail
 spec:
+  trafficDistribution: PreferSameNode
   selector:
     app.kubernetes.io/name: solace-api
   ports:
@@ -75,6 +76,7 @@ metadata:
   name: mail-public-direct
   namespace: solace-mail
 spec:
+  trafficDistribution: PreferSameNode
   selector:
     app: stalwart-production
   ports:
