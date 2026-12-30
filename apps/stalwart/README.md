@@ -12,7 +12,7 @@ Solace runs the web app, API, notifications worker and two Stalwart replicas on 
 | `solace-mail` | `mail-redis`, `mail-redis-replica`, Sentinel | Shared ephemeral state and coordination. A Sentinel runs on each server, with a third as witness on `roan-server`. Stalwart's Redis store reads both passwords from its `REDIS_PASSWORD` and `REDIS_SENTINEL_PASSWORD` environment (`mail-object-auth`, `mail-redis-sentinel-auth`), so a rotation changes only the Secret and restarts Redis, the Sentinels and both Stalwart pods. |
 | `solace-mail` | `app-database` | Two-instance CloudNativePG application database. Resolve `status.currentPrimary` before inspecting client connections. |
 
-Every Solace workload except the Sentinel witness runs on `solace01` and `solace02` ([placement](../../.zeabur/README.md#placement)). `roan-server` is the control plane and runs the Builder controller. BuildKit limits are 4 CPU and 8 GiB. Build placement is currently unpinned. Verify the Job and BuildKit pod placement separately from the controller.
+Every Solace workload except the Sentinel witness runs on `solace01` and `solace02` ([placement](../../.zeabur/README.md#placement)). `roan-server` is the control plane and runs the Builder and its builds, with at most 4 CPUs and 8 GiB each.
 
 ## Request paths
 
