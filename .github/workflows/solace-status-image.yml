@@ -34,3 +34,14 @@ jobs:
         run: |
           printf %s "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push ghcr.io/iiroan/solace-status:latest
+      - name: Bring it to bunny.net
+        if: github.event_name == 'push'
+        env:
+          BUNNY_API_KEY: ${{ secrets.BUNNY_API_KEY }}
+          APP: W6RtZOWAj6PhoBh
+          CONTAINER: W6RtZOWAj6PhoBh-4Edq
+        run: |
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/iiroan/solace-status:latest | cut -d@ -f2)
+          # The answer holds the settings of the app, so it stays out of the log.
+          printf 'AccessKey: %s' "$BUNNY_API_KEY" | curl -fsS -o /dev/null -X PATCH -H @- -H 'Content-Type: application/json' \
+            -d "{\"id\":\"$CONTAINER\",\"imageTag\":\"latest\",\"imageDigest\":\"$digest\"}" "https://api.bunny.net/mc/apps/$APP/containers/$CONTAINER"

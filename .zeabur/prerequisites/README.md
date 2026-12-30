@@ -2,7 +2,7 @@
 
 These manifests define Solace's namespace, services, network policies, application Ingresses, native Builds and release-controller permissions. Administrators apply them separately from the workload stages. Global Helm configuration, Flux controllers/access, storage classes, shared ingress controllers, tunnel services and cluster admission policies are owned by the private [IIRoan/zeabur](https://github.com/IIRoan/zeabur) repository.
 
-Solace's public Ingress, its certificate and the ExternalName Services it routes to live in the `public-edge` namespace, because the shared proxy may read Secrets only there; keep every other Secret out of `public-edge`. The certificate's `solace-public` ClusterIssuer and its Cloudflare token in `cert-manager` belong to the private repository.
+Solace's public Ingress, its certificate and the ExternalName Services it routes to live in the `public-edge` namespace, because the shared proxy may read Secrets only there; keep every other Secret out of `public-edge`. The certificate's `solace-public` ClusterIssuer in `cert-manager` belongs to the private repository.
 
 The frontend build reads Chainguard pull credentials from the existing `chainguard-registry` Secret through `spec.output.pushSecretRef`. Label that Secret `builder.zeabur.com/push-credentials=true` so the builder can read it. Its job combines those credentials with the scoped Zot push token.
 
@@ -65,6 +65,13 @@ kubectl -n solace-mail scale deployment stalwart-config --replicas=0
 ```
 
 The Discord alerts read their webhook address from `WEBHOOK_URL` in the optional `stalwart-discord` Secret, which takes effect when the plan is applied again. Without that Secret the plan holds only the email alerts, so deleting it restores the earlier routing. A value that is not a Discord webhook address stops the whole plan before anything is applied.
+
+Stalwart writes its DNS records for `solace.onl` (MX, SPF, DKIM, DMARC, SRV, CAA, TLS reports and the ACME challenges) into the zone at bunny.net. Its key there is `API_KEY` in the `stalwart-dns` Secret, and the plan stops without it. It may only read and change DNS zones, works only from the addresses of the two Solace servers, and has to cover all zones because Stalwart searches for the zone by name. It lasts one year. For a new one, create the key at bunny.net under Account settings, API keys, with `DNS Zones: Read, Update` and those addresses, then:
+
+```sh
+kubectl -n solace-mail create secret generic stalwart-dns --from-file=API_KEY=/dev/stdin --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -
+kubectl -n solace-mail delete pod -l app.kubernetes.io/name=stalwart-config
+```
 
 A reload answers for one replica. If the replicas differ, point `management_ip` at the pod address of the one that kept its old settings and repeat the Deployment's `reload` step there: the answer names what that replica could not load. Once the cause is fixed, the same reload repairs it. So does a restart while its peer is ready, which is the only way to give it a missing variable. Replicas that serve different certificates are repaired the same way with `Action/ReloadTlsCertificates`, which needs an administrator token.
 

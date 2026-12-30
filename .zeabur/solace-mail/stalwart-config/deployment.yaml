@@ -49,6 +49,11 @@ spec:
                   name: stalwart-discord
                   key: WEBHOOK_URL
                   optional: true
+            - name: BUNNY_DNS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: stalwart-dns
+                  key: API_KEY
           resources:
             requests:
               cpu: 10m

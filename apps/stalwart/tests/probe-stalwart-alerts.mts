@@ -40,7 +40,7 @@ await withTarget(values.image, async ({ base, network, run, server }) => {
   const backlog = () => received().filter(({ body }) => body.embeds[0].title === `[Solace Mail] Delivery queue above ${LIMIT} messages`);
 
   const admin = jmapClient(base, [CORE, "urn:stalwart:jmap"], "admin");
-  const plan = renderPlan(readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8"), { STALWART_DISCORD_WEBHOOK_URL: ADDRESS });
+  const plan = renderPlan(readFileSync(join(CONFIG_DIR, "plan.ndjson"), "utf8"), { BUNNY_DNS_KEY: "unused", STALWART_DISCORD_WEBHOOK_URL: ADDRESS });
   const rewritten = { "mail-a.solace.internal": podman("exec", server, "hostname").trim(), "https://discord.com": `http://${mock}:8080` };
   const alerts = Object.entries(rewritten).reduce((text, [from, to]) => text.replaceAll(from, to), plan.trim().split("\n").at(-1) ?? "");
   const { notCreated } = (await admin(["x:Alert/set", { create: JSON.parse(alerts).value }]))[0];
