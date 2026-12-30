@@ -494,13 +494,8 @@ const SUBPROCESSORS: ReadonlyArray<readonly [string, string, string]> = [
   ],
   [
     "BunnyWay d.o.o. (bunny.net)",
-    "Slovenia (servers in the Netherlands)",
-    "Passes connections to the website, API and mail service on to a server that works. It processes your IP address and the name of the service you open, and cannot read what you send or receive.",
-  ],
-  [
-    "Cloudflare, Inc.",
-    "United States (global network)",
-    "Provides DNS. Until each service moves to bunny.net, and when bunny.net is unavailable, Cloudflare routes its HTTPS requests and processes your IP address and request data.",
+    "Slovenia (servers in the Netherlands, DNS worldwide)",
+    "Provides DNS and hosts the status page. Passes the encrypted connections to the website, API and mail service on to a server that works, without decrypting them. It processes your IP address and the name of the service you open.",
   ],
   [
     "Storj",

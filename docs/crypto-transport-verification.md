@@ -58,7 +58,7 @@ State on 2026-12-23. The endpoint probe above supplies none of it, even when it 
 | Storage / platform owner | Nothing. The disks are not encrypted, and K3s's documented default is in the [storage section](crypto-policy.md#storage-wrapping-and-backups). | Cipher and key size of every active and retained volume (XTS halves the stated key), where the wrapping key lives, and K3s Secret encryption with existing Secrets rewritten. Class names, `encrypted: true` or a mounted volume are not proof. |
 | Backups / platform and storage-provider owners | Nothing. | Group negotiated by the real uploader, recovery-key custody, deletion and retention for every backup path, and an isolated restore of synthetic data with separately kept keys. |
 | Provider authentication / provider and security owners | Published support with sources and dates: [provider table](crypto-policy.md#provider-and-native-closure-gates). | The event named in each row, then a sandbox or external-verifier test. No invented algorithms or protocol forks. |
-| External delivery and management routes / mail and platform owners | Published support of the large mail providers, same table. | Outbound SMTP negotiation with synthetic mail to controlled recipients. Actual mechanism, preshared-key custody and recovery of every WireGuard and Cloudflare route. |
+| External delivery and management routes / mail and platform owners | Published support of the large mail providers, same table. | Outbound SMTP negotiation with synthetic mail to controlled recipients. Actual mechanism, preshared-key custody and recovery of every WireGuard route. |
 
 Do not store credentials, content, packet captures, TLS session keys, private keys or raw process output in Git or issue comments. Do not close #292 or claim a repo-wide PQ-only transport, authentication, disk or backup guarantee until these gates are verified.
 
@@ -111,8 +111,6 @@ Preshared keys on every WireGuard peer, as root on each node. Prints only the in
 ```sh
 wg show all preshared-keys | awk '{print $1, ($NF == "(none)" ? "no preshared key" : "preshared key")}'
 ```
-
-Visitors to proxied hostnames: the `ClientTLSKeyExchangeGroup` field of the zone's HTTP request logs in Cloudflare. It says nothing about the hosts with DNS-only records, which [the mail README](../apps/stalwart/README.md) lists.
 
 Installed iPhone apps, on a Mac with the device attached, with a TestFlight build and an invented account. Close every other app and test Calendar and Mail one after the other: start the app cold, and in Mail open a message with an attachment. For the notification extension, close Mail from the app switcher, wait until its connections are gone and then send it a message; only the extension can answer that push.
 
