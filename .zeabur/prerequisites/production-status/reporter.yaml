@@ -76,6 +76,7 @@ spec:
       containers:
         - name: reporter
           image: cgr.dev/chainguard/node:latest@sha256:d33f3c8d96a230358551e4fe707ea41aad4869cee6d139315e888daa455cda05
+          imagePullPolicy: IfNotPresent
           command: [node, /report/report.mts]
           resources:
             requests:
