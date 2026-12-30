@@ -488,14 +488,9 @@ function PrivacyRights({ contact }: { contact: string | null }) {
 
 const SUBPROCESSORS: ReadonlyArray<readonly [string, string, string]> = [
   [
-    "Webdock.io ApS",
-    "Denmark (hosting)",
-    "Hosts the website, API, databases, mail, profile pictures and notification service. The mail servers send and receive email and log IP and email addresses for delivery.",
-  ],
-  [
     "Avalanche Systems Inc. (Servury)",
-    "Canada (server in the Netherlands)",
-    "Hosts the same services as Webdock, on a server with an encrypted disk and encrypted memory.",
+    "Canada (servers in the Netherlands)",
+    "Hosts the website, API, databases, mail, profile pictures and notification service, on servers with encrypted disks and encrypted memory. The mail servers send and receive email and log IP and email addresses for delivery.",
   ],
   [
     "BunnyWay d.o.o. (bunny.net)",
