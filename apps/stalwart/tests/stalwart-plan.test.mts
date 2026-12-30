@@ -150,7 +150,7 @@ describe("MailExchangerPlanTests", () => {
     assert.deepEqual(route, { match: { 0: { if: "is_local_domain(rcpt_domain)", then: "'local'" } }, else: "'mx'" });
     const strategies = Object.values(planEntry<Record<string, { name: string; ehloHostname: string }>>("MtaConnectionStrategy").value);
     const hosts = Object.values(planEntry<Settings>("SystemSettings").value.mailExchangers);
-    // Both replicas send through webdock-1 until solace01 has a public reverse name.
+    // Both replicas send through solace02 until solace01 has a public reverse name.
     assert.deepEqual(connection, { match: {}, else: "'solace-mx2'" });
     assert.deepEqual(Object.fromEntries(strategies.map(({ name, ehloHostname }) => [name, ehloHostname])), {
       "solace-mx": hosts[0].hostname,
