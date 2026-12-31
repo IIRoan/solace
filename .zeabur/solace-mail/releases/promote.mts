@@ -17,6 +17,9 @@ export const ARTIFACT_ROOT = "gitrepository/solace-gitops/solace-release-request
 const ARTIFACT_PATH = new RegExp(`^${ARTIFACT_ROOT}[a-f0-9]{40}\\.tar\\.gz$`);
 const MAX_ARTIFACT_SIZE = 64 * 1024;
 const REVISION = /^[a-f0-9]{40}$/;
+const GITHUB = "https://api.github.com/repos/IIRoan/solace";
+/** Three anonymous requests per attempt stay below the 60 an hour that GitHub allows. */
+export const APPROVAL_INTERVAL = 5 * 60_000;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
 export const IMAGES = {
   api: ["SOLACE_API_IMAGE", "solace-api", "api"],
@@ -148,13 +151,49 @@ function imageRepository(reference: string) {
   return colon > reference.lastIndexOf("/") ? reference.slice(0, colon) : reference;
 }
 
-async function candidate(api: Kubernetes, revision?: string) {
+async function askGitHub(path: string): Promise<unknown> {
+  const response = await fetch(`${GITHUB}${path}`, {
+    headers: { Accept: "application/vnd.github+json", "User-Agent": "solace-release-controller" },
+    redirect: "error", signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw Error(`GitHub answered ${response.status}`);
+  return await response.json();
+}
+
+/** Lets a Stalwart revision through when it was the tip of `master` and is newer than the last build. */
+export function releaseApproval(ask = askGitHub, now = Date.now) {
+  let last: { revision: string; at: number } | undefined;
+  return async (revision: string, built?: string) => {
+    if (last?.revision === revision && now() - last.at < APPROVAL_INTERVAL) throw Error("Release approval waits for its next attempt");
+    last = { revision, at: now() };
+    try {
+      const tag = await ask(`/git/ref/tags/solace-build-${revision}`) as { object: { sha: string } };
+      if (tag.object.sha !== revision) throw Error("its tag points elsewhere");
+      // A commit inside a merged branch is on `master` too, but only its tips passed the review.
+      const pushes = await ask("/activity?ref=refs/heads/master&per_page=100") as { ref: string; after: string }[];
+      if (!pushes.some(({ ref, after }) => ref === "refs/heads/master" && after === revision)) throw Error("not a recent tip of master");
+      if (built && built !== revision) {
+        // The second page has the verdict without the list of changed files.
+        const { status } = await ask(`/compare/${built}...${revision}?per_page=1&page=2`) as { status: string };
+        if (status !== "ahead") throw Error("older than the last build");
+      }
+      last = undefined;
+    } catch (error) {
+      console.error(`Stalwart ${revision.slice(0, 12)} is not released: ${error instanceof Error ? error.message : error}`);
+      throw error;
+    }
+  };
+}
+const approveRelease = releaseApproval();
+
+async function candidate(api: Kubernetes, approve: typeof approveRelease, revision?: string) {
   if (!revision) return;
   if (!REVISION.test(revision)) throw Error("Release request has an invalid Git revision");
   const path = `${BUILDS}stalwart`;
   const build = await api<Build>(path);
   const ref = `refs/tags/solace-build-${revision}`;
   if (build.spec.suspend || build.spec.source.git.ref !== ref) {
+    await approve(revision, build.status?.latestRevision);
     await api(path, {
       metadata: { resourceVersion: build.metadata.resourceVersion },
       spec: { suspend: false, source: { git: { ref } } },
@@ -275,7 +314,7 @@ export async function releaseMigrations(api: Kubernetes, create: Create = kubeCr
   if (status === 201) console.info(`Started migrations for ${revision.slice(0, 12)}`);
 }
 
-export async function promote(api: Kubernetes, getRequests = readRequests) {
+export async function promote(api: Kubernetes, getRequests = readRequests, approve = approveRelease) {
   const requests = await getRequests(api);
   const current = await api<{ metadata: Metadata; data?: Record<string, string> }>(RELEASE_IMAGES);
   const pins = current.data ?? {};
@@ -294,18 +333,16 @@ export async function promote(api: Kubernetes, getRequests = readRequests) {
   }
   const a = pins[A];
   const b = pins[B];
-  const image = await candidate(api, requests.stalwart);
-  if (a === b && (!image || image === a)) return;
+  const update = async (data: Record<string, string>) => {
+    await write(data);
+    console.info("Updated release inputs:", Object.keys(data).join(", "));
+  };
   const aReady = ready(await api<Workload>(`${DEPLOYMENTS}stalwart-a`), "stalwart", a);
   const bReady = ready(await api<Workload>(`${DEPLOYMENTS}stalwart-b`), "stalwart", b);
-  if (!bReady) return;
-  let changes: Record<string, string> | undefined;
-  if (a !== b && aReady) changes = { [B]: a };
-  else if (image && image !== a && (aReady || a !== b)) changes = { [A]: image };
-  if (changes) {
-    await write(changes);
-    console.info("Updated release inputs:", Object.keys(changes).sort().join(", "));
-  }
+  // B catches up before the next request, which may be refused.
+  if (a !== b && aReady && bReady) return await update({ [B]: a });
+  const image = await candidate(api, approve, requests.stalwart);
+  if (image && image !== a && bReady && (aReady || a !== b)) await update({ [A]: image });
 }
 
 if ((import.meta as ImportMeta & { main: boolean }).main) {

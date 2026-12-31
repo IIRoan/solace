@@ -9,8 +9,8 @@ import { Readable } from "node:stream";
 import type { IncomingMessage } from "node:http";
 import { affected, stalwartFiles } from "./solace-release-request.mts";
 import {
-  ARTIFACT_ROOT, BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, IMAGES, JOBS, SOURCE, promote, promoteFrontend, readRequests,
-  releaseMigrations, type Build, type Kubernetes, type Workload,
+  APPROVAL_INTERVAL, ARTIFACT_ROOT, BUILDS, DEPLOYMENTS, FRONTEND, GITOPS, IMAGES, JOBS, SOURCE, promote, promoteFrontend,
+  readRequests, releaseApproval, releaseMigrations, type Build, type Kubernetes, type Workload,
 } from "../.zeabur/solace-mail/releases/promote.mts";
 import { reconcileQueue, releaseState, watchEvents, watchResource } from "../.zeabur/solace-mail/releases/watch.mts";
 
@@ -150,7 +150,7 @@ test("only changes in production build inputs request images", () => {
 });
 
 async function reconcile(requests: Record<string, string>, options: {
-  pins?: typeof pins; build?: Build; aHealthy?: boolean; bHealthy?: boolean;
+  pins?: typeof pins; build?: Build; aHealthy?: boolean; bHealthy?: boolean; approve?: ReturnType<typeof releaseApproval>;
 } = {}) {
   const current = options.pins ?? pins;
   const { api, writes } = fixture({
@@ -159,7 +159,7 @@ async function reconcile(requests: Record<string, string>, options: {
     [`${DEPLOYMENTS}stalwart-b`]: workload(current[B], options.bHealthy),
     ...options.build && { [`${BUILDS}stalwart`]: options.build },
   });
-  await promote(api, async () => requests);
+  await promote(api, async () => requests, options.approve ?? (async () => assert.fail("asked for approval")));
   return writes;
 }
 
@@ -176,10 +176,75 @@ test("the controller leaves native backend builds to Zeabur and refuses stale ma
 test("request the exact Stalwart source tag", async () => {
   const current = build("stalwart");
   current.spec.suspend = true;
-  assert.deepEqual(await reconcile({ stalwart: revision }, { build: current }), [[`${BUILDS}stalwart`, {
+  assert.deepEqual(await reconcile({ stalwart: revision }, { build: current, approve: async () => {} }), [[`${BUILDS}stalwart`, {
     metadata: { resourceVersion: "7" },
     spec: { suspend: false, source: { git: { ref: `refs/tags/solace-build-${revision}` } } },
   }]]);
+});
+
+const older = "b".repeat(40);
+
+function github(answers: { tag?: string; tips?: string[]; status?: string } = {}) {
+  const asked: string[] = [];
+  const ask = async (path: string) => {
+    asked.push(path);
+    if (path === `/git/ref/tags/solace-build-${revision}`) return { object: { sha: answers.tag ?? revision } };
+    if (path === "/activity?ref=refs/heads/master&per_page=100") {
+      return (answers.tips ?? [older, revision]).map((after) => ({ ref: "refs/heads/master", after }));
+    }
+    if (path === `/compare/${older}...${revision}?per_page=1&page=2`) return { status: answers.status ?? "ahead" };
+    throw Error("GitHub answered 404");
+  };
+  return { ask, asked };
+}
+
+test("release Stalwart only from a tip of master that is newer than the last build", async () => {
+  for (const [built, answers, refusal] of [
+    [older, {}],
+    [revision, { status: "identical" }],
+    [undefined, {}],
+    [older, { tag: older }, /tag points elsewhere/],
+    [older, { tips: [older] }, /not a recent tip of master/],
+    [older, { status: "behind" }, /older than the last build/],
+    [older, { status: "diverged" }, /older than the last build/],
+    ["c".repeat(40), {}, /GitHub answered 404/],
+  ] as const) {
+    const current = build("stalwart");
+    const waiting = { ...current, spec: { ...current.spec, suspend: true }, status: { ...current.status, latestRevision: built } } as Build;
+    const approve = releaseApproval(github(answers as Parameters<typeof github>[0]).ask);
+    const release = reconcile({ stalwart: revision }, { build: waiting, approve });
+    if (refusal) await assert.rejects(release, refusal);
+    else assert.deepEqual((await release).map(([path]) => path), [`${BUILDS}stalwart`]);
+  }
+});
+
+test("ask GitHub about a refused revision only once per approval interval", async () => {
+  let time = 0;
+  const answers = { tips: [older] };
+  const { ask, asked } = github(answers);
+  const approve = releaseApproval(ask, () => time);
+  await assert.rejects(approve(revision), /not a recent tip/);
+  await assert.rejects(approve(older), /404/);
+  await assert.rejects(approve(revision), /not a recent tip/);
+  const count = asked.length;
+  time = APPROVAL_INTERVAL - 1;
+  await assert.rejects(approve(revision), /next attempt/);
+  assert.equal(asked.length, count);
+  time = APPROVAL_INTERVAL;
+  answers.tips = [revision];
+  await approve(revision);
+  await approve(revision);
+});
+
+test("finish a rollout on both replicas while the next request is refused", async () => {
+  const waiting = build("stalwart");
+  waiting.spec.suspend = true;
+  const approve = async () => { throw Error("refused"); };
+  const updated = image("stalwart");
+  const requests = { stalwart: revision };
+  assert.deepEqual(await reconcile(requests, { build: waiting, approve, pins: { ...pins, [A]: updated } }),
+    [[pinsPath, { metadata: { resourceVersion: "4" }, data: { [B]: updated } }]]);
+  await assert.rejects(reconcile(requests, { build: waiting, approve }), /refused/);
 });
 
 test("advance Stalwart replica A first and wait for its readiness before B", async () => {

@@ -99,6 +99,6 @@ kubectl -n solace-mail scale deployment solace-release-controller --replicas=0
 
 API and notifications use Keel independently; disable their auto-deployment before restoring an earlier image. For Stalwart, restore the failing replica's pin first and verify it before changing its peer.
 
-Verify the website, API health, authentication CORS preflight, JMAP and both MX STARTTLS listeners. Correct the pending source revision before scaling the release-controller Deployment back to one replica, so it cannot immediately redeploy the failed image.
+Verify the website, API health, authentication CORS preflight, JMAP and both MX STARTTLS listeners. Revert the change on `master` and wait until Flux has fetched its release request before scaling the release-controller Deployment back to one replica, so it cannot immediately redeploy the failed image.
 
 The [status page](solace-status/) runs at bunny.net, outside the cluster.
