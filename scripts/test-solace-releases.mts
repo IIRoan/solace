@@ -198,19 +198,28 @@ function github(answers: { tag?: string; tips?: string[]; status?: string } = {}
   return { ask, asked };
 }
 
-test("release Stalwart only from a tip of master that is newer than the last build", async () => {
-  for (const [built, answers, refusal] of [
-    [older, {}],
-    [revision, { status: "identical" }],
-    [undefined, {}],
-    [older, { tag: older }, /tag points elsewhere/],
-    [older, { tips: [older] }, /not a recent tip of master/],
-    [older, { status: "behind" }, /older than the last build/],
-    [older, { status: "diverged" }, /older than the last build/],
-    ["c".repeat(40), {}, /GitHub answered 404/],
+test("release Stalwart only from a tip of master that is newer than the current one", async () => {
+  const tag = (sha: string) => `refs/tags/solace-build-${sha}`;
+  for (const [ref, built, answers, refusal] of [
+    [tag(older), older, {}],
+    [tag(older), revision, {}],
+    ["master", older, {}],
+    ["master", undefined, {}],
+    ["master", revision, { tips: [older] }],
+    [tag(revision), older, { tips: [older] }],
+    [tag(older), older, { tag: older }, /tag points elsewhere/],
+    ["master", revision, { tag: older }, /tag points elsewhere/],
+    [tag(older), older, { tips: [older] }, /not a recent tip of master/],
+    [tag(older), revision, { tips: [older] }, /not a recent tip of master/],
+    ["master", undefined, { tips: [older] }, /not a recent tip of master/],
+    [tag(older), revision, { status: "behind" }, /older than the current revision/],
+    ["master", older, { status: "diverged" }, /older than the current revision/],
+    [tag("c".repeat(40)), older, {}, /GitHub answered 404/],
   ] as const) {
     const current = build("stalwart");
-    const waiting = { ...current, spec: { ...current.spec, suspend: true }, status: { ...current.status, latestRevision: built } } as Build;
+    const waiting = {
+      ...current, spec: { suspend: true, source: { git: { ref } } }, status: { ...current.status, latestRevision: built },
+    } as Build;
     const approve = releaseApproval(github(answers as Parameters<typeof github>[0]).ask);
     const release = reconcile({ stalwart: revision }, { build: waiting, approve });
     if (refusal) await assert.rejects(release, refusal);

@@ -17,6 +17,7 @@ export const ARTIFACT_ROOT = "gitrepository/solace-gitops/solace-release-request
 const ARTIFACT_PATH = new RegExp(`^${ARTIFACT_ROOT}[a-f0-9]{40}\\.tar\\.gz$`);
 const MAX_ARTIFACT_SIZE = 64 * 1024;
 const REVISION = /^[a-f0-9]{40}$/;
+const RELEASE_TAG = /^refs\/tags\/solace-build-([a-f0-9]{40})$/;
 const GITHUB = "https://api.github.com/repos/IIRoan/solace";
 /** Three anonymous requests per attempt stay below the 60 an hour that GitHub allows. */
 export const APPROVAL_INTERVAL = 5 * 60_000;
@@ -160,22 +161,25 @@ async function askGitHub(path: string): Promise<unknown> {
   return await response.json();
 }
 
-/** Lets a Stalwart revision through when it was the tip of `master` and is newer than the last build. */
+/** Lets a Stalwart revision through when it was the tip of `master` and is newer than the current one. */
 export function releaseApproval(ask = askGitHub, now = Date.now) {
   let last: { revision: string; at: number } | undefined;
-  return async (revision: string, built?: string) => {
+  return async (revision: string, current?: string) => {
     if (last?.revision === revision && now() - last.at < APPROVAL_INTERVAL) throw Error("Release approval waits for its next attempt");
     last = { revision, at: now() };
     try {
       const tag = await ask(`/git/ref/tags/solace-build-${revision}`) as { object: { sha: string } };
       if (tag.object.sha !== revision) throw Error("its tag points elsewhere");
-      // A commit inside a merged branch is on `master` too, but only its tips passed the review.
-      const pushes = await ask("/activity?ref=refs/heads/master&per_page=100") as { ref: string; after: string }[];
-      if (!pushes.some(({ ref, after }) => ref === "refs/heads/master" && after === revision)) throw Error("not a recent tip of master");
-      if (built && built !== revision) {
+      // The current revision may be older than the pushes that GitHub lists.
+      if (current !== revision) {
+        // A commit inside a merged branch is on `master` too, but only its tips passed the review.
+        const pushes = await ask("/activity?ref=refs/heads/master&per_page=100") as { ref: string; after: string }[];
+        if (!pushes.some(({ ref, after }) => ref === "refs/heads/master" && after === revision)) throw Error("not a recent tip of master");
+      }
+      if (current && current !== revision) {
         // The second page has the verdict without the list of changed files.
-        const { status } = await ask(`/compare/${built}...${revision}?per_page=1&page=2`) as { status: string };
-        if (status !== "ahead") throw Error("older than the last build");
+        const { status } = await ask(`/compare/${current}...${revision}?per_page=1&page=2`) as { status: string };
+        if (status !== "ahead") throw Error("older than the current revision");
       }
       last = undefined;
     } catch (error) {
@@ -193,7 +197,7 @@ async function candidate(api: Kubernetes, approve: typeof approveRelease, revisi
   const build = await api<Build>(path);
   const ref = `refs/tags/solace-build-${revision}`;
   if (build.spec.suspend || build.spec.source.git.ref !== ref) {
-    await approve(revision, build.status?.latestRevision);
+    await approve(revision, RELEASE_TAG.exec(build.spec.source.git.ref)?.[1] ?? build.status?.latestRevision);
     await api(path, {
       metadata: { resourceVersion: build.metadata.resourceVersion },
       spec: { suspend: false, source: { git: { ref } } },
