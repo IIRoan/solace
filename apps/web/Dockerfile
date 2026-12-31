@@ -8,7 +8,7 @@ COPY xtask xtask
 COPY scripts/licenses/server.sh scripts/licenses/
 RUN sh scripts/licenses/server.sh > /server-tree
 
-FROM docker.io/oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a AS bun
+FROM cgr.dev/lunary.roan.zip/bun:1.5@sha256:402f1d5fb186f5b1e696c430afaae6932c9ea5a22243cb501a2cb3f852237fbd AS bun
 
 FROM cgr.dev/chainguard/node:latest@sha256:d33f3c8d96a230358551e4fe707ea41aad4869cee6d139315e888daa455cda05 AS build
 USER 0
