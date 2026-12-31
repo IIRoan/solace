@@ -272,18 +272,18 @@ test("remember a submitted migration after Job cleanup and still submit the next
   }
 });
 
-test("start no migrations for an unfinished build and tolerate missing Job permissions", async () => {
+test("start no migrations for an unfinished build and report a refused Job", async () => {
   for (const patch of [{ latestRevision: "b".repeat(40) }, { conditions: [] }]) {
     const { api, builds, created, create } = migrationFixture();
     Object.assign(builds.api.status, patch);
     await releaseMigrations(api, create);
     assert.deepEqual(created, []);
   }
-  const denied = migrationFixture(403);
-  await releaseMigrations(denied.api, denied.create);
-  assert.deepEqual(denied.writes, []);
-  const { api, create } = migrationFixture(500);
-  await assert.rejects(releaseMigrations(api, create), /Migration Job request failed/);
+  for (const status of [403, 500]) {
+    const { api, create, writes } = migrationFixture(status);
+    await assert.rejects(releaseMigrations(api, create), /Migration Job request failed/);
+    assert.deepEqual(writes, []);
+  }
 });
 
 test("promote the frontend and record the approved images together", async () => {

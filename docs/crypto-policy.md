@@ -181,7 +181,7 @@ The last one can be approximated today with a short `responseTimeout`, at the co
 
 ### Storage, wrapping and backups
 
-Since 2026-12-25 the CNPG databases use `local-path`, like the mail logs, status history and Sentinel state. Longhorn's encrypted volumes are gone and the VPS disks are not encrypted, so nothing in this layer encrypts that data at rest.
+Since 2026-12-25 the CNPG databases use `local-path`, like the mail logs, status history and Sentinel state. Since 2026-12-30 both Solace servers encrypt their whole data disk with LUKS2 (`aes-xts-plain64`, 512-bit key), set up outside this repository. The passphrase is not stored on the server: it has to be sent at every cold start, after the CPU has proved what was started.
 
 Host cipher/key-wrapping and K3s Secret-at-rest inspection require operator privileges unavailable here. No privilege or host-key trust check was bypassed. Secret references/base64 encoding are not encryption evidence. On 2026-12-04 the cluster had no CloudNativePG backup resources and no Longhorn recurring jobs; backups outside Kubernetes were not inspected. Since 2026-12-18 the repository describes two backup paths to Storj: both databases with 14 days of retention (`.zeabur/solace-mail/backups.yaml`), and Velero, which saves the objects of every namespace. Velero's copies include every Secret except the three keys of the former encrypted volumes, whose other copy belongs outside the cluster ([configuration](../.zeabur/README.md#configuration-and-recovery)). No backup run was checked here. Storj encrypts content with AES-256-GCM under a key derived from the grant ([Storj](https://storj.dev/learn/concepts/access/encryption-and-keys)). No restore with separately kept keys has been recorded here.
 
