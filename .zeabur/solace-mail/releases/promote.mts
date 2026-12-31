@@ -268,10 +268,6 @@ export async function releaseMigrations(api: Kubernetes, create: Create = kubeCr
       },
     },
   });
-  if (status === 403) {
-    console.info("Migration Jobs are not permitted yet; only an API started without a command migrates.");
-    return;
-  }
   if (status !== 201 && status !== 409) throw Error(`Migration Job request failed (${status})`);
   await api(RELEASE_IMAGES, {
     metadata: { resourceVersion: metadata.resourceVersion, annotations: { [MIGRATION_SUBMITTED]: revision } },

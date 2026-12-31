@@ -19,13 +19,6 @@ The [Stalwart plan](../../../.zeabur/solace-mail/stalwart-config/plan.ndjson) se
 
 The [network policy](../../../.zeabur/prerequisites/networking/solace-mail.yaml) permits public IPv4 SMTP from the Stalwart pods. The isolated development stack retains its blackhole route. Only the disposable delivery probe replaces it, inside a private network with synthetic DNS.
 
-### Moving an existing installation off host relays
-
-1. Save the current outbound strategy, gateway revision and network policy. Check that the built-in `mx` route exists. Update the scoped configuration key to match [api-key.json](../../../.zeabur/solace-mail/stalwart-config/api-key.json) using the [operator procedure](../../../.zeabur/prerequisites/README.md#apply-the-stalwart-settings).
-2. Before rolling the gateways, allow the new TCP/25 rule alongside the existing relay rules. Check each worker's public source IP and STARTTLS against a controlled MX. Apply the plan's connection and outbound strategies and reload both replicas. Keep the existing TLS and retry policies.
-3. Check direct MX lookup, delivery and queue depth. A test to `probe@example.invalid` from an authorized mailbox should produce one local delivery report. Check successful delivery separately with a controlled receiving mailbox. Verify the old relay queues are empty before removing relay access and rolling the gateways. Never discard queued mail.
-4. If direct delivery fails, restore the previous network access, gateway listeners and their certificate mounts first. Check relay readiness, restore the saved routing and connection settings, reload both replicas and verify the queue drains. Keep the deployed plan consistent with the restored settings.
-
 ## Verify
 
 On each server, inspect the `solace-edge` pod, `k3s-agent` and the Stalwart replica. Independently verify public SMTP from outside the servers.

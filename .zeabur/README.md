@@ -70,19 +70,15 @@ The API image has three process types: `serve` (the `solace-api` replicas), `job
 
 The controller records the last submitted API revision in the `solace.onl/migration-submitted` annotation on `solace-gitops/solace-release-images`. This survives Job cleanup and controller restarts. It records submission only. The database migration ledger still gates startup. After a terminal failure, fix the cause and deploy a new revision. To retry the same revision, wait for the failed Job to expire, remove that annotation and restart the release controller.
 
-The release controller watches Kubernetes build, source and rollout changes instead of starting a Job every minute. It checks current state on startup, resumes watches with an initial snapshot after disconnections and retries failed release checks. The API server must support WatchList streaming snapshots. Polling timestamps alone do not trigger a release check. GitHub pushes notify Zeabur's native `/hooks/github` receiver; build polling runs hourly as a recovery path. Kubernetes watches handle promotion once images and replicas are ready. Flux retains its normal Git reconciliation intervals.
+The release controller watches Kubernetes build, source and rollout changes. It checks current state on startup, resumes watches with an initial snapshot after disconnections and retries failed release checks. The API server must support WatchList streaming snapshots. Polling timestamps alone do not trigger a release check. GitHub pushes notify Zeabur's native `/hooks/github` receiver; build polling runs hourly as a recovery path. Kubernetes watches handle promotion once images and replicas are ready. Flux retains its normal Git reconciliation intervals.
 
-Provision `solace-mail/solace-build-webhook` with a `secret` key through the operator process and configure a push-only GitHub repository webhook at `https://builds.solace.onl/hooks/github` using the same HMAC secret. The platform already exposes this upstream receiver. Apply the Build trigger changes only after validating the signed webhook; keep secrets outside Git.
-
-When replacing the former `solace-release-controller` CronJob, first suspend it and let its active Job finish, then apply the named `watch` permissions in `prerequisites/production-releases.yaml` before deploying the watcher. Remove the obsolete CronJob patch from the platform's Flux configuration. After the new Deployment is Ready, delete the suspended CronJob explicitly: Flux uses `prune: false` and will retain it otherwise. Keep the old CronJob snapshot and generated code for rollback; scale the watcher Deployment to zero and wait for its pod to terminate before restoring the old schedule.
+Provision `solace-mail/solace-build-webhook` with a `secret` key through the operator process and configure a push-only GitHub repository webhook at `https://builds.solace.onl/hooks/github` using the same HMAC secret. The platform already exposes this upstream receiver. Keep secrets outside Git.
 
 Third-party images are pinned in the manifests. Changes require compatibility checks for entrypoints, security contexts, persistent data and readiness probes. Registry credentials must be available to both cluster pulls and CI. The login at Chainguard renews itself, see [the prerequisites](prerequisites/README.md).
 
 The production Stalwart image has its own Docker healthcheck against data-store readiness, including the PROXY header required by its loopback listener. Kubernetes uses the separately declared readiness probes to control routing. The gateway CI image runs a finite test suite and explicitly disables a periodic Docker healthcheck.
 
-During termination the `database-ca` container uses its existing HAProxy socket to stop the rollout and MX health listeners. Stalwart waits 24 seconds in parallel, allowing six seconds for the hook and 18 for MX failover. The gateway stays up through mail shutdown. Both the old and new server images work with these hooks, so keep the hooks when rolling back an image pin.
-
-If you also need to revert the hooks, first restore the previous Debian image on one replica at a time and verify readiness on both. The old hook requires `/bin/sh` and `curl`, which the minimal runtime omits.
+During termination the `database-ca` container uses its existing HAProxy socket to stop the rollout and MX health listeners. Stalwart waits 24 seconds in parallel, allowing six seconds for the hook and 18 for MX failover. The gateway stays up through mail shutdown. Keep these hooks when rolling back an image pin.
 
 ## Validate changes
 
