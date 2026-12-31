@@ -88,32 +88,17 @@ EXPO_PUBLIC_APP_URL=https://app.example.com
 APP_VARIANT=development
 ```
 
-For local native development, `bun run dev` forces the app through the tunnel
-URL you set in `CLOUDFLARED_PUBLIC_URL` (required) by:
+`bun run dev` starts the Expo dev client against the API and the web app of this computer,
+`http://localhost:4001` and `http://localhost:4000`, whatever `.env` says. That works in a simulator.
 
-- setting `APP_VARIANT=development` and starting the Expo **dev client**
-- exporting `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_APP_URL`, and (unless you set it)
-  `PASSKEY_ORIGIN` to the Cloudflare URL for the Expo process
-
-```env
-CLOUDFLARED_PUBLIC_URL=https://tunnel.example.com
-```
-
-It does not start the tunnel. Run `bun run cloudflared` from the repository root,
-which runs `cloudflared tunnel run solace` with `~/.cloudflared/config.yml`;
-override those in the root `.env` or your shell:
-
-```env
-CLOUDFLARED_TUNNEL_NAME=solace
-# CLOUDFLARED_CONFIG=/absolute/path/to/config.yml
-# CLOUDFLARED_TUNNEL_TOKEN=your-cloudflare-tunnel-token
-```
-
-If you need Expo without the tunnel wrapper, use:
+A phone cannot reach `localhost`. Put the computer's address in your network into `.env.local`,
+such as `http://192.168.1.20:4001` and `http://192.168.1.20:4000`, and start with:
 
 ```bash
 bun run dev:expo
 ```
+
+Passkeys need HTTPS or `localhost`, so they do not work with such an address.
 
 ## Expo.dev setup
 
