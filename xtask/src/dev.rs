@@ -14,7 +14,7 @@ const API_PORT: u16 = 4001;
 const WORKER_PORT: u16 = 4002;
 /// The web dev server (`bun run dev:web`); the API suite's frontend URL uses another port.
 const WEB_URL: &str = "http://localhost:4000";
-/// Local values that differ, such as a tunnel's URLs; gitignored.
+/// Local values that differ; gitignored.
 const OVERRIDES: &str = "apps/backend/.env";
 const DEMO_HANDLE: &str = "demo";
 /// What the demo account signs in with; it only ever exists in the local dev database.

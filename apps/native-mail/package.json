@@ -5,7 +5,7 @@
   "main": "index.ts",
   "scripts": {
     "eas-build-pre-install": "bun --no-env-file ../../packages/native-core/expo-config.ts --check-environment",
-    "dev": "bun run ./scripts/dev.ts",
+    "dev": "EXPO_PUBLIC_API_URL=http://localhost:4001 EXPO_PUBLIC_APP_URL=http://localhost:4000 bun run dev:expo",
     "dev:expo": "APP_VARIANT=development expo start --dev-client",
     "build:dev:ios": "eas build --platform ios --profile development",
     "build:dev:android": "eas build --platform android --profile development",
