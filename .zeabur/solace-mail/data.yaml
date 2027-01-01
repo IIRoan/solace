@@ -57,7 +57,7 @@ spec:
                 secretKeyRef:
                   key: REDIS_PASSWORD
                   name: mail-object-auth
-          image: docker.io/library/redis@sha256:896f241f438ab6a210cfb24f573b84bea721a4cbe67f1b4fd07eb638b3b02a7b
+          image: cgr.dev/chainguard/redis:latest@sha256:9ee764e288fb4b068f94ba5080431df11bd3e361c76ce7a570d6d15db553b6a7
           imagePullPolicy: IfNotPresent
           name: mail-redis
           readinessProbe:
@@ -116,10 +116,9 @@ spec:
       volumes:
         - name: redis-runtime
           emptyDir: {}
+  # A new version waits for the next restart of its server. Together, both would lose what Redis keeps in memory.
   updateStrategy:
-    rollingUpdate:
-      partition: 0
-    type: RollingUpdate
+    type: OnDelete
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -180,7 +179,7 @@ spec:
                 secretKeyRef:
                   key: REDIS_PASSWORD
                   name: mail-object-auth
-          image: docker.io/library/redis@sha256:896f241f438ab6a210cfb24f573b84bea721a4cbe67f1b4fd07eb638b3b02a7b
+          image: cgr.dev/chainguard/redis:latest@sha256:9ee764e288fb4b068f94ba5080431df11bd3e361c76ce7a570d6d15db553b6a7
           imagePullPolicy: IfNotPresent
           name: mail-redis-replica
           readinessProbe:
@@ -239,10 +238,9 @@ spec:
       volumes:
         - name: redis-runtime
           emptyDir: {}
+  # A new version waits for the next restart of its server. Together, both would lose what Redis keeps in memory.
   updateStrategy:
-    rollingUpdate:
-      partition: 0
-    type: RollingUpdate
+    type: OnDelete
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -305,7 +303,7 @@ spec:
                 secretKeyRef:
                   key: REDIS_PASSWORD
                   name: mail-object-auth
-          image: docker.io/library/redis@sha256:896f241f438ab6a210cfb24f573b84bea721a4cbe67f1b4fd07eb638b3b02a7b
+          image: cgr.dev/chainguard/redis:latest@sha256:9ee764e288fb4b068f94ba5080431df11bd3e361c76ce7a570d6d15db553b6a7
           imagePullPolicy: IfNotPresent
           name: sentinel
           ports:
@@ -449,7 +447,7 @@ spec:
                 secretKeyRef:
                   key: REDIS_PASSWORD
                   name: mail-object-auth
-          image: docker.io/library/redis@sha256:896f241f438ab6a210cfb24f573b84bea721a4cbe67f1b4fd07eb638b3b02a7b
+          image: cgr.dev/chainguard/redis:latest@sha256:9ee764e288fb4b068f94ba5080431df11bd3e361c76ce7a570d6d15db553b6a7
           imagePullPolicy: IfNotPresent
           name: sentinel
           ports:
@@ -593,7 +591,7 @@ spec:
                 secretKeyRef:
                   key: REDIS_PASSWORD
                   name: mail-object-auth
-          image: docker.io/library/redis@sha256:896f241f438ab6a210cfb24f573b84bea721a4cbe67f1b4fd07eb638b3b02a7b
+          image: cgr.dev/chainguard/redis:latest@sha256:9ee764e288fb4b068f94ba5080431df11bd3e361c76ce7a570d6d15db553b6a7
           imagePullPolicy: IfNotPresent
           name: sentinel
           ports:

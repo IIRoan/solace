@@ -509,7 +509,7 @@ spec:
               command:
                 - /bin/sh
                 - -ec
-              image: docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+              image: cgr.dev/chainguard/busybox:latest@sha256:1e7c01172794370ae5d61743c6c2c33c3a104a87f32a3bec36b8b5d50cbb1660
               imagePullPolicy: IfNotPresent
               name: retention
               resources:
@@ -590,7 +590,7 @@ spec:
               command:
                 - /bin/sh
                 - -ec
-              image: docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+              image: cgr.dev/chainguard/busybox:latest@sha256:1e7c01172794370ae5d61743c6c2c33c3a104a87f32a3bec36b8b5d50cbb1660
               imagePullPolicy: IfNotPresent
               name: retention
               resources:
