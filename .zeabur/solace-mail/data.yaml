@@ -116,7 +116,7 @@ spec:
       volumes:
         - name: redis-runtime
           emptyDir: {}
-  # A new version waits for the next restart of its server. Together, both would lose what Redis keeps in memory.
+  # Restarting both together would lose what Redis keeps in memory; apps/stalwart/README.md has the order.
   updateStrategy:
     type: OnDelete
 ---
@@ -238,7 +238,7 @@ spec:
       volumes:
         - name: redis-runtime
           emptyDir: {}
-  # A new version waits for the next restart of its server. Together, both would lose what Redis keeps in memory.
+  # Restarting both together would lose what Redis keeps in memory; apps/stalwart/README.md has the order.
   updateStrategy:
     type: OnDelete
 ---
