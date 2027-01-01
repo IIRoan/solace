@@ -1,0 +1,126 @@
+/// Discovery of Riftbound events, shared by every user for ten minutes per store and tournament.
+namespace solace.riftbound
+
+const REMEMBERED: i64 = 600
+const OVERALL_MS: i64 = 60_000
+/// Ten pages of 100 bound one store's crawl; Riot returns them earliest first.
+const PAGES: u64 = 10
+
+pub layer Live: Riftbound
+    needs { sql.Db, solace.Settings, std.sys.Clock, solace.Memory, solace.fetch.Outside, native.Native, std.tasks.Tasks, std.Log } {
+    fn resolve_store(user: solace.web.User, body: ResolveRiftboundStoreRequest) -> RiftboundStore fails { solace.AppError, sql.Error } {
+        if !is_id(body.event_id) { fail solace.AppError.validation("Use a valid Riftbound event link.") }
+        solace.web.limit("riftbound", user.id, 12)?
+        let event = tournament(body.event_id)? ?? { fail solace.AppError.not_found("Riftbound event not found.") }
+        organizer(solace.text_at(event, "/organizerId") ?? "")?.and_then({ move store => store_of(store) }) ?? { fail solace.AppError.not_found("Riftbound store not found.") }
+    }
+
+    fn events(user: solace.web.User, body: RiftboundEventsRequest) -> Vec<RiftboundPublicEvent> fails { solace.AppError, sql.Error } {
+        for id in body.store_ids { if !is_uuid(id) { fail solace.AppError.validation("Use resolved Riftbound store IDs.") } }
+        solace.web.limit("riftbound-events", user.id, 3)?
+        try { with_timeout(std.time.millis(OVERALL_MS)) { load_events(body.store_ids, body.include_registrations)? } } catch {
+            std.tasks.Timeout => fail unavailable("timeout"),
+            solace.AppError { status, error, code, message, .. } => fail solace.AppError { status, error, code, message },
+        }
+    }
+}
+
+/// A failing store or roster is skipped; only a sync left with nothing fails.
+pub fn load_events(store_ids: Vec<str>, include_registrations: bool) -> Vec<RiftboundPublicEvent>
+    needs { solace.fetch.Outside, solace.Memory, std.sys.Clock, native.Native, std.tasks.Tasks, std.Log } fails { solace.AppError } {
+    // The first store wins when two stores list the same event.
+    let stores = store_ids.clone()
+    stores.sort()
+    stores.dedup()
+    let failed = false
+    let found: Vec<RiftboundPublicEvent> = []
+    for events in four_at_a_time(stores, { id => (try store_events(id)).ok() }) {
+        if events is .Some(listed) { found.append_cloned(listed) } else { failed = true }
+    }
+    let output = prioritize(found, solace.now())
+    if include_registrations {
+        let rostered: Vec<RiftboundPublicEvent> = []
+        for answer in four_at_a_time(output, { event => (try with_roster(event)).ok() }) {
+            if answer is .Some(read) { if read is .Some(event) { rostered.push(event.clone()) } } else { failed = true }
+        }
+        output = rostered
+    }
+    if failed && output.is_empty() { fail unavailable("partial") }
+    output
+}
+
+/// Upstream lookups over every item, at most four running at once, answered in the items' order.
+priv fn four_at_a_time<T, U>(items: Vec<T>, lookup: |T| -> U from {}) -> Vec<U> needs { std.tasks.Tasks } {
+    let out: Vec<U> = []
+    for i in 0..(items.len() + 3) / 4 { out.append_move(std.tasks.par_map(items[i * 4..std.num.min(i * 4 + 4, items.len())], lookup)) }
+    out
+}
+
+/// What was last remembered under `key`, when it still reads as a `T`.
+priv fn recalled<T: contract.Dto>(key: str) -> Option<T> needs { solace.Memory } {
+    let text = solace.Memory.recall(key) ?? { return .None }
+    let value = std.json.Value.parse(text) ?? { return .None }
+    (try contract.validate<T>(.Some(value))).ok()
+}
+
+/// One store's events from 30 days ago on, earliest first; a store Riot no longer lists has none.
+priv fn store_events(store_id: str) -> Vec<RiftboundPublicEvent>
+    needs { solace.fetch.Outside, solace.Memory, std.sys.Clock, std.Log } fails { solace.AppError } {
+    let key = "riftbound-store:$store_id"
+    if recalled<Vec<RiftboundPublicEvent>>(key) is .Some(events) { return events }
+    let events: Vec<RiftboundPublicEvent> = []
+    if organizer(store_id)?.and_then({ move store => coordinates(store) }) is .Some(at) {
+        let after: Option<str> = .None
+        for _ in 0..PAGES {
+            let data = query(SEARCH, search_near(at, solace.now().plus_days(-30), after))?
+            if !(solace.pointer(data, "/competeTournamentSearch/edges") is .Some(.List { .. })) { fail unavailable("search") }
+            for edge in solace.list_at(data, "/competeTournamentSearch/edges") {
+                if solace.text_at(edge, "/node/organizer/id") != .Some(store_id.clone()) { continue }
+                let .Some(record) = solace.pointer(edge, "/node/tournament") else { continue }
+                events.push(event_of(record, store_id) ?? continue)
+            }
+            let more = solace.pointer(data, "/competeTournamentSearch/pageInfo/hasNextPage") is .Some(.Bool { value: true })
+            let next = solace.text_at(data, "/competeTournamentSearch/pageInfo/endCursor")
+            if !more || next is .None || next == after { break }
+            after = next
+        }
+    }
+    solace.Memory.remember(key, contract.encode(events), REMEMBERED)
+    events
+}
+
+/// The search for tournaments within a kilometre of a store.
+priv fn search_near(at: (f64, f64), start: solace.Instant, after: Option<str>) -> std.json.Value {
+    let coords = std.json.object()
+    coords.push("latitude", std.json.Value.from_f64(at.0))
+    coords.push("longitude", std.json.Value.from_f64(at.1))
+    let rb = std.json.object()
+    rb.push("coords", coords.finish())
+    rb.push("distanceMeters", std.json.Value.from_i64(1000))
+    rb.push("startDate", .Str { value: start.iso() })
+    let filter = std.json.object()
+    filter.push("rb", rb.finish())
+    let out = std.json.object()
+    out.push("sport", .Str { value: "rb" })
+    out.push("first", std.json.Value.from_i64(100))
+    out.push("after", if after is .Some(cursor) { .Str { value: cursor.clone() } } else { .Null })
+    out.push("filter", filter.finish())
+    out.finish()
+}
+
+/// The event with its registered players' hashes, or none when its roster cannot be read.
+priv fn with_roster(event: RiftboundPublicEvent) -> Option<RiftboundPublicEvent>
+    needs { solace.fetch.Outside, solace.Memory, native.Native, std.Log } fails { solace.AppError } {
+    let key = "riftbound-roster:${event.id}"
+    let hashes = recalled<Vec<str>>(key)
+    if hashes is .None {
+        let found = tournament(event.id)? ?? { return .None }
+        if solace.text_at(found, "/organizerId") != .Some(event.store_id.clone()) { return .None }
+        let read = registered_hashes(found) ?? { return .None }
+        solace.Memory.remember(key, contract.encode(read), REMEMBERED)
+        hashes = .Some(read)
+    }
+    let complete = event.clone()
+    complete.registered_riot_id_hashes = hashes ?? []
+    .Some(complete)
+}

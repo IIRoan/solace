@@ -1,0 +1,117 @@
+/// Settings rules: working hours and days, the default calendar, and sealed preferences replacing their plaintext columns.
+namespace solace.settings
+
+/// Everything but `defaultReminder`, which is not part of the public settings.
+const COLUMNS: str = """
+    id, user_id, theme, "defaultView" AS default_view, "weekStartDay" AS week_start_day, timezone, "timeFormat" AS time_format,
+    "workingHoursStart" AS working_hours_start, "workingHoursEnd" AS working_hours_end, "workingDays" AS working_days,
+    "emailNotifications" AS email_notifications, push_notifications, "browserNotifications" AS browser_notifications,
+    "reminderSound" AS reminder_sound, "defaultEventDuration" AS default_event_duration, default_calendar_id, "compactView" AS compact_view,
+    "showWeekNumbers" AS show_week_numbers, "showDeclinedEvents" AS show_declined_events, encrypted_preferences, created_at, updated_at
+    """
+
+/// The app-only columns the sealed preferences replace; the server never reads them.
+const SEALED_DEFAULTS: str = """
+    theme = DEFAULT, "defaultView" = DEFAULT, "weekStartDay" = DEFAULT, "workingHoursStart" = DEFAULT, "workingHoursEnd" = DEFAULT,
+    "workingDays" = DEFAULT, "browserNotifications" = DEFAULT, "reminderSound" = DEFAULT, "defaultEventDuration" = DEFAULT,
+    "compactView" = DEFAULT, "showWeekNumbers" = DEFAULT, "showDeclinedEvents" = DEFAULT
+    """
+
+/// The stored settings, created from the database defaults at first use. One statement, so a reset beside it cannot remove the row in between; a transaction keeps the row locked.
+pub fn ensured(user: str) -> UserSettings needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let at = solace.now()
+    sql"""
+        INSERT INTO user_settings (id, user_id, created_at, updated_at) VALUES (${solace.cuid()}, $user, $at, $at)
+        ON CONFLICT (user_id) DO UPDATE SET user_id = excluded.user_id RETURNING ${sql.frag(COLUMNS)}
+        """.returning_one<UserSettings>()?
+}
+
+/// Why `days` is not a JSON array of weekday numbers.
+priv fn working_days_problem(days: str) -> Option<str> {
+    let parsed = std.json.Value.parse(days) ?? { return .Some("Invalid working days format - must be valid JSON array") }
+    let refused: Option<str> = .Some("Working days must be a JSON array of numbers 0-6")
+    let .List { items } = parsed else { return refused }
+    for i in 0..items.len() {
+        let day = items.get(i).as_f64() ?? { return refused }
+        if !(day >= 0.0 && day <= 6.0) { return refused }
+    }
+    .None
+}
+
+@derive(sql.Row)
+struct DefaultCalendar { kind: str, is_staging: bool }
+
+priv fn check_default_calendar(user: str, id: str) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let found = sql"""
+        SELECT kind, (NOT is_sync_only AND NOT is_visible AND name = ${solace.STAGING_CALENDAR}) AS is_staging FROM calendar WHERE id = $id AND user_id = $user
+        """.query_opt<DefaultCalendar>()?
+    let .Some(calendar) = found else { fail solace.AppError.field("Invalid default calendar or calendar does not belong to user", "defaultCalendarId") }
+    if calendar.kind != "owned" || calendar.is_staging {
+        fail solace.AppError.field("The default calendar must be one of your editable calendars.", "defaultCalendarId")
+    }
+}
+
+/// Only the given fields change.
+priv fn changes(r: UpdateSettingsRequest) -> sql.Query {
+    let (sets_calendar, calendar): (bool, Option<str>) = if r.default_calendar_id is .Some(id) { (true, id.value.clone()) } else { (false, .None) }
+    let preferences = if r.encrypted_preferences is .Some(sealed) {
+        sql"encrypted_preferences = $sealed, ${sql.frag(SEALED_DEFAULTS)}"
+    } else {
+        sql"""
+            theme = COALESCE(${r.theme}, theme), "defaultView" = COALESCE(${r.default_view}, "defaultView"),
+            "weekStartDay" = COALESCE(${r.week_start_day}, "weekStartDay"), "workingHoursStart" = COALESCE(${r.working_hours_start}, "workingHoursStart"),
+            "workingHoursEnd" = COALESCE(${r.working_hours_end}, "workingHoursEnd"), "workingDays" = COALESCE(${r.working_days}, "workingDays"),
+            "browserNotifications" = COALESCE(${r.browser_notifications}, "browserNotifications"),
+            "reminderSound" = COALESCE(${r.reminder_sound}, "reminderSound"),
+            "defaultEventDuration" = COALESCE(${r.default_event_duration}, "defaultEventDuration"),
+            "compactView" = COALESCE(${r.compact_view}, "compactView"), "showWeekNumbers" = COALESCE(${r.show_week_numbers}, "showWeekNumbers"),
+            "showDeclinedEvents" = COALESCE(${r.show_declined_events}, "showDeclinedEvents")
+            """
+    }
+    sql"""
+        timezone = COALESCE(${r.timezone}, timezone), "timeFormat" = COALESCE(${r.time_format}, "timeFormat"),
+        "emailNotifications" = COALESCE(${r.email_notifications}, "emailNotifications"),
+        push_notifications = COALESCE(${r.push_notifications}, push_notifications),
+        default_calendar_id = CASE WHEN $sets_calendar::bool THEN $calendar::text ELSE default_calendar_id END, $preferences
+        """
+}
+
+pub layer Live: Settings needs { sql.Db, std.sys.Clock, std.sys.Random } {
+    fn get_settings(user: solace.web.User) -> UserSettings fails { sql.Error } {
+        let stored = sql"SELECT ${sql.frag(COLUMNS)} FROM user_settings WHERE user_id = ${user.id}"
+        match move stored.query_opt<UserSettings>()? {
+            .Some(settings) => settings,
+            .None => ensured(user.id)?,
+        }
+    }
+
+    fn update_settings(user: solace.web.User, body: UpdateSettingsRequest) -> UserSettings fails { solace.AppError, sql.Error } {
+        if body.working_hours_start is .Some(start) {
+            if start >= (body.working_hours_end ?? start + 1) {
+                fail solace.AppError.field("Working hours start must be before working hours end", "workingHoursStart")
+            }
+        }
+        if body.working_days is .Some(days) {
+            if !days.is_empty() { if working_days_problem(days) is .Some(problem) { fail solace.AppError.field(problem, "workingDays") } }
+        }
+        if body.default_calendar_id is .Some(given) {
+            let id = given.value ?? ""
+            if !id.is_empty() { check_default_calendar(user.id, id)? }
+        }
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                // The row lock makes compare-and-replace atomic, so two devices never both merge onto the same preferences.
+                let stored = ensured(user.id)?
+                if body.expected_encrypted_preferences is .Some(expected) {
+                    if stored.encrypted_preferences.value != expected.value { fail solace.AppError.conflict("Your settings changed on another device. Try again.") }
+                }
+                sql"UPDATE user_settings SET ${changes(body)}, updated_at = ${solace.now()} WHERE user_id = ${user.id} RETURNING ${sql.frag(COLUMNS)}".returning_one<UserSettings>()?
+            }
+        })?
+    }
+
+    fn reset_settings(user: solace.web.User) -> solace.schemas.SuccessMessage fails { sql.Error } {
+        let _ = sql"DELETE FROM user_settings WHERE user_id = ${user.id}".exec()?
+        solace.schemas.SuccessMessage { success: true, message: "User settings reset to defaults" }
+    }
+}

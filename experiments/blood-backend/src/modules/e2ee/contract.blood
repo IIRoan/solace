@@ -1,0 +1,351 @@
+/// `/api/e2ee`: client-owned wrapping keys, the password envelope and raw records for re-encryption.
+namespace solace.e2ee
+
+/// What the caller's account still stores in an older form, which the client re-seals in the background after unlock.
+@derive(contract.Dto)
+pub struct EncryptionUpgrades {
+    /// Sealed events whose colour or category still sits in a readable column.
+    @contract.Dto(alias: "EventId") pub events_with_readable_attributes: Vec<str>,
+    /// Events whose pending reminders lack a sealed title or lead.
+    @contract.Dto(alias: "EventId") pub events_with_unsealed_reminders: Vec<str>,
+    /// Sealed events whose content is not yet bound to their row id.
+    @contract.Dto(alias: "EventId") pub events_with_unbound_content: Vec<str>,
+    /// Sealed events still using a retired account key after the account migrated; independent of row binding.
+    @contract.Dto(alias: "EventId") pub events_with_retired_account_key: Vec<str>,
+    /// Trash entries whose events are not yet bound; a restore lists them above, and none may remain before the account is marked bound.
+    pub trash_with_unbound_content: i64,
+    /// Invitation copies the server still stores readable.
+    pub readable_invitations: i64,
+    /// Whether the app preferences are still stored readable.
+    pub unsealed_settings: bool,
+    /// Feeds whose name is still stored readable.
+    @contract.Dto(alias: "SubscriptionId") pub subscriptions_with_readable_names: Vec<str>,
+    /// Feeds whose URL is still stored readable.
+    @contract.Dto(alias: "SubscriptionId") pub subscriptions_with_readable_urls: Vec<str>,
+}
+
+/// Mutable account ciphertext supported by the historical-content compare-and-replace endpoint.
+@derive(contract.Dto, Copy, Eq)
+@contract.Dto(case: "camel")
+pub enum RetainedContentKind {
+    CalendarName, CategoryName, AppSettings, MailSettings, RecentContacts, SubscriptionUrl,
+    TrashEvent, ReminderTitle, ReminderLead, TrashReminderTitle, TrashReminderLead,
+}
+
+/// Counts describe public envelope metadata, not proof that the ciphertext opens.
+@derive(contract.Dto, sql.Row)
+pub struct RetainedContentCount {
+    pub kind: str,
+    pub total: i64,
+    pub generation_one: i64,
+    pub unclassified: i64,
+}
+
+@derive(contract.Dto)
+pub struct RetainedContent {
+    pub kind: RetainedContentKind,
+    pub id: str,
+    pub encrypted_content: str,
+    /// The stored AAD format, which resealing preserves independently of the payload key generation.
+    pub encryption_key_version: i32,
+    /// Original event identity for authenticated event/reminder AAD; never a new row identity.
+    pub event_id: Option<str>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RetainedContentCursor { pub kind: RetainedContentKind, pub id: str }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RetainedContentQuery {
+    pub after_kind: Option<RetainedContentKind>,
+    @contract.Dto(rule: solace.e2ee.short_text) pub after_id: Option<str>,
+}
+
+/// A bounded resumable batch and owner-only aggregate inventory; unmeasured domains prevent retirement claims.
+@derive(contract.Dto)
+pub struct RetainedContentInventory {
+    pub account_key_version: i32,
+    pub counts: Vec<RetainedContentCount>,
+    pub batch: Vec<RetainedContent>,
+    /// More candidates follow the last returned row. This is pagination, never retirement proof.
+    pub next_cursor: contract.Nullable<RetainedContentCursor>,
+    pub unmeasured: Vec<str>,
+}
+
+@derive(contract.Dto, Copy)
+pub enum RetainedContentAlgorithm { @contract.Dto(name: "AES-GCM") AesGcm }
+
+/// Public ciphertext metadata, validated with the request; decrypted JSON remains opaque to the server.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RetainedContentEnvelope {
+    @contract.Dto(rule: solace.e2ee.second_version, schema: "\"minimum\":2,\"maximum\":2") pub version: i32,
+    pub algorithm: RetainedContentAlgorithm,
+    @contract.Dto(rule: solace.e2ee.sealed_text) pub iv: str,
+    @contract.Dto(rule: solace.e2ee.sealed_text) pub ciphertext: str,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ResealRetainedContentRequest {
+    pub kind: RetainedContentKind,
+    @contract.Dto(rule: solace.e2ee.short_text) pub id: str,
+    @contract.Dto(rule: solace.e2ee.sealed_text) pub expected_encrypted_content: str,
+    @contract.Dto(rule: solace.e2ee.stored_version) pub encryption_key_version: i32,
+    @contract.Dto(rule: solace.e2ee.replacement) pub encrypted_content: RetainedContentReplacement,
+}
+
+/// Reminder wires have no public key generation; only an unlocked client can authenticate their root.
+@derive(contract.Dto)
+pub enum RetainedContentReplacement { Envelope { value: RetainedContentEnvelope }, Notification { value: str } }
+
+@derive(contract.Dto)
+pub struct E2eeBootstrap {
+    /// Always true; shipped native binaries reject a bootstrap without it.
+    pub enabled: bool,
+    pub algorithms: E2eeAlgorithms,
+    pub devices: Vec<EncryptionDevice>,
+    pub password_envelope: contract.Nullable<PasswordEnvelope>,
+    pub recovery_kit_required: Option<bool>,
+    pub calendars: Vec<EncryptionCalendar>,
+}
+
+@derive(contract.Dto)
+pub struct E2eeAlgorithms { pub content: str, pub blind_index: str, pub wrapping: str, pub password_wrapping: str }
+
+/// Current device rows contain local wrapping markers and empty wrapped-key fields.
+@derive(contract.Dto, sql.Row)
+pub struct EncryptionDevice {
+    pub id: str,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    /// Client-chosen device identifier.
+    pub device_id: str,
+    pub device_label: contract.Nullable<str>,
+    pub public_key: str,
+    pub public_key_algorithm: str,
+    /// Empty when the device keeps its wrapped keys only on itself.
+    pub wrapped_account_key: str,
+    /// Empty when the device keeps its wrapped keys only on itself.
+    pub wrapped_search_key: str,
+    pub wrap_algorithm: str,
+    pub key_version: i32,
+    pub last_seen_at: solace.Instant,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto, sql.Row)
+pub struct PasswordEnvelope {
+    pub id: str,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    pub kdf_algorithm: str,
+    pub kdf_salt: str,
+    /// PBKDF2 iterations, or Argon2id passes.
+    pub kdf_iterations: i32,
+    /// Argon2id memory in KiB; null for PBKDF2.
+    @contract.Dto(name: "kdfMemoryKiB") pub kdf_memory_kib: contract.Nullable<i32>,
+    /// Argon2id lanes; null for PBKDF2.
+    pub kdf_parallelism: contract.Nullable<i32>,
+    pub wrapped_account_key: str,
+    pub wrapped_search_key: str,
+    pub wrap_algorithm: str,
+    pub key_version: i32,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto, sql.Row)
+pub struct EncryptionCalendar {
+    @contract.Dto(alias: "CalendarId") pub id: str,
+    pub name: str,
+    pub encrypted_name: contract.Nullable<str>,
+    /// Parsed from the stored JSON; unreadable values become an empty list.
+    pub blind_index_tokens: BlindIndexTokens,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub color: str,
+    pub kind: str,
+    pub is_default: bool,
+    pub is_visible: bool,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto, sql.Row)
+pub struct EncryptionCategory {
+    @contract.Dto(alias: "CategoryId") pub id: str,
+    pub name: str,
+    pub encrypted_name: contract.Nullable<str>,
+    pub blind_index_tokens: BlindIndexTokens,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub color: str,
+    pub is_active: bool,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto, sql.Row)
+pub struct EncryptionEvent {
+    @contract.Dto(alias: "EventId") pub id: str,
+    pub title: str,
+    pub description: contract.Nullable<str>,
+    pub encrypted_content: contract.Nullable<str>,
+    pub blind_index_tokens: BlindIndexTokens,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub start: solace.Instant,
+    pub end: solace.Instant,
+    pub timezone: contract.Nullable<str>,
+    pub all_day: bool,
+    pub location: contract.Nullable<str>,
+    pub color: contract.Nullable<str>,
+    @contract.Dto(alias: "CalendarId") pub calendar_id: str,
+    @contract.Dto(alias: "CategoryId") pub category_id: contract.Nullable<str>,
+    pub reminder: contract.Nullable<i32>,
+    pub recurrence: contract.Nullable<str>,
+    @contract.Dto(alias: "EventId") pub parent_event_id: contract.Nullable<str>,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+/// Raw owned calendars, active categories and unsynced events, so a client can re-wrap them on password reset.
+@derive(contract.Dto)
+pub struct ResetSnapshot {
+    pub calendars: Vec<EncryptionCalendar>,
+    pub categories: Vec<EncryptionCategory>,
+    pub events: Vec<EncryptionEvent>,
+}
+
+/// Up to 128 characters of an id.
+priv fn short_text() -> contract.Rule { contract.text().at_least(1).at_most(128) }
+priv fn label_text() -> contract.Rule { contract.text().at_most(120) }
+priv fn algorithm_text() -> contract.Rule { contract.text().at_most(64) }
+priv fn some_text() -> contract.Rule { contract.text().at_least(1) }
+priv fn auth_key_text() -> contract.Rule { contract.text().at_least(1).at_most(64) }
+priv fn salt_text() -> contract.Rule { contract.text().at_least(1).at_most(512) }
+/// A wrapped or public key.
+priv fn key_text() -> contract.Rule { contract.text().at_least(1).at_most(32768) }
+priv fn sealed_text() -> contract.Rule { contract.text().at_least(1).at_most(65536) }
+priv fn account_version() -> contract.Rule { contract.integer().gte(1.0).lte(2.0) }
+priv fn second_version() -> contract.Rule { contract.integer().gte(2.0).lte(2.0) }
+priv fn stored_version() -> contract.Rule { contract.integer().gte(1.0).lte(1000.0) }
+priv fn replacement() -> contract.Rule { RetainedContentEnvelope.rule().or(sealed_text()) }
+priv fn iterations() -> contract.Rule { contract.integer().gte(1.0).lte(5_000_000.0) }
+priv fn memory() -> contract.Rule { contract.integer().gte(65536.0).lte(131072.0) }
+priv fn lanes() -> contract.Rule { contract.integer().gte(1.0).lte(4.0) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RegisterDeviceRequest {
+    @contract.Dto(rule: solace.e2ee.short_text) pub device_id: str,
+    @contract.Dto(rule: solace.e2ee.label_text) pub device_label: Option<str>,
+    @contract.Dto(rule: solace.e2ee.key_text) pub public_key: str,
+    @contract.Dto(rule: solace.e2ee.algorithm_text) pub public_key_algorithm: Option<str>,
+    @contract.Dto(rule: solace.e2ee.algorithm_text) pub wrap_algorithm: Option<str>,
+    @contract.Dto(rule: solace.e2ee.account_version) pub key_version: Option<i32>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct PasswordEnvelopeRequest {
+    @contract.Dto(rule: solace.e2ee.some_text) pub expected_kdf_salt: Option<str>,
+    @contract.Dto(rule: solace.e2ee.some_text) pub expected_wrapped_account_key: Option<str>,
+    pub create_only: Option<bool>,
+    /// The current derived ak1 auth key for initial enrollment; never persisted or returned.
+    @contract.Dto(rule: solace.e2ee.auth_key_text) pub enrollment_auth_key: Option<str>,
+    @contract.Dto(rule: solace.e2ee.algorithm_text) pub kdf_algorithm: Option<str>,
+    @contract.Dto(rule: solace.e2ee.salt_text) pub kdf_salt: str,
+    @contract.Dto(rule: solace.e2ee.iterations) pub kdf_iterations: Option<i32>,
+    /// Required for Argon2id, absent for PBKDF2.
+    @contract.Dto(rule: solace.e2ee.memory, name: "kdfMemoryKiB") pub kdf_memory_kib: Option<i32>,
+    /// Required for Argon2id, absent for PBKDF2.
+    @contract.Dto(rule: solace.e2ee.lanes) pub kdf_parallelism: Option<i32>,
+    @contract.Dto(rule: solace.e2ee.key_text) pub wrapped_account_key: str,
+    @contract.Dto(rule: solace.e2ee.key_text) pub wrapped_search_key: str,
+    @contract.Dto(rule: solace.e2ee.algorithm_text) pub wrap_algorithm: Option<str>,
+    @contract.Dto(rule: solace.e2ee.account_version) pub key_version: Option<i32>,
+}
+
+/// Whether the caller has a recovery kit; the key itself is never stored or returned.
+@derive(contract.Dto, Copy)
+pub struct RecoveryKitStatus { pub exists: bool, pub requires_renewal: Option<bool>, pub created_at: Option<solace.Instant> }
+
+priv fn password_text() -> contract.Rule { contract.text().at_least(1).at_most(128) }
+
+/// A new recovery kit: the account keys wrapped under the recovery key, and the key that proves it.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RecoveryKitRequest {
+    /// The auth key the client derived from the current password.
+    @contract.Dto(rule: solace.e2ee.password_text) pub current_password: str,
+    /// `rk2:` and the base64url HKDF output of the recovery key.
+    @contract.Dto(rule: solace.e2ee.auth_key_text) pub recovery_auth_key: str,
+    @contract.Dto(rule: solace.e2ee.key_text) pub wrapped_account_key: str,
+    @contract.Dto(rule: solace.e2ee.key_text) pub wrapped_search_key: str,
+    @contract.Dto(rule: solace.e2ee.account_version) pub key_version: Option<i32>,
+}
+
+@derive(contract.Dto)
+pub struct DevicePath { pub device_id: str }
+
+/// Blind-index tokens are stored as a JSON array; anything unreadable is an empty list.
+pub struct BlindIndexTokens { pub list: Vec<str> }
+
+impl sql.FromVal for BlindIndexTokens {
+    fn from_val(v: sql.Val) -> BlindIndexTokens fails { sql.Error } {
+        let list: Vec<str> = []
+        if v is .Text(text) {
+            let stored: std.json.Value = std.json.Value.parse(text) ?? .Null
+            if stored is .List { items } {
+                for i in 0..items.len() { if items.get(i) is .Str { value } { list.push(value.clone()) } }
+            }
+        }
+        BlindIndexTokens { list }
+    }
+}
+impl contract.Dto for BlindIndexTokens {
+    fn shape(mut doc: contract.Doc) -> std.json.Value { contract.Dto<Vec<str>>.shape(mut doc) }
+    fn rule() -> contract.Rule { contract.Dto<Vec<str>>.rule() }
+    fn read(v: Option<view std.json.Value>) -> BlindIndexTokens fails { contract.Mismatch } { BlindIndexTokens { list: contract.Dto<Vec<str>>.read(v)? } }
+    fn write(x: Self, mut out: std.bytes.Bytes) { contract.Dto<Vec<str>>.write(x.list, mut out) }
+}
+
+@derive(solace.web.Api)
+pub service E2ee {
+    /// The caller's devices, password envelope and calendars, for unlocking on a device.
+    @solace.web.get(path: "/api/e2ee/bootstrap", id: "getE2eeBootstrap")
+    fn bootstrap(user: solace.web.User) -> E2eeBootstrap fails { sql.Error }
+    /// Raw owned calendars, active categories and unsynced events, so a client can re-wrap them on password reset.
+    @solace.web.get(path: "/api/e2ee/reset-snapshot", id: "getE2eeResetSnapshot")
+    fn reset_snapshot(user: solace.web.User) -> ResetSnapshot fails { sql.Error }
+    /// Opaque ids of what the caller still stores in an older form, which the client re-seals in the background after unlock.
+    @solace.web.get(path: "/api/e2ee/upgrades", id: "getEncryptionUpgrades")
+    fn upgrades(user: solace.web.User) -> EncryptionUpgrades fails { sql.Error }
+    /// Owner-only inventory and a bounded batch of historical ciphertext for on-device resealing.
+    @solace.web.get(path: "/api/e2ee/retained-content", id: "getRetainedContent")
+    fn retained_content(user: solace.web.User, query: RetainedContentQuery) -> RetainedContentInventory fails { solace.AppError, sql.Error }
+    /// Replaces only the ciphertext read by this client; row identity, AAD format and unrelated fields stay unchanged.
+    @solace.web.put(path: "/api/e2ee/retained-content", id: "resealRetainedContent", errors: "409=Content changed or account not migrated")
+    fn reseal(user: solace.web.User, body: ResealRetainedContentRequest) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error }
+    /// Registers or refreshes this device's wrapping public key and the account keys wrapped to it.
+    @solace.web.put(path: "/api/e2ee/device", id: "putE2eeDevice")
+    fn register_device(user: solace.web.User, body: RegisterDeviceRequest) -> EncryptionDevice fails { solace.AppError, sql.Error }
+    /// Removes one of the caller's devices by its client-chosen id, as signing out on it does; another user's id is not found.
+    @solace.web.delete(path: "/api/e2ee/devices/{deviceId}", id: "deleteE2eeDevice", errors: "404=No such device for the caller")
+    fn delete_device(user: solace.web.User, path: DevicePath) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error }
+    /// Stores or rotates the password-wrapped account keys used to unlock a new device.
+    @solace.web.put(path: "/api/e2ee/password", id: "putE2eePassword")
+    fn store_envelope(user: solace.web.User, body: PasswordEnvelopeRequest) -> PasswordEnvelope fails { solace.AppError, sql.Error }
+    /// Whether the caller has a recovery kit.
+    @solace.web.get(path: "/api/e2ee/recovery-kit", id: "getRecoveryKit")
+    fn recovery_kit(user: solace.web.User) -> RecoveryKitStatus fails { sql.Error }
+    /// Stores a new recovery kit after checking the current password, replacing any earlier one.
+    @solace.web.put(path: "/api/e2ee/recovery-kit", id: "putRecoveryKit")
+    fn store_recovery_kit(user: solace.web.User, body: RecoveryKitRequest) -> RecoveryKitStatus fails { solace.AppError, sql.Error }
+    /// Removes the caller's recovery kit, so it can no longer reset the password.
+    @solace.web.delete(path: "/api/e2ee/recovery-kit", id: "deleteRecoveryKit", errors: "404=The caller has no recovery kit")
+    fn delete_recovery_kit(user: solace.web.User) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error }
+}

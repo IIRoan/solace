@@ -1,0 +1,12 @@
+namespace solace.web
+
+priv fn route(method: str, path: str) -> Route { Route { method: method.clone(), path: path.clone(), module: 0, operation: 0, guarded: true } }
+
+test "Allow names the methods of the most specific route" {
+    let routes: Vec<Route> = [route("GET", "/api/events"), route("POST", "/api/events"), route("PUT", "/api/events/{id}"), route("DELETE", "/api/events/{id}"), route("DELETE", "/api/events/trash"), route("GET", "/api/events/trash")]
+    assert allowed_methods(routes, "/api/events") == .Some("GET,HEAD,POST")
+    assert allowed_methods(routes, "/api/events/abc") == .Some("PUT,DELETE")
+    assert allowed_methods(routes, "/api/events/trash") == .Some("GET,HEAD,DELETE")
+    assert allowed_methods(routes, "/api/events/") is .None
+    assert allowed_methods(routes, "/api") is .None
+}

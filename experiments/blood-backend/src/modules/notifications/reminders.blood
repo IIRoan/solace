@@ -1,0 +1,80 @@
+/// Reminder rows, written when an event or its reminder settings change.
+namespace solace.notifications
+
+@derive(sql.Row)
+pub struct Reminder {
+    pub id: str,
+    pub event_id: str,
+    pub notification_type: str,
+    pub minutes_before: i32,
+    pub notification_time: solace.Instant,
+    pub notification_date_local: str,
+    pub notification_timezone: str,
+    pub is_enabled: bool,
+    pub is_sent: bool,
+    pub encrypted_display_title: Option<str>,
+    pub encrypted_lead: Option<str>,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+const COLUMNS: str = "n.id, n.event_id, n.notification_type, n.minutes_before, n.notification_time, n.notification_date_local, n.notification_timezone, n.is_enabled, n.is_sent, n.encrypted_display_title, n.encrypted_lead, n.created_at, n.updated_at"
+
+/// The event's reminders, by type and lead time.
+pub fn reminders_of(event_id: str) -> Vec<Reminder> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(COLUMNS)} FROM event_notification n WHERE n.event_id = $event_id ORDER BY n.notification_type, n.minutes_before".query_as<Reminder>()?
+}
+
+pub fn delete_reminders(event_ids: Vec<str>) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"DELETE FROM event_notification WHERE ${sql.in_list(sql.frag("event_id"), event_ids)}".exec()?
+}
+
+/// A reminder's ciphertexts under the notification key, kept when its schedule is rebuilt.
+pub struct Sealed { pub title: Option<str> = .None, pub lead: Option<str> = .None }
+
+/// The settings that decide whether and in which zone reminders are scheduled.
+@derive(sql.Row)
+pub struct Preferences { pub timezone: str, pub reminds: bool }
+
+pub fn preferences(user: str) -> Preferences needs { sql.Db } fails { sql.Error } {
+    sql"SELECT timezone, (\"emailNotifications\" OR push_notifications) AS reminds FROM user_settings WHERE user_id = $user".query_opt<Preferences>()?
+        ?? Preferences { timezone: "", reminds: true }
+}
+
+/// Stores one enabled, unsent reminder.
+fn store(id: str, event_id: str, kind: str, minutes: i32, s: Schedule, sealed: Sealed, now: solace.Instant) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        INSERT INTO event_notification (id, event_id, notification_type, minutes_before, notification_time, notification_date_local,
+        notification_timezone, is_enabled, is_sent, encrypted_display_title, encrypted_lead, created_at, updated_at)
+        VALUES ($id, $event_id, $kind, $minutes, ${s.at}, ${s.local}, ${s.timezone}, true, false, ${sealed.title}, ${sealed.lead}, $now, $now)
+        """.exec()?
+}
+
+/// Schedules one reminder; nothing when the event already started.
+pub fn insert_reminder(event_id: str, kind: str, start: solace.Instant, minutes: i32, zone: str, sealed: Sealed)
+    needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { solace.AppError, sql.Error } {
+    let now = solace.now()
+    let s = schedule(start, minutes.to_i64(), zone, now)? ?? { return }
+    store(solace.cuid(), event_id, kind, minutes, s, sealed, now)?
+}
+
+/// Rebuilds the event's reminders for a new time, or for `reminder` when that changed, keeping the encrypted title and leads.
+pub fn reschedule(event_id: str, changed: bool, reminder: Option<i32>, start: solace.Instant, zone: str)
+    needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { solace.AppError, sql.Error } {
+    let stored = reminders_of(event_id)?
+    let title: Option<str> = .None
+    for r in stored { if title is .None { title = r.encrypted_display_title.clone() } }
+    let _ = delete_reminders([event_id.clone()])?
+    if changed {
+        let minutes = reminder ?? { return }
+        let lead: Option<str> = .None
+        for r in stored { if r.minutes_before == minutes && lead is .None { lead = r.encrypted_lead.clone() } }
+        insert_reminder(event_id, "email", start, minutes, zone, Sealed { title, lead })?
+        return
+    }
+    for r in stored {
+        if !r.is_enabled { continue }
+        let own: Option<str> = if r.encrypted_display_title is .Some(t) { .Some(t.clone()) } else { title.clone() }
+        insert_reminder(event_id, r.notification_type, start, r.minutes_before, zone, Sealed { title: own, lead: r.encrypted_lead.clone() })?
+    }
+}

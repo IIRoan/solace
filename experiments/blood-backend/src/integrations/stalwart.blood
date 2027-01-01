@@ -1,0 +1,61 @@
+/// Requests to Stalwart: the backend gate, and resends while it refuses at a concurrency limit.
+namespace solace.stalwart
+
+const RETRIES: u64 = 6
+
+pub struct Failed { pub reason: str }
+
+priv fn origin(url: str) -> str { if solace.web.http_origin(url) is .Some(o) { o } else { "" } }
+
+/// The gate key goes only to the configured HTTPS or `.internal` origin.
+pub fn gate_key(config: solace.Config, url: str) -> Option<str> {
+    let own = origin(config.stalwart_base_url)
+    let private = own.starts_with("http://") && (solace.web.hostname(own) ?? "").ends_with(".internal")
+    if own.is_empty() || origin(url) != own || !(own.starts_with("https://") || private) { return .None }
+    config.gate_key.clone()
+}
+
+/// Sends `request`, resending it while Stalwart refuses it at a per-account concurrency limit. Any status is an answer.
+pub fn send(move request: http.ClientRequest) -> http.ClientResponse needs { solace.Settings, solace.System } fails { solace.fetch.Failure } {
+    if gate_key(solace.Settings.config(), request.url) is .Some(key) { request.headers.set("X-Solace-Gate", key) ?? () }
+    let pause: i64 = 50
+    for _ in 0..RETRIES {
+        let answer = solace.fetch.internal(request)?
+        if !is_concurrency_limit(answer) { return answer }
+        // Nothing was processed, so a resend cannot apply a call twice.
+        pause = back_off(pause)
+    }
+    solace.fetch.internal(request)?
+}
+
+/// [[send]] once `lane` has room.
+fn send_in(lane: solace.Lane, move request: http.ClientRequest) -> http.ClientResponse needs { solace.Settings, solace.System } fails { solace.fetch.Failure } {
+    solace.Settings.enter(lane)
+    defer solace.Settings.leave(lane)
+    send(move request)?
+}
+
+/// Sleeps up to `pause` milliseconds, fully jittered, and answers the next pause.
+priv fn back_off(pause: i64) -> i64 needs { std.sys.Clock, std.sys.Random } {
+    let roll = solace.random_bytes(1)
+    std.time.sleep(std.time.millis(pause * roll[0].to_i64() / 255))
+    std.num.min(pause * 2, 800)
+}
+
+priv fn is_concurrency_limit(answer: http.ClientResponse) -> bool {
+    if answer.status != 400 { return false }
+    let problem = std.json.Value.parse(std.bytes.to_str(answer.body) ?? "") ?? { return false }
+    let limit = (problem.get("limit") ?? .Null).as_str() ?? ""
+    (problem.get("type") ?? .Null).as_str() == .Some("urn:ietf:params:jmap:error:limit") && (limit == "maxConcurrentRequests" || limit == "maxConcurrentUpload")
+}
+
+/// Whether Stalwart itself answered: only 200 or 401 prove it, since the gate answers 404. Fails with the upstream status, 0 without one.
+pub fn probe() needs { solace.Settings, solace.System } fails { Unanswered } {
+    let request = http.ClientRequest.get("${base_url(solace.Settings.config())}/jmap/session")
+    let timeout: u64 = 5_000
+    request.timeout = http.ClientTimeout { connect_ms: timeout, headers_ms: timeout, total_ms: timeout, idle_ms: timeout }
+    let answer = send(move request) ?? { fail Unanswered { status: 0 } }
+    if !answer.is_ok() && answer.status != 401 { fail Unanswered { status: answer.status } }
+}
+@derive(Copy)
+pub struct Unanswered { pub status: u16 }

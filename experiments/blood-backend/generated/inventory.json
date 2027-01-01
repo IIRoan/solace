@@ -1,0 +1,1223 @@
+{
+ "rust": {
+  "documentedOperations": 123,
+  "documentedPaths": 95,
+  "componentSchemas": 247,
+  "hiddenRoutes": [
+   {
+    "method": "GET",
+    "path": "/api/auth/error"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/sign-up/email"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/sign-in/email"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/sign-out"
+   },
+   {
+    "method": "GET",
+    "path": "/api/auth/list-sessions"
+   },
+   {
+    "method": "GET",
+    "path": "/api/auth/list-accounts"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/revoke-session"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/revoke-sessions"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/revoke-other-sessions"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/change-password"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/verify-password"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/update-user"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/delete-user"
+   },
+   {
+    "method": "GET",
+    "path": "/api/auth/passkey/generate-register-options"
+   },
+   {
+    "method": "GET",
+    "path": "/api/auth/passkey/generate-authenticate-options"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/passkey/verify-registration"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/passkey/verify-authentication"
+   },
+   {
+    "method": "GET",
+    "path": "/api/auth/passkey/list-user-passkeys"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/passkey/delete-passkey"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/passkey/update-passkey"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/passkey-bridge/freshen-session"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/passkey-bridge/complete-step-up"
+   },
+   {
+    "method": "GET",
+    "path": "/api/auth/one-time-token/generate"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/one-time-token/verify"
+   },
+   {
+    "method": "GET",
+    "path": "/api"
+   },
+   {
+    "method": "GET",
+    "path": "/.well-known/security.txt"
+   },
+   {
+    "method": "ANY",
+    "path": "/api/mail/jmap/.well-known/jmap"
+   },
+   {
+    "method": "ANY",
+    "path": "/api/mail/jmap/jmap"
+   },
+   {
+    "method": "ANY",
+    "path": "/api/mail/jmap/jmap/{*rest}"
+   }
+  ],
+  "tables": 38,
+  "indexes": 62,
+  "foreignKeys": 40,
+  "enums": 0,
+  "triggers": 3,
+  "migrations": 20,
+  "jobs": [
+   "scheduler::start",
+   "solace_server::mail::maintenance::start",
+   "solace_server::account::service::start_deletions"
+  ],
+  "retentionRules": 11,
+  "suiteTests": 603,
+  "suiteModules": {
+   "account_deletion": 12,
+   "account_public": 10,
+   "auth_limits": 7,
+   "auth_passwords": 15,
+   "auth_sessions": 24,
+   "calendars": 34,
+   "categories": 11,
+   "e2e_security": 14,
+   "e2ee": 20,
+   "edges": 12,
+   "encrypted_blobs": 5,
+   "encryption_upgrades": 7,
+   "event_fixtures": 0,
+   "event_limits": 8,
+   "event_trash": 11,
+   "events": 36,
+   "events_import": 9,
+   "events_list": 17,
+   "helpers": 0,
+   "invitations": 29,
+   "invites": 6,
+   "lists": 21,
+   "mail_account": 46,
+   "mail_admin": 5,
+   "mail_jmap": 13,
+   "mail_policy_health": 3,
+   "mail_realtime": 3,
+   "mail_sender_logo": 3,
+   "mail_support": 0,
+   "mail_sync": 9,
+   "mail_trust": 8,
+   "main": 0,
+   "notification_preview": 7,
+   "notifications": 13,
+   "passkeys": 15,
+   "profiles": 16,
+   "push_devices": 12,
+   "recovery_kit": 17,
+   "recurring": 29,
+   "retained_content": 11,
+   "retained_content/extended": 7,
+   "riftbound": 3,
+   "search_token_retirement": 1,
+   "settings": 17,
+   "stalwart_webhook": 10,
+   "subscriptions": 47
+  },
+  "backend": {
+   "files": 200,
+   "lines": 41370,
+   "kilobytes": 1185
+  },
+  "entities": {
+   "files": 39,
+   "lines": 1781,
+   "kilobytes": 49
+  },
+  "dtos": {
+   "files": 20,
+   "lines": 2923,
+   "kilobytes": 93
+  },
+  "notifications": {
+   "files": 10,
+   "lines": 2491,
+   "kilobytes": 70
+  }
+ },
+ "blood": {
+  "backend": {
+   "files": 184,
+   "lines": 17738,
+   "kilobytes": 888
+  },
+  "packages": {
+   "files": 33,
+   "lines": 4151,
+   "kilobytes": 157
+  },
+  "tests": {
+   "files": 51,
+   "lines": 4068,
+   "kilobytes": 242
+  },
+  "native": {
+   "files": 7,
+   "lines": 820,
+   "kilobytes": 28
+  },
+  "migrations": {
+   "files": 20,
+   "lines": 795,
+   "kilobytes": 42
+  },
+  "scripts": {
+   "files": 49,
+   "lines": 5229,
+   "kilobytes": 361
+  },
+  "largestFile": {
+   "file": "packages/ics/src/bun_time_zones.blood",
+   "lines": 448
+  }
+ },
+ "domains": [
+  {
+   "name": "auth",
+   "rust": {
+    "files": 18,
+    "lines": 3664,
+    "kilobytes": 105
+   },
+   "blood": {
+    "files": 16,
+    "lines": 1740,
+    "kilobytes": 77
+   }
+  },
+  {
+   "name": "categories",
+   "rust": {
+    "files": 5,
+    "lines": 326,
+    "kilobytes": 10
+   },
+   "blood": {
+    "files": 2,
+    "lines": 111,
+    "kilobytes": 5
+   }
+  },
+  {
+   "name": "invites",
+   "rust": {
+    "files": 4,
+    "lines": 442,
+    "kilobytes": 13
+   },
+   "blood": {
+    "files": 4,
+    "lines": 176,
+    "kilobytes": 10
+   }
+  },
+  {
+   "name": "email",
+   "rust": {
+    "files": 1,
+    "lines": 367,
+    "kilobytes": 10
+   },
+   "blood": {
+    "files": 4,
+    "lines": 386,
+    "kilobytes": 23
+   }
+  },
+  {
+   "name": "account",
+   "rust": {
+    "files": 5,
+    "lines": 600,
+    "kilobytes": 18
+   },
+   "blood": {
+    "files": 4,
+    "lines": 195,
+    "kilobytes": 11
+   }
+  },
+  {
+   "name": "mail",
+   "rust": {
+    "files": 22,
+    "lines": 8587,
+    "kilobytes": 242
+   },
+   "blood": {
+    "files": 29,
+    "lines": 2671,
+    "kilobytes": 140
+   }
+  },
+  {
+   "name": "profiles",
+   "rust": {
+    "files": 6,
+    "lines": 727,
+    "kilobytes": 22
+   },
+   "blood": {
+    "files": 3,
+    "lines": 194,
+    "kilobytes": 10
+   }
+  },
+  {
+   "name": "e2ee",
+   "rust": {
+    "files": 9,
+    "lines": 2176,
+    "kilobytes": 70
+   },
+   "blood": {
+    "files": 7,
+    "lines": 864,
+    "kilobytes": 46
+   }
+  },
+  {
+   "name": "settings",
+   "rust": {
+    "files": 5,
+    "lines": 433,
+    "kilobytes": 14
+   },
+   "blood": {
+    "files": 3,
+    "lines": 224,
+    "kilobytes": 12
+   }
+  },
+  {
+   "name": "calendars",
+   "rust": {
+    "files": 5,
+    "lines": 592,
+    "kilobytes": 18
+   },
+   "blood": {
+    "files": 2,
+    "lines": 223,
+    "kilobytes": 11
+   }
+  },
+  {
+   "name": "events",
+   "rust": {
+    "files": 13,
+    "lines": 4319,
+    "kilobytes": 130
+   },
+   "blood": {
+    "files": 9,
+    "lines": 1504,
+    "kilobytes": 75
+   }
+  },
+  {
+   "name": "notifications",
+   "rust": {
+    "files": 8,
+    "lines": 918,
+    "kilobytes": 27
+   },
+   "blood": {
+    "files": 17,
+    "lines": 1286,
+    "kilobytes": 63
+   }
+  },
+  {
+   "name": "recurring",
+   "rust": {
+    "files": 6,
+    "lines": 862,
+    "kilobytes": 28
+   },
+   "blood": {
+    "files": 3,
+    "lines": 364,
+    "kilobytes": 19
+   }
+  },
+  {
+   "name": "subscriptions",
+   "rust": {
+    "files": 7,
+    "lines": 2363,
+    "kilobytes": 69
+   },
+   "blood": {
+    "files": 10,
+    "lines": 908,
+    "kilobytes": 45
+   }
+  },
+  {
+   "name": "lists",
+   "rust": {
+    "files": 10,
+    "lines": 3079,
+    "kilobytes": 92
+   },
+   "blood": {
+    "files": 16,
+    "lines": 1922,
+    "kilobytes": 88
+   }
+  },
+  {
+   "name": "riftbound",
+   "rust": {
+    "files": 6,
+    "lines": 553,
+    "kilobytes": 15
+   },
+   "blood": {
+    "files": 4,
+    "lines": 254,
+    "kilobytes": 13
+   }
+  },
+  {
+   "name": "health",
+   "rust": {
+    "files": 2,
+    "lines": 166,
+    "kilobytes": 5
+   },
+   "blood": {
+    "files": 1,
+    "lines": 85,
+    "kilobytes": 4
+   }
+  },
+  {
+   "name": "invitations",
+   "rust": {
+    "files": 6,
+    "lines": 1076,
+    "kilobytes": 30
+   },
+   "blood": {
+    "files": 8,
+    "lines": 598,
+    "kilobytes": 30
+   }
+  }
+ ],
+ "documented": [
+  {
+   "method": "DELETE",
+   "path": "/api/account",
+   "id": "deleteAccount",
+   "tag": "Account"
+  },
+  {
+   "method": "GET",
+   "path": "/api/account/auth-status",
+   "id": "getAuthStatus",
+   "tag": "Account"
+  },
+  {
+   "method": "GET",
+   "path": "/api/account/email-availability",
+   "id": "getEmailAvailability",
+   "tag": "Account"
+  },
+  {
+   "method": "POST",
+   "path": "/api/account/invite/claim",
+   "id": "claimInvite",
+   "tag": "Account"
+  },
+  {
+   "method": "GET",
+   "path": "/api/account/invite/validate",
+   "id": "validateInvite",
+   "tag": "Account"
+  },
+  {
+   "method": "GET",
+   "path": "/api/account/signup-config",
+   "id": "getSignupConfig",
+   "tag": "Account"
+  },
+  {
+   "method": "GET",
+   "path": "/api/auth/get-session",
+   "id": "getSession",
+   "tag": "Auth"
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/recovery/complete",
+   "id": "completeAccountRecovery",
+   "tag": "Auth"
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/recovery/start",
+   "id": "startAccountRecovery",
+   "tag": "Auth"
+  },
+  {
+   "method": "GET",
+   "path": "/api/calendars",
+   "id": "listCalendars",
+   "tag": "Calendars"
+  },
+  {
+   "method": "POST",
+   "path": "/api/calendars",
+   "id": "createCalendar",
+   "tag": "Calendars"
+  },
+  {
+   "method": "POST",
+   "path": "/api/calendars/defaults",
+   "id": "seedDefaultCalendars",
+   "tag": "Calendars"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/calendars/{id}",
+   "id": "updateCalendar",
+   "tag": "Calendars"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/calendars/{id}",
+   "id": "deleteCalendar",
+   "tag": "Calendars"
+  },
+  {
+   "method": "GET",
+   "path": "/api/categories",
+   "id": "listCategories",
+   "tag": "Categories"
+  },
+  {
+   "method": "POST",
+   "path": "/api/categories",
+   "id": "createCategory",
+   "tag": "Categories"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/categories/{id}",
+   "id": "updateCategory",
+   "tag": "Categories"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/categories/{id}",
+   "id": "deleteCategory",
+   "tag": "Categories"
+  },
+  {
+   "method": "GET",
+   "path": "/api/e2ee/bootstrap",
+   "id": "getE2eeBootstrap",
+   "tag": "E2EE"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/e2ee/device",
+   "id": "putE2eeDevice",
+   "tag": "E2EE"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/e2ee/devices/{deviceId}",
+   "id": "deleteE2eeDevice",
+   "tag": "E2EE"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/e2ee/password",
+   "id": "putE2eePassword",
+   "tag": "E2EE"
+  },
+  {
+   "method": "GET",
+   "path": "/api/e2ee/recovery-kit",
+   "id": "getRecoveryKit",
+   "tag": "E2EE"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/e2ee/recovery-kit",
+   "id": "putRecoveryKit",
+   "tag": "E2EE"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/e2ee/recovery-kit",
+   "id": "deleteRecoveryKit",
+   "tag": "E2EE"
+  },
+  {
+   "method": "GET",
+   "path": "/api/e2ee/reset-snapshot",
+   "id": "getE2eeResetSnapshot",
+   "tag": "E2EE"
+  },
+  {
+   "method": "GET",
+   "path": "/api/e2ee/retained-content",
+   "id": "getRetainedContent",
+   "tag": "E2EE"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/e2ee/retained-content",
+   "id": "resealRetainedContent",
+   "tag": "E2EE"
+  },
+  {
+   "method": "GET",
+   "path": "/api/e2ee/upgrades",
+   "id": "getEncryptionUpgrades",
+   "tag": "E2EE"
+  },
+  {
+   "method": "GET",
+   "path": "/api/events",
+   "id": "listEvents",
+   "tag": "Events"
+  },
+  {
+   "method": "POST",
+   "path": "/api/events",
+   "id": "createEvent",
+   "tag": "Events"
+  },
+  {
+   "method": "POST",
+   "path": "/api/events/bulk",
+   "id": "bulkEvents",
+   "tag": "Events"
+  },
+  {
+   "method": "GET",
+   "path": "/api/events/invitations/by-external-id",
+   "id": "getInvitationByExternalId",
+   "tag": "Events"
+  },
+  {
+   "method": "POST",
+   "path": "/api/events/invitations/decline-ics",
+   "id": "declineInvitationIcs",
+   "tag": "Events"
+  },
+  {
+   "method": "POST",
+   "path": "/api/events/invitations/import-ics",
+   "id": "importInvitationIcs",
+   "tag": "Events"
+  },
+  {
+   "method": "GET",
+   "path": "/api/events/search",
+   "id": "searchEvents",
+   "tag": "Events"
+  },
+  {
+   "method": "GET",
+   "path": "/api/events/search-corpus",
+   "id": "getEventSearchCorpus",
+   "tag": "Events"
+  },
+  {
+   "method": "GET",
+   "path": "/api/events/trash",
+   "id": "listTrashedEvents",
+   "tag": "Events"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/events/trash",
+   "id": "emptyEventTrash",
+   "tag": "Events"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/events/trash/{id}",
+   "id": "deleteTrashedEvent",
+   "tag": "Events"
+  },
+  {
+   "method": "POST",
+   "path": "/api/events/trash/{id}/restore",
+   "id": "restoreTrashedEvent",
+   "tag": "Events"
+  },
+  {
+   "method": "GET",
+   "path": "/api/events/{id}",
+   "id": "getEvent",
+   "tag": "Events"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/events/{id}",
+   "id": "updateEvent",
+   "tag": "Events"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/events/{id}",
+   "id": "deleteEvent",
+   "tag": "Events"
+  },
+  {
+   "method": "POST",
+   "path": "/api/events/{id}/rsvp",
+   "id": "respondToInvitation",
+   "tag": "Events"
+  },
+  {
+   "method": "POST",
+   "path": "/api/events/{id}/seal-encryption",
+   "id": "sealEventEncryption",
+   "tag": "Events"
+  },
+  {
+   "method": "GET",
+   "path": "/api/health",
+   "id": "getHealth",
+   "tag": "Health"
+  },
+  {
+   "method": "GET",
+   "path": "/api/health/mail-jmap",
+   "id": "getMailJmapHealth",
+   "tag": "Health"
+  },
+  {
+   "method": "GET",
+   "path": "/api/health/mail-key-expiry",
+   "id": "getMailKeyExpiryHealth",
+   "tag": "Health"
+  },
+  {
+   "method": "GET",
+   "path": "/api/health/mail-policy",
+   "id": "getMailPolicyHealth",
+   "tag": "Health"
+  },
+  {
+   "method": "GET",
+   "path": "/api/internal/stalwart/admin-access",
+   "id": "authorizeStalwartAdminAccess",
+   "tag": "Mail"
+  },
+  {
+   "method": "POST",
+   "path": "/api/internal/stalwart/webhook",
+   "id": "receiveStalwartWebhook",
+   "tag": "Internal"
+  },
+  {
+   "method": "GET",
+   "path": "/api/invites",
+   "id": "listInvites",
+   "tag": "Invites"
+  },
+  {
+   "method": "POST",
+   "path": "/api/invites",
+   "id": "createInvite",
+   "tag": "Invites"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/invites/{id}",
+   "id": "revokeInvite",
+   "tag": "Invites"
+  },
+  {
+   "method": "GET",
+   "path": "/api/lists/access",
+   "id": "getListsAccess",
+   "tag": "Lists"
+  },
+  {
+   "method": "GET",
+   "path": "/api/lists/invites/{id}",
+   "id": "getListShareInvite",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/invites/{id}/accept",
+   "id": "acceptListShareInvite",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/items",
+   "id": "createListItem",
+   "tag": "Lists"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/lists/items/{id}",
+   "id": "updateListItem",
+   "tag": "Lists"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/lists/items/{id}",
+   "id": "deleteListItem",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/link-preview",
+   "id": "previewListLink",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/places",
+   "id": "searchListPlaces",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/places/map",
+   "id": "getListPlaceMap",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/search",
+   "id": "searchListTitles",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/share",
+   "id": "createListShare",
+   "tag": "Lists"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/lists/share",
+   "id": "leaveListShare",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/share/end",
+   "id": "endListShare",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/share/invites",
+   "id": "createListShareInvite",
+   "tag": "Lists"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/lists/share/settings",
+   "id": "updateListShareSettings",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/sync",
+   "id": "syncListItems",
+   "tag": "Lists"
+  },
+  {
+   "method": "POST",
+   "path": "/api/lists/where-to-watch",
+   "id": "listWhereToWatch",
+   "tag": "Lists"
+  },
+  {
+   "method": "GET",
+   "path": "/api/mail-settings",
+   "id": "getMailSettings",
+   "tag": "Mail settings"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/mail-settings",
+   "id": "putMailSettings",
+   "tag": "Mail settings"
+  },
+  {
+   "method": "GET",
+   "path": "/api/mail/account",
+   "id": "getMailAccount",
+   "tag": "Mail"
+  },
+  {
+   "method": "POST",
+   "path": "/api/mail/account/append-encryption/disable",
+   "id": "disableMailAppendEncryption",
+   "tag": "Mail"
+  },
+  {
+   "method": "POST",
+   "path": "/api/mail/account/bootstrap",
+   "id": "bootstrapMailAccount",
+   "tag": "Mail"
+  },
+  {
+   "method": "POST",
+   "path": "/api/mail/account/key-rotation",
+   "id": "rotateMailKey",
+   "tag": "Mail"
+  },
+  {
+   "method": "GET",
+   "path": "/api/mail/account/vault-backup",
+   "id": "getMailVaultBackup",
+   "tag": "Mail"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/mail/account/vault-backup",
+   "id": "putMailVaultBackup",
+   "tag": "Mail"
+  },
+  {
+   "method": "GET",
+   "path": "/api/mail/config",
+   "id": "getMailConfig",
+   "tag": "Mail"
+  },
+  {
+   "method": "GET",
+   "path": "/api/mail/keys/{email}",
+   "id": "getMailDirectoryKey",
+   "tag": "Mail"
+  },
+  {
+   "method": "GET",
+   "path": "/api/mail/oauth/access-token",
+   "id": "getMailAccessToken",
+   "tag": "Mail"
+  },
+  {
+   "method": "POST",
+   "path": "/api/mail/sender-logo",
+   "id": "getMailSenderLogo",
+   "tag": "Mail"
+  },
+  {
+   "method": "GET",
+   "path": "/api/mail/sync",
+   "id": "syncMail",
+   "tag": "Mail"
+  },
+  {
+   "method": "GET",
+   "path": "/api/mail/trust",
+   "id": "getMailTrust",
+   "tag": "Mail"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/mail/trust",
+   "id": "putMailTrust",
+   "tag": "Mail"
+  },
+  {
+   "method": "POST",
+   "path": "/api/mail/trust/record",
+   "id": "getMailTrustRecord",
+   "tag": "Mail"
+  },
+  {
+   "method": "GET",
+   "path": "/api/me",
+   "id": "getMe",
+   "tag": "Auth"
+  },
+  {
+   "method": "GET",
+   "path": "/api/notifications/event/{eventId}",
+   "id": "getEventNotifications",
+   "tag": "Notifications"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/notifications/event/{eventId}",
+   "id": "setEventNotifications",
+   "tag": "Notifications"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/notifications/event/{eventId}",
+   "id": "deleteEventNotifications",
+   "tag": "Notifications"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/notifications/event/{eventId}/sealed",
+   "id": "sealEventReminders",
+   "tag": "Notifications"
+  },
+  {
+   "method": "GET",
+   "path": "/api/profiles/avatars/{avatarId}",
+   "id": "getUploadedAvatar",
+   "tag": "Profiles"
+  },
+  {
+   "method": "POST",
+   "path": "/api/profiles/lookup",
+   "id": "lookupProfiles",
+   "tag": "Profiles"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/profiles/me/avatar",
+   "id": "uploadProfileAvatar",
+   "tag": "Profiles"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/profiles/me/avatar",
+   "id": "removeProfileAvatar",
+   "tag": "Profiles"
+  },
+  {
+   "method": "GET",
+   "path": "/api/push/devices",
+   "id": "listPushDevices",
+   "tag": "Push"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/push/devices",
+   "id": "registerPushDevice",
+   "tag": "Push"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/push/devices",
+   "id": "unregisterPushDevice",
+   "tag": "Push"
+  },
+  {
+   "method": "POST",
+   "path": "/api/push/mail-preview",
+   "id": "getMailNotificationPreview",
+   "tag": "Push"
+  },
+  {
+   "method": "POST",
+   "path": "/api/push/mail-preview-authorization",
+   "id": "authorizeMailNotificationPreview",
+   "tag": "Push"
+  },
+  {
+   "method": "POST",
+   "path": "/api/push/test",
+   "id": "sendTestPush",
+   "tag": "Push"
+  },
+  {
+   "method": "GET",
+   "path": "/api/realtime/mail",
+   "id": "streamMailEvents",
+   "tag": "Mail"
+  },
+  {
+   "method": "GET",
+   "path": "/api/recent-contacts",
+   "id": "getRecentContacts",
+   "tag": "Recent contacts"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/recent-contacts",
+   "id": "putRecentContacts",
+   "tag": "Recent contacts"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/recurring/event/{id}",
+   "id": "editRecurringEvent",
+   "tag": "Recurring"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/recurring/event/{id}",
+   "id": "deleteRecurringEvent",
+   "tag": "Recurring"
+  },
+  {
+   "method": "GET",
+   "path": "/api/recurring/patterns",
+   "id": "listRecurrencePatterns",
+   "tag": "Recurring"
+  },
+  {
+   "method": "POST",
+   "path": "/api/recurring/validate",
+   "id": "validateRecurrenceRule",
+   "tag": "Recurring"
+  },
+  {
+   "method": "POST",
+   "path": "/api/riftbound/events",
+   "id": "listRiftboundEvents",
+   "tag": "Riftbound"
+  },
+  {
+   "method": "POST",
+   "path": "/api/riftbound/stores/resolve",
+   "id": "resolveRiftboundStore",
+   "tag": "Riftbound"
+  },
+  {
+   "method": "GET",
+   "path": "/api/settings",
+   "id": "getSettings",
+   "tag": "Settings"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/settings",
+   "id": "updateSettings",
+   "tag": "Settings"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/settings",
+   "id": "resetSettings",
+   "tag": "Settings"
+  },
+  {
+   "method": "GET",
+   "path": "/api/subscriptions",
+   "id": "listSubscriptions",
+   "tag": "Calendar Subscriptions"
+  },
+  {
+   "method": "POST",
+   "path": "/api/subscriptions",
+   "id": "createSubscription",
+   "tag": "Calendar Subscriptions"
+  },
+  {
+   "method": "POST",
+   "path": "/api/subscriptions/import-ics",
+   "id": "importSubscriptionIcs",
+   "tag": "Calendar Subscriptions"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/subscriptions/{id}",
+   "id": "updateSubscription",
+   "tag": "Calendar Subscriptions"
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/subscriptions/{id}",
+   "id": "deleteSubscription",
+   "tag": "Calendar Subscriptions"
+  },
+  {
+   "method": "POST",
+   "path": "/api/subscriptions/{id}/sync",
+   "id": "syncSubscription",
+   "tag": "Calendar Subscriptions"
+  },
+  {
+   "method": "GET",
+   "path": "/api/test",
+   "id": "testConnection",
+   "tag": "Health"
+  },
+  {
+   "method": "GET",
+   "path": "/api/user",
+   "id": "getUser",
+   "tag": "Auth"
+  }
+ ],
+ "dependencies": {
+  "rustCrates": 449,
+  "bloodPackages": 15,
+  "cratesBehindFfi": 325
+ }
+}

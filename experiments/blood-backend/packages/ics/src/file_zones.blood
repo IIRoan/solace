@@ -1,0 +1,116 @@
+/// The VTIMEZONEs a file defines, looked up by TZID.
+namespace solace.ics
+
+struct FileZone {
+    component: Obj,
+    parts: Vec<Observance>,
+    /// The tz database's best match per year.
+    labels: Map<i64, Option<str>> = Map.new(),
+}
+
+/// The file's VTIMEZONEs, read ahead so a TZID can name one defined further down.
+fn read_file_zones(content: str, key: std.crypto.SipKey) -> Vec<FileZone> needs { Zones } {
+    if !std.text.contains(content, "BEGIN:VTIMEZONE") { return [] }
+    let captured: str = "BEGIN:VCALENDAR\n"
+    let (inside, at): (bool, u64) = (false, 0)
+    while at < content.len() {
+        let (from, to) = next_line(content, mut at)
+        while to > from && content.byte(to - 1) == '\r' { to -= 1 }
+        let line = content[from..to]
+        if line == "BEGIN:VTIMEZONE" { inside = true }
+        if inside {
+            captured.push(line)
+            captured.push("\n")
+        }
+        if line == "END:VTIMEZONE" { inside = false }
+    }
+    captured.push("END:VCALENDAR\n")
+    let root = read_calendar(captured, .None, [], key) ?? { return [] }
+    let zones: Vec<FileZone> = []
+    for name in root.object_names() {
+        let .Some(component) = root.object(name) else { continue }
+        if component.is_kind("VTIMEZONE") { zones.push(FileZone { component: component.to_owned(), parts: observances(component) }) }
+    }
+    zones
+}
+
+/// The first of a property's texts, or all of them when it repeats.
+priv fn texts(val: Option<view Val>) -> Vec<str> {
+    let .Some(found) = val else { return [] }
+    match found {
+        .Text(text) | .Param { text, .. } => [text.clone()],
+        .List(items) => {
+            let out: Vec<str> = []
+            for item in items { match item { .Text(text) | .Param { text, .. } => out.push(text.clone()), _ => {} } }
+            out
+        },
+        _ => [],
+    }
+}
+
+/// The parts of a VTIMEZONE; one without readable offsets or DTSTART is left out.
+priv fn observances(component: Obj) -> Vec<Observance> {
+    let out: Vec<Observance> = []
+    for name in component.object_names() {
+        let .Some(block) = component.object(name) else { continue }
+        let daylight = block.is_kind("DAYLIGHT")
+        if !daylight && !block.is_kind("STANDARD") { continue }
+        let start = if block.date("start") is .Some(date) { date.ms ?? { continue } } else { continue }
+        let from = block_offset(block, "tzoffsetfrom") ?? { continue }
+        let to = block_offset(block, "tzoffsetto") ?? { continue }
+        let dates: Vec<i64> = []
+        for text in texts(block.get("rdate")) {
+            for date in split(text, ',') { if basic_date_time(date) is .Some(wall) { dates.push(wall.at) } }
+        }
+        let rules = texts(block.get("rrule"))
+        let colon: Option<u64> = if rules.is_empty() { .None } else { std.text.find_byte_from(rules[0], 0, { b => b == ':' }) }
+        let part = Observance { daylight, start: start / 1000, from: from * 60, to: to * 60, dates }
+        if colon is .Some(at) {
+            part.has_rule = true
+            part.rule = yearly_rule(rules[0][at + 1..rules[0].len()].clone())
+        }
+        out.push(part)
+    }
+    out
+}
+
+/// A TZOFFSETFROM or TZOFFSETTO in minutes.
+priv fn block_offset(block: Obj, key: str) -> Option<i64> {
+    if block.get(key) is .Some(offset) { offset_label_minutes(offset.js_string()) } else { .None }
+}
+
+/// `pickApplicableBlock`: the offset of the newest rule whose DTSTART year is not after `year`, else of the oldest.
+priv fn applicable_offset(component: Obj, kind: str, year: i64) -> Option<i64> {
+    let best: Option<(i64, str)> = .None
+    let oldest: Option<(i64, str)> = .None
+    for name in component.object_names() {
+        let .Some(block) = component.object(name) else { continue }
+        if !block.is_kind(kind) { continue }
+        let block_year: i64 = 0
+        if block.date("start") is .Some(date) { if date.ms is .Some(ms) { block_year = fields(ms).year } }
+        if block_year <= year { if (if best is .Some((newest, _)) { block_year > newest } else { true }) { best = .Some((block_year, name.clone())) } }
+        if (if oldest is .Some((first, _)) { block_year <= first } else { true }) { oldest = .Some((block_year, name.clone())) }
+    }
+    let (_, name) = best ?? oldest ?? { return .None }
+    if component.object(name) is .Some(block) { block_offset(block, "tzoffsetto") } else { .None }
+}
+
+/// `resolveVTimezoneToIana`: the zone whose offsets match the rules in force in `year`.
+fn FileZone.label(mut z: FileZone, year: i64) -> Option<str> needs { Zones } {
+    if z.labels.get_cloned(year) is .Some(known) { return known }
+    let label = vtimezone_zone(applicable_offset(z.component, "STANDARD", year), applicable_offset(z.component, "DAYLIGHT", year), year)
+    z.labels.insert(year, label.clone())
+    label
+}
+
+/// Whether this VTIMEZONE has the (quote-stripped) TZID.
+fn FileZone.is_named(z: FileZone, tzid: str) -> bool {
+    match z.component.get("tzid") {
+        .None => tzid == "undefined",
+        .Some(.List(items)) => {
+            for item in items { if strip_quotes(item.js_string()) == tzid { return true } }
+            false
+        },
+        .Some(other) => strip_quotes(other.js_string()) == tzid,
+    }
+}

@@ -1,0 +1,150 @@
+/// The HTML of app mail, copied from the reference backend; `{{NAME}}` marks what `solace.email` fills in.
+namespace solace.email
+
+const SHELL: str = """
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="supported-color-schemes" content="light dark" />
+  <title>{{TITLE}}</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { background-color: #ffffff !important; }
+    @media (prefers-color-scheme: dark) {
+      body, .email-page { background-color: #111111 !important; }
+      .email-box, .email-divider { border-color: #333333 !important; }
+      .email-title, .email-text { color: #eeeeee !important; }
+      .email-muted, .email-footer { color: #a3a3a3 !important; }
+      .email-link { color: #ffe0c2 !important; }
+      .email-btn { background-color: #ffe0c2 !important; color: #202020 !important; }
+    }
+  </style>
+</head>
+<body style='margin:0;padding:0;background-color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased'>
+  <div style="display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0">{{PREVIEW}}</div>
+  <table class="email-page" role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="background-color:#ffffff">
+    <tr>
+      <td align="center" style="padding:24px 12px 32px">
+        <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="max-width:600px">
+          <tr>
+            <td style="text-align:left">
+              {{BODY}}
+              {{FOOTER}}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+
+"""
+
+const ACCOUNT_SECURITY: str = """
+
+              <table class="email-box" role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" align="center" style="max-width:520px;margin:0 auto;border:1px solid #e0e0e0;border-radius:8px;border-collapse:separate">
+                <tr>
+                  <td align="center" style="padding:40px 24px">
+                    <img src="{{LOGO_URL}}" alt="Solace" width="40" height="40" style="display:block;width:40px;height:40px;margin:0 auto;border:0" />
+                    <div class="email-divider" style="padding:16px 0 24px;border-bottom:1px solid #e0e0e0;text-align:center">
+                      <h1 class="email-title" style="margin:0;font-size:24px;line-height:32px;font-weight:400;color:#202020">{{HEADING}}</h1>
+                    </div>
+                    <div style="padding-top:20px;text-align:left">
+                      <p class="email-text" style="margin:0;font-size:14px;line-height:20px;color:#202020">Hi {{NAME}}, {{MESSAGE}}</p>
+                      <p class="email-text" style="margin:16px 0 0;font-size:14px;line-height:20px;color:#202020">{{DETAIL}}</p>
+                      <p class="email-text" style="margin:16px 0 0;font-size:14px;line-height:20px;color:#202020">If this wasn&rsquo;t you, email <a class="email-link" href="mailto:{{SUPPORT_EMAIL}}" style="color:#644a40;text-decoration:none">{{SUPPORT_EMAIL}}</a> from another address right away.</p>
+                      <div style="padding-top:32px;text-align:center">
+                        <a class="email-btn" href="{{SIGN_IN_URL}}" style="display:inline-block;min-width:90px;padding:10px 24px;border-radius:4px;background-color:#644a40;color:#ffffff;font-size:14px;font-weight:500;line-height:16px;text-decoration:none">Open Solace</a>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+<!-- footer -->
+              <p class="email-footer" style="margin:12px 0 0;font-size:11px;line-height:18px;color:#6b6b6b;text-align:center">You received this email to let you know about important changes to your Solace account.</p>
+              <p class="email-footer" style="margin:0;font-size:11px;line-height:18px;color:#6b6b6b;text-align:center"><a class="email-footer" href="{{APP_URL}}/privacy" style="color:#6b6b6b;text-decoration:underline">Privacy</a></p>
+
+"""
+
+const INVITE: str = """
+
+              <table class="email-box" role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" align="center" style="max-width:520px;margin:0 auto;border:1px solid #e0e0e0;border-radius:8px;border-collapse:separate">
+                <tr>
+                  <td align="center" style="padding:40px 24px">
+                    <img src="{{LOGO_URL}}" alt="Solace" width="40" height="40" style="display:block;width:40px;height:40px;margin:0 auto;border:0" />
+                    <div class="email-divider" style="padding:16px 0 24px;border-bottom:1px solid #e0e0e0;text-align:center">
+                      <h1 class="email-title" style="margin:0;font-size:24px;line-height:32px;font-weight:400;color:#202020">You&rsquo;re invited to Solace</h1>
+                      <p class="email-muted" style="margin:8px 0 0;font-size:14px;line-height:20px;color:#6b6b6b">Invited by {{INVITER}}</p>
+                    </div>
+                    <div style="padding-top:20px;text-align:left">
+                      <p class="email-text" style="margin:0;font-size:14px;line-height:20px;color:#202020">{{INVITER}} invited you to join Solace, a private, end-to-end encrypted calendar and mail workspace. Your invite expires in 7&nbsp;days.</p>
+                      <div style="padding-top:32px;text-align:center">
+                        <a class="email-btn" href="{{SIGNUP_URL}}" style="display:inline-block;min-width:90px;padding:10px 24px;border-radius:4px;background-color:#644a40;color:#ffffff;font-size:14px;font-weight:500;line-height:16px;text-decoration:none">Create your account</a>
+                      </div>
+                    </div>
+                    <div class="email-muted" style="padding-top:20px;font-size:12px;line-height:16px;color:#6b6b6b;text-align:center">Signing up in the Solace app? Use this invite token:<br /><span class="email-text" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#202020;word-break:break-all">{{TOKEN}}</span></div>
+                  </td>
+                </tr>
+              </table>
+<!-- footer -->
+              <p class="email-footer" style="margin:12px 0 0;font-size:11px;line-height:18px;color:#6b6b6b;text-align:center">If you weren&rsquo;t expecting this invitation, you can safely ignore this email.</p>
+              <p class="email-footer" style="margin:0;font-size:11px;line-height:18px;color:#6b6b6b;text-align:center"><a class="email-footer" href="{{APP_URL}}/privacy" style="color:#6b6b6b;text-decoration:underline">Privacy</a></p>
+
+"""
+
+const EVENT_INVITATION: str = """
+
+              <table class="email-box" role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" align="center" style="max-width:520px;margin:0 auto;border:1px solid #e0e0e0;border-radius:8px;border-collapse:separate">
+                <tr>
+                  <td align="center" style="padding:40px 24px">
+                    <img src="{{LOGO_URL}}" alt="Solace" width="40" height="40" style="display:block;width:40px;height:40px;margin:0 auto;border:0" />
+                    <div class="email-divider" style="padding:16px 0 24px;border-bottom:1px solid #e0e0e0;text-align:center">
+                      <h1 class="email-title" style="margin:0;font-size:24px;line-height:32px;font-weight:400;color:#202020">{{TITLE}}</h1>
+                      <p class="email-muted" style="margin:8px 0 0;font-size:14px;line-height:20px;color:#6b6b6b">{{WHEN}}</p>
+                      {{LOCATION}}
+                    </div>
+                    <div style="padding-top:20px;text-align:left">
+                      <p class="email-text" style="margin:0;font-size:14px;line-height:20px;color:#202020">Hi {{ATTENDEE}}, {{INVITER}} invited you to this event on Solace.</p>
+                      {{NOTES}}
+                      <div style="padding-top:32px;text-align:center">
+                        <a class="email-btn" href="{{OPEN_URL}}" style="display:inline-block;min-width:90px;padding:10px 24px;border-radius:4px;background-color:#644a40;color:#ffffff;font-size:14px;font-weight:500;line-height:16px;text-decoration:none">Open event</a>
+                      </div>
+                    </div>
+                    <div class="email-muted" style="padding-top:20px;font-size:12px;line-height:16px;color:#6b6b6b;text-align:center">The attached invite.ics adds this event to any other calendar app.</div>
+                  </td>
+                </tr>
+              </table>
+<!-- footer -->
+              <p class="email-footer" style="margin:12px 0 0;font-size:11px;line-height:18px;color:#6b6b6b;text-align:center">You received this email because {{INVITER}} invited you to an event. If you weren&rsquo;t expecting it, you can safely ignore this email.</p>
+              <p class="email-footer" style="margin:0;font-size:11px;line-height:18px;color:#6b6b6b;text-align:center"><a class="email-footer" href="{{APP_URL}}/privacy" style="color:#6b6b6b;text-decoration:underline">Privacy</a></p>
+
+"""
+
+const EVENT_REMINDER: str = """
+
+              <table class="email-box" role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" align="center" style="max-width:520px;margin:0 auto;border:1px solid #e0e0e0;border-radius:8px;border-collapse:separate">
+                <tr>
+                  <td align="center" style="padding:40px 24px">
+                    <img src="{{LOGO_URL}}" alt="Solace" width="40" height="40" style="display:block;width:40px;height:40px;margin:0 auto;border:0" />
+                    <div class="email-divider" style="padding:16px 0 24px;border-bottom:1px solid #e0e0e0;text-align:center">
+                      <h1 class="email-title" style="margin:0;font-size:24px;line-height:32px;font-weight:400;color:#202020">{{LEAD}}</h1>
+                      <p class="email-muted" style="margin:8px 0 0;font-size:14px;line-height:20px;color:#6b6b6b">{{DATE}} &middot; {{TIME}}{{DURATION}}</p>
+                    </div>
+                    <div style="padding-top:20px;text-align:left">
+                      <p class="email-text" style="margin:0;font-size:14px;line-height:20px;color:#202020">{{SUMMARY}}</p>
+                      <div style="padding-top:32px;text-align:center">
+                        <a class="email-btn" href="{{EVENT_URL}}" style="display:inline-block;min-width:90px;padding:10px 24px;border-radius:4px;background-color:#644a40;color:#ffffff;font-size:14px;font-weight:500;line-height:16px;text-decoration:none">Open event</a>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+<!-- footer -->
+              <p class="email-footer" style="margin:12px 0 0;font-size:11px;line-height:18px;color:#6b6b6b;text-align:center">You received this reminder because email notifications are enabled for your account. Change this in your <a class="email-footer" href="{{SETTINGS_URL}}" style="color:#6b6b6b;text-decoration:underline">settings</a>.</p>
+              <p class="email-footer" style="margin:0;font-size:11px;line-height:18px;color:#6b6b6b;text-align:center"><a class="email-footer" href="{{PRIVACY_URL}}" style="color:#6b6b6b;text-decoration:underline">Privacy</a></p>
+
+"""

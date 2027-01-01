@@ -1,0 +1,167 @@
+/// `notification_job` rows: the leased claim, delivery bookkeeping, push devices and a reminder's scheduling fields.
+namespace solace.notifications.worker
+
+/// Attempts after which a job is skipped instead of retried.
+const MAX_ATTEMPTS: i32 = 8
+const RETRY_BASE_SECONDS: i64 = 15
+const RETRY_CAP_SECONDS: i64 = 900
+const LONGEST_REASON: u64 = 200
+
+@derive(sql.Row)
+priv struct Claimed {
+    id: str, user_id: str, kind: str, channel: str, event_id: Option<str>, payload: str, attempts: i32, created_at: solace.Instant,
+}
+
+pub struct Job {
+    pub id: str,
+    pub user_id: str,
+    pub kind: str,
+    pub channel: str,
+    /// The row's own event, which the log names.
+    pub event_id: str,
+    pub payload: Payload,
+    pub attempts: i32,
+    pub created_at: solace.Instant,
+}
+
+/// The payload's event id, else the row's.
+fn Job.event(job: Job) -> str { if job.payload.event_id.is_empty() { job.event_id.clone() } else { job.payload.event_id.clone() } }
+fn Job.minutes_before(job: Job) -> i64 { job.payload.minutes_before ?? 0 }
+
+/// 15 s doubling per attempt, at most 15 minutes.
+fn retry_delay(attempts: i32) -> i64 {
+    let delay = RETRY_BASE_SECONDS
+    for _ in 1..std.num.max(attempts, 1) { delay = std.num.min(delay * 2, RETRY_CAP_SECONDS) }
+    delay
+}
+
+/// Leases up to `limit` jobs for two minutes and counts their start; rows whose payload carries more than opaque refs are skipped as invalid.
+fn claim_pending(limit: i64) -> Vec<Job> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"""
+        WITH picked AS (
+            SELECT id FROM notification_job WHERE status = 'pending' AND available_at <= NOW()
+            ORDER BY available_at ASC LIMIT $limit FOR UPDATE SKIP LOCKED
+        )
+        UPDATE notification_job j
+        SET claimed_at = NOW(), attempts = j.attempts + 1, available_at = NOW() + interval '2 minutes', updated_at = NOW()
+        FROM picked WHERE j.id = picked.id
+        RETURNING j.id, j.user_id, j.kind, j.channel, j.event_id, j.payload::text AS payload, j.attempts, j.created_at
+        """.query_as<Claimed>()?
+    let jobs: Vec<Job> = []
+    for r in move rows {
+        let payload = Payload.parse(r.payload) ?? {
+            let _ = sql"UPDATE notification_job SET status = 'skipped', last_error = 'invalid payload', updated_at = NOW() WHERE id = ${r.id}".exec()?
+            continue
+        }
+        let Claimed { id, user_id, kind, channel, event_id, attempts, created_at, .. } = move r
+        jobs.push(Job { id, user_id, kind: if kind.is_empty() { payload.kind.clone() } else { kind }, channel, event_id: event_id ?? "", payload, attempts, created_at })
+    }
+    jobs
+}
+
+fn mark_sent(id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE notification_job SET status = 'sent', updated_at = NOW() WHERE id = $id".exec()?
+}
+
+/// Puts the job back for another attempt after `seconds`, keeping a short reason.
+fn mark_failed(id: str, seconds: i64, reason: str) needs { sql.Db } fails { sql.Error } {
+    let kept = contract.js_trim(reason)
+    if kept.is_empty() { kept = "send failed" }
+    let _ = sql"""
+        UPDATE notification_job
+        SET status = 'pending', available_at = NOW() + ${"$seconds seconds"}::interval, last_error = left($kept, ${LONGEST_REASON}::int4), claimed_at = NULL, updated_at = NOW()
+        WHERE id = $id AND status = 'pending'
+        """.exec()?
+}
+
+fn mark_skipped(id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE notification_job SET status = 'skipped', updated_at = NOW() WHERE id = $id".exec()?
+}
+
+/// One `notification_log` row per sent or failed delivery, unless the account and its job are gone.
+fn insert_log(job: Job, status: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let id = "${std.time.wall_ns()}"
+    let minutes = job.minutes_before()
+    if minutes < std.i32.MIN.to_i64() || minutes > std.i32.MAX.to_i64() { minutes = 0 }
+    let _ = sql"""
+        INSERT INTO notification_log (id, event_id, user_id, notification_type, minutes_before, sent_at, status, created_at)
+        SELECT $id, ${job.event_id}, ${job.user_id}, ${job.channel}, $minutes::int4, NOW(), $status, NOW()
+        FROM notification_job WHERE id = ${job.id} AND user_id = ${job.user_id}
+        """.exec()?
+}
+
+@derive(sql.Row)
+priv struct Receipt { token_hash: str }
+
+/// The devices that already took this job's push.
+fn delivered_devices(job_id: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT token_hash FROM notification_push_delivery WHERE job_id = $job_id".query_as<Receipt>()?.map({ r => r.token_hash.clone() })
+}
+
+fn record_push_delivery(job_id: str, token_hash: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+        INSERT INTO notification_push_delivery (job_id, token_hash)
+        SELECT id, $token_hash FROM notification_job WHERE id = $job_id ON CONFLICT DO NOTHING
+        """.exec()?
+}
+
+/// Whether the schedule the job was made for still stands, unmoved and enabled.
+fn reminder_current(job: Job) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT EXISTS (
+            SELECT 1 FROM event_notification en JOIN calendar_event ce ON ce.id = en.event_id
+            WHERE en.id = ${job.payload.schedule_id} AND en.event_id = ${job.event()} AND ce.user_id = ${job.user_id} AND en.is_enabled
+            AND FLOOR(extract(epoch FROM en.notification_time))::bigint = ${job.payload.due_at} AND en.minutes_before = ${job.minutes_before()}
+        )
+        """.scalar<bool>()?
+}
+
+@derive(sql.Row)
+pub struct Device { pub token: str, pub bundle_id: str, pub environment: str, pub token_hash: str }
+
+fn push_devices(user_id: str) -> Vec<Device> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT token, bundle_id, environment, token_hash FROM push_device WHERE user_id = $user_id AND is_enabled = TRUE".query_as<Device>()?
+}
+
+fn delete_push_device(token_hash: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM push_device WHERE token_hash = $token_hash".exec()?
+}
+
+fn set_push_device_environment(token_hash: str, environment: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE push_device SET environment = $environment, updated_at = NOW() WHERE token_hash = $token_hash".exec()?
+}
+
+/// A reminder's scheduling fields; title, location, description and names are never read.
+@derive(sql.Row)
+pub struct EventTimes {
+    pub encrypted_title: str,
+    pub start: solace.Instant,
+    pub end: solace.Instant,
+    pub all_day: bool,
+    pub user_email: str,
+    pub timezone: str,
+}
+
+fn load_reminder(event_id: str, user_id: str) -> EventTimes needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT COALESCE((
+                SELECT en.encrypted_display_title FROM event_notification en
+                WHERE en.event_id = ce.id AND en.encrypted_display_title IS NOT NULL ORDER BY en.updated_at DESC LIMIT 1
+            ), '') AS encrypted_title,
+            ce.start, ce."end", ce.all_day, u.email AS user_email, COALESCE(us.timezone, 'UTC') AS timezone
+        FROM calendar_event ce
+        INNER JOIN "user" u ON u.id = ce.user_id
+        LEFT JOIN user_settings us ON us.user_id = u.id
+        WHERE ce.id = $event_id AND ce.user_id = $user_id
+        """.query_one<EventTimes>()?
+}
+
+/// The sealed lead of the job's reminder, or empty when no client sealed one.
+fn load_lead(job: Job) -> str needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT en.encrypted_lead FROM event_notification en INNER JOIN calendar_event ce ON ce.id = en.event_id
+        WHERE en.event_id = ${job.event()} AND ce.user_id = ${job.user_id} AND en.minutes_before = ${job.minutes_before()}
+        AND en.encrypted_lead IS NOT NULL
+        ORDER BY en.updated_at DESC LIMIT 1
+        """.scalar_opt<str>()? ?? ""
+}

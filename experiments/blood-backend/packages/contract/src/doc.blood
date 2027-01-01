@@ -1,0 +1,224 @@
+/// The OpenAPI components a set of DTOs needs.
+namespace contract
+
+/// Collects component schemas by name while shapes are built.
+pub struct Doc {
+    priv names: Vec<str>,
+    priv schemas: Vec<std.json.Value>,
+}
+
+pub fn Doc.new() -> Doc { Doc { names: [], schemas: [] } }
+
+/// Every component, sorted by name.
+pub fn Doc.components(d: Doc) -> std.json.Value {
+    let order: Vec<u64> = []
+    for i in 0..d.names.len() {
+        let at = order.len()
+        while at > 0 && d.names[order[at - 1]] > d.names[i] { at -= 1 }
+        order.insert(at, i) ?? ()
+    }
+    let o = std.json.object()
+    for i in order { o.push(d.names[i], d.schemas[i].clone()) }
+    o.finish()
+}
+
+priv fn Doc.index(d: Doc, name: str) -> Option<u64> {
+    for i in 0..d.names.len() { if d.names[i] == name { return .Some(i) } }
+    .None
+}
+
+/// The component a `#/components/schemas/` reference names.
+pub fn Doc.component(d: Doc, path: str) -> Option<std.json.Value> {
+    for i in 0..d.names.len() { if path == "#/components/schemas/${d.names[i]}" { return .Some(d.schemas[i].clone()) } }
+    .None
+}
+
+/// Copies every component that is not an object into `other`, for parameters whose struct is no component itself.
+pub fn Doc.move_scalars(d: Doc, mut other: Doc) {
+    for i in 0..d.names.len() {
+        if d.schemas[i].get_view("properties") is .None { let _ = other.define(d.names[i], d.schemas[i].clone()) }
+    }
+}
+
+/// Claims `name`, or says it is already there.
+priv fn Doc.claim(mut d: Doc, name: str) -> bool {
+    if d.index(name) is .Some(_) { return false }
+    d.names.push(name.clone())
+    d.schemas.push(.Null)
+    true
+}
+
+priv fn Doc.set(mut d: Doc, name: str, move schema: std.json.Value) {
+    if d.index(name) is .Some(i) { d.schemas[i] = move schema }
+}
+
+/// Registers a named component once and answers a reference to it.
+pub fn Doc.define(mut d: Doc, name: str, move schema: std.json.Value) -> std.json.Value {
+    if d.claim(name) { d.set(name, move schema) }
+    reference(name)
+}
+
+pub fn reference(name: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("$$ref", .Str { value: "#/components/schemas/$name" })
+    o.finish()
+}
+
+/// `items` as a JSON array.
+pub fn json_list(move items: Vec<std.json.Value>) -> std.json.Value {
+    let std.Vec { items: raw } = move items
+    .List { items: move raw }
+}
+
+priv fn text_value(s: str) -> std.json.Value { .Str { value: s.clone() } }
+
+/// `type: [T, "null"]`, or `oneOf` with `null` for a reference.
+pub fn or_null_shape(shape: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = shape else { return shape.clone() }
+    if shape.get_view("$$ref") is .Some(_) || shape.get_view("oneOf") is .Some(_) {
+        let o = std.json.object()
+        o.push("oneOf", json_list([shape.clone(), schema_of("null")]))
+        return o.finish()
+    }
+    let o = std.json.object()
+    for i in 0..keys.len() {
+        if keys[i] == "type" {
+            o.push("type", json_list([values[i].clone(), text_value("null")]))
+        } else {
+            o.push(keys[i], values[i].clone())
+        }
+    }
+    o.finish()
+}
+
+/// An object schema under construction.
+pub struct Shape {
+    name: str,
+    doc: str,
+    strict: bool,
+    /// Whether an earlier use already described this component.
+    known: bool,
+    required: Vec<std.json.Value>,
+    properties: std.json.ObjectBuilder,
+    any: bool,
+    /// Flattened members, each its own `allOf` part.
+    flat: Vec<std.json.Value>,
+}
+
+pub fn contract.internal.begin_shape(mut doc: Doc, name: str, about: str, strict: bool) -> Shape {
+    let known = !doc.claim(name)
+    Shape { name: name.clone(), doc: about.clone(), strict, known, required: [], properties: std.json.object(), any: false, flat: [] }
+}
+
+/// Merges `extra`'s keywords (a JSON object without braces) and `about` into `shape`.
+priv fn annotate(shape: std.json.Value, about: str, extra: str) -> std.json.Value {
+    if about.is_empty() && extra.is_empty() { return shape.clone() }
+    if shape.get_view("oneOf") is .Some(.List { items }) {
+        // Of a nullable reference, the reference is what a description belongs to.
+        let named = std.json.object()
+        named.push("oneOf", json_list([annotate(items.get(0), about, extra), items.get(1).clone()]))
+        return named.finish()
+    }
+    let o = std.json.object()
+    if shape is .Object { keys, values } {
+        for i in 0..keys.len() { o.push(keys[i], values[i].clone()) }
+    }
+    if !about.is_empty() { o.push("description", text_value(about)) }
+    if !extra.is_empty() {
+        let more: std.json.Value = std.json.Value.parse("{$extra}") ?? .Null
+        if more is .Object { keys, values } {
+            for i in 0..keys.len() { o.push(keys[i], values[i].clone()) }
+        }
+    }
+    o.finish()
+}
+
+pub fn contract.internal.add_shape<T: Dto>(mut s: Shape, mut doc: Doc, key: str, about: str, alias: str, extra: str) {
+    if s.known { return }
+    let shape = T.shape(mut doc)
+    if !alias.is_empty() { shape = alias_shape(shape, alias, mut doc) }
+    if !T.may_be_absent() { s.required.push(text_value(key)) }
+    s.properties.push(key, annotate(shape, about, extra))
+    s.any = true
+}
+
+/// Replaces the text inside `shape` with a reference to the scalar component `alias`.
+priv fn alias_shape(shape: std.json.Value, alias: str, mut doc: Doc) -> std.json.Value {
+    if shape.get_view("items") is .Some(items) {
+        let o = std.json.object()
+        o.push("type", shape.get("type") ?? .Null)
+        o.push("items", alias_shape(items, alias, mut doc))
+        return o.finish()
+    }
+    let named = doc.define(alias, scalar_component(alias))
+    if shape.get_view("type") is .Some(.List { .. }) { or_null_shape(named) } else { named }
+}
+
+/// What a scalar component says about itself; most are opaque strings.
+pub fn scalar_component(alias: str) -> std.json.Value {
+    let about = match alias {
+        "Timestamp" => "A UTC instant as JavaScript's `toISOString()` writes it: three fractional digits and `Z`.",
+        "MailAccountId" => "A Stalwart account id, which is also the JMAP `accountId`.",
+        _ => return schema_of("string"),
+    }
+    let o = std.json.object()
+    o.push("type", text_value("string"))
+    if alias == "Timestamp" { o.push("format", text_value("date-time")) }
+    o.push("description", text_value(about))
+    o.finish()
+}
+
+pub fn contract.internal.add_flat<T: Dto>(mut s: Shape, mut doc: Doc) {
+    if s.known { return }
+    s.flat.push(T.shape(mut doc))
+}
+
+pub fn contract.internal.end_shape(move s: Shape, mut doc: Doc) -> std.json.Value {
+    let answer = reference(s.name)
+    if s.known { return answer }
+    let o = std.json.object()
+    o.push("type", text_value("object"))
+    if s.flat.is_empty() && !s.doc.is_empty() { o.push("description", text_value(s.doc)) }
+    if !s.required.is_empty() { o.push("required", json_list(s.required.clone())) }
+    if s.any || !s.flat.is_empty() { o.push("properties", s.properties.finish()) }
+    if s.strict { o.push("additionalProperties", .Bool { value: false }) }
+    let schema = o.finish()
+    if !s.flat.is_empty() {
+        let parts = s.flat.clone()
+        parts.push(schema)
+        let all = std.json.object()
+        all.push("allOf", json_list(move parts))
+        if !s.doc.is_empty() { all.push("description", text_value(s.doc)) }
+        schema = all.finish()
+    }
+    doc.set(s.name, schema)
+    answer
+}
+
+pub fn contract.internal.enum_shape(mut doc: Doc, name: str, about: str, options: Vec<str>) -> std.json.Value {
+    if doc.claim(name) {
+        let o = std.json.object()
+        o.push("type", text_value("string"))
+        if !about.is_empty() { o.push("description", text_value(about)) }
+        let items: Vec<std.json.Value> = []
+        for i in 0..options.len() { items.push(text_value(options[i])) }
+        o.push("enum", json_list(move items))
+        doc.set(name, o.finish())
+    }
+    reference(name)
+}
+
+/// Adds one alternative of a `oneOf`.
+pub fn contract.internal.add_option<T: Dto>(mut s: Shape, mut doc: Doc) {
+    if s.known { return }
+    s.flat.push(T.shape(mut doc))
+}
+pub fn contract.internal.end_union(move s: Shape, mut doc: Doc) -> std.json.Value {
+    let answer = reference(s.name)
+    if s.known { return answer }
+    let o = std.json.object()
+    o.push("oneOf", json_list(s.flat.clone()))
+    if !s.doc.is_empty() { o.push("description", text_value(s.doc)) }
+    doc.set(s.name, o.finish())
+    answer
+}

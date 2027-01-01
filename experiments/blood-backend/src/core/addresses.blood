@@ -1,0 +1,62 @@
+/// Email addresses: normalizing, parsing `Name <email>`, and system addresses nobody may use.
+namespace solace.addresses
+
+const RESERVED: [str; 18] = [
+    "admin", "administrator", "root", "postmaster", "hostmaster", "abuse", "noreply", "no-reply", "no_reply",
+    "donotreply", "do-not-reply", "do_not_reply", "mailer-daemon", "mailerdaemon", "alert", "alerts", "system", "security",
+]
+const RESERVED_ANYWHERE: [str; 7] = ["admin", "postmaster", "mailer-daemon", "mailerdaemon", "noreply", "no-reply", "root"]
+
+pub fn normalize(value: str) -> str { std.text.lower(solace.trim(value)) }
+
+/// The address of `Name <email>` or a bare address, normalized.
+pub fn parse_recipient(value: str) -> str {
+    let trimmed = solace.trim(value)
+    let open = std.text.find(trimmed, "<") ?? 0
+    if open > 0 && trimmed.ends_with(">") && !solace.is_blank(trimmed[0..open]) { return normalize(trimmed[open + 1..trimmed.len() - 1]) }
+    normalize(trimmed)
+}
+
+/// Text on both sides of one `@`, a dot inside the domain and no spaces.
+pub fn is_simple_email(email: str) -> bool {
+    let parts = solace.split(email, '@')
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return false }
+    for c in email.chars() { if std.text.is_whitespace(c) { return false } }
+    let domain = parts[1]
+    for i in 1..domain.len() { if domain.byte(i) == '.' && i + 1 < domain.len() { return true } }
+    false
+}
+
+priv fn listed(names: [str], name: str) -> bool {
+    for i in 0..names.len() { if names[i] == name { return true } }
+    false
+}
+
+/// Administrative, system and machine addresses that are never invited, provisioned or signed up.
+pub fn is_reserved(value: str, system_domain: Option<str>) -> bool {
+    let address = parse_recipient(value)
+    let at = std.text.rfind(address, "@") ?? 0
+    if at == 0 { return false }
+    let local = address[0..at].clone()
+    let domain = address[at + 1..address.len()].clone()
+    let base = std.text.replace(std.text.replace(solace.split(local, '+')[0], ".", "-"), "_", "-")
+    let solace_domain = domain == "solace.onl" || domain.ends_with(".solace.onl")
+    if base == "admin" && solace_domain { return true }
+    let configured = normalize(system_domain ?? "")
+    let system = if configured.is_empty() { solace_domain } else { domain == configured || domain.ends_with(".$configured") }
+    (system && (listed(RESERVED, base) || listed(RESERVED, local))) || listed(RESERVED_ANYWHERE, base)
+}
+
+/// Whether the name itself is one nobody may choose.
+pub fn is_reserved_local(local: str) -> bool { listed(RESERVED, local) }
+
+/// 1–64 lower-case letters, digits, dots, underscores and hyphens, starting and ending with a letter or digit.
+pub fn is_local_part(s: str) -> bool {
+    if s.is_empty() || s.len() > 64 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let alphanumeric = (c >= 'a' && c <= 'z') || std.text.is_ascii_digit(c)
+        if !alphanumeric && (i == 0 || i + 1 == s.len() || (c != '.' && c != '_' && c != '-')) { return false }
+    }
+    true
+}

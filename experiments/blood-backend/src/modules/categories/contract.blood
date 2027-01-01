@@ -1,0 +1,61 @@
+/// `/api/categories`: event categories.
+namespace solace.categories
+
+@derive(contract.Dto, sql.Row)
+pub struct Category {
+    @contract.Dto(alias: "CategoryId") pub id: str,
+    /// Empty when the name is encrypted.
+    pub name: str,
+    pub encrypted_name: contract.Nullable<str>,
+    /// A JSON array of blind-index tokens, stored as text.
+    pub blind_index_tokens: contract.Nullable<str>,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub color: str,
+    pub is_active: bool,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto)
+pub struct ListedCategory {
+    @contract.Dto(flatten: true) pub category: Category,
+    /// Events that reference the category.
+    pub usage_count: i64,
+}
+
+@derive(contract.Dto)
+pub struct CategoryList { pub categories: Vec<ListedCategory> }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct CreateCategoryRequest {
+    @contract.Dto(rule: solace.schemas.color) pub color: str,
+    @contract.Dto(rule: solace.schemas.entity_name) pub encrypted_name: str,
+    pub blind_index_tokens: Option<Vec<str>>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct UpdateCategoryRequest {
+    @contract.Dto(rule: solace.schemas.color) pub color: Option<str>,
+    @contract.Dto(rule: solace.schemas.entity_name) pub encrypted_name: Option<str>,
+    pub blind_index_tokens: Option<Vec<str>>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+}
+
+@derive(solace.web.Api)
+pub service Categories {
+    /// The caller's active categories by name, each with how many events use it.
+    @solace.web.get(path: "/api/categories")
+    fn list_categories(user: solace.web.User) -> CategoryList fails { sql.Error }
+    @solace.web.post(path: "/api/categories")
+    fn create_category(user: solace.web.User, body: CreateCategoryRequest) -> Category fails { solace.AppError, sql.Error }
+    @solace.web.put(path: "/api/categories/{id}")
+    fn update_category(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateCategoryRequest) -> Category fails { solace.AppError, sql.Error }
+    /// Deletes the category and clears it from the caller's events.
+    @solace.web.delete(path: "/api/categories/{id}")
+    fn delete_category(user: solace.web.User, path: solace.schemas.IdPath) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error }
+}

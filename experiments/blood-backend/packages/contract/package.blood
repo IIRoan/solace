@@ -1,0 +1,11 @@
+/// One annotated struct per DTO: Zod-compatible validation, typed decoding, JSON encoding and its OpenAPI schema.
+Package {
+    name: "contract"
+    caps: [.Clock]
+    deps: [Dep { name: "sql", source: .Blood, caps: [.Clock] }]
+    test_caps: []
+    batches: [
+        Batch { name: "contract", include: ["packages/contract/src/*.blood"], exclude: ["packages/contract/src/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["packages/contract/src/*_tests.blood"] }
+    ]
+}

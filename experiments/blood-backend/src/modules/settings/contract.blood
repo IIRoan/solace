@@ -1,0 +1,86 @@
+/// `/api/settings`: per-user calendar preferences.
+namespace solace.settings
+
+@derive(contract.Dto, sql.Row)
+pub struct UserSettings {
+    pub id: str,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    pub theme: str,
+    pub default_view: str,
+    pub week_start_day: i32,
+    pub timezone: str,
+    pub time_format: str,
+    pub working_hours_start: i32,
+    pub working_hours_end: i32,
+    /// A JSON array of weekday numbers, stored as text.
+    pub working_days: str,
+    pub email_notifications: bool,
+    pub push_notifications: bool,
+    pub browser_notifications: bool,
+    pub reminder_sound: bool,
+    pub default_event_duration: i32,
+    @contract.Dto(alias: "CalendarId") pub default_calendar_id: contract.Nullable<str>,
+    pub compact_view: bool,
+    pub show_week_numbers: bool,
+    pub show_declined_events: bool,
+    /// App-only preferences sealed on the device; while set, their fields above hold the defaults.
+    pub encrypted_preferences: contract.Nullable<str>,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+priv fn theme() -> contract.Rule { contract.one_of(["light", "dark", "system"]) }
+priv fn default_view() -> contract.Rule { contract.one_of(["month", "week", "3day", "day", "agenda"]) }
+priv fn time_format() -> contract.Rule { contract.one_of(["12h", "24h"]) }
+priv fn week_day() -> contract.Rule { contract.integer().gte(0.0).lte(6.0) }
+priv fn day_minutes() -> contract.Rule { contract.integer().gte(0.0).lte(1440.0) }
+priv fn duration() -> contract.Rule { contract.integer().gte(1.0).lte(contract.I32_MAX) }
+priv fn calendar_or_null() -> contract.Rule { contract.text().or(contract.Rule.Null).optional() }
+priv fn sealed() -> contract.Rule { contract.text().at_least(1).at_most(65536) }
+priv fn expected_sealed() -> contract.Rule { contract.text().at_most(65536) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct UpdateSettingsRequest {
+    /// `light`, `dark` or `system`.
+    @contract.Dto(rule: solace.settings.theme) pub theme: Option<str>,
+    /// `month`, `week`, `3day`, `day` or `agenda`.
+    @contract.Dto(rule: solace.settings.default_view) pub default_view: Option<str>,
+    /// 0 is Sunday.
+    @contract.Dto(rule: solace.settings.week_day) pub week_start_day: Option<i32>,
+    @contract.Dto(rule: solace.schemas.timezone) pub timezone: Option<str>,
+    /// `12h` or `24h`.
+    @contract.Dto(rule: solace.settings.time_format) pub time_format: Option<str>,
+    /// Minutes after midnight.
+    @contract.Dto(rule: solace.settings.day_minutes) pub working_hours_start: Option<i32>,
+    @contract.Dto(rule: solace.settings.day_minutes) pub working_hours_end: Option<i32>,
+    /// A JSON array of weekday numbers as text.
+    pub working_days: Option<str>,
+    pub email_notifications: Option<bool>,
+    pub push_notifications: Option<bool>,
+    pub browser_notifications: Option<bool>,
+    pub reminder_sound: Option<bool>,
+    @contract.Dto(rule: solace.settings.duration) pub default_event_duration: Option<i32>,
+    /// `null` clears the default calendar.
+    @contract.Dto(exact: solace.settings.calendar_or_null, alias: "CalendarId") pub default_calendar_id: Option<contract.Nullable<str>>,
+    pub compact_view: Option<bool>,
+    pub show_week_numbers: Option<bool>,
+    pub show_declined_events: Option<bool>,
+    /// Replaces the sealed preferences; their plaintext fields go back to the defaults and any sent with it are ignored.
+    @contract.Dto(rule: solace.settings.sealed) pub encrypted_preferences: Option<str>,
+    /// The sealed preferences this change was merged onto (`null` for none); a different stored value refuses the write with 409.
+    @contract.Dto(rule: solace.settings.expected_sealed) pub expected_encrypted_preferences: Option<contract.Nullable<str>>,
+}
+
+@derive(solace.web.Api)
+pub service Settings {
+    /// The caller's settings, created with the defaults if none exist.
+    @solace.web.get(path: "/api/settings")
+    fn get_settings(user: solace.web.User) -> UserSettings fails { sql.Error }
+    /// Updates the given settings; choosing an encryption mode turns off calendar share links.
+    @solace.web.put(path: "/api/settings")
+    fn update_settings(user: solace.web.User, body: UpdateSettingsRequest) -> UserSettings fails { solace.AppError, sql.Error }
+    /// Deletes the caller's settings, so the next read starts from the defaults.
+    @solace.web.delete(path: "/api/settings")
+    fn reset_settings(user: solace.web.User) -> solace.schemas.SuccessMessage fails { sql.Error }
+}

@@ -1,0 +1,104 @@
+/// Mailed invitations through the whole API: staged once, answered, and hidden once declined.
+namespace solace.invitations
+
+/// The JSON of an invitation file to `who` for 1 June 2099.
+priv fn mailed(who: solace.web.Client, uid: str, title: str) -> str {
+    let lines: Vec<str> = [
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Example//EN", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:$uid", "DTSTAMP:20990101T000000Z", "DTSTART:20990601T090000Z", "DTEND:20990601T100000Z",
+        "SUMMARY:$title", "ORGANIZER;CN=Olive:mailto:olive@example.com", "ATTENDEE;CN=Test;PARTSTAT=NEEDS-ACTION:mailto:${who.email}", "END:VEVENT", "END:VCALENDAR",
+    ]
+    "'icsContent':'${std.text.join(lines, "\\r\\n")}'"
+}
+
+test "an invitation many devices open at once is staged once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        for round in 0..5 {
+            let who = d.app.account()?
+            let statuses = std.tasks.for_n_bounded<u16>(8, 8, |_i| d.app.send(who, "POST", "/api/events/invitations/import-ics", "{${mailed(who, "round$round@example.com", "Dinner")}}").status)
+            assert statuses.count { s => s >= 500 } == 0
+            assert d.count(sql"SELECT 1 FROM calendar WHERE user_id = ${who.id}")? == 1
+            assert d.count(sql"SELECT 1 FROM calendar_event WHERE user_id = ${who.id}")? == 1
+        }
+    }
+}
+
+test "an invitation is imported, answered, declined and stays away once declined" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let file = mailed(d.who, "dinner@example.com", "Dinner")
+        let look = "/api/events/invitations/by-external-id?externalId=dinner%40example.com"
+        assert d.send("GET", look, "").at("/event") == "null"
+        assert d.send("POST", "/api/events/invitations/import-ics", "{$file}").at("/eventsCreated") == "1"
+        let staged = d.send("GET", look, "")
+        assert staged.at("/event/title") == "Dinner" && staged.at("/event/calendar/name") == "Invitations"
+        let id = staged.at("/event/id")
+        // The same file again changes nothing, and a changed one updates the copy.
+        assert d.send("POST", "/api/events/invitations/import-ics", "{$file}").at("/eventsUpdated") == "0"
+        assert d.send("POST", "/api/events/invitations/import-ics", "{${mailed(d.who, "dinner@example.com", "Late dinner")}}").at("/eventsUpdated") == "1"
+        assert d.send("GET", look, "").at("/event/title") == "Late dinner"
+        // A calendar of the user's own takes only what the device sealed.
+        let refused = d.send("POST", "/api/events/invitations/import-ics", "{$file,'status':'accepted'}")
+        assert refused.at("/eventsUpdated") == "0" && std.text.contains(refused.at("/errors/0"), "requires encrypted event details")
+        let other = d.app.account()?
+        assert d.app.send(other, "POST", "/api/events/$id/rsvp", "{'status':'accepted'}").status == 400
+        let accepted = d.send("POST", "/api/events/$id/rsvp", "{'status':'accepted'}")
+        assert accepted.status == 200 && accepted.at("/calendarId") == d.calendar
+        assert d.count(sql"SELECT 1 FROM event_participant WHERE event_id = $id AND email = ${d.who.email} AND status = 'accepted'")? == 1
+        assert d.send("PUT", "/api/notifications/event/$id", "{'notifications':[{'notificationType':'email','minutesBefore':30,'isEnabled':true}]}").at("/data/created") == "1"
+        // Declining keeps an empty hidden copy without reminders, which no later mail fills again.
+        assert d.send("POST", "/api/events/$id/rsvp", "{'status':'declined'}").at("/deleted") == "true"
+        assert d.count(sql"SELECT 1 FROM calendar_event e JOIN calendar c ON c.id = e.calendar_id WHERE e.id = $id AND e.title = '' AND e.location IS NULL AND NOT c.is_visible")? == 1
+        assert d.count(sql"SELECT 1 FROM event_notification WHERE event_id = $id")? == 0
+        assert d.send("POST", "/api/events/invitations/import-ics", "{$file}").at("/eventsUpdated") == "0"
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE user_id = ${d.who.id} AND title <> ''")? == 0
+    }
+}
+
+test "an invitation declined from its mail leaves one empty copy, however often" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let body = "{${mailed(d.who, "party@example.com", "Party")}}"
+        let statuses = std.tasks.for_n_bounded<u16>(8, 8, |i| d.send("POST", if i % 2 == 0 { "/api/events/invitations/decline-ics" } else { "/api/events/invitations/import-ics" }, body).status)
+        assert statuses.count { s => s != 200 } == 0
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE user_id = ${d.who.id}")? == 1
+        assert d.count(sql"SELECT 1 FROM calendar_event e JOIN event_participant p ON p.event_id = e.id WHERE e.user_id = ${d.who.id} AND e.title = '' AND p.email = ${d.who.email} AND p.status = 'declined'")? == 1
+    }
+}
+
+test "an answer given on two devices ends as one of the two" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        for round in 0..5 {
+            assert d.send("POST", "/api/events/invitations/import-ics", "{${mailed(d.who, "r$round@example.com", "Dinner")}}").at("/eventsCreated") == "1"
+            let id = d.send("GET", "/api/events/invitations/by-external-id?externalId=r$round%40example.com", "").at("/event/id")
+            let statuses = std.tasks.for_n_bounded<u16>(6, 6, |i| d.send("POST", "/api/events/$id/rsvp", if i % 2 == 0 { "{'status':'accepted'}" } else { "{'status':'declined'}" }).status)
+            assert statuses.count { s => s != 200 } == 0
+            // Accepted copies are in the user's calendar and declined ones hidden and empty, never half of each.
+            assert d.count(sql"""
+                SELECT 1 FROM calendar_event e JOIN calendar c ON c.id = e.calendar_id JOIN event_participant p ON p.event_id = e.id AND p.email = ${d.who.email}
+                WHERE e.id = $id AND (p.status = 'accepted') = c.is_visible AND (p.status = 'declined') <= (e.title = '')
+                """)? == 1
+        }
+    }
+}
+
+priv fn plain(uid: str, title: str) -> str {
+    "BEGIN:VEVENT\\r\\nUID:$uid@example.com\\r\\nDTSTART:20990601T090000Z\\r\\nDTEND:20990601T100000Z\\r\\nSUMMARY:$title\\r\\nEND:VEVENT\\r\\n"
+}
+
+test "an event the database refuses costs neither the ones before it nor the answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        // A zero byte is text for the reader, and nothing PostgreSQL stores.
+        let file = "BEGIN:VCALENDAR\\r\\n${plain("one", "Fine")}${plain("two", "Not \\u0000 fine")}${plain("three", "Never reached")}END:VCALENDAR"
+        let answer = d.send("POST", "/api/events/invitations/import-ics", "{'icsContent':'$file'}")
+        assert answer.at("/eventsCreated") == "0" && std.text.contains(answer.at("/errors/0"), UNREADABLE)
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE user_id = ${d.who.id} AND title = 'Fine'")? == 1 && d.count(sql"SELECT 1 FROM calendar_event WHERE user_id = ${d.who.id}")? == 1
+    }
+}

@@ -1,0 +1,156 @@
+/// App mail from the noreply identity: the messages, delivery modes and the user-safe warnings for failed sends.
+namespace solace.email
+
+/// Where to turn when an account change was not the owner's.
+const SUPPORT_EMAIL: str = "support@solace.onl"
+const LOGO_URL: str = "https://solace.onl/favicon-192x192.png"
+const APP_URL: str = "https://solace.onl"
+const FOOTER: str = "\n<!-- footer -->\n"
+
+pub struct Attachment { pub filename: str, pub content_type: str, pub content: Vec<u8> }
+
+pub struct Message {
+    pub subject: str,
+    pub text: str,
+    pub html: str,
+    pub attachments: Vec<Attachment> = [],
+    /// Without angle brackets; Stalwart assigns one when unset.
+    pub message_id: Option<str> = .None,
+}
+
+pub fn escape_html(value: str) -> str {
+    let s = std.text.replace(value, "&", "&amp;")
+    s = std.text.replace(std.text.replace(s, "<", "&lt;"), ">", "&gt;")
+    std.text.replace(std.text.replace(s, "\"", "&quot;"), "'", "&#39;")
+}
+
+/// The shared layout around `template`; every value in `fill` is already escaped.
+priv fn layout(template: str, title: str, preview: str, move fill: Vec<(str, str)>) -> str {
+    let cut = std.text.find(template, FOOTER) ?? template.len()
+    let body = template[0..cut].clone()
+    let footer = if cut < template.len() { template[cut + FOOTER.len()..template.len()].clone() } else { "" }
+    fill.push(("APP_URL", APP_URL))
+    fill.push(("LOGO_URL", LOGO_URL))
+    for (name, value) in fill {
+        body = std.text.replace(body, "{{$name}}", value)
+        footer = std.text.replace(footer, "{{$name}}", value)
+    }
+    let page = std.text.replace(SHELL, "{{TITLE}}", escape_html(title))
+    page = std.text.replace(page, "{{PREVIEW}}", escape_html(preview))
+    std.text.replace(std.text.replace(page, "{{BODY}}", body), "{{FOOTER}}", footer)
+}
+
+/// The name a notice greets, or "there" when the account has none.
+pub fn greeting(name: str) -> str { if solace.is_blank(name) { "there" } else { solace.trim(name) } }
+
+/// The sign-in page account notices link to.
+pub fn sign_in_url(config: solace.Config) -> str { "${without_slash(config.frontend_url)}/login" }
+pub fn without_slash(url: str) -> str {
+    let n = url.len()
+    while n > 0 && url.byte(n - 1) == '/' { n -= 1 }
+    url[0..n].clone()
+}
+
+/// A notice about a change to how the account is opened, with the support address for an owner who did not make it.
+priv fn account_security(subject: str, heading: str, name: str, message: str, detail: str, url: str) -> Message {
+    let html = layout(ACCOUNT_SECURITY, heading, message, [
+        ("HEADING", escape_html(heading)), ("NAME", escape_html(name)), ("MESSAGE", escape_html(message)),
+        ("DETAIL", escape_html(detail)), ("SIGN_IN_URL", escape_html(url)), ("SUPPORT_EMAIL", SUPPORT_EMAIL),
+    ])
+    // The HTML continues "Hi {name}, " with the message; on its own line it opens a sentence.
+    let sentence = "${std.text.ascii_upper_str(message[0..1].clone())}${message[1..message.len()]}"
+    let text = "Hi $name,\n\n$sentence\n$detail\nIf this wasn't you, email $SUPPORT_EMAIL from another address right away."
+    Message { subject: subject.clone(), text, html }
+}
+
+pub fn password_updated(name: str, url: str) -> Message {
+    account_security(
+        "Your Solace password was updated", "Your password was changed", name,
+        "the password for your Solace account was changed. If you made this change, no further action is needed.",
+        "Solace also uses this password to protect your encryption keys on every device.", url,
+    )
+}
+pub fn recovery_kit_changed(name: str, created: bool, url: str) -> Message {
+    if created {
+        return account_security(
+            "A new Solace recovery kit was created", "New recovery kit", name,
+            "a new recovery kit was created for your Solace account. Any earlier kit no longer works.",
+            "Anyone with the kit and your email can reset your password, so keep it somewhere safe.", url,
+        )
+    }
+    account_security(
+        "Your Solace recovery kit was removed", "Recovery kit removed", name, "the recovery kit for your Solace account was removed.",
+        "Without a recovery kit, a forgotten password can only be handled by support.", url,
+    )
+}
+pub fn account_recovered(name: str, url: str) -> Message {
+    account_security(
+        "Your Solace password was reset with your recovery kit", "Your password was reset", name,
+        "your recovery kit was used to set a new password for your Solace account, and every device was signed out.",
+        "The kit is used up. Sign in with the new password and create a new recovery kit in Settings.", url,
+    )
+}
+
+pub fn invite(inviter: str, signup_url: str, token: str) -> Message {
+    let html = layout(
+        INVITE, "You've been invited to Solace", "$inviter invited you to join Solace. Create your account before your invite expires.",
+        [("INVITER", escape_html(inviter)), ("SIGNUP_URL", escape_html(signup_url)), ("TOKEN", escape_html(token))],
+    )
+    let text = "$inviter has invited you to join Solace.\n\nCreate your account using the link below:\n$signup_url\n\nYour invite token: $token\n\nYour invite expires in 7 days.\n\nIf you weren't expecting this invitation, you can safely ignore this email."
+    Message { subject: "$inviter invited you to Solace", text, html }
+}
+
+/// Mail a request cannot do without could not be sent.
+pub struct Undelivered { pub label: str }
+
+/// Sends and answers whether it went out; a failure is only logged. Use it for mail a request can do without.
+pub fn send(label: str, to: str, message: Message) -> bool needs { solace.Settings, solace.System, std.Log } {
+    let address = solace.trim(to)
+    let recipient = solace.log_ref(address)
+    if address.is_empty() {
+        std.Log.error("Email could not be delivered because the recipient email is missing", [.Str("label", label)])
+        return false
+    }
+    let config = solace.Settings.config()
+    let .Some(mailer) = config.mailer else {
+        std.Log.warn("Email provider is not configured; email was not sent", [.Str("recipient_ref", recipient), .Str("label", label)])
+        return false
+    }
+    let id = try { solace.stalwart.submit(mailer, address, message)? } catch {
+        solace.stalwart.Failed { reason } => {
+            let cause = solace.redact_pii(reason)
+            std.Log.error("Failed to send email", [.Str("recipient_ref", recipient), .Str("label", label), .Str("error", cause)])
+            return false
+        },
+    }
+    std.Log.info("Sent email", [.Str("recipient_ref", recipient), .Str("label", label), .Str("submission_id", id)])
+    true
+}
+
+/// Sends mail the request fails without; an unconfigured mailer only fails it in production.
+pub fn require(label: str, to: str, message: Message) needs { solace.Settings, solace.System, std.Log } fails { Undelivered } {
+    if send(label, to, message) { return }
+    let config = solace.Settings.config()
+    if config.mailer is .None && !config.is_production && !solace.is_blank(to) { return }
+    fail Undelivered { label: label.clone() }
+}
+
+/// The warning a mutation carries when its mail could not be delivered.
+pub fn delivery_warning(label: str, target: str) -> solace.schemas.OperationWarning {
+    solace.schemas.OperationWarning {
+        code: "email_delivery_failed",
+        message: "Could not deliver the $label email to $target. Try again later or contact support.",
+        target: .Some(target.clone()),
+    }
+}
+pub fn reminder_schedule_warning(creating: bool) -> solace.schemas.OperationWarning {
+    solace.schemas.OperationWarning {
+        code: "reminder_schedule_failed",
+        message: if creating {
+            "Your event was saved, but the email reminder could not be scheduled. Try again from event settings."
+        } else {
+            "Your event was saved, but reminder settings could not be updated. Try again from event settings."
+        },
+        target: .None,
+    }
+}

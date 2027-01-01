@@ -1,0 +1,237 @@
+/// Feeds and invitations as events: `parseICSFile` with Google's invite boilerplate removed from descriptions.
+namespace solace.ics
+
+/// Instants are epoch milliseconds.
+@derive(Eq, Show)
+pub struct ParsedEvent {
+    /// The UID, plus `::RECURRENCE::<instant>` for an override.
+    pub uid: str,
+    pub source_uid: str,
+    pub recurrence_id: Option<str> = .None,
+    pub title: str,
+    pub description: Option<str> = .None,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool = false,
+    pub location: Option<str> = .None,
+    pub recurrence: Option<RecurrenceRule> = .None,
+    pub timezone: str,
+    pub participants: Vec<Participant> = [],
+    /// The start of the occurrence an override replaces, as the series' instances start.
+    pub occurrence: Option<i64> = .None,
+    /// EXDATE occurrences, as the series' instances start.
+    pub excluded_dates: Vec<i64> = [],
+}
+
+pub struct ParseResult {
+    /// Whether every event of a whole calendar was readable.
+    pub complete: bool = false,
+    pub events: Vec<ParsedEvent> = [],
+    pub errors: Vec<str> = [],
+    pub method: str,
+    pub calendar_name: Option<str> = .None,
+    pub calendar_description: Option<str> = .None,
+    pub calendar_timezone: Option<str> = .None,
+}
+
+const DEFAULT_METHOD: str = "PUBLISH"
+
+/// The first `METHOD:` line anywhere in the file, if it is an iTIP method.
+pub fn calendar_method(content: str) -> str {
+    let at: u64 = 0
+    while (try std.text.find_from(content, "METHOD:", at)).ok() is .Some(found) {
+        at = found + 7
+        let end = std.text.skip_bytes(content, at, { b => std.text.is_ascii_upper(b) })
+        if end == at || !starts_line(content, found) { continue }
+        let name = content[at..end]
+        return match name {
+            "PUBLISH" | "REQUEST" | "REPLY" | "ADD" | "CANCEL" | "REFRESH" | "COUNTER" | "DECLINECOUNTER" => name.clone(),
+            _ => DEFAULT_METHOD,
+        }
+    }
+    DEFAULT_METHOD
+}
+
+/// Whether JavaScript's `^` matches at `at` with the `m` flag.
+priv fn starts_line(s: str, at: u64) -> bool {
+    if at == 0 || s.byte(at - 1) == '\n' || s.byte(at - 1) == '\r' { return true }
+    at >= 3 && s.byte(at - 3) == 0xe2 && s.byte(at - 2) == 0x80 && (s.byte(at - 1) == 0xa8 || s.byte(at - 1) == 0xa9)
+}
+
+/// Reads a whole file; an unreadable event is reported and left out, an unreadable file has no events.
+pub fn parse(content: str, user_timezone: str) -> ParseResult needs { Zones, std.sys.Random } {
+    let key = random_key()
+    let result = ParseResult { method: calendar_method(content) }
+    let root = try { read_file(content, user_timezone, key)? } catch { Unreadable { reason } => {
+        result.errors.push("Failed to parse ICS file: $reason")
+        return result
+    } }
+    for name in root.object_names() { if root.object(name) is .Some(entry) { if entry.is_kind("VCALENDAR") { result.describe(entry) } } }
+
+    let positions: std.SecureMap<str, u64> = std.SecureMap.with_key(key)
+    for name in root.object_names() {
+        let .Some(event) = root.object(name) else { continue }
+        if !event.is_kind("VEVENT") { continue }
+        result.add_event(mut positions, event, user_timezone, key)
+        let .Some(overrides) = event.object("recurrences") else { continue }
+        for at in overrides.object_names() { if overrides.object(at) is .Some(override) { result.add_event(mut positions, override, user_timezone, key) } }
+    }
+    result
+}
+
+/// The operating system's random key; a machine without entropy cannot read hostile files safely.
+pub fn random_key() -> std.crypto.SipKey needs { std.sys.Random } {
+    let found = (try std.crypto.SipKey.random()).ok()
+    assert found is .Some(_)
+    found ?? std.crypto.SipKey.from_bytes([0u8; 16])
+}
+
+/// Takes the calendar's own name, description and zone.
+priv fn ParseResult.describe(mut r: ParseResult, calendar: Obj) {
+    r.complete = true
+    if r.calendar_name is .None { r.calendar_name = first_text(calendar, ["WR-CALNAME", "X-WR-CALNAME", "x-wr-calname", "name", "title"]) }
+    if r.calendar_description is .None { r.calendar_description = first_text(calendar, ["WR-CALDESC", "X-WR-CALDESC", "x-wr-caldesc", "description"]) }
+    if r.calendar_timezone is .None { r.calendar_timezone = normalize_timezone(first_text(calendar, ["WR-TIMEZONE", "X-WR-TIMEZONE", "x-wr-timezone"]) ?? "") }
+}
+
+priv fn first_text(calendar: Obj, names: Vec<str>) -> Option<str> {
+    for name in names { if calendar.text(name) is .Some(text) { if trimmed_text(text) is .Some(found) { return .Some(found) } } }
+    .None
+}
+
+/// Adds an event in place of an earlier one with the same id.
+priv fn ParseResult.add_event(mut r: ParseResult, mut positions: std.SecureMap<str, u64>, event: Obj, user_timezone: str, key: std.crypto.SipKey) needs { Zones } {
+    let parsed = try { parse_event(event, user_timezone, r.calendar_timezone, key)? } catch { Unreadable { reason } => {
+        let uid = if event.is_truthy("uid") { if event.get("uid") is .Some(val) { val.js_string() } else { "" } } else { "unknown" }
+        r.errors.push("Failed to parse event ${external_id(uid, override_instant(event))}: $reason")
+        return
+    } }
+    let .Some(next) = parsed else {
+        r.complete = false
+        return
+    }
+    if positions.get_cloned_str(next.uid) is .Some(at) {
+        r.events[at] = next
+    } else {
+        positions.insert(next.uid.clone(), r.events.len())
+        r.events.push(next)
+    }
+}
+
+/// The UID, plus the RECURRENCE-ID instant for an override.
+pub fn external_id(uid: str, recurrence_id: Option<str>) -> str {
+    let id = contract.js_trim(uid)
+    let instant = recurrence_id ?? ""
+    if id.is_empty() || instant.is_empty() { id } else { "$id::RECURRENCE::$instant" }
+}
+
+/// A valid date, or a text `new Date` accepts.
+priv fn date_value(event: Obj, name: str) -> Option<i64> {
+    if event.text(name) is .Some(text) { return parse_date(text) }
+    if event.date(name) is .Some(date) { date.ms } else { .None }
+}
+
+priv fn override_instant(event: Obj) -> Option<str> { if date_value(event, "recurrenceid") is .Some(at) { .Some(iso(at)) } else { .None } }
+
+/// Nothing when the UID, SUMMARY or DTSTART is missing or unreadable.
+priv fn parse_event(event: Obj, user_timezone: str, calendar_timezone: Option<str>, key: std.crypto.SipKey) -> Option<ParsedEvent> needs { Zones } fails { Unreadable } {
+    let source_uid = text_value(event.get("uid")) ?? { return .None }
+    let title = text_value(event.get("summary")) ?? { return .None }
+    let start = date_value(event, "start") ?? { return .None }
+    if event.text(RRULE_ERROR) is .Some(reason) { fail Unreadable { reason: reason.to_owned() } }
+    let all_day = if event.text("datetype") is .Some(kind) { kind == "date" } else { false }
+    let user_zone = normalize_timezone(user_timezone) ?? "UTC"
+    let end = date_value(event, "end") ?? start + if all_day { DAY_MS } else { HOUR_MS }
+    if all_day {
+        // DATE values span whole days in the user's zone; DTEND is exclusive.
+        let last = if end > start { end - DAY_MS } else { start }
+        start = day_boundary(start, user_zone, false)?
+        end = day_boundary(last, user_zone, true)?
+    }
+    let written = event_timezone(event)
+    if written is .None { written = if all_day { .Some(user_zone.clone()) } else { normalize_timezone(calendar_timezone ?? user_timezone) } }
+    let timezone = storable_zone(written, user_zone)
+    let recurrence: Option<RecurrenceRule> = .None
+    if event.get("rrule") is .Some(.Rule(options)) { recurrence = recurrence_rule(options) }
+    if recurrence is .Some(rule) { recurrence = .Some(place_rule(rule, all_day, timezone, user_zone)?) }
+    let excluded_dates: Vec<i64> = []
+    if event.get("exdate") is .Some(.List(dates)) {
+        for date in dates { if occurrence_start(date, user_zone) is .Some(at) { excluded_dates.push(at) } }
+    }
+    let recurrence_id = override_instant(event)
+    .Some(ParsedEvent {
+        uid: external_id(source_uid, recurrence_id),
+        source_uid,
+        recurrence_id,
+        title,
+        description: clean_description(text_value(event.get("description")) ?? ""),
+        start,
+        end,
+        all_day,
+        location: text_value(event.get("location")),
+        recurrence,
+        timezone,
+        participants: read_participants(event, key),
+        occurrence: if event.get("recurrenceid") is .Some(date) { occurrence_start(date, user_zone) } else { Option.None },
+        excluded_dates,
+    })
+}
+
+const HOUR_MS: i64 = 3_600_000
+
+/// The start's (else the end's) TZID; floating times have none.
+priv fn event_timezone(event: Obj) -> Option<str> {
+    for name in ["start", "end"] {
+        if event.date(name) is .Some(date) { if trimmed_text(date.tz ?? "") is .Some(zone) { return normalize_timezone(zone) } }
+    }
+    .None
+}
+
+/// The zone an event or rule is stored in, never a label.
+priv fn storable_zone(zone: Option<str>, fallback: str) -> str needs { Zones } { iana_zone(zone ?? "") ?? fallback.clone() }
+
+/// A DATE rule repeats on calendar days in the user's zone, through midnight of its UNTIL date there.
+priv fn place_rule(rule: RecurrenceRule, all_day: bool, timezone: str, user_zone: str) -> RecurrenceRule needs { Zones } fails { Unreadable } {
+    let placed = rule.clone()
+    if all_day {
+        placed.timezone = .Some(user_zone.clone())
+        if rule.until is .Some(until) { placed.until = .Some(day_boundary(until, user_zone, false)?) }
+    } else {
+        placed.timezone = .Some(storable_zone(.Some(rule.timezone.clone() ?? timezone.clone()), user_zone))
+    }
+    placed
+}
+
+/// An EXDATE or RECURRENCE-ID as the instance it names starts: a DATE at midnight in the user's zone, a DATE-TIME as is.
+priv fn occurrence_start(val: Val, user_zone: str) -> Option<i64> needs { Zones } {
+    let date: JsDate = match val { .Date(date) => date.clone(), _ => return .None }
+    let ms = date.ms ?? { return .None }
+    if date.date_only { (try day_boundary(ms, user_zone, false)).ok() } else { .Some(ms) }
+}
+
+/// The first (or last) millisecond in `zone` of the calendar day `ms` names in UTC.
+priv fn day_boundary(ms: i64, zone: str, end_of_day: bool) -> i64 needs { Zones } fails { Unreadable } {
+    let tz = find_zone(zone) ?? { fail Unreadable { reason: "invalid time zone: $zone" } }
+    let guess = div_floor(ms, DAY_MS) * DAY_SECS + if end_of_day { DAY_SECS - 1 } else { 0 }
+    let offset = tz.offset(guess)
+    let adjusted = tz.offset(guess - offset)
+    (guess - adjusted) * 1000 + if end_of_day { 999 } else { 0 }
+}
+
+/// Google's separator lines and "Please do not edit this section." go; the rest stays.
+priv fn clean_description(value: str) -> Option<str> {
+    let kept: Vec<str> = []
+    for line in split(value.replace("\r\n", "\n").replace("\r", "\n"), '\n') {
+        let text = contract.js_trim(line)
+        if is_google_separator(text) || has_word_at(text, 0, "please do not edit this section.") { continue }
+        // At most one blank line in a row.
+        if line.is_empty() && kept.len() > 0 && kept[kept.len() - 1].is_empty() { continue }
+        kept.push(line.clone())
+    }
+    trimmed_text(std.text.join(kept, "\n"))
+}
+
+/// `^-[-:~]{10,}$`.
+priv fn is_google_separator(line: str) -> bool {
+    line.len() > 10 && line.starts_with("-") && std.text.skip_bytes(line, 0, { b => b == '-' || b == ':' || b == '~' }) == line.len()
+}

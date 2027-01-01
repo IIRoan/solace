@@ -1,0 +1,93 @@
+/// The recurrence rule Solace stores for an event.
+namespace solace.ics
+
+@derive(Copy, Eq, Show)
+pub enum Frequency { Daily, Weekly, Monthly, Yearly }
+
+pub fn Frequency.name(f: Frequency) -> str {
+    match f { .Daily => "daily", .Weekly => "weekly", .Monthly => "monthly", .Yearly => "yearly" }
+}
+
+pub fn frequency_named(name: str) -> Option<Frequency> {
+    match name {
+        "daily" => .Some(.Daily),
+        "weekly" => .Some(.Weekly),
+        "monthly" => .Some(.Monthly),
+        "yearly" => .Some(.Yearly),
+        _ => .None,
+    }
+}
+
+/// An empty list is an absent part.
+@derive(Eq, Show)
+pub struct RecurrenceRule {
+    pub frequency: Frequency,
+    pub interval: i64 = 1,
+    pub count: Option<i64> = .None,
+    pub until: Option<i64> = .None,
+    /// Sunday is 0.
+    pub by_week_day: Vec<i64> = [],
+    pub by_month_day: Vec<i64> = [],
+    pub by_month: Vec<i64> = [],
+    pub timezone: Option<str> = .None,
+}
+
+/// `JSON.stringify(rule)`, the text in `calendar_event.recurrence`.
+pub fn RecurrenceRule.to_json(r: RecurrenceRule) -> str {
+    let out: str = "{\"frequency\":\"${r.frequency.name()}\",\"interval\":${r.interval}"
+    if r.count is .Some(count) { out.push(",\"count\":$count") }
+    if r.until is .Some(until) { out.push(",\"until\":\"${iso(until)}\"") }
+    push_numbers(mut out, "byWeekDay", r.by_week_day)
+    push_numbers(mut out, "byMonthDay", r.by_month_day)
+    push_numbers(mut out, "byMonth", r.by_month)
+    if r.timezone is .Some(zone) { out.push(",\"timezone\":${std.json.encode(zone)}") }
+    out.push("}")
+    out
+}
+
+priv fn push_numbers(mut out: str, name: str, numbers: Vec<i64>) {
+    if !numbers.is_empty() { out.push(",\"$name\":[${std.text.join(["$n" for n in numbers], ",")}]") }
+}
+
+/// The longest interval the API stores.
+const MAX_INTERVAL: i64 = 999
+
+/// What a feed or invitation stores: parts the frequency ignores are dropped, UNTIL wins over COUNT, and a rule the API refuses leaves one event.
+pub fn RecurrenceRule.stored_json(r: RecurrenceRule) -> Option<str> {
+    if r.interval < 1 || r.interval > MAX_INTERVAL { return .None }
+    let rule = r.clone()
+    if rule.until is .Some(_) { rule.count = .None }
+    if r.frequency == .Monthly || r.frequency == .Yearly { rule.by_week_day = [] } else { rule.by_month_day = [] }
+    if r.frequency != .Yearly { rule.by_month = [] }
+    .Some(rule.to_json())
+}
+
+/// The rule of an event's read RRULE; frequencies below a day have none.
+fn recurrence_rule(options: RuleOptions) -> Option<RecurrenceRule> {
+    let frequency = frequency_named(std.text.ascii_lower_str(options.freq)) ?? { return .None }
+    let rule = RecurrenceRule { frequency, until: options.until, timezone: normalize_timezone(options.tzid) }
+    rule.interval = positive_int(options.interval) ?? 1
+    if options.count is .Some(count) { rule.count = positive_int(count) }
+    for day in options.by_day {
+        if weekday_index(day[day.len() - 2..day.len()]) is .Some(index) { if !rule.by_week_day.contains(index) { rule.by_week_day.push(index) } }
+    }
+    rule.by_month_day = numbers_within(options.by_month_day, 1, 31)
+    rule.by_month = numbers_within(options.by_month, 1, 12)
+    .Some(rule)
+}
+
+priv fn positive_int(value: f64) -> Option<i64> {
+    if !std.f64.is_finite(value) || value <= 0.0 { return .None }
+    .Some(if value >= 9.2e18 { std.i64.MAX } else { value.to_i64() })
+}
+
+/// The whole numbers from `low` to `high`, each once.
+priv fn numbers_within(values: Vec<f64>, low: i64, high: i64) -> Vec<i64> {
+    let kept: Vec<i64> = []
+    for value in values {
+        if !(value >= low.to_f64() && value <= high.to_f64()) { continue }
+        let n = value.to_i64()
+        if n.to_f64() == value && !kept.contains(n) { kept.push(n) }
+    }
+    kept
+}

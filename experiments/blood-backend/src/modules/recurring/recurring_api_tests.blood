@@ -1,0 +1,119 @@
+/// Repeating events through the whole API: detaching an occurrence, splitting a series, and deleting parts of one.
+namespace solace.recurring
+
+const WEEK: str = "/api/events?start=2099-06-01T00:00:00.000Z&end=2099-06-08T00:00:00.000Z"
+const THIRD: str = "2099-06-03T09:00:00.000Z"
+
+/// The starting days of what the week shows, in order.
+priv fn days(d: solace.web.Desk) -> str needs { solace.System, native.Native, std.tasks.Tasks } {
+    let listed = d.send("GET", WEEK, "")
+    let out: Vec<str> = []
+    for i in 0..20 {
+        let start = listed.at("/events/$i/start")
+        if start.len() < 10 { break }
+        out.push(start[8..10].clone())
+    }
+    std.text.join(out, " ")
+}
+/// An edit of `scope` from the third day on, whose new row is `id`.
+priv fn edit_of(scope: str, id: str, updates: str) -> str { "{'editScope':'$scope','occurrenceDate':'$THIRD','newEventId':'$id','updates':{'encryptedContent':'by $id','encryptionKeyVersion':2$updates}}" }
+
+test "one edited occurrence leaves the others where they were" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let series = d.event("${solace.web.DAILY},'color':'red','reminder':10")
+        assert days(d) == "01 02 03 04 05 06 07"
+        let id = solace.web.proposed_id()
+        let made = d.send("PUT", "/api/recurring/event/$series", edit_of("this_only", id, ",'start':'2099-06-03T12:00:00.000Z'"))
+        assert made.at("/id") == id && made.at("/parentEventId") == series && made.at("/recurrence") == "null" && made.at("/color") == "red"
+        // It keeps the length of the series, and the series keeps its content.
+        assert made.at("/end") == "2099-06-03T13:00:00.000Z" && d.send("GET", "/api/events/$series", "").at("/encryptedContent") == "sealed"
+        assert days(d) == "01 02 03 04 05 06 07" && d.send("GET", WEEK, "").at("/events/2/id") == id
+        // Deleting the series takes the occurrence along, and restoring it brings both back.
+        let gone = d.send("DELETE", "/api/recurring/event/$series?deleteScope=all", "")
+        assert gone.at("/action") == "delete_all" && days(d) == ""
+        assert d.send("POST", "/api/events/trash/${gone.at("/trashId")}/restore", "").status == 200
+        assert days(d) == "01 02 03 04 05 06 07" && d.send("GET", WEEK, "").at("/events/2/id") == id
+    }
+}
+
+test "a split gives every day to one of the halves" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let series = d.event(solace.web.DAILY)
+        let id = solace.web.proposed_id()
+        let half = d.send("PUT", "/api/recurring/event/$series", edit_of("this_and_future", id, ""))
+        assert half.at("/id") == id && half.at("/start") == THIRD && half.at("/recurrence") != "null"
+        assert days(d) == "01 02 03 04 05 06 07"
+        let listed = d.send("GET", WEEK, "")
+        assert listed.at("/events/1/parentEventId") == series && listed.at("/events/2/id") == id && listed.at("/events/3/parentEventId") == id
+        // The old half ends for good.
+        assert d.send("DELETE", "/api/recurring/event/$id?deleteScope=all", "").status == 200 && days(d) == "01 02"
+    }
+}
+
+test "eight devices splitting one series make one new half" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let series = d.event(solace.web.DAILY)
+        let statuses = std.tasks.for_n_bounded<u16>(8, 8, |_i| d.send("PUT", "/api/recurring/event/$series", edit_of("this_and_future", solace.web.proposed_id(), "")).status)
+        assert statuses.count { s => s >= 500 } == 0 && statuses.count { s => s == 200 } >= 1
+        assert days(d) == "01 02 03 04 05 06 07"
+    }
+}
+
+test "deleting an occurrence or the rest of a series" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let series = d.event(solace.web.DAILY)
+        let at = "/api/recurring/event/$series"
+        let query = "deleteScope=this_only&occurrenceDate=$THIRD"
+        assert d.send("DELETE", "$at?$query", "").at("/action") == "delete_occurrence" && days(d) == "01 02 04 05 06 07"
+        // Doing it again changes nothing.
+        assert d.send("DELETE", "$at?$query", "").status == 200 && d.count(sql"SELECT 1 FROM recurrence_exception WHERE parent_event_id = $series")? == 1
+        assert d.send("DELETE", "$at?deleteScope=this_and_future&occurrenceDate=2099-06-06T09:00:00.000Z", "").at("/action") == "delete_future"
+        assert days(d) == "01 02 04 05"
+        for bad in ["", "deleteScope=some", "deleteScope=this_only", "deleteScope=this_only&occurrenceDate="] { assert d.send("DELETE", "$at?$bad", "").status == 400 }
+    }
+}
+
+test "an edit of the whole series keeps what it does not name" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let series = d.event("${solace.web.DAILY},'color':'red','reminder':10")
+        let at = "/api/recurring/event/$series"
+        let edited = d.send("PUT", at, "{'editScope':'all','updates':{'color':'blue','allDay':true}}")
+        assert edited.at("/color") == "blue" && edited.at("/allDay") == "true" && edited.at("/reminder") == "10" && edited.at("/encryptedContent") == "sealed"
+        assert edited.at("/start") == "2099-06-01T09:00:00.000Z" && days(d) == "01 02 03 04 05 06 07"
+        let refusals: Vec<(str, str)> = [
+            ("{'editScope':'this_only','updates':{}}", "Occurrence date is required for 'this_only' edit"),
+            ("{'editScope':'all','updates':{'recurrence':'whenever'}}", "Invalid recurrence rule format"),
+            ("{'editScope':'all','updates':{'calendarId':'nowhere'}}", "Invalid calendar or calendar does not belong to user"),
+            ("{'editScope':'all','updates':{'encryptedContent':'loose','encryptionKeyVersion':1}}", "Update the app to save this event."),
+            ("{'editScope':'this_only','occurrenceDate':'$THIRD','updates':{'color':'red'}}", "Update the app to edit one occurrence of this event."),
+        ]
+        for (body, message) in refusals { std.test.assert_eq(body, d.send("PUT", at, body).at("/message"), message) }
+        let single = d.event("")
+        assert d.send("PUT", "/api/recurring/event/$single", "{'editScope':'all','updates':{}}").at("/message") == NOT_FOUND
+        let other = d.app.account()?
+        assert d.app.send(other, "PUT", at, "{'editScope':'all','updates':{'color':'red'}}").at("/message") == NOT_FOUND
+        assert d.app.send(other, "DELETE", "$at?deleteScope=all", "").at("/message") == NOT_FOUND
+    }
+}
+
+test "an occurrence changed twice is refused the second time" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let series = d.event(solace.web.DAILY)
+        let statuses = std.tasks.for_n_bounded<u16>(8, 8, |_i| d.send("PUT", "/api/recurring/event/$series", edit_of("this_only", solace.web.proposed_id(), "")).status)
+        assert statuses.count { s => s == 200 } == 1 && statuses.count { s => s == 409 } == 7
+        // The seven refused children left no rows.
+        assert d.count(sql"SELECT 1 FROM calendar_event WHERE parent_event_id = $series")? == 1 && days(d) == "01 02 03 04 05 06 07"
+    }
+}

@@ -1,0 +1,72 @@
+/// Complete listings of the mailboxes Solace made; a partial one fails instead of hiding an orphan.
+namespace solace.stalwart
+
+const PAGE: u64 = 100
+const MAX_ACCOUNTS: u64 = 10_000
+
+/// The ids of a query's answer, unless one is no text or listed twice.
+priv fn unique_ids(result: std.json.Value) -> Option<Vec<str>> {
+    let listed = solace.jmap.pointer(result, "/ids")
+    if !listed.is_array() { return .None }
+    let ids = solace.jmap.strings(listed)
+    let seen = Map.new<str, bool>()
+    for id in ids { seen.insert(id.clone(), true) }
+    if seen.len() == listed.len() { .Some(ids) } else { .None }
+}
+
+/// Every mailbox account of the owner in `marker`, staged or activated.
+pub fn Admin.managed_accounts(a: Admin, marker: str) -> Vec<std.json.Value> needs { solace.Settings, solace.System } fails { AdminError } {
+    if !marker.starts_with(STAGED) || marker.len() == STAGED.len() { fail failed("Mailbox cleanup requires an owner marker.") }
+    let owner = marker[STAGED.len()..marker.len()].clone()
+    let result = a.call("x:Account/query", solace.jmap.object([
+        ("filter", solace.jmap.object([("text", solace.jmap.text(owner))])), ("limit", std.json.Value.from_u64(1000)), ("calculateTotal", solace.jmap.flag(true)),
+    ]))?
+    let ids = unique_ids(result) ?? { fail failed("Mailbox cleanup query is incomplete.") }
+    if ids.len() > 1000 || solace.jmap.pointer(result, "/total").as_u64() != .Some(ids.len()) { fail failed("Mailbox cleanup query is incomplete.") }
+    if ids.is_empty() { return [] }
+    let records = a.call("x:Account/get", solace.jmap.object([("ids", solace.jmap.pointer(result, "/ids")), ("properties", solace.jmap.texts(["id", "description"]))]))?
+    let accounts = solace.jmap.items(solace.jmap.pointer(records, "/list"))
+    let answered = Map.new<str, bool>()
+    for account in accounts { if solace.text_at(account, "/id") is .Some(id) { answered.insert(id, true) } }
+    for gone in solace.jmap.strings(solace.jmap.pointer(records, "/notFound")) { answered.insert(gone.clone(), true) }
+    let complete = answered.len() == ids.len()
+    for id in ids { if answered.get_view(id) is .None { complete = false } }
+    if !complete { fail failed("Mailbox cleanup readback is incomplete.") }
+    let out: Vec<std.json.Value> = []
+    for account in accounts { if description(account) == marker || description(account) == activated_marker(marker) { out.push(account.clone()) } }
+    out
+}
+
+/// Id, marker, creation time and permissions of every mailbox Solace made.
+pub fn Admin.managed_account_metadata(a: Admin) -> Vec<std.json.Value> needs { solace.Settings, solace.System } fails { AdminError } {
+    let out: Vec<std.json.Value> = []
+    let seen = Map.new<str, bool>()
+    let position: u64 = 0
+    let state: str = ""
+    for _ in 0..MAX_ACCOUNTS / PAGE {
+        let result = a.call("x:Account/query", solace.jmap.object([
+            ("position", std.json.Value.from_u64(position)), ("limit", std.json.Value.from_u64(PAGE)), ("calculateTotal", solace.jmap.flag(true)),
+        ]))?
+        let total = solace.jmap.pointer(result, "/total").as_u64() ?? { fail failed("Stalwart account scan total is missing.") }
+        let current = solace.text_at(result, "/queryState") ?? { fail failed("Stalwart account scan state is missing.") }
+        if total > MAX_ACCOUNTS || solace.jmap.pointer(result, "/position").as_u64() != .Some(position) || (position > 0 && state != current) {
+            fail failed("Stalwart account scan changed or exceeded its bounded limit.")
+        }
+        state = current
+        let ids = unique_ids(result) ?? { fail failed("Stalwart account scan page is incomplete.") }
+        if ids.len() > PAGE || (ids.is_empty() && position < total) { fail failed("Stalwart account scan page is incomplete.") }
+        for id in ids {
+            if seen.get_view(id) is .Some(_) { fail failed("Stalwart account scan page is incomplete.") }
+            seen.insert(id.clone(), true)
+        }
+        if !ids.is_empty() {
+            let properties = solace.jmap.texts(["id", "description", "createdAt", "permissions"])
+            for account in a.get("x:Account/get", solace.jmap.object([("ids", solace.jmap.pointer(result, "/ids")), ("properties", properties)]))? {
+                if is_marked(account) { out.push(account.clone()) }
+            }
+        }
+        position += ids.len()
+        if position >= total { return out }
+    }
+    fail failed("Stalwart account scan exceeded its page limit.")
+}

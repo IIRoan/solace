@@ -1,0 +1,108 @@
+/// What Apple is sent, and how its answers are read.
+namespace solace.notifications.worker
+
+priv fn a_device() -> Device { Device { token: "tok", bundle_id: "onl.solace.calendar", environment: "production", token_hash: "hash-tok" } }
+
+test "reminders are generic and carry only ciphertext" {
+    let body = reminder_alert("evt1", " v1.iv.ct ", " v1.iv.lead ", 1_700_000_000).payload()
+    assert at(body, "/aps/alert") == r#"{"title":"Event reminder","body":"You have an upcoming event"}"#
+    assert at(body, "/aps/mutable-content") == "1" && at(body, "/aps/sound") == "\"default\""
+    assert at(body, "/aps/thread-id") == "\"event:evt1\""
+    assert at(body, "/type") == "\"event_reminder\"" && at(body, "/eventId") == "\"evt1\""
+    assert at(body, "/enc") == "\"v1.iv.ct\"" && at(body, "/encl") == "\"v1.iv.lead\"" && at(body, "/due") == "1700000000"
+    assert at(body, "/body") == r#"{"t":"event","eid":"evt1"}"#
+}
+
+test "reminders without ciphertext name no time" {
+    let alert = reminder_alert("e", "", "", 1_700_000_000)
+    assert alert.body == "You have an upcoming event"
+    let body = alert.payload()
+    for key in ["enc", "encl", "due"] { assert (try body.get(key)).is_err() }
+}
+
+test "new mail is generic with opaque refs" {
+    let mail = mail_alert(1, " m1 ", "acc")
+    mail.job_id = "opaque-notification-job"
+    let body = mail.payload()
+    assert at(body, "/aps/alert") == r#"{"title":"New mail","body":"You have a new message"}"#
+    assert at(body, "/notificationJobId") == "\"opaque-notification-job\""
+    assert at(body, "/emailId") == "\"m1\"" && at(body, "/accountId") == "\"acc\""
+    assert at(body, "/body") == r#"{"t":"mail","mid":"m1"}"#
+    assert mail_alert(3, "m1", "acc").body == "3 new messages"
+    assert mail_alert(1, "m1", "").collapse_id != mail_alert(1, "m2", "").collapse_id
+    assert mail_alert(1, "", "").collapse_id == "mail:"
+}
+
+test "collapse ids fit APNs and never split a character" {
+    assert collapse_id("event:", "x".repeat(100)).len() == 64
+    assert collapse_id("event:", "é".repeat(40)).len() == 64
+    assert collapse_id("mail:", "é".repeat(40)).len() == 63
+}
+
+test "oversized ciphertext is dropped, not the push" {
+    let body = json(reminder_alert("e1", "c".repeat(MAX_PAYLOAD_BYTES), "", 0).encode()?)
+    assert (try body.get("enc")).is_err() && at(body, "/eventId") == "\"e1\""
+    assert at(json(reminder_alert("e1", "ct", "", 0).encode()?), "/enc") == "\"ct\""
+    assert (try reminder_alert("e1", "", "c".repeat(MAX_PAYLOAD_BYTES), 0).encode()) is .Err(.TooLarge)
+}
+
+test "provider tokens are ES256 signed and reused for fifty minutes" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    provide { std.sys.Clock.Test, native.Library, native.Rust } { provide { solace.Remembering(memories) } {
+        let token = provider_token(test_key())?
+        let parts = solace.split(token, '.')
+        assert parts.len() == 3
+        assert json(std.text.from_utf8_lossy(std.enc.base64_decode_vec(parts[0], .UrlNoPad)?)) == json(r#"{"alg":"ES256","kid":"KEY123"}"#)
+        assert at(json(std.text.from_utf8_lossy(std.enc.base64_decode_vec(parts[1], .UrlNoPad)?)), "/iss") == "\"TEAM45\""
+        assert solace.lists.signed(test_key().pem, "${parts[0]}.${parts[1]}") == .Some(parts[2].clone())
+        std.sys.Clock.Test.advance(std.time.millis(2_999_000))
+        assert provider_token(test_key())? == token
+        std.sys.Clock.Test.advance(std.time.millis(2_000))
+        assert provider_token(test_key())? != token
+        assert (try provider_token(AppleKey { key_id: "K", team_id: "T", pem: "not a key" })) is .Ok(_)
+        solace.Memory.forget(PROVIDER_TOKEN)
+        assert (try provider_token(AppleKey { key_id: "K", team_id: "T", pem: "not a key" })) is .Err(.Key)
+    } }
+}
+
+test "gone tokens are unregistered and a push carries Apple's headers" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<Post>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let replies: Vec<Reply> = [Reply { on: "", status: 410, reason: "Unregistered" }]
+    provide { std.sys.Host, native.Library, native.Rust } { provide { solace.Remembering(memories), ScriptedApple(replies, seen) } {
+        let delivery = send_alert(test_key(), a_device(), "production", reminder_alert("e1", "", "", 0), std.u64.MAX)?
+        assert delivery.unregistered
+        let post = posts_to(seen, "")[0]
+        assert line_of(post) == "production/3/device/tok"
+        assert at(json(post.body), "/type") == "\"event_reminder\""
+        assert header(post, "authorization").starts_with("bearer ") && header(post, "apns-topic") == "onl.solace.calendar"
+        assert header(post, "apns-push-type") == "alert" && header(post, "apns-priority") == "10" && header(post, "apns-collapse-id") == "event:e1"
+        assert header(post, "apns-expiration") == ""
+    } }
+}
+
+test "a bad device token retries the other environment once, with the same expiration" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<Post>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let replies: Vec<Reply> = [Reply { on: "production/", status: 400, reason: "BadDeviceToken" }, Reply { on: "sandbox/" }]
+    provide { std.sys.Host, native.Library, native.Rust } { provide { solace.Remembering(memories), ScriptedApple(replies, seen) } {
+        let alert = mail_alert(1, "synthetic-message", "synthetic-account")
+        alert.job_id = "synthetic-job"
+        alert.expires_at = .Some(1_893_456_000)
+        let (delivery, environment) = send_preferring(test_key(), a_device(), alert, std.u64.MAX)?
+        assert delivery.status == 200 && !delivery.unregistered
+        assert environment == "sandbox"
+        let posts = posts_to(seen, "")
+        assert posts.len() == 2
+        for post in posts {
+            assert header(post, "apns-expiration") == "1893456000"
+            assert at(json(post.body), "/notificationJobId") == "\"synthetic-job\""
+        }
+    } }
+    assert alternate_environment("Sandbox ") == "production" && alternate_environment("production") == "sandbox"
+}

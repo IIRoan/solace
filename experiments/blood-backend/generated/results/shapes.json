@@ -1,0 +1,407 @@
+{
+ "date": "2026-12-24T17:26:57.560Z",
+ "experiments": {
+  "1 clients": {
+   "rust": {
+    "rps": 2711,
+    "p50": 0.3,
+    "p99": 0.7,
+    "refused": 0,
+    "memoryMb": 66.4
+   },
+   "blood": {
+    "rps": 3287,
+    "p50": 0.3,
+    "p99": 0.7,
+    "refused": 0,
+    "memoryMb": 22.8
+   }
+  },
+  "4 clients": {
+   "rust": {
+    "rps": 7376,
+    "p50": 0.5,
+    "p99": 0.8,
+    "refused": 0,
+    "memoryMb": 65.3
+   },
+   "blood": {
+    "rps": 8629,
+    "p50": 0.4,
+    "p99": 0.9,
+    "refused": 0,
+    "memoryMb": 22.9
+   }
+  },
+  "16 clients": {
+   "rust": {
+    "rps": 7786,
+    "p50": 2,
+    "p99": 2.9,
+    "refused": 0,
+    "memoryMb": 33.9
+   },
+   "blood": {
+    "rps": 9664,
+    "p50": 1.5,
+    "p99": 4.2,
+    "refused": 0,
+    "memoryMb": 22.9
+   }
+  },
+  "64 clients": {
+   "rust": {
+    "rps": 7674,
+    "p50": 8.5,
+    "p99": 10.9,
+    "refused": 0,
+    "memoryMb": 36.4
+   },
+   "blood": {
+    "rps": 7721,
+    "p50": 7.8,
+    "p99": 17.3,
+    "refused": 0,
+    "memoryMb": 23.3
+   }
+  },
+  "256 clients": {
+   "rust": {
+    "rps": 7157,
+    "p50": 35.8,
+    "p99": 43.1,
+    "refused": 0,
+    "memoryMb": 51.9
+   },
+   "blood": {
+    "rps": 7450,
+    "p50": 34.2,
+    "p99": 52.9,
+    "refused": 0,
+    "memoryMb": 24.7
+   }
+  },
+  "512 clients": {
+   "rust": {
+    "rps": 7295,
+    "p50": 69.9,
+    "p99": 83.7,
+    "refused": 0,
+    "memoryMb": 74.5
+   },
+   "blood": {
+    "rps": 7685,
+    "p50": 67.1,
+    "p99": 102.6,
+    "refused": 0,
+    "memoryMb": 26.5
+   }
+  },
+  "500 requests arriving a second": {
+   "rust": {
+    "rps": 501,
+    "p50": 0.4,
+    "p99": 1.2,
+    "refused": 0
+   },
+   "blood": {
+    "rps": 500,
+    "p50": 0.3,
+    "p99": 1.2,
+    "refused": 0
+   }
+  },
+  "1500 requests arriving a second": {
+   "rust": {
+    "rps": 1499,
+    "p50": 0.5,
+    "p99": 1.5,
+    "refused": 0
+   },
+   "blood": {
+    "rps": 1499,
+    "p50": 0.4,
+    "p99": 1.6,
+    "refused": 0
+   }
+  },
+  "3000 requests arriving a second": {
+   "rust": {
+    "rps": 2997,
+    "p50": 0.5,
+    "p99": 1.7,
+    "refused": 0
+   },
+   "blood": {
+    "rps": 2997,
+    "p50": 0.4,
+    "p99": 1.8,
+    "refused": 0
+   }
+  },
+  "4500 requests arriving a second": {
+   "rust": {
+    "rps": 4496,
+    "p50": 0.6,
+    "p99": 5.9,
+    "refused": 0
+   },
+   "blood": {
+    "rps": 4497,
+    "p50": 0.5,
+    "p99": 1.7,
+    "refused": 0
+   }
+  },
+  "6000 requests arriving a second": {
+   "rust": {
+    "rps": 5995,
+    "p50": 0.7,
+    "p99": 5.7,
+    "refused": 0
+   },
+   "blood": {
+    "rps": 5994,
+    "p50": 0.6,
+    "p99": 2.3,
+    "refused": 0
+   }
+  },
+  "light requests beside 0 clients asking for a month": {
+   "rust": {
+    "requests": 1850,
+    "p50": 0.3,
+    "p99": 1,
+    "max": 1.9,
+    "monthsPerSecond": 0
+   },
+   "blood": {
+    "requests": 1856,
+    "p50": 0.3,
+    "p99": 1.2,
+    "max": 1.9,
+    "monthsPerSecond": 0
+   }
+  },
+  "light requests beside 4 clients asking for a month": {
+   "rust": {
+    "requests": 1815,
+    "p50": 0.4,
+    "p99": 1.2,
+    "max": 2.4,
+    "monthsPerSecond": 1246
+   },
+   "blood": {
+    "requests": 1777,
+    "p50": 0.5,
+    "p99": 1.6,
+    "max": 3.3,
+    "monthsPerSecond": 1110
+   }
+  },
+  "light requests beside 32 clients asking for a month": {
+   "rust": {
+    "requests": 987,
+    "p50": 5.1,
+    "p99": 8.4,
+    "max": 10.4,
+    "monthsPerSecond": 1512
+   },
+   "blood": {
+    "requests": 757,
+    "p50": 7.2,
+    "p99": 24.9,
+    "max": 47.5,
+    "monthsPerSecond": 1356
+   }
+  },
+  "an account with 200 events": {
+   "rust": {
+    "listing": {
+     "ms": 6.5,
+     "kb": 351
+    },
+    "page": {
+     "ms": 3.3,
+     "kb": 354
+    },
+    "upgrades": {
+     "ms": 3.2,
+     "kb": 0
+    },
+    "memoryMb": 38.4,
+    "eightClients": {
+     "requests": 578,
+     "p50": 20.5,
+     "p99": 32.3,
+     "max": 35.7,
+     "peakMemoryMb": 74.1
+    }
+   },
+   "blood": {
+    "listing": {
+     "ms": 7.9,
+     "kb": 351
+    },
+    "page": {
+     "ms": 4.1,
+     "kb": 354
+    },
+    "upgrades": {
+     "ms": 1.4,
+     "kb": 0
+    },
+    "memoryMb": 45.5,
+    "eightClients": {
+     "requests": 552,
+     "p50": 21.5,
+     "p99": 36.3,
+     "max": 41.8,
+     "peakMemoryMb": 54.7
+    }
+   }
+  },
+  "an account with 1000 events": {
+   "rust": {
+    "listing": {
+     "ms": 28.4,
+     "kb": 1751
+    },
+    "page": {
+     "ms": 4.3,
+     "kb": 354
+    },
+    "upgrades": {
+     "ms": 3.3,
+     "kb": 0
+    },
+    "memoryMb": 49.3,
+    "eightClients": {
+     "requests": 129,
+     "p50": 92.6,
+     "p99": 148.6,
+     "max": 160.4,
+     "peakMemoryMb": 74.1
+    }
+   },
+   "blood": {
+    "listing": {
+     "ms": 27.8,
+     "kb": 1751
+    },
+    "page": {
+     "ms": 3.8,
+     "kb": 354
+    },
+    "upgrades": {
+     "ms": 1.8,
+     "kb": 0
+    },
+    "memoryMb": 59.3,
+    "eightClients": {
+     "requests": 121,
+     "p50": 102.5,
+     "p99": 150.7,
+     "max": 152.8,
+     "peakMemoryMb": 102.7
+    }
+   }
+  },
+  "an account with 5000 events": {
+   "rust": {
+    "listing": {
+     "ms": 152.9,
+     "kb": 8759
+    },
+    "page": {
+     "ms": 4.2,
+     "kb": 354
+    },
+    "upgrades": {
+     "ms": 2.9,
+     "kb": 0
+    },
+    "memoryMb": 124.8,
+    "eightClients": {
+     "requests": 33,
+     "p50": 387.2,
+     "p99": 617.3,
+     "max": 617.3,
+     "peakMemoryMb": 264.2
+    }
+   },
+   "blood": {
+    "listing": {
+     "ms": 157.4,
+     "kb": 8759
+    },
+    "page": {
+     "ms": 6.1,
+     "kb": 354
+    },
+    "upgrades": {
+     "ms": 2.8,
+     "kb": 0
+    },
+    "memoryMb": 80.8,
+    "eightClients": {
+     "requests": 28,
+     "p50": 479.2,
+     "p99": 573.8,
+     "max": 573.8,
+     "peakMemoryMb": 239.7
+    }
+   }
+  },
+  "an account with 9000 events": {
+   "rust": {
+    "listing": {
+     "ms": 263.9,
+     "kb": 15767
+    },
+    "page": {
+     "ms": 5.2,
+     "kb": 354
+    },
+    "upgrades": {
+     "ms": 3.6,
+     "kb": 0
+    },
+    "memoryMb": 155.7,
+    "eightClients": {
+     "requests": 19,
+     "p50": 751,
+     "p99": 1024.6,
+     "max": 1024.6,
+     "peakMemoryMb": 366.3
+    }
+   },
+   "blood": {
+    "listing": {
+     "ms": 332,
+     "kb": 15767
+    },
+    "page": {
+     "ms": 11.1,
+     "kb": 354
+    },
+    "upgrades": {
+     "ms": 5.9,
+     "kb": 0
+    },
+    "memoryMb": 147.8,
+    "eightClients": {
+     "requests": 17,
+     "p50": 868,
+     "p99": 932.1,
+     "max": 932.1,
+     "peakMemoryMb": 394.5
+    }
+   }
+  },
+  "memory five seconds later": {
+   "rust": 84.3,
+   "blood": 166.6
+  }
+ }
+}

@@ -1,0 +1,31 @@
+/// One `new_mail` outbox job per inbound mail, holding only opaque ids; the phone fetches sender and subject itself.
+namespace solace.mail
+
+const MAX_REF: u64 = 128
+
+/// Queues a mail's push once, unless its owner turned app notifications off.
+priv fn enqueue_push(box: Owned, email: str) needs { sql.Db, std.sys.Clock, std.sys.Random, std.Log } fails { sql.Error } {
+    let email_id = contract.js_trim(email)
+    let account_id = contract.js_trim(box.account_id)
+    let email_ref = solace.log_ref(email_id)
+    if email_id.is_empty() { return }
+    if sql"SELECT push_notifications FROM user_settings WHERE user_id = ${box.user_id}".scalar_opt<bool>()? == .Some(false) {
+        std.Log.info("Skipped mail push; app notifications are disabled", [.Str("email_ref", email_ref)])
+        return
+    }
+    if contract.js_length(email_id) > MAX_REF || contract.js_length(account_id) > MAX_REF {
+        std.Log.warn("Rejected mail push payload", [.Str("email_ref", email_ref)])
+        return
+    }
+    let at = solace.now()
+    // The unique index holds only pending jobs, so a sent one is looked up.
+    let queued = sql"""
+        INSERT INTO notification_job (id, user_id, kind, channel, payload, status, available_at, created_at, updated_at)
+        SELECT ${solace.cuid()}, ${box.user_id}, 'new_mail', 'push',
+            jsonb_build_object('kind', 'new_mail', 'inboundCount', 1, 'emailId', $email_id::text, 'accountId', $account_id::text), 'pending', $at, $at, $at
+        WHERE NOT EXISTS (SELECT 1 FROM notification_job WHERE user_id = ${box.user_id} AND kind = 'new_mail' AND channel = 'push'
+            AND status IN ('pending', 'sent') AND payload->>'emailId' = $email_id)
+        ON CONFLICT DO NOTHING
+        """.exec()?
+    std.Log.info("Enqueued inbound mail push", [.Str("email_ref", email_ref), .Int("queued", queued)])
+}

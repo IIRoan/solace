@@ -1,0 +1,82 @@
+/// Writes VTIMEZONEs from the tz database, so a series keeps its wall-clock time.
+namespace solace.ics
+
+/// A yearly pattern still going in this year repeats forever.
+const LAST_YEAR: i64 = 2099
+
+/// Changes that recur yearly on the same weekday rule, local time and offsets.
+struct Run {
+    daylight: bool,
+    from: i64,
+    to: i64,
+    name: str,
+    /// The first onset, in wall seconds before the change.
+    first: i64,
+    /// The instant of the last change.
+    last: i64,
+    last_year: i64,
+    count: i64 = 1,
+}
+
+/// `10;BYDAY=-1SU` for the onset's month and its weekday, counted from the end when it is the month's last.
+priv fn yearly_part(onset: i64) -> str {
+    let day = div_floor(onset, DAY_SECS)
+    let f = fields(onset * 1000)
+    let week = if f.day + 7 > days_in_month(f.year, f.month) { -1 } else { (f.day - 1) / 7 + 1 }
+    "${f.month};BYDAY=$week${WEEKDAYS[weekday_of(day).to_u64()]}"
+}
+
+priv fn Run.repeats_as(r: Run, next: Run) -> bool {
+    r.daylight == next.daylight && r.from == next.from && r.to == next.to && r.name == next.name
+        && mod_floor(r.first, DAY_SECS) == mod_floor(next.first, DAY_SECS)
+        && yearly_part(r.first) == yearly_part(next.first) && next.last_year == r.last_year + 1
+}
+
+/// `±HHMM[SS]`.
+priv fn basic_offset(seconds: i64) -> str {
+    let size = std.i64.abs(seconds)
+    "${if seconds < 0 { "-" } else { "+" }}${pad(size / 3600, 2)}${pad(size / 60 % 60, 2)}${if size % 60 == 0 { "" } else { pad(size % 60, 2) }}"
+}
+
+priv fn push_run(mut lines: Vec<str>, run: Run, open_ended: bool) {
+    let kind = if run.daylight { "DAYLIGHT" } else { "STANDARD" }
+    lines.push("BEGIN:$kind")
+    lines.push("TZOFFSETFROM:${basic_offset(run.from)}")
+    lines.push("TZOFFSETTO:${basic_offset(run.to)}")
+    if !run.name.is_empty() { lines.push("TZNAME:${run.name}") }
+    lines.push("DTSTART:${basic_stamp(run.first)}")
+    if run.count > 1 || open_ended {
+        lines.push("RRULE:FREQ=YEARLY;BYMONTH=${yearly_part(run.first)}${if open_ended { "" } else { ";UNTIL=${basic_stamp(run.last)}Z" }}")
+    }
+    lines.push("END:$kind")
+}
+
+/// The VTIMEZONE of `name` from a year before `earliest` (epoch milliseconds) on: the offset then, and each later change, yearly patterns folded into RRULEs.
+fn vtimezone_lines(name: str, earliest: i64) -> Vec<str> needs { Zones } {
+    let from = div_floor(earliest, 1000) - 366 * DAY_SECS
+    let lines: Vec<str> = ["BEGIN:VTIMEZONE", "TZID:$name"]
+    let info = Zones.offset_at(name, from) ?? { return [] }
+    let offset = info.offset_secs.to_i64()
+    push_run(mut lines, Run { daylight: info.is_dst, from: offset, to: offset, name: info.abbrev.clone(), first: from + offset, last: from, last_year: 0 }, false)
+    let runs: Vec<Option<Run>> = [.None, .None]
+    for change in Zones.changes(name, from) {
+        let onset = change.at + offset
+        let to = change.info.offset_secs.to_i64()
+        let next = Run { daylight: change.info.is_dst, from: offset, to, name: change.info.abbrev.clone(), first: onset, last: change.at, last_year: fields(onset * 1000).year }
+        offset = to
+        let slot: u64 = if next.daylight { 1 } else { 0 }
+        if std.mem.replace(mut runs[slot], .None) is .Some(run) {
+            if run.repeats_as(next) {
+                next.first = run.first
+                next.count = run.count + 1
+            } else {
+                push_run(mut lines, run, false)
+            }
+        }
+        runs[slot] = .Some(next)
+    }
+    // A pattern that ran into the horizon is still in force; one that stopped earlier ends where it stopped.
+    for run in runs { if run is .Some(last) { push_run(mut lines, last, last.count > 1 && last.last_year >= LAST_YEAR) } }
+    lines.push("END:VTIMEZONE")
+    lines
+}

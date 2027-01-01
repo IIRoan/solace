@@ -1,0 +1,123 @@
+/// One pass: claims due reminders and pending jobs, delivers each over its channel and records how it went.
+namespace solace.notifications.worker
+
+const JOBS_PER_PASS: u64 = 50
+const PASS_NS: u64 = 45_000_000_000
+const TIMED_OUT: str = "Notification tick timed out"
+
+/// Why a job did not go out.
+enum Undelivered {
+    /// Marked skipped; never retried.
+    Skipped,
+    /// Retried later with backoff.
+    Failed { reason: str },
+    /// The pass is over: the job stays leased and a later pass takes it.
+    TimedOut,
+}
+priv struct PassFailed { reason: str }
+
+/// One run of the 5-second loop; it starts nothing new after 45 s, so a stuck upstream holds up only this one.
+fn Worker.pass(w: Worker) needs { sql.Db, solace.Settings, solace.System, solace.Memory, native.Native, Apple, std.Log } {
+    w.pass_started()
+    try { w.process(std.sys.Clock.now() + PASS_NS)? } catch {
+        PassFailed { reason } => {
+            w.count_failed(reason)
+            log_failure("Scheduled processing failed", reason)
+        },
+    }
+}
+
+fn log_failure(message: str, reason: str) needs { std.Log } {
+    let cause = solace.redact_pii(reason)
+    std.Log.error(message, [.Str("error", cause)])
+}
+
+/// Delivers what is due and pending; a failed claim of reminders still lets the jobs go out.
+fn Worker.process(w: Worker, until: u64) needs { sql.Db, solace.Settings, solace.System, solace.Memory, native.Native, Apple, std.Log } fails { PassFailed } {
+    let unclaimed: Option<str> = .None
+    let due = try { claim_due(solace.now())? } catch {
+        e => {
+            let reason = failed_query(e)
+            w.count_failed(reason)
+            log_failure("Failed to claim due reminder schedules", reason)
+            unclaimed = .Some(reason)
+            0
+        },
+    }
+    if due > 0 { std.Log.info("Claimed due reminder schedules", [.Uint("count", due)]) }
+    let (sent, skipped, failed): (u64, u64, u64) = (0, 0, 0)
+    for _ in 0..JOBS_PER_PASS {
+        if std.sys.Clock.now() >= until { fail PassFailed { reason: TIMED_OUT } }
+        let claimed = try { claim_pending(1)? } catch {
+            e => fail PassFailed { reason: if unclaimed is .Some(first) { "$first; ${failed_query(e)}" } else { failed_query(e) } },
+        }
+        if claimed.is_empty() { break }
+        for job in claimed {
+            try { w.deliver(job, until)?; sent += 1; w.finish(job) } catch {
+                Undelivered.Skipped => skipped += 1,
+                Undelivered.TimedOut => fail PassFailed { reason: TIMED_OUT },
+                Undelivered.Failed { reason } => { failed += 1; w.postpone(job, reason) },
+                e => { failed += 1; w.postpone(job, failed_query(e)) },
+            }
+        }
+    }
+    std.Log.info("Notification processing complete", [.Uint("sent", sent), .Uint("skipped", skipped), .Uint("failed", failed)])
+    if unclaimed is .Some(reason) { fail PassFailed { reason } }
+}
+
+fn Worker.finish(w: Worker, job: Job) needs { sql.Db, std.sys.Clock, std.Log } {
+    w.count_sent()
+    warn_unless("Job sent but could not be marked sent", job, try mark_sent(job.id))
+    warn_unless("Failed to write the notification log", job, try insert_log(job, "sent"))
+}
+fn Worker.postpone(w: Worker, job: Job, reason: str) needs { sql.Db, std.sys.Clock, std.Log } {
+    w.count_failed(reason)
+    let cause = solace.redact_pii(reason)
+    std.Log.error("Failed to send job", [.Str("kind", job.kind), .Str("channel", job.channel), .Str("error", cause)])
+    warn_unless("Failed to write the notification failure log", job, try insert_log(job, "failed"))
+    warn_unless("Failed to reschedule the job", job, try mark_failed(job.id, retry_delay(job.attempts), reason))
+}
+priv fn warn_unless(message: str, job: Job, stored: std.Result<(), sql.Error>) needs { std.Log } {
+    if stored is .Err(e) {
+        let reason = failed_query(e)
+        std.Log.warn(message, [.Str("job_id", job.id), .Str("error", reason)])
+    }
+}
+
+fn Worker.deliver(w: Worker, job: Job, until: u64)
+    needs { sql.Db, solace.Settings, solace.System, solace.Memory, native.Native, Apple, std.Log } fails { Undelivered, sql.Error } {
+    if job.kind == "event_reminder" && !is_test(job.event()) && !reminder_current(job)? {
+        mark_skipped(job.id)?
+        fail Undelivered.Skipped
+    }
+    if job.attempts >= MAX_ATTEMPTS { skip(job, "max delivery attempts exceeded")? }
+    match job.channel {
+        "email" => send_mail(job)?,
+        "push" => w.send_push(job, until)?,
+        _ => skip(job, "unknown channel")?,
+    }
+}
+
+/// Marks the job skipped and says so; a skipped reminder push that stood in for the email queues that email in the same transaction.
+fn skip(job: Job, reason: str) needs { sql.Db, std.sys.Random, std.Log } fails { Undelivered, sql.Error } {
+    if job.channel == "push" && job.payload.email_fallback && delivered_devices(job.id)?.is_empty() && reminder_current(job)? {
+        sql.tx(|tx| { provide { sql.InTx(tx.id()) } {
+            mark_skipped(job.id)?
+            queue_email_fallback(job)?
+        } })?
+    } else { mark_skipped(job.id)? }
+    std.Log.info("Skipped job", [.Str("kind", job.kind), .Str("channel", job.channel), .Str("reason", reason)])
+    fail Undelivered.Skipped
+}
+
+priv fn send_mail(job: Job) needs { sql.Db, solace.Settings, solace.System, std.Log } fails { Undelivered, sql.Error } {
+    let .Some(mailer) = solace.Settings.config().mailer else { skip(job, "email sending is not configured")?; return }
+    let event = load_reminder(job.event(), job.user_id)?
+    if event.user_email.is_empty() { fail Undelivered.Failed { reason: "user email is required" } }
+    let shown = solace.email.ReminderEvent { id: job.event(), start: event.start, end: event.end, all_day: event.all_day, timezone: event.timezone.clone() }
+    let message = solace.email.event_reminder(shown, job.minutes_before(), mailer.from)
+    let id = try { solace.stalwart.submit(mailer, event.user_email, message)? } catch {
+        solace.stalwart.Failed { reason } => fail Undelivered.Failed { reason: "failed to send email with Stalwart: $reason" },
+    }
+    std.Log.info("Reminder email queued", [.Str("submission", id)])
+}

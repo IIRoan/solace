@@ -1,0 +1,41 @@
+/// Sign-in's own parsers on hostile text.
+namespace solace.auth
+
+test "a cookie nobody signed is never accepted" {
+    let cookies = Cookies.new(solace.web.test_config("postgres://localhost/none") ?? { assert false; return })
+    let genuine = cookies.signed("n", "token", .None)
+    let own: Vec<str> = ["token", ".", "a=b", "session_token=", "eyJ1IjoidSJ9", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "%22", genuine[2..genuine.len()].clone()]
+    verify.property(seed: 31, trials: 6000) { mut t =>
+        let text = solace.noise(mut t, own)
+        let cx = solace.web.Context { method: "GET", path: "/", query: text.clone(), headers: [solace.web.Pair { name: "Cookie", value: text.clone() }], params: [], body: [], request_id: "t" }
+        for c in request_cookies(cx) { if c.name.is_empty() || std.text.trim(c.name) != c.name { return false } }
+        let _ = first(text, "a")
+        let _ = registrable_domain(text)
+        let _ = is_auth_key(text)
+        cookies.verify(text) is .None && cookies.verified_step_up(text, "u", "s", 0) is .None && cookies.verified_step_up(encode_component(text), "u", "s", 0) is .None
+    }
+}
+
+test "redirects stay on the trusted origin or the app's own scheme" {
+    let own: Vec<str> = ["https://app.solace.test", "solace://", "solace://api/auth", "SOLACE:", "/home", "//evil.example", "/%2f", "/%5Cevil", "..", "/../", "javascript:", "app.solace.test", "https://app.solace.test@evil.example", "\\\\evil"]
+    verify.property(seed: 32, trials: 8000) { mut t =>
+        let url = solace.noise(mut t, own)
+        if matches_origin(url, "https://app.solace.test", true) {
+            if url.starts_with("/") {
+                // A browser reads `//` and `/\` as another host.
+                if url.starts_with("//") || url.contains("\\") { return false }
+            } else if solace.web.http_origin(url) != .Some("https://app.solace.test") { return false }
+        }
+        !matches_origin(url, "solace://api/auth", false) || std.text.ascii_lower_str(url).starts_with("solace:")
+    }
+}
+
+test "the error page shows no markup of the address" {
+    let own: Vec<str> = ["<script>", "&lt;", "&#x", "&#39", "&#39;", "&amp;", "onerror=", "&"]
+    verify.property(seed: 33, trials: 6000) { mut t =>
+        let text = solace.noise(mut t, own)
+        let shown = escaped(text)
+        !shown.contains("<") && !shown.contains(">") && !shown.contains("\"") && !shown.contains("'") && escaped(shown) == shown
+            && (!is_code(text) || std.text.is_ascii(text))
+    }
+}

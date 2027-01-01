@@ -1,0 +1,72 @@
+/// The mail that invites someone to an event; the caller attaches the event as ICS.
+namespace solace.email
+
+const LOCATION_LINE: str = "<p class=\"email-muted\" style=\"margin:2px 0 0;font-size:14px;line-height:20px;color:#6b6b6b\">"
+const NOTES_BLOCK: str = "<p class=\"email-text\" style=\"margin:16px 0 0;font-size:14px;line-height:20px;color:#202020\">"
+
+/// A moment as the event's zone shows it.
+struct Wall { date: std.time.Date, day: str, clock: str, zone: str }
+
+/// `+02` or `+05:30`, as fixed offsets are named.
+priv fn offset_name(minutes: i64) -> str {
+    if minutes == 0 { return "UTC" }
+    let size = if minutes < 0 { -minutes } else { minutes }
+    let out: str = if minutes < 0 { "-" } else { "+" }
+    solace.push_padded(mut out, size / 60, 2)
+    if size % 60 != 0 {
+        out.push(":")
+        solace.push_padded(mut out, size % 60, 2)
+    }
+    out
+}
+
+/// An unknown zone, like none, is UTC.
+priv fn wall(ms: i64, zone: Option<time.TimeZone>, name: str) -> Wall {
+    let seconds = solace.floor_div(ms, 1000)
+    let (offset, label): (i64, str) = (0, "UTC")
+    if zone is .Some(tz) {
+        let info = tz.offset_at(seconds)
+        offset = info.offset_secs.to_i64()
+        label = if solace.offset_minutes(name) is .Some(minutes) { offset_name(minutes) } else { info.abbrev.clone() }
+    }
+    let local = seconds + offset
+    let date = solace.Instant { ms: local * 1000 }.date()
+    let minute = solace.floor_mod(local, 86_400) / 60
+    let clock: str = "${if minute / 60 % 12 == 0 { 12 } else { minute / 60 % 12 }}:"
+    solace.push_padded(mut clock, minute % 60, 2)
+    clock.push(if minute < 720 { " AM" } else { " PM" })
+    let day = "${std.time.weekday_short(std.time.weekday(date))} ${std.time.month_short(date.month)} ${date.day.to_i64()}, "
+    solace.push_padded(mut day, date.year.to_i64(), 4)
+    Wall { date, day, clock, zone: label }
+}
+
+/// "Wed Oct 14, 2026 · 3:00 PM – 4:00 PM (CEST)", or the start date of an all-day event.
+priv fn when(event: solace.ics.Event) -> str needs { std.sys.Fs } {
+    let name = if event.all_day { "UTC" } else { solace.zones.resolve(event.timezone) }
+    let zone = solace.zones.load(name)
+    let (start, end) = (wall(event.start, zone, name), wall(event.end, zone, name))
+    if event.all_day { return "${start.day} (all day)" }
+    if start.day == end.day { return "${start.day} · ${start.clock} – ${end.clock} (${start.zone})" }
+    "${start.day} ${start.clock} – ${end.day} ${end.clock} (${start.zone})"
+}
+
+pub fn event_invitation(attendee: str, inviter: str, event: solace.ics.Event, open_url: str) -> Message needs { std.sys.Fs } {
+    let name = solace.ics.trimmed_text(attendee) ?? "there"
+    let time = when(event)
+    let (place, notes): (str, str) = ("", "")
+    let text = "Hi $name,\n\n$inviter invited you to \"${event.title}\".\nWhen: $time"
+    if solace.ics.trimmed_text(event.location ?? "") is .Some(location) {
+        place = "$LOCATION_LINE${escape_html(location)}</p>"
+        text.push("\nLocation: $location")
+    }
+    if solace.ics.trimmed_text(event.description ?? "") is .Some(description) {
+        notes = "$NOTES_BLOCK${std.text.replace(escape_html(description), "\n", "<br />")}</p>"
+        text.push("\n\n$description")
+    }
+    text.push("\n\nOpen event: $open_url\n\nAn ICS calendar invite is attached.")
+    let html = layout(EVENT_INVITATION, "Event invitation", "$inviter invited you to ${event.title}.", [
+        ("ATTENDEE", escape_html(name)), ("INVITER", escape_html(inviter)), ("TITLE", escape_html(event.title)), ("WHEN", escape_html(time)),
+        ("LOCATION", place), ("NOTES", notes), ("OPEN_URL", escape_html(open_url)),
+    ])
+    Message { subject: "Invitation: ${event.title} @ $time", text, html }
+}

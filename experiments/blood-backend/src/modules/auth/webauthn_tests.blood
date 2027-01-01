@@ -1,0 +1,16 @@
+namespace solace.auth
+
+test "passkeys belong to the registrable domain of the app" {
+    assert relying_party("https://calendar.solace.test") == "solace.test"
+    assert relying_party("https://solace.test:4100") == "solace.test"
+    assert relying_party("http://localhost:4100") == "localhost"
+}
+
+test "a refused ceremony gives a reason without the submitted response" {
+    let response = std.json.Value.parse("{\"id\":\"secret-id\",\"rawId\":\"other\",\"type\":\"public-key\"}")?
+    let ceremony = Ceremony { origin: "http://localhost:4100", rp_id: "localhost", challenge: "AAAA", response }
+    let reason = provide { native.Library, native.Rust } {
+        try { let _ = verified<Ceremony, Registered>("passkey.register", ceremony)?; "" } catch { native.Refused { reason } => reason }
+    }
+    assert reason == "Credential ID was not base64url-encoded"
+}

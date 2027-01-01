@@ -1,0 +1,52 @@
+/// Runs against `TEST_DATABASE_URL`, an empty scratch database `just test` makes.
+namespace solace.account
+
+/// The settings of a deployment on the test Stalwart without a picture bucket.
+layer Bucketless(provision_token: str): solace.Settings {
+    fn config() -> solace.Config {
+        solace.Config {
+            port: 4001, backend_url: "http://localhost:4001", frontend_url: "http://localhost:4100", app_url: .None, is_production: false, same_site: .Lax,
+            cookie_prefix: .None, mobile_callback_url: "", trusted_origins: [], passkey_origin: "http://localhost:4100", auth_secret: "", database_url: "",
+            pool_size: 1, stalwart_base_url: "http://127.0.0.1:58180", mail_domain: "solace.test", provision_token: provision_token.clone(), noreply_email: "", mailer: .None, webhook_secret: .None,
+            gate_key: .None, admin_user_ids: [], admin_gate_key: .None, mail_receipt_polling: false, calendar_sync: false, mail_maintenance: false,
+            bridge_hmac_key: .None, avatar_bucket: .None, igdb: .None, apple_maps: .None,
+        }
+    }
+    fn enter(_lane: solace.Lane) { }
+    fn leave(_lane: solace.Lane) { }
+    fn begin_relay() -> bool { true }
+    fn end_relay() { }
+}
+
+/// The provisioner key of the test Stalwart.
+priv fn provision_key() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.text.trim(std.sys.Fs.read_text(std.sys.Env.var("SOLACE_PROVISION_KEY_FILE") ?? ".local/stalwart-provision-key")?)
+}
+
+test "a failed deletion stays pending until a retry finishes it, on a single connection" {
+    provide { std.sys.Host } { provide { std.Log.Null, Bucketless(provision_key()?) } {
+        let url = std.sys.Env.var("TEST_DATABASE_URL") ?? ""
+        assert url.contains("/solace_test_blood")
+        let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url) ?? { fail sql.Error.Usage })
+        config.max_size = 1
+        let pool = sql.pg.Pool.open(config)?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } {
+            solace.database.migrate("migrations")?
+            sql"DELETE FROM \"user\" WHERE id = 'leaving'".exec()?
+            sql"""
+                INSERT INTO "user" (id, name, email, email_verified, avatar_id, created_at, updated_at)
+                VALUES ('leaving', 'Test', 'leaving@solace.test', true, 'picture', now(), now())
+                """.exec()?
+            let status = try { delete("leaving")?; 200 } catch { solace.AppError { status, .. } => status.to_i64(), e => fail e }
+            assert status == 503 && deletion_pending("leaving")?
+            retry_deletions()?
+            assert deletion_pending("leaving")?
+            sql"UPDATE \"user\" SET avatar_id = NULL WHERE id = 'leaving'".exec()?
+            retry_deletions()?
+            assert !deletion_pending("leaving")?
+            assert sql"SELECT count(*) FROM \"user\" WHERE id = 'leaving'".scalar<i64>()? == 0
+        }
+        assert pool.stats().in_use == 0
+    } }
+}

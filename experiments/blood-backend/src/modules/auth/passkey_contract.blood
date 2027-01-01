@@ -1,0 +1,123 @@
+/// `/api/auth/passkey*`: registering, using and managing passkeys, and the bridge native apps set one up through.
+namespace solace.auth
+
+/// A passkey row as the passkey plugin returns it: the COSE key in standard base64, the credential id in base64url.
+@derive(contract.Dto, sql.Row)
+pub struct Passkey {
+    @contract.Dto(alias: "PasskeyId") pub id: str,
+    pub name: contract.Nullable<str>,
+    pub public_key: str,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    @contract.Dto(name: "credentialID") pub credential_id: str,
+    pub counter: i32,
+    pub device_type: str,
+    pub backed_up: bool,
+    pub transports: contract.Nullable<str>,
+    pub created_at: contract.Nullable<solace.Instant>,
+    pub aaguid: contract.Nullable<str>,
+}
+
+@derive(contract.Dto)
+pub struct PasskeyUpdated { pub passkey: Passkey }
+
+@derive(contract.Dto, Copy)
+pub struct OkFlag { pub ok: bool }
+
+/// The new passkey, with the fresh session when the caller asked for one.
+@derive(contract.Dto)
+pub struct PasskeyCreated {
+    @contract.Dto(flatten: true) pub passkey: Passkey,
+    pub session: Option<AuthSession>,
+    pub user: Option<AuthUser>,
+}
+
+@derive(contract.Dto)
+struct Descriptor { id: str, transports: Option<Vec<str>>, @contract.Dto(name: "type") kind: str }
+@derive(contract.Dto)
+struct RelyingParty { name: str, id: str }
+@derive(contract.Dto)
+struct Registrant { id: str, name: str, display_name: str }
+@derive(contract.Dto)
+struct Algorithm { alg: i32, @contract.Dto(name: "type") kind: str }
+@derive(contract.Dto)
+struct Selection { resident_key: str, user_verification: str, authenticator_attachment: Option<str>, require_resident_key: bool }
+@derive(contract.Dto, Copy)
+struct Extensions { cred_props: bool }
+
+@derive(contract.Dto)
+pub struct RegistrationOptions {
+    challenge: str,
+    rp: RelyingParty,
+    user: Registrant,
+    pub_key_cred_params: Vec<Algorithm>,
+    timeout: i64,
+    attestation: str,
+    exclude_credentials: Vec<Descriptor>,
+    authenticator_selection: Selection,
+    extensions: Extensions,
+    hints: Vec<str>,
+}
+
+@derive(contract.Dto)
+pub struct AuthenticationOptions {
+    rp_id: str,
+    challenge: str,
+    allow_credentials: Option<Vec<Descriptor>>,
+    timeout: i64,
+    user_verification: str,
+}
+
+priv fn attachment() -> contract.Rule { contract.one_of(["platform", "cross-platform"]) }
+priv fn trimmed_text() -> contract.Rule { contract.text().trim() }
+priv fn given_name() -> contract.Rule { contract.text().trim().at_least(1) }
+priv fn any_present() -> contract.Rule { contract.Rule.Any.present() }
+priv fn any_record() -> contract.Rule { .Record }
+
+@derive(contract.Dto)
+struct RegistrationQuery {
+    @contract.Dto(rule: solace.auth.attachment) authenticator_attachment: Option<str>,
+    name: Option<str>,
+    context: Option<str>,
+}
+
+@derive(contract.Dto)
+struct RegistrationBody {
+    @contract.Dto(exact: solace.auth.any_present) response: std.json.Value,
+    @contract.Dto(rule: solace.auth.trimmed_text) name: Option<str>,
+    create_session: Option<bool>,
+}
+
+@derive(contract.Dto)
+struct AuthenticationBody { @contract.Dto(exact: solace.auth.any_record) response: std.json.Value }
+
+@derive(contract.Dto)
+struct PasskeyBody { id: str }
+
+@derive(contract.Dto)
+struct RenameBody { id: str, @contract.Dto(rule: solace.auth.given_name) name: str }
+
+@derive(solace.web.Api)
+pub service Passkeys {
+    @solace.web.get(path: "/api/auth/passkey/generate-register-options", hidden: true)
+    fn registration_options(mut cx: solace.web.Context) -> RegistrationOptions fails { solace.AppError, sql.Error }
+    @solace.web.get(path: "/api/auth/passkey/generate-authenticate-options", hidden: true)
+    fn authentication_options(mut cx: solace.web.Context) -> AuthenticationOptions fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/auth/passkey/verify-registration", hidden: true)
+    fn verify_registration(mut cx: solace.web.Context) -> PasskeyCreated fails { solace.AppError, sql.Error }
+    /// Signs in with a passkey: a new session whose step-up is already done.
+    @solace.web.post(path: "/api/auth/passkey/verify-authentication", hidden: true)
+    fn verify_authentication(mut cx: solace.web.Context) -> SessionWithUser fails { solace.AppError, sql.Error }
+    @solace.web.get(path: "/api/auth/passkey/list-user-passkeys", hidden: true)
+    fn list_passkeys(mut cx: solace.web.Context) -> Vec<Passkey> fails { solace.AppError, sql.Error }
+    /// Another user's passkey answers an empty 401.
+    @solace.web.post(path: "/api/auth/passkey/delete-passkey", hidden: true)
+    fn delete_passkey(mut cx: solace.web.Context) -> http.Response fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/auth/passkey/update-passkey", hidden: true)
+    fn rename_passkey(mut cx: solace.web.Context) -> PasskeyUpdated fails { solace.AppError, sql.Error }
+    /// A fresh session, so a browser opened by a native app can register a passkey.
+    @solace.web.post(path: "/api/auth/passkey-bridge/freshen-session", hidden: true)
+    fn freshen_session(mut cx: solace.web.Context) -> OkFlag fails { solace.AppError, sql.Error }
+    /// Hands the step-up of a passkey sign-in to the app that received its session, once.
+    @solace.web.post(path: "/api/auth/passkey-bridge/complete-step-up", hidden: true)
+    fn complete_step_up(mut cx: solace.web.Context) -> OkFlag fails { solace.AppError, sql.Error }
+}

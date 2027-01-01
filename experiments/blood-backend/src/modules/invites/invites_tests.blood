@@ -1,0 +1,101 @@
+/// Invites from the first mail to the finished sign-up, through the whole API.
+namespace solace.invites
+
+priv fn invite(app: solace.web.App, who: solace.web.Client, email: str) -> solace.web.Reply needs { solace.System, native.Native, std.tasks.Tasks } {
+    app.send(who, "POST", "/api/invites", "{'email':'$email'}")
+}
+
+test "an invite goes to one address outside Solace, once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        let made = invite(app, ada, " New@Example.com ")
+        assert made.at("/email") == "new@example.com" && made.at("/status") == "pending" && made.at("/token").len() == 43
+        // The mail server is unreachable here, which costs the mail and not the invite.
+        assert made.at("/warnings/0/message") != "null"
+        assert invite(app, ada, "new@example.com").at("/message") == "You already have an active invite for that email address."
+        assert invite(app, bob, "new@example.com").status == 200
+        assert invite(app, ada, bob.email).at("/message") == "That email address already has an account."
+        for email in ["postmaster@solace.onl", "nobody", "a b@example.com", ""] { std.test.assert_eq(email, invite(app, ada, email).status, 400) }
+        assert app.send(ada, "GET", "/api/invites", "").at("/invites/1") == "null"
+    }
+}
+
+test "only its sender revokes an invite, and never an accepted one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        let made = invite(app, ada, "other@example.com")
+        let at = "/api/invites/${made.at("/id")}"
+        assert app.send(bob, "DELETE", at, "").status == 403 && app.send(ada, "DELETE", "/api/invites/none", "").status == 404
+        for _ in 0..2 { assert app.send(ada, "DELETE", at, "").status == 200 }
+        let check = app.send(solace.web.guest(), "GET", "/api/account/invite/validate?token=${made.at("/token")}", "")
+        assert check.at("/valid") == "false" && check.at("/reason") == "This invite has been revoked."
+        app.run(sql"UPDATE invite SET status = 'accepted' WHERE id = ${made.at("/id")}")?
+        assert app.send(ada, "DELETE", at, "").at("/message") == "Cannot revoke an invite that has already been accepted."
+    }
+}
+
+test "eight people claiming one invite leave one winner" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let token = invite(app, app.account()?, "wanted@example.com").at("/token")
+        let name = solace.cuid()
+        let claims = std.tasks.for_n_bounded<str>(8, 8, |i| {
+            app.send(solace.web.guest(), "POST", "/api/account/invite/claim", "{'token':'$token','chosenEmail':'$name$i@solace.test'}").at("/success")
+        })
+        assert claims.count { c => c == "true" } == 1 && claims.count { c => c == "false" } == 7
+        assert app.count(sql"SELECT 1 FROM invite WHERE token = $token AND status = 'claimed'")? == 1
+    }
+}
+
+test "a claimed address signs up once, within fifteen minutes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let token = invite(app, ada, "friend@example.com").at("/token")
+        let guest = solace.web.guest()
+        let email = "${solace.cuid()}@solace.test"
+        let sign_up = "{'name':'Friend','email':'$email','password':'${solace.web.auth_key("f")}'}"
+        let early = app.send(guest, "POST", "/api/auth/sign-up/email", sign_up)
+        assert early.status == 403 && early.at("/message") == "An invite is required to create an account. Please use your invite token before signing up."
+        for taken in ["admin@solace.onl", ada.email] {
+            assert app.send(guest, "POST", "/api/account/invite/claim", "{'token':'$token','chosenEmail':'$taken'}").at("/success") != "true"
+        }
+        assert app.send(guest, "POST", "/api/account/invite/claim", "{'token':'$token','chosenEmail':'$email'}").at("/success") == "true"
+        app.run(sql"UPDATE invite SET claimed_at = claimed_at - interval '16 minutes' WHERE token = $token")?
+        assert app.send(guest, "POST", "/api/auth/sign-up/email", sign_up).status == 403
+        app.run(sql"UPDATE invite SET claimed_at = claimed_at + interval '16 minutes' WHERE token = $token")?
+        // A password that is not a derived key never creates an account.
+        assert app.send(guest, "POST", "/api/auth/sign-up/email", "{'name':'Friend','email':'$email','password':'a readable password'}").at("/code") == "AUTH_KEY_REQUIRED"
+        let made = app.send(guest, "POST", "/api/auth/sign-up/email", sign_up)
+        assert made.status == 200 && made.at("/user/email") == email
+        assert app.send(guest.with(made.cookie()), "GET", "/api/categories", "").status == 200
+        assert app.count(sql"SELECT 1 FROM \"user\" WHERE email = $email AND mailbox_approved_at IS NOT NULL")? == 1
+        assert app.count(sql"SELECT 1 FROM invite WHERE token = $token AND status = 'accepted'")? == 1
+        assert app.send(solace.web.guest(), "POST", "/api/auth/sign-up/email", sign_up).status == 403
+    }
+}
+
+test "an expired invite can no longer be used" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let token = invite(app, app.account()?, "late@example.com").at("/token")
+        let guest = solace.web.guest()
+        let at = "/api/account/invite/validate?token=$token"
+        let fresh = app.send(guest, "GET", at, "")
+        assert fresh.at("/valid") == "true" && fresh.at("/inviterName") == "Test" && fresh.at("/email") == "late@example.com"
+        app.run(sql"UPDATE invite SET expires_at = now() - interval '1 day' WHERE token = $token")?
+        assert app.send(guest, "GET", at, "").at("/reason") == "This invite has expired."
+        assert app.send(guest, "POST", "/api/account/invite/claim", "{'token':'$token','chosenEmail':'late@solace.test'}").at("/reason") == "This invite has expired."
+        assert app.send(guest, "GET", "/api/account/invite/validate?token=unknown", "").at("/valid") == "false"
+        // Guessing tokens runs out of requests, answered in the route's own shape.
+        let statuses = std.tasks.for_n_bounded<u16>(40, 8, |i| app.send(guest, "GET", "/api/account/invite/validate?token=guess$i", "").status)
+        assert statuses.count { s => s == 429 } >= 10 && app.send(guest, "GET", at, "").at("/valid") == "false"
+    }
+}

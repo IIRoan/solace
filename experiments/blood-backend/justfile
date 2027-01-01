@@ -1,0 +1,110 @@
+# Local commands of the Blood backend experiment; everything stays in this directory and its own containers.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+blood := "bun scripts/blood.ts"
+
+default:
+    @just --list
+
+# Install the pinned compiler, build the reference Rust server and its API suite, and fetch the load generator
+setup: toolchain reference bench-tools
+
+# Download and verify the pinned Blood compiler into .local
+toolchain:
+    bun scripts/toolchain.ts
+
+# Build the Rust reference and the existing API suite into .local (about ten minutes the first time)
+reference:
+    bun scripts/reference.ts
+
+# Install the load generator into .local
+bench-tools:
+    test -x .local/tools/bin/oha || CARGO_HOME={{justfile_directory()}}/.local/cache/cargo-home CARGO_TARGET_DIR={{justfile_directory()}}/.local/cache/oha-target cargo install oha --version 1.10.0 --locked --root .local/tools
+
+# Start PostgreSQL, Stalwart and the S3 mock on localhost ports of this experiment
+up:
+    bun scripts/infra.ts up
+
+# Stop and remove this experiment's containers; `just down --volumes` also drops its data
+down *args:
+    bun scripts/infra.ts down {{args}}
+
+# Apply the migrations to the development database
+migrate: build-dev
+    bun scripts/dev.ts migrate
+
+# Add two synthetic accounts, a calendar and a category to the development database; prints a session cookie
+seed: migrate
+    bun scripts/dev.ts seed
+
+# Serve the API on http://localhost:16001 with the development database
+dev: migrate
+    bun scripts/dev.ts serve
+
+check:
+    {{blood}} check . --all-errors
+
+# Lint the Blood code and type-check the scripts and tests with the repository's TypeScript
+lint:
+    {{blood}} lint .
+    ../../node_modules/.bin/tsc -p tsconfig.json
+
+build-dev:
+    bun scripts/build.ts dev
+
+# Optimized release build
+build:
+    bun scripts/build.ts release
+
+# Blood unit and property tests, plus the database tests on a scratch database
+test:
+    bun scripts/test.ts
+
+# Unit tests of the Rust library behind the FFI border
+test-native:
+    CARGO_HOME={{justfile_directory()}}/.local/cache/cargo-home CARGO_TARGET_DIR={{justfile_directory()}}/.local/cache/cargo-target cargo test --release --locked --manifest-path packages/native/rust/Cargo.toml
+
+# The server process itself: start, shutdown, aborted clients, lost connections, limits, logs
+test-process:
+    bun test tests/integration
+
+# Over a hundred thousand malformed requests to every route, which no single one may answer by ending the process
+test-hostile backend="blood-release":
+    {{ if backend == "blood-release" { "just build" } else { "true" } }}
+    BACKEND={{backend}} bun test tests/hostile
+
+# The existing black-box Rust API suite, unchanged, against the Blood backend in both modes
+test-integration *args:
+    bun scripts/suite.ts {{args}}
+    bun scripts/suite.ts --no-build --production {{args}}
+
+# Equal requests to Rust and Blood, compared answer by answer and row by row
+test-parity *args:
+    bun scripts/parity.ts {{args}}
+
+# One deep comparison of both release builds: differential, values, races, wire, defences, costs, faults or shapes
+compare what *args: build
+    bun scripts/{{what}}.ts --json generated/results/{{what}}.json {{args}}
+
+# Generate the OpenAPI document and TypeScript types from the Blood definitions
+openapi: build-dev
+    bun scripts/contract-diff.ts --types
+
+# Compare the generated document with packages/api-contracts/openapi.json
+contract-diff: build-dev
+    bun scripts/contract-diff.ts
+
+# Compare the schema both migrators produce
+schema-diff: build-dev
+    bun scripts/schema-diff.ts
+
+# Measure both release builds; `just benchmark --profile 2x1g`
+benchmark *args: build
+    bun scripts/benchmark.ts {{args}}
+
+# Write docs/benchmarks.md from the saved measurements
+benchmark-report:
+    bun scripts/benchmark-report.ts
+
+# Regenerate docs/compatibility.md from the inventory, contract, suite and parity results
+compatibility:
+    bun scripts/compatibility.ts

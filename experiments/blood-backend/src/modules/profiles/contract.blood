@@ -1,0 +1,67 @@
+/// `/api/profiles`: profile-picture lookup by email, uploaded avatars, and the caller's own picture.
+namespace solace.profiles
+
+pub const LOOKUP_MAX_EMAILS: u64 = 50
+/// Base64 length of a 512 KiB avatar.
+const MAX_AVATAR_BASE64_LENGTH: u64 = 699_052
+
+priv fn lookup_address() -> contract.Rule { contract.list(contract.text().trim().at_least(1).at_most(254)).at_most(LOOKUP_MAX_EMAILS) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ProfileLookupRequest { @contract.Dto(rule: solace.profiles.lookup_address) pub emails: Vec<str> }
+
+/// A Solace user with a picture: the normalized email and an API-relative avatar path.
+@derive(contract.Dto)
+pub struct SolaceProfile { pub email: str, pub image: str }
+
+@derive(contract.Dto)
+pub struct ProfileLookupResponse { pub profiles: Vec<SolaceProfile> }
+
+priv fn avatar_size() -> contract.Rule { solace.schemas.optional_query_int(1.0, 4096.0) }
+
+/// Query of `GET /api/profiles/avatars/:avatarId`; `size` is rounded up to a stored variant.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct AvatarSizeQuery { @contract.Dto(exact: solace.profiles.avatar_size, schema: "\"minimum\":0") pub size: Option<contract.Nullable<i32>> }
+
+/// 128 random bits as base64url.
+priv fn is_avatar_id(s: str) -> bool {
+    if s.len() != 22 || !std.text.is_ascii(s) { return false }
+    for i in 0..s.len() { if !solace.URL_SAFE.contains(s[i..i + 1]) { return false } }
+    true
+}
+priv fn avatar_id() -> contract.Rule { contract.text().matches("^[A-Za-z0-9_-]{22}$$", is_avatar_id) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct AvatarIdParams { @contract.Dto(rule: solace.profiles.avatar_id) pub avatar_id: str }
+
+priv fn picture() -> contract.Rule { contract.text().at_least(1).at_most(MAX_AVATAR_BASE64_LENGTH) }
+
+/// A base64 square crop; the API stores only re-encoded WebP variants of it.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct UploadAvatarRequest { @contract.Dto(rule: solace.profiles.picture) pub image: str }
+
+@derive(contract.Dto)
+pub struct AvatarResponse {
+    /// `/api/profiles/avatars/<id>`, or null once removed.
+    pub image: contract.Nullable<str>,
+}
+
+@derive(solace.web.Api)
+pub service Profiles {
+    /// Avatar paths for Solace users with a usable picture, in request order.
+    @solace.web.post(path: "/api/profiles/lookup", id: "lookupProfiles")
+    fn lookup(user: solace.web.User, body: ProfileLookupRequest) -> ProfileLookupResponse fails { sql.Error }
+    /// Streams the smallest stored WebP variant covering `size` pixels (default 512) while the id is attached to an account.
+    @solace.web.get(path: "/api/profiles/avatars/{avatarId}", id: "getUploadedAvatar", media: "image/webp", errors: "200=The WebP variant, 404=No picture")
+    fn uploaded_avatar(user: solace.web.User, path: AvatarIdParams, query: AvatarSizeQuery, mut cx: solace.web.Context) -> http.Response fails { solace.AppError, sql.Error }
+    /// Stores the caller's square crop as WebP variants (32–512px) and retires the previous picture.
+    @solace.web.put(path: "/api/profiles/me/avatar", id: "uploadProfileAvatar")
+    fn upload_avatar(user: solace.web.User, body: UploadAvatarRequest) -> AvatarResponse fails { solace.AppError, sql.Error }
+    /// Removes the caller's picture and deletes its stored variants.
+    @solace.web.delete(path: "/api/profiles/me/avatar", id: "removeProfileAvatar")
+    fn remove_avatar(user: solace.web.User) -> AvatarResponse fails { solace.AppError, sql.Error }
+}

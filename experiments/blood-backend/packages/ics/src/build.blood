@@ -1,0 +1,239 @@
+/// The ICS Solace writes for exports, public feeds, invitations and RSVP replies.
+namespace solace.ics
+
+pub struct Calendar {
+    pub name: Option<str> = .None,
+    pub description: Option<str> = .None,
+    pub timezone: Option<str> = .None,
+    /// An iTIP method; `PUBLISH` when absent.
+    pub method: Option<str> = .None,
+    pub product_id: Option<str> = .None,
+    pub source_url: Option<str> = .None,
+}
+
+@derive(Copy, Eq, Show)
+pub enum EventStatus { Confirmed, Tentative, Cancelled }
+
+/// Instants are epoch milliseconds.
+pub struct Event {
+    /// A random `…@solace-calendar.local` UID when blank.
+    pub uid: str = "",
+    pub title: str,
+    pub description: Option<str> = .None,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool = false,
+    pub timezone: Option<str> = .None,
+    pub location: Option<str> = .None,
+    pub recurrence: Option<RecurrenceRule> = .None,
+    pub created_at: Option<i64> = .None,
+    pub updated_at: Option<i64> = .None,
+    pub status: Option<EventStatus> = .None,
+    pub sequence: Option<i64> = .None,
+    pub source_url: Option<str> = .None,
+    pub participants: Vec<Participant> = [],
+    /// The original start of the occurrence this VEVENT overrides.
+    pub recurrence_id: Option<i64> = .None,
+    /// The series rule's zone, which a RECURRENCE-ID is written in like the series' DTSTART.
+    pub recurrence_zone: Option<str> = .None,
+    /// Occurrence starts the series skips (EXDATE).
+    pub excluded_dates: Vec<i64> = [],
+}
+
+/// Writes the file with `stamp` as every event's DTSTAMP.
+pub fn build_calendar(calendar: Calendar, events: Vec<Event>, stamp: i64) -> str needs { Zones, std.sys.Random } {
+    let lines: Vec<str> = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:${trimmed_text(calendar.product_id ?? "") ?? "-//Solace Calendar//Calendar Export//EN"}",
+        "CALSCALE:GREGORIAN",
+        "METHOD:${calendar.method ?? DEFAULT_METHOD}",
+        "X-WR-CALNAME:${escape_text(trimmed_text(calendar.name ?? "") ?? "Calendar")}",
+    ]
+    push_text(mut lines, "X-WR-CALDESC", calendar.description)
+    push_text(mut lines, "X-WR-TIMEZONE", calendar.timezone)
+    push_url(mut lines, calendar.source_url)
+    let zones: Vec<(str, i64)> = []
+    for event in events {
+        if series_zone(event) is .Some(name) {
+            let earliest = event.start
+            for at in event.excluded_dates { earliest = std.num.min(earliest, at) }
+            use_zone(mut zones, name, earliest)
+        }
+        if event.recurrence_id is .Some(at) { if override_zone(event) is .Some(name) { use_zone(mut zones, name, at) } }
+    }
+    zones.sort_by_key({ zone => zone.0.clone() })
+    for zone in zones { lines.append_move(vtimezone_lines(zone.0, zone.1)) }
+    for event in events { push_event(mut lines, event, stamp, calendar.timezone) }
+    lines.push("END:VCALENDAR")
+    let out: str = ""
+    for line in lines { push_folded(mut out, line) }
+    out
+}
+
+/// Notes a zone written with `TZID` and the earliest instant it must cover.
+priv fn use_zone(mut zones: Vec<(str, i64)>, name: str, earliest: i64) {
+    for i in 0..zones.len() {
+        if zones[i].0 == name {
+            zones[i].1 = std.num.min(zones[i].1, earliest)
+            return
+        }
+    }
+    zones.push((name.clone(), earliest))
+}
+
+/// A timed series is written in its rule's zone, so subscribers expand it on wall-clock time as the owner's calendar does.
+priv fn series_zone(event: Event) -> Option<str> needs { Zones } {
+    if event.all_day { return .None }
+    let .Some(rule) = event.recurrence else { return .None }
+    changing_zone(rule.timezone ?? "")
+}
+
+priv fn override_zone(event: Event) -> Option<str> needs { Zones } {
+    if event.all_day || event.recurrence_id is .None { .None } else { changing_zone(event.recurrence_zone ?? "") }
+}
+
+/// RFC 5545 §3.1: 75 octets on the first line, a space and 74 on each continuation.
+priv fn push_folded(mut out: str, line: str) {
+    let (at, room): (u64, u64) = (0, 75)
+    while line.len() - at > room {
+        let end = line.floor_char_boundary(at + room)
+        out.push(line[at..end])
+        out.push("\r\n ")
+        at = end
+        room = 74
+    }
+    out.push(line[at..line.len()])
+    out.push("\r\n")
+}
+
+priv fn replace_newlines(value: str, with: str) -> str { value.replace("\r\n", "\n").replace("\n", with) }
+
+fn escape_text(value: str) -> str { replace_newlines(value.replace("\\", "\\\\"), "\\n").replace(",", "\\,").replace(";", "\\;") }
+
+priv fn escape_param(value: str) -> str {
+    replace_newlines(value.replace("\\", "\\\\"), " ").replace("\"", "\\\"").replace(",", "\\,").replace(";", "\\;")
+}
+
+/// URIs are not TEXT: only line breaks go.
+priv fn sanitize_uri(value: str) -> str { contract.js_trim(replace_newlines(value, "")) }
+
+priv fn push_text(mut lines: Vec<str>, name: str, value: Option<str>) {
+    if trimmed_text(value ?? "") is .Some(text) { lines.push("$name:${escape_text(text)}") }
+}
+
+priv fn push_url(mut lines: Vec<str>, value: Option<str>) {
+    if trimmed_text(value ?? "") is .Some(url) { lines.push("URL:${sanitize_uri(url)}") }
+}
+
+/// The second before a `Z`.
+priv fn utc_stamp(ms: i64) -> str { "${basic_stamp(div_floor(ms, 1000))}Z" }
+
+/// `NAME;VALUE=DATE:…` with calendar days as day numbers.
+priv fn dates_line(name: str, days: Vec<i64>) -> str { "$name;VALUE=DATE:${std.text.join([basic_date(day) for day in days], ",")}" }
+
+/// `NAME;TZID=zone:…` with wall times, or UTC times without a zone.
+priv fn times_line(name: str, zone: Option<str>, times: Vec<i64>) -> str needs { Zones } {
+    let .Some(id) = zone else { return "$name:${std.text.join([utc_stamp(at) for at in times], ",")}" }
+    let walls: Vec<str> = []
+    for at in times {
+        let seconds = div_floor(at, 1000)
+        walls.push(basic_stamp(seconds + Zone.Named(id.clone()).offset(seconds)))
+    }
+    "$name;TZID=$id:${std.text.join(walls, ",")}"
+}
+
+/// The calendar day of an instant, as a day number.
+priv fn day_in(ms: i64, zone: Zone) -> i64 needs { Zones } {
+    let at = div_floor(ms, 1000)
+    div_floor(at + zone.offset(at), DAY_SECS)
+}
+
+priv fn push_event(mut lines: Vec<str>, event: Event, stamp: i64, calendar_timezone: Option<str>) needs { Zones, std.sys.Random } {
+    let end = if event.all_day { std.num.max(event.end, event.start) } else if event.end <= event.start { event.start + HOUR_MS } else { event.end }
+    lines.append_move([
+        "BEGIN:VEVENT",
+        "UID:${escape_text(trimmed_text(event.uid) ?? "${random_uuid()}@solace-calendar.local")}",
+        "DTSTAMP:${utc_stamp(stamp)}",
+        "CREATED:${utc_stamp(event.created_at ?? stamp)}",
+        "LAST-MODIFIED:${utc_stamp(event.updated_at ?? stamp)}",
+        "SUMMARY:${escape_text(trimmed_text(event.title) ?? "Untitled Event")}",
+    ])
+    let day_zone = find_zone(normalize_timezone(event.timezone ?? calendar_timezone ?? "") ?? "UTC") ?? Zone.Fixed(0)
+    let series = series_zone(event)
+    if event.all_day {
+        lines.push(dates_line("DTSTART", [day_in(event.start, day_zone)]))
+        lines.push(dates_line("DTEND", [day_in(end, day_zone) + 1]))
+    } else {
+        lines.push(times_line("DTSTART", series, [event.start]))
+        lines.push(times_line("DTEND", series, [end]))
+    }
+    if event.recurrence_id is .Some(at) {
+        lines.push(if event.all_day { dates_line("RECURRENCE-ID", [day_in(at, day_zone)]) } else { times_line("RECURRENCE-ID", override_zone(event), [at]) })
+    }
+    push_text(mut lines, "DESCRIPTION", event.description)
+    push_text(mut lines, "LOCATION", event.location)
+    push_participants(mut lines, event.participants)
+    if event.status is .Some(status) {
+        lines.push("STATUS:${match status { .Confirmed => "CONFIRMED", .Tentative => "TENTATIVE", .Cancelled => "CANCELLED" }}")
+    }
+    if event.sequence is .Some(sequence) { lines.push("SEQUENCE:${std.num.max(sequence, 0)}") }
+    push_url(mut lines, event.source_url)
+    if event.recurrence is .Some(rule) {
+        lines.push("RRULE:${rrule_value(rule)}")
+        if !event.excluded_dates.is_empty() {
+            lines.push(if event.all_day { dates_line("EXDATE", [day_in(at, day_zone) for at in event.excluded_dates]) } else { times_line("EXDATE", series, event.excluded_dates) })
+        }
+    }
+    lines.push("END:VEVENT")
+}
+
+/// The first organizer, then everyone who is not one.
+priv fn push_participants(mut lines: Vec<str>, participants: Vec<Participant>) {
+    for person in participants {
+        let email = contract.js_trim(person.email)
+        if email.is_empty() || person.role != .Organizer { continue }
+        let name = if trimmed_text(person.display_name ?? "") is .Some(text) { ";CN=${escape_param(text)}" } else { "" }
+        lines.push("ORGANIZER$name:mailto:${sanitize_uri(email)}")
+        break
+    }
+    for person in participants {
+        let email = contract.js_trim(person.email)
+        if email.is_empty() || person.role == .Organizer { continue }
+        let name = if trimmed_text(person.display_name ?? "") is .Some(text) { ";CN=${escape_param(text)}" } else { "" }
+        let answer = match person.status {
+            .Accepted => "PARTSTAT=ACCEPTED",
+            .Declined => "PARTSTAT=DECLINED",
+            .Tentative => "PARTSTAT=TENTATIVE",
+            .Pending => "PARTSTAT=NEEDS-ACTION;RSVP=TRUE",
+        }
+        lines.push("ATTENDEE$name;$answer:mailto:${sanitize_uri(email)}")
+    }
+}
+
+/// The RRULE value; list entries outside their range are left out, repeated ones written once.
+priv fn rrule_value(rule: RecurrenceRule) -> str {
+    let out: str = "FREQ=${std.text.upper(rule.frequency.name())}"
+    if rule.interval > 1 { out.push(";INTERVAL=${rule.interval}") }
+    if rule.count is .Some(count) { if count > 0 { out.push(";COUNT=$count") } }
+    if rule.until is .Some(until) { out.push(";UNTIL=${utc_stamp(until)}") }
+    let days = [WEEKDAYS[day.to_u64()].clone() for day in distinct_within(rule.by_week_day, 0, 6)]
+    if !days.is_empty() { out.push(";BYDAY=${std.text.join(days, ",")}") }
+    let month_days = ["$day" for day in distinct_within(rule.by_month_day, 1, 31)]
+    if !month_days.is_empty() { out.push(";BYMONTHDAY=${std.text.join(month_days, ",")}") }
+    let months = ["$month" for month in distinct_within(rule.by_month, 1, 12)]
+    if !months.is_empty() { out.push(";BYMONTH=${std.text.join(months, ",")}") }
+    out
+}
+
+priv fn distinct_within(values: Vec<i64>, low: i64, high: i64) -> Vec<i64> {
+    let kept: Vec<i64> = []
+    for n in values { if n >= low && n <= high && !kept.contains(n) { kept.push(n) } }
+    kept
+}
+
+priv fn random_uuid() -> str needs { std.sys.Random } {
+    let found = (try std.Uuid.v4()).ok()
+    assert found is .Some(_)
+    (found ?? std.Uuid.nil()).text()
+}

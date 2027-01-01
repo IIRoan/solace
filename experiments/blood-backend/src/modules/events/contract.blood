@@ -1,0 +1,154 @@
+/// `/api/events`: the owner's events, search, sealing, trash and bulk actions.
+namespace solace.events
+
+/// `GET /api/events`: an instant range, both required.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct EventListQuery { pub start: str, pub end: str }
+
+priv fn search_words() -> contract.Rule { contract.text().at_least(2) }
+priv fn search_limit() -> contract.Rule { solace.schemas.optional_query_int(1.0, 50.0) }
+priv fn corpus_limit() -> contract.Rule { solace.schemas.optional_query_int(1.0, 200.0) }
+priv fn offset() -> contract.Rule { solace.schemas.optional_query_int(0.0, contract.MAX_SAFE_INTEGER) }
+
+/// `GET /api/events/search`: plaintext `q`, or comma-separated blind-index tokens for encrypted events.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct EventSearchQuery {
+    @contract.Dto(rule: search_words) pub q: str,
+    @contract.Dto(exact: search_limit) pub limit: Option<contract.Nullable<i64>>,
+    pub blind_index_tokens: Option<contract.Nullable<str>>,
+    @contract.Dto(exact: offset) pub offset: Option<contract.Nullable<i64>>,
+    pub start_date: Option<contract.Nullable<str>>,
+    pub end_date: Option<contract.Nullable<str>>,
+}
+
+/// `GET /api/events/search-corpus`: pages of the owner's events for on-device indexing.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct EventSearchCorpusQuery {
+    @contract.Dto(exact: corpus_limit) pub limit: Option<contract.Nullable<i64>>,
+    @contract.Dto(exact: offset) pub offset: Option<contract.Nullable<i64>>,
+    pub updated_after: Option<contract.Nullable<str>>,
+    /// Only invitation copies still stored readable, declined ones included, for the device to seal.
+    @contract.Dto(exact: solace.schemas.query_flag) pub readable_invitations: Option<contract.Nullable<bool>>,
+    /// Series rows carry `recurrenceExceptions`, for an export built on the device.
+    @contract.Dto(exact: solace.schemas.query_flag) pub include_exceptions: Option<contract.Nullable<bool>>,
+}
+
+priv fn optional_reminder() -> contract.Rule { solace.schemas.reminder().optional() }
+priv fn text_or_null() -> contract.Rule { contract.text().or(contract.Rule.Null).optional() }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true, refine: solace.schemas.invitation_needs_ciphertext)
+pub struct CreateEventRequest {
+    /// A client-proposed row id (32 lowercase hex) that the event content is bound to.
+    @contract.Dto(alias: "EventId", rule: solace.schemas.client_id) pub id: str,
+    pub start: str,
+    pub end: str,
+    pub all_day: Option<bool>,
+    @contract.Dto(rule: solace.schemas.color) pub color: Option<str>,
+    @contract.Dto(alias: "CalendarId") pub calendar_id: str,
+    @contract.Dto(alias: "CategoryId") pub category_id: Option<str>,
+    @contract.Dto(rule: solace.schemas.timezone) pub timezone: Option<str>,
+    /// Minutes before the start, or `null` for none.
+    @contract.Dto(exact: optional_reminder) pub reminder: Option<contract.Nullable<i32>>,
+    pub recurrence: Option<str>,
+    @contract.Dto(rule: solace.schemas.event_content) pub encrypted_content: str,
+    pub blind_index_tokens: Option<Vec<str>>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+    /// Colour and category travel inside `encryptedContent`, so the stored plaintext copies are cleared.
+    pub attributes_encrypted: Option<bool>,
+    @contract.Dto(rule: solace.schemas.participants) pub participants: Option<Vec<solace.schemas.ParticipantInput>>,
+    /// Transient plaintext for invitation mail; never stored.
+    pub invitation_content: Option<solace.schemas.InvitationContent>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true, refine: solace.schemas.invitation_needs_ciphertext)
+pub struct UpdateEventRequest {
+    pub start: Option<str>,
+    pub end: Option<str>,
+    @contract.Dto(rule: solace.schemas.timezone) pub timezone: Option<str>,
+    pub all_day: Option<bool>,
+    @contract.Dto(rule: solace.schemas.color) pub color: Option<str>,
+    @contract.Dto(alias: "CalendarId") pub calendar_id: Option<str>,
+    /// An empty id clears the category.
+    pub category_id: Option<str>,
+    @contract.Dto(exact: optional_reminder) pub reminder: Option<contract.Nullable<i32>>,
+    /// `null` turns a series into a single event.
+    @contract.Dto(exact: text_or_null) pub recurrence: Option<contract.Nullable<str>>,
+    @contract.Dto(rule: solace.schemas.event_content) pub encrypted_content: Option<str>,
+    pub blind_index_tokens: Option<Vec<str>>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+    /// Colour and category travel inside `encryptedContent`, so the stored plaintext copies are cleared.
+    pub attributes_encrypted: Option<bool>,
+    @contract.Dto(rule: solace.schemas.participants) pub participants: Option<Vec<solace.schemas.ParticipantInput>>,
+    pub invitation_content: Option<solace.schemas.InvitationContent>,
+}
+
+priv fn some_content() -> contract.Rule { solace.schemas.event_content().at_least(1) }
+priv fn some_text() -> contract.Rule { contract.text().at_least(1) }
+priv fn some_tokens() -> contract.Rule { contract.list(some_text()) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct SealEncryptionRequest {
+    @contract.Dto(rule: some_content) pub encrypted_content: str,
+    @contract.Dto(rule: some_tokens) pub blind_index_tokens: Option<Vec<str>>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+    /// The ciphertext a re-seal of an already sealed event replaces; it moves colour and category inside, and a different stored one answers 409.
+    @contract.Dto(rule: some_text) pub expected_encrypted_content: Option<str>,
+}
+
+priv fn bulk_action() -> contract.Rule { contract.one_of(["move", "delete", "duplicate"]) }
+priv fn some_ids() -> contract.Rule { contract.list(contract.text()).at_least(1) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct BulkEventRequest {
+    /// `move`, `delete` or `duplicate`.
+    @contract.Dto(rule: bulk_action) pub action: str,
+    @contract.Dto(alias: "EventId", rule: some_ids) pub event_ids: Vec<str>,
+    @contract.Dto(alias: "CalendarId") pub target_calendar_id: Option<str>,
+}
+
+@derive(solace.web.Api)
+pub service Events {
+    /// Plaintext full-text search kept for shipped binaries; their `blindIndexTokens` are ignored, since the server keeps none.
+    @solace.web.get(path: "/api/events/search")
+    fn search_events(user: solace.web.User, query: EventSearchQuery) -> EventSearchResults fails { solace.AppError, sql.Error }
+    /// Pages of the caller's events with their ciphertext, for device-local search indexing.
+    @solace.web.get(path: "/api/events/search-corpus")
+    fn get_event_search_corpus(user: solace.web.User, query: EventSearchCorpusQuery) -> EventSearchCorpus fails { solace.AppError, sql.Error }
+    /// The caller's deleted events, newest first, restorable for 30 days.
+    @solace.web.get(path: "/api/events/trash")
+    fn list_trashed_events(user: solace.web.User) -> TrashedEventList fails { sql.Error }
+    /// Deletes every event in the caller's trash for good.
+    @solace.web.delete(path: "/api/events/trash")
+    fn empty_event_trash(user: solace.web.User) -> solace.schemas.SuccessMessage fails { sql.Error }
+    /// Restores a trashed event under its id, into its calendar or the default one when that is gone.
+    @solace.web.post(path: "/api/events/trash/{id}/restore", errors: "404=Not in the caller's trash")
+    fn restore_trashed_event(user: solace.web.User, path: solace.schemas.IdPath) -> Event fails { solace.AppError, sql.Error }
+    /// Deletes one trashed event for good.
+    @solace.web.delete(path: "/api/events/trash/{id}", errors: "404=Not in the caller's trash")
+    fn delete_trashed_event(user: solace.web.User, path: solace.schemas.IdPath) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error }
+    /// The caller's events in a range, with recurring instances, categories and calendars.
+    @solace.web.get(path: "/api/events")
+    fn list_events(user: solace.web.User, query: EventListQuery) -> EventList fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/events")
+    fn create_event(user: solace.web.User, body: CreateEventRequest) -> Event fails { solace.AppError, sql.Error }
+    /// Stores ciphertext for an imported invitation, or re-seals a sealed event over the ciphertext it read, without changing its schedule.
+    @solace.web.post(path: "/api/events/{id}/seal-encryption", errors: "409=The stored ciphertext is not the expected one")
+    fn seal_event_encryption(user: solace.web.User, path: solace.schemas.IdPath, body: SealEncryptionRequest) -> Event fails { solace.AppError, sql.Error }
+    @solace.web.get(path: "/api/events/{id}")
+    fn get_event(user: solace.web.User, path: solace.schemas.IdPath) -> Event fails { solace.AppError, sql.Error }
+    /// Updates the event; an instance id edits its series, and a stale `updatedAt` is refused.
+    @solace.web.put(path: "/api/events/{id}")
+    fn update_event(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateEventRequest) -> Event fails { solace.AppError, sql.Error }
+    @solace.web.delete(path: "/api/events/{id}")
+    fn delete_event(user: solace.web.User, path: solace.schemas.IdPath) -> EventDeleted fails { solace.AppError, sql.Error }
+    /// Moves, deletes or duplicates several events at once.
+    @solace.web.post(path: "/api/events/bulk")
+    fn bulk_events(user: solace.web.User, body: BulkEventRequest) -> BulkEventResult fails { solace.AppError, sql.Error }
+}

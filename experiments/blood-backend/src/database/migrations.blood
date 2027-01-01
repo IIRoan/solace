@@ -1,0 +1,62 @@
+/// Applies `migrations/*.sql` in order, once, under an advisory lock.
+namespace solace.database
+
+/// Shared by every runner, so two releases starting together apply each migration once.
+const MIGRATION_LOCK: i64 = 0x736f6c616365
+
+pub struct Failed { pub reason: str }
+
+/// `0007_mail_policy_monitor.sql` as version 7.
+priv fn read(dir: str) -> Vec<sql.Migration> needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(dir)? { if entry.name.ends_with(".sql") { names.push(entry.name.clone()) } }
+    names.sort()
+    let out: Vec<sql.Migration> = []
+    for file in names {
+        let version = std.num.parse_i64(file[0..4]) ?? { fail Failed { reason: "Migration $file needs a four-digit number." } }
+        let up = std.sys.Fs.read_text("$dir/$file") catch {
+            std.Malformed { .. } => fail Failed { reason: "Migration $file is not UTF-8." },
+            e => fail e,
+        }
+        out.push(sql.Migration { version, name: file[5..file.len() - 4].clone(), up })
+    }
+    out
+}
+
+priv fn all_in(dir: str) -> Vec<sql.Migration> needs { std.sys.Fs } fails { Failed } {
+    try { read(dir)? } catch {
+        std.sys.IoError { .. } => fail Failed { reason: "Cannot read migrations in $dir." },
+        Failed { reason } => fail Failed { reason },
+    }
+}
+
+@derive(sql.Row, Copy)
+priv struct Applied { version: i64 }
+
+/// How many migrations in `dir` the database still lacks.
+pub fn pending(dir: str) -> u64 needs { sql.Db, std.sys.Fs } fails { Failed } {
+    let all = all_in(dir)?
+    let applied: Vec<Applied> = try {
+        if sql"SELECT to_regclass('schema_migrations') IS NOT NULL".scalar<bool>()? { sql"SELECT version FROM schema_migrations".query_as<Applied>()? } else { [] }
+    } catch { e => fail Failed { reason: "Reading the migration history failed: $e" } }
+    let count: u64 = 0
+    for m in all {
+        let found = false
+        for a in applied { if a.version == m.version { found = true } }
+        if !found { count += 1 }
+    }
+    count
+}
+
+pub fn migrate(dir: str) -> u64 needs { sql.Db, std.sys.Fs } fails { Failed } {
+    let all = all_in(dir)?
+    try {
+        // A second runner waits here, then finds nothing left to do.
+        sql"SELECT pg_advisory_lock($MIGRATION_LOCK)".exec()?
+        defer { sql"SELECT pg_advisory_unlock($MIGRATION_LOCK)".exec() ?? 0 }
+        sql.migrate(all)?
+    } catch {
+        sql.Error.MigrationMismatch { version } => fail Failed { reason: "Migration $version changed after it was applied." },
+        e => fail Failed { reason: "Migrating failed: $e" },
+    }
+}

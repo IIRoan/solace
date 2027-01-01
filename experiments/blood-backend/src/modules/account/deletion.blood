@@ -1,0 +1,82 @@
+/// Deleting an account: the intent is stored before anything else goes, so an interrupted deletion is finished later.
+namespace solace.account
+
+const RETRIES_PER_PASS: i64 = 20
+
+/// A failed step leaves the account pending, and running this again picks up where it stopped.
+pub fn delete(user_id: str) needs { sql.Db, solace.Settings, std.Log, solace.System } fails { solace.AppError, sql.Error } {
+    let email = sql"SELECT email FROM \"user\" WHERE id = $user_id".scalar_opt<str>()? ?? { fail solace.AppError.not_found("User account not found") }
+    // The intent commits under the lock, so whatever provisions a mailbox next sees it.
+    let emails: Vec<str> = sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            solace.mail.lock_provisioning(user_id)?
+            let _ = sql"INSERT INTO account_deletion (user_id) VALUES ($user_id) ON CONFLICT DO NOTHING".exec()?
+            let found: Vec<str> = [solace.addresses.normalize(email)]
+            if sql"SELECT email FROM mail_directory_entry WHERE user_id = $user_id".scalar_opt<str>()? is .Some(mailbox) {
+                found.push(solace.addresses.normalize(mailbox))
+            }
+            found
+        }
+    })?
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            solace.mail.lock_provisioning(user_id)?
+            solace.profiles.delete_pictures(user_id)?
+            solace.mail.delete_mailbox_locked(user_id)?
+            delete_rows(user_id, emails)?
+        }
+    })?
+    std.Log.warn("Deleted user account", [])
+}
+
+/// The rows that do not cascade from `user`, then the user.
+priv fn delete_rows(user_id: str, emails: Vec<str>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let _ = sql"DELETE FROM recurrence_exception WHERE parent_event_id IN (SELECT id FROM calendar_event WHERE user_id = $user_id)".exec()?
+    // Reset tokens and passkey challenges hold the user id; one-time tokens hold a session token.
+    let _ = sql"""
+        DELETE FROM verification WHERE strpos(value, $user_id) > 0 OR value IN (SELECT token FROM session WHERE user_id = $user_id)
+        """.exec()?
+    // On other users' events the address the organizer typed stays; the link, the RSVP and the display name go.
+    let _ = sql"""
+        UPDATE event_participant SET user_id = NULL, display_name = NULL, status = CASE WHEN role = 'organizer' THEN 'accepted' ELSE 'pending' END,
+        updated_at = ${solace.now()} WHERE user_id = $user_id OR lower(email) IN ${sql.list(emails)}
+        """.exec()?
+    leave_shared_list(user_id)?
+    let _ = sql"DELETE FROM notification_log WHERE user_id = $user_id".exec()?
+    let _ = sql"DELETE FROM invite WHERE email IN ${sql.list(emails)} OR claimed_for_email IN ${sql.list(emails)}".exec()?
+    let _ = sql"DELETE FROM \"user\" WHERE id = $user_id".exec()?
+}
+
+/// The list ends for the other member, who keeps its ideas; a list nobody is left in goes too.
+priv fn leave_shared_list(user_id: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let share = sql"SELECT share_id FROM list_share_member WHERE user_id = $user_id".scalar_opt<str>()? ?? { return }
+    let _ = sql"SELECT id FROM list_share WHERE id = $share FOR UPDATE".scalar_opt<str>()?
+    let at = solace.now()
+    let _ = sql"DELETE FROM list_share_invite WHERE share_id = $share".exec()?
+    let _ = sql"UPDATE list_share SET ended_at = $at, updated_at = $at WHERE id = $share AND ended_at IS NULL".exec()?
+    let _ = sql"DELETE FROM list_share_member WHERE user_id = $user_id".exec()?
+    let _ = sql"DELETE FROM list_share WHERE id = $share AND NOT EXISTS (SELECT 1 FROM list_share_member WHERE share_id = $share)".exec()?
+}
+
+/// Whether the account waits to be deleted, so nothing may be provisioned for it.
+pub fn deletion_pending(user_id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT EXISTS(SELECT 1 FROM account_deletion WHERE user_id = $user_id)".scalar<bool>()?
+}
+
+@derive(sql.Row)
+struct Pending { user_id: str }
+
+/// One pass over the recorded deletions, oldest first.
+pub fn retry_deletions() needs { sql.Db, solace.Settings, std.Log, solace.System } fails { sql.Error } {
+    for row in sql"SELECT user_id FROM account_deletion ORDER BY created_at LIMIT ${RETRIES_PER_PASS}".query_as<Pending>()? {
+        delete(row.user_id) ?? { std.Log.warn("Account deletion remains pending", []) }
+    }
+}
+
+/// Finishes pending deletions every minute until `stop`; one of the `jobs` process's loops.
+pub fn keep_retrying_deletions(stop: std.tasks.CancelToken) needs { sql.Db, solace.Settings, std.Log, solace.System, std.tasks.Tasks } {
+    while !stop.is_cancelled() {
+        retry_deletions() ?? { std.Log.warn("Pending account deletion pass failed", []) }
+        let _ = stop.wait_timeout(60_000_000_000)
+    }
+}

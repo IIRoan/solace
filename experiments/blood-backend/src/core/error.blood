@@ -1,0 +1,117 @@
+/// Failures as clients see them: Solace's error envelope.
+namespace solace
+
+const GENERIC_SERVER_ERROR: str = "An unexpected error occurred. If this keeps happening, contact support and include the request id."
+
+/// An answer other than success. `error` is the envelope's label and `code` what the log calls it.
+pub struct AppError {
+    pub status: u16,
+    pub error: str,
+    pub code: str,
+    pub message: str,
+    pub details: Option<std.json.Value> = .None,
+    pub retry_after: Option<u64> = .None,
+    /// The auth guard answers without a request id and is not logged.
+    pub anonymous: bool = false,
+    /// What went wrong inside, for the log only.
+    pub cause: str = "",
+    /// Answered instead of the envelope, for Better Auth's own error shape.
+    pub raw: Option<std.json.Value> = .None,
+}
+
+priv fn failure(status: u16, error: str, code: str, message: str) -> AppError {
+    AppError { status, error: error.clone(), code: code.clone(), message: message.clone() }
+}
+
+pub fn AppError.validation(message: str) -> AppError { failure(400, "Validation Error", "VALIDATION_ERROR", message) }
+
+/// A service check on one field.
+pub fn AppError.field(message: str, field: str) -> AppError {
+    let details = std.json.object()
+    details.push("field", .Str { value: field.clone() })
+    let e = AppError.validation(message)
+    e.details = .Some(details.finish())
+    e
+}
+
+/// A schema rejection: the first message and every issue.
+pub fn AppError.issues(found: contract.Issues) -> AppError {
+    let items: Vec<std.json.Value> = []
+    for i in 0..found.found.len() {
+        let o = std.json.object()
+        o.push("path", .Str { value: found.found[i].path_string() })
+        o.push("message", .Str { value: found.found[i].message.clone() })
+        items.push(o.finish())
+    }
+    let details = std.json.object()
+    details.push("issues", contract.json_list(move items))
+    let first: str = if found.found.is_empty() { "" } else { found.found[0].message.clone() }
+    let e = failure(400, "Validation Error", "VALIDATION", first)
+    e.details = .Some(details.finish())
+    e
+}
+
+pub fn AppError.parse() -> AppError { failure(400, "Parse Error", "PARSE", "Invalid request format") }
+pub fn AppError.not_found(message: str) -> AppError { failure(404, "Not Found", "NOT_FOUND", message) }
+pub fn AppError.forbidden(message: str) -> AppError { failure(403, "Forbidden", "FORBIDDEN", message) }
+pub fn AppError.conflict(message: str) -> AppError { failure(409, "Conflict", "CONFLICT", message) }
+pub fn AppError.upstream(status: u16, message: str) -> AppError { failure(status, "Upstream Service Error", "UPSTREAM_SERVICE", message) }
+
+pub fn AppError.rate_limited(seconds: u64) -> AppError { AppError.too_many("Rate limit exceeded. Try again in $seconds seconds.", seconds) }
+pub fn AppError.too_many(message: str, seconds: u64) -> AppError {
+    let e = failure(429, "Too Many Requests", "RATE_LIMIT", message)
+    e.retry_after = .Some(seconds)
+    e
+}
+
+/// The database is unreachable or switching primaries; clients retry and tell the user.
+pub fn AppError.unavailable() -> AppError {
+    let e = failure(503, "Service Unavailable", "SERVICE_UNAVAILABLE", "Solace is briefly unavailable. Try again in a moment.")
+    e.retry_after = .Some(5)
+    e
+}
+
+/// Anything unexpected; clients see only the generic text.
+pub fn AppError.internal(cause: str) -> AppError {
+    let e = failure(500, "Internal Server Error", "UNKNOWN", GENERIC_SERVER_ERROR)
+    e.cause = cause.clone()
+    e
+}
+
+pub fn AppError.unauthenticated() -> AppError {
+    let e = failure(401, "Unauthorized", "UNAUTHORIZED", "Unauthorized access")
+    e.anonymous = true
+    e
+}
+
+pub fn AppError.step_up_required() -> AppError {
+    let details = std.json.object()
+    details.push("code", .Str { value: "PASSKEY_STEP_UP_REQUIRED" })
+    let e = failure(403, "Forbidden", "FORBIDDEN", "Passkey verification required.")
+    e.details = .Some(details.finish())
+    e.anonymous = true
+    e
+}
+
+pub fn AppError.of_sql(e: sql.Error) -> AppError {
+    match e {
+        .UniqueViolation => AppError.conflict("Resource already exists"),
+        .Connection | .Timeout => AppError.unavailable(),
+        other => AppError.internal("database: $other"),
+    }
+}
+
+/// What went wrong, for the log.
+pub fn AppError.reason(e: AppError) -> str { redact_pii(if e.cause.is_empty() { e.message } else { e.cause }) }
+
+pub fn AppError.body(e: AppError, request_id: str, now: Instant) -> std.json.Value {
+    if e.raw is .Some(raw) { return raw.clone() }
+    let o = std.json.object()
+    o.push("error", .Str { value: e.error.clone() })
+    o.push("message", .Str { value: e.message.clone() })
+    o.push("statusCode", std.json.Value.from_i64(e.status.to_i64()))
+    if e.details is .Some(details) { o.push("details", details) }
+    if !e.anonymous { o.push("requestId", .Str { value: request_id.clone() }) }
+    o.push("timestamp", .Str { value: now.iso() })
+    o.finish()
+}

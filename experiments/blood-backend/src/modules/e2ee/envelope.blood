@@ -1,0 +1,138 @@
+/// The password envelope: account keys wrapped with a key derived from the sign-in password.
+namespace solace.e2ee
+
+pub const KEY_RECOVERY_REQUIRED: str = "Recover your existing encryption keys before setting up this device."
+const PBKDF2: str = "PBKDF2-SHA-256"
+const ARGON2ID: str = "Argon2id"
+const PASSWORD_WRAP: str = "AES-GCM-256"
+/// Describes legacy clients that omit `kdfIterations`.
+const DEFAULT_ITERATIONS: i32 = 310_000
+const ENVELOPE_COLUMNS: str = "id, user_id, kdf_algorithm, kdf_salt, kdf_iterations, kdf_memory_kib, kdf_parallelism, wrapped_account_key, wrapped_search_key, wrap_algorithm, key_version, created_at, updated_at"
+
+/// Serializes everything that changes one account's keys.
+pub fn lock_account(user_id: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"SELECT id FROM \"user\" WHERE id = $user_id FOR UPDATE".scalar_opt<str>()?
+}
+
+pub fn password_envelope(user_id: str) -> Option<PasswordEnvelope> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(ENVELOPE_COLUMNS)} FROM user_encryption_password WHERE user_id = $user_id".query_opt<PasswordEnvelope>()?
+}
+
+/// The envelope identifies the account-key generation without exposing key material.
+pub fn envelope_key_version(user_id: str) -> Option<i32> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT key_version FROM user_encryption_password WHERE user_id = $user_id".scalar_opt<i32>()?
+}
+
+/// Whether a recovery kit holds the only copy of the account's keys.
+pub fn requires_key_recovery(user_id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    envelope_key_version(user_id)? is .None && has_wrapped_kit(user_id)?
+}
+
+/// A blank value is a service error naming the field.
+priv fn required(value: str, message: str, field: str) -> str fails { solace.AppError } {
+    let trimmed = contract.js_trim(value)
+    if trimmed.is_empty() { fail solace.AppError.field(message, field) }
+    trimmed
+}
+
+/// `value?.trim() || fallback`.
+priv fn trimmed_or(value: Option<str>, fallback: str) -> str {
+    let trimmed = contract.js_trim(value ?? "")
+    if trimmed.is_empty() { fallback.clone() } else { trimmed }
+}
+
+priv fn checked_version(given: Option<i32>) -> i32 fails { solace.AppError } {
+    let version = given ?? 1
+    if version < 1 || version > 2 { fail solace.AppError.field("Key version must be 1 or 2", "keyVersion") }
+    version
+}
+
+/// The account and search keys wrapped for a password or recovery key, and their key version.
+pub struct WrappedKeys { pub account: str, pub search: str, pub version: i32 }
+pub fn WrappedKeys.of(account: str, search: str, version: Option<i32>) -> WrappedKeys fails { solace.AppError } {
+    let trimmed_account = required(account, "Wrapped account key is required", "wrappedAccountKey")?
+    let trimmed_search = required(search, "Wrapped search key is required", "wrappedSearchKey")?
+    WrappedKeys { account: trimmed_account, search: trimmed_search, version: checked_version(version)? }
+}
+
+struct Kdf { algorithm: str, iterations: i32, memory: Option<i32>, lanes: Option<i32> }
+
+/// Checked per algorithm; the request schema already bounds memory and lanes.
+priv fn Kdf.of(r: PasswordEnvelopeRequest) -> Kdf fails { solace.AppError } {
+    let algorithm = trimmed_or(r.kdf_algorithm, PBKDF2)
+    if algorithm == PBKDF2 {
+        let iterations = r.kdf_iterations ?? DEFAULT_ITERATIONS
+        if iterations < 100_000 { fail solace.AppError.field("KDF iterations must be at least 100000", "kdfIterations") }
+        if r.kdf_memory_kib is .Some(_) { fail solace.AppError.field("PBKDF2 takes no memory parameter", "kdfMemoryKiB") }
+        if r.kdf_parallelism is .Some(_) { fail solace.AppError.field("PBKDF2 takes no parallelism parameter", "kdfParallelism") }
+        return Kdf { algorithm, iterations, memory: .None, lanes: .None }
+    }
+    if algorithm != ARGON2ID { fail solace.AppError.field("KDF algorithm must be PBKDF2-SHA-256 or Argon2id", "kdfAlgorithm") }
+    let passes = r.kdf_iterations ?? 0
+    if passes < 3 || passes > 10 { fail solace.AppError.field("Argon2id passes must be 3 to 10", "kdfIterations") }
+    if r.kdf_memory_kib is .None { fail solace.AppError.field("Argon2id memory is required", "kdfMemoryKiB") }
+    if r.kdf_parallelism is .None { fail solace.AppError.field("Argon2id parallelism is required", "kdfParallelism") }
+    Kdf { algorithm, iterations: passes, memory: r.kdf_memory_kib, lanes: r.kdf_parallelism }
+}
+
+/// An envelope as stored, trimmed and with defaults filled in.
+pub struct PasswordKeys { kdf: Kdf, salt: str, pub wrapped: WrappedKeys, wrap_algorithm: str }
+pub fn PasswordKeys.of(r: PasswordEnvelopeRequest) -> PasswordKeys fails { solace.AppError } {
+    let kdf = Kdf.of(r)?
+    let salt = required(r.kdf_salt, "KDF salt is required", "kdfSalt")?
+    let wrapped = WrappedKeys.of(r.wrapped_account_key, r.wrapped_search_key, r.key_version)?
+    PasswordKeys { kdf, salt, wrapped, wrap_algorithm: trimmed_or(r.wrap_algorithm, PASSWORD_WRAP) }
+}
+
+/// One envelope per user: a repeat store rotates it in place.
+pub fn upsert_envelope(user_id: str, k: PasswordKeys) -> PasswordEnvelope needs { sql.Db, std.Log, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let at = solace.now()
+    let stored = sql"""
+        INSERT INTO user_encryption_password (id, user_id, kdf_algorithm, kdf_salt, kdf_iterations, kdf_memory_kib, kdf_parallelism,
+        wrapped_account_key, wrapped_search_key, wrap_algorithm, key_version, created_at, updated_at)
+        VALUES (${solace.cuid()}, $user_id, ${k.kdf.algorithm}, ${k.salt}, ${k.kdf.iterations}, ${k.kdf.memory}, ${k.kdf.lanes},
+        ${k.wrapped.account}, ${k.wrapped.search}, ${k.wrap_algorithm}, ${k.wrapped.version}, $at, $at)
+        ON CONFLICT (user_id) DO UPDATE SET kdf_algorithm = excluded.kdf_algorithm, kdf_salt = excluded.kdf_salt,
+        kdf_iterations = excluded.kdf_iterations, kdf_memory_kib = excluded.kdf_memory_kib, kdf_parallelism = excluded.kdf_parallelism,
+        wrapped_account_key = excluded.wrapped_account_key, wrapped_search_key = excluded.wrapped_search_key,
+        wrap_algorithm = excluded.wrap_algorithm, key_version = excluded.key_version, updated_at = excluded.updated_at
+        RETURNING ${sql.frag(ENVELOPE_COLUMNS)}
+        """.returning_one<PasswordEnvelope>()?
+    std.Log.info("E2EE password envelope stored", [.Str("envelope_id", stored.id)])
+    stored
+}
+
+/// Rotates the envelope, or enrolls a new account that proves its current password.
+priv fn store_password_envelope(user: solace.web.User, r: PasswordEnvelopeRequest) -> PasswordEnvelope
+    needs { sql.Db, solace.auth.Hasher, std.Log, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    if r.enrollment_auth_key is .Some(proof) {
+        if !solace.auth.is_auth_key(proof) { fail solace.AppError.field("Only a derived auth key is accepted", "enrollmentAuthKey") }
+    }
+    let was_initial = envelope_key_version(user.id)? is .None
+    let credential: Option<str> = if was_initial { solace.auth.stored_password(user.id)? } else { .None }
+    let verified = false
+    if r.enrollment_auth_key is .Some(proof) { verified = credential is .Some(_) && solace.auth.verify_password(credential, proof) }
+    let keys = PasswordKeys.of(r)?
+    if keys.wrapped.version != 2 { fail solace.AppError.conflict("Enrollment requires account key version 2.") }
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            lock_account(user.id)?
+            match move password_envelope(user.id)? {
+                .Some(current) => {
+                    if r.create_only == .Some(true) || was_initial || r.enrollment_auth_key is .Some(_) { return current }
+                    if r.expected_kdf_salt != .Some(current.kdf_salt) || r.expected_wrapped_account_key != .Some(current.wrapped_account_key) {
+                        fail solace.AppError.conflict("The encryption envelope changed; sign in again.")
+                    }
+                    if keys.wrapped.version != current.key_version { fail solace.AppError.conflict("Encryption key generation changed.") }
+                },
+                .None => {
+                    if has_wrapped_kit(user.id)? { fail solace.AppError.conflict(KEY_RECOVERY_REQUIRED) }
+                    if solace.auth.stored_password(user.id)? != credential || !verified {
+                        fail solace.AppError.conflict("Sign in again before setting up encryption.")
+                    }
+                },
+            }
+            upsert_envelope(user.id, keys)?
+        }
+    })?
+}

@@ -1,0 +1,57 @@
+namespace solace.events
+
+priv fn guest(email: str, name: str, role: str, status: str) -> solace.schemas.ParticipantInput {
+    solace.schemas.ParticipantInput { email: email.clone(), display_name: .Some(name.clone()), role: .Some(role.clone()), status: .Some(status.clone()) }
+}
+
+priv fn line(p: Invited) -> str {
+    let role = if p.organizer { "organizer" } else { "attendee" }
+    "${p.email}|${p.display_name ?? "-"}|$role|${p.status}"
+}
+
+priv fn row(name: str, role: str) -> ParticipantRow {
+    let at = solace.Instant { ms: 0 }
+    ParticipantRow {
+        id: name.clone(), event_id: "event", user_id: .None, email: "${std.text.lower(name)}@example.com", display_name: .Some(name.clone()), role: role.clone(),
+        status: "nonsense", created_at: at, updated_at: at, user_email: .None, user_name: .None, user_image: .Some("https://images.example.com/a.png"),
+    }
+}
+
+test "addresses lose white space, mailto: and case" {
+    assert(normalize_email("  MailTo:Ann@Example.com ") == "ann@example.com")
+    assert(normalize_email("") == "")
+}
+
+test "the owner leads as accepted organizer and repeated addresses merge" {
+    let owner = Owner { email: "Owner@solace.test", name: " Olive " }
+    let people = invited(.Some(owner), [
+        guest("ann@example.com", "Ann", "attendee", "accepted"),
+        guest("mailto:ANN@example.com", " ", "attendee", "tentative"),
+        guest("owner@solace.test", "Olive O.", "attendee", "declined"),
+        guest("bob@example.com", "Bob", "attendee", "unknown"),
+    ])
+    let lines = people.map { p => line(p) }
+    assert(lines == ["owner@solace.test|Olive O.|organizer|accepted", "ann@example.com|Ann|attendee|tentative", "bob@example.com|Bob|attendee|pending"])
+}
+
+test "organizers sort first, then names without case or accents" {
+    let rows: Vec<ParticipantRow> = [row("émile", "attendee"), row("bob", "attendee"), row("Ann", "attendee"), row("Zoe", "organizer")]
+    let names = sorted_participants(rows).map { p => p.display_name.clone() }
+    assert(names == ["Zoe", "Ann", "bob", "émile"])
+    assert(compare_names("Emile", "émile") == .Equal)
+    assert(compare_names("item 2", "Item 10") == .Greater)
+}
+
+test "a row keeps no foreign picture and no unknown status" {
+    let shown = participant_of(row("Ann", "attendee"))
+    assert(shown.image.value is .None)
+    assert(shown.status == "pending")
+    assert(participant_of(row("Zoe", "organizer")).status == "accepted")
+}
+
+test "an occurrence id names its series, any other id itself" {
+    assert(series_id("abc_2026-03-01T10:00:00.000Z") == "abc")
+    assert(series_id("abc_2026-03-01") == "abc_2026-03-01")
+    assert(series_id("a_b_2026-03-01T10:00:00Z") == "a")
+    assert(series_id("0123456789abcdef0123456789abcdef") == "0123456789abcdef0123456789abcdef")
+}

@@ -1,0 +1,142 @@
+/// One request as handlers see it, independent of the server that read it.
+namespace solace.web
+
+pub struct Pair { pub name: str, pub value: str }
+
+/// The authenticated caller; the owner id of every query comes from here, never from the client.
+pub struct User {
+    pub id: str,
+    pub email: str,
+    pub name: str,
+}
+
+pub struct Context {
+    pub method: str,
+    /// The path without its query and trailing slash.
+    pub path: str,
+    /// The raw query string.
+    pub query: str,
+    pub headers: Vec<Pair>,
+    /// Captures of the matched route, in order.
+    pub params: Vec<Pair>,
+    pub body: Vec<u8>,
+    pub request_id: str,
+    /// Set by the guard before a guarded handler runs.
+    pub user: Option<User> = .None,
+    /// `Set-Cookie` values for the answer.
+    pub set_cookies: Vec<str> = [],
+    /// `Set-Cookie` values that follow every other one.
+    pub last_cookies: Vec<str> = [],
+    /// Extra response headers.
+    pub extra: Vec<Pair> = [],
+    /// Set by a handler whose answer is a stream, which the server writes on.
+    pub listener: Option<solace.mail.Listener> = .None,
+    /// The body the auth pipeline already parsed.
+    pub parsed: Option<std.json.Value> = .None,
+    /// The request whose answer is streamed to the client in place of the handler's body.
+    pub relay: Option<http.ClientRequest> = .None,
+}
+
+/// The first header called `name`, in any case.
+pub fn Context.header(cx: Context, name: str) -> Option<str> {
+    for h in cx.headers { if h.name.eq_ignore_ascii_case(name) { return .Some(h.value.clone()) } }
+    .None
+}
+
+/// The caller the guard found; a handler that takes a user is registered as guarded.
+pub fn Context.signed_in(cx: Context) -> User fails { solace.AppError } {
+    let .Some(user) = cx.user else { fail solace.AppError.unauthenticated() }
+    user.clone()
+}
+
+pub fn Context.answer_header(mut cx: Context, name: str, value: str) {
+    cx.extra.push(Pair { name: name.clone(), value: value.clone() })
+}
+
+/// The first forwarded address that is an IP, else `unknown`; only rate limits use it.
+pub fn Context.client_ip(cx: Context) -> str {
+    for name in ["x-real-ip", "x-forwarded-for"] {
+        let .Some(raw) = cx.header(name) else { continue }
+        let first = std.text.trim(solace.split(raw, ',')[0])
+        if is_ip(first) { return first }
+    }
+    "unknown"
+}
+
+pub fn is_ip(s: str) -> bool { (try std.sys.IpAddr.parse_bytes(s)).is_ok() }
+
+/// `+` is a space, the last repeated key wins.
+pub fn form_value(raw: str) -> std.json.Value {
+    let names: Vec<str> = []
+    let values: Vec<str> = []
+    for pair in solace.split(raw, '&') {
+        if pair.is_empty() { continue }
+        let cut = std.text.find(pair, "=") ?? pair.len()
+        let name: str = ""
+        std.enc.push_percent_decode_form_lossy(mut name, pair[0..cut])
+        let value: str = ""
+        if cut < pair.len() { std.enc.push_percent_decode_form_lossy(mut value, pair[cut + 1..pair.len()]) }
+        let known = false
+        for i in 0..names.len() { if names[i] == name { values[i] = value.clone(); known = true } }
+        if !known {
+            names.push(name)
+            values.push(value)
+        }
+    }
+    let o = std.json.object()
+    for i in 0..names.len() { o.push(names[i], .Str { value: values[i].clone() }) }
+    o.finish()
+}
+
+/// Elysia's body parsing: JSON by content type, text as a string, forms as objects, and no body as `undefined`.
+pub fn Context.body_value(cx: Context) -> Option<std.json.Value> fails { solace.AppError } {
+    if cx.body.len() > BODY_LIMIT { fail solace.AppError.parse() }
+    let kind = cx.media_type()
+    if kind == "application/json" {
+        return .Some(solace.strict_json(std.bytes.to_str(cx.body) ?? "") ?? { fail solace.AppError.parse() })
+    }
+    let text = std.text.from_utf8_lossy(cx.body)
+    if kind == "application/x-www-form-urlencoded" { return .Some(form_value(text)) }
+    if cx.body.is_empty() && !kind.starts_with("text/") { return .None }
+    .Some(.Str { value: text })
+}
+
+/// The content type without parameters, in lower case.
+pub fn Context.media_type(cx: Context) -> str {
+    std.text.ascii_lower_str(std.text.trim(solace.split(cx.header("content-type") ?? "", ';')[0]))
+}
+
+priv fn checked<T: contract.Dto>(input: Option<view std.json.Value>) -> T fails { solace.AppError } {
+    try { contract.validate<T>(input)? } catch {
+        contract.Issues { found, at } => fail solace.AppError.issues(contract.Issues { found, at }),
+        contract.Mismatch {} => fail solace.AppError.internal("a request schema and its struct disagree"),
+    }
+}
+
+/// The JSON body; an optional body may also be `null`. Better Auth's routes report problems its way.
+pub fn Context.read_body<T: contract.Dto>(cx: Context) -> T fails { solace.AppError } {
+    if solace.auth.is_wire_path(cx.path) { return solace.auth.read<T>(cx)? }
+    let input = cx.body_value()?
+    if T.may_be_absent() && input is .Some(.Null) { return checked<T>(.None)? }
+    if input is .Some(v) { checked<T>(.Some(v))? } else { checked<T>(.None)? }
+}
+
+pub fn Context.read_query<T: contract.Dto>(cx: Context) -> T fails { solace.AppError } {
+    let input = form_value(cx.query)
+    checked<T>(.Some(input))?
+}
+
+pub fn Context.read_path<T: contract.Dto>(cx: Context) -> T fails { solace.AppError } {
+    let o = std.json.object()
+    for p in cx.params { o.push(p.name, .Str { value: p.value.clone() }) }
+    let input = o.finish()
+    checked<T>(.Some(input))?
+}
+
+/// `T` as the JSON answer.
+pub fn json<T: contract.Dto>(status: u16, x: T) -> http.Response {
+    http.Response.text(status, contract.encode(x)).with_content_type("application/json")
+}
+pub fn json_value(status: u16, x: std.json.Value) -> http.Response {
+    http.Response.text(status, x.encode()).with_content_type("application/json")
+}

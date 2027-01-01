@@ -1,0 +1,134 @@
+/// Who listens to which mailbox and what they are still to be told; times are the monotonic clock's milliseconds.
+namespace solace.mail
+
+const GREETING: str = "retry: 5000\n: connected\n\n"
+const HEARTBEAT: str = ": keepalive\n\n"
+const RECEIPT_POLL_MS: i64 = 10_000
+const HEARTBEAT_MS: i64 = 15_000
+const THROTTLE_MS: i64 = 750
+/// A client that reads more slowly than this fills is let go; it reconnects and syncs.
+const MAX_BACKLOG: u64 = 8_388_608
+const PIECE: u64 = 32_768
+/// A stream nothing has read by then lost its client before it began.
+const UNCLAIMED_MS: i64 = 30_000
+
+/// One open stream; a caller without a mailbox hears only heartbeats.
+pub struct Listener { priv box: Option<Owned>, priv backlog: std.bytes.Bytes, priv sent: u64, priv joined_at: i64, priv beat_at: i64, priv claimed: bool }
+
+pub fn Listener.new(box: Option<Owned>) -> Listener needs { std.sys.Clock } {
+    let now = ticks()
+    let backlog = std.bytes.Bytes.new()
+    backlog.push_str(GREETING)
+    Listener { box: box.clone(), backlog, sent: 0, joined_at: now, beat_at: now + HEARTBEAT_MS, claimed: false }
+}
+
+/// Milliseconds that only move forward.
+priv fn ticks() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1_000_000).to_i64() }
+
+struct Hub {
+    listeners: Map<u64, Listener>,
+    pending: Map<str, Change>,
+    /// When a mailbox's changes are told; one being told waits until that is done.
+    flush_at: Map<str, i64>,
+    in_flight: Map<str, bool>,
+    /// When every linked mailbox is looked at again; never while that is under way or turned off.
+    poll_at: i64,
+    stopped: bool,
+}
+
+pub fn Hub.new() -> Hub { Hub { listeners: Map.new(), pending: Map.new(), flush_at: Map.new(), in_flight: Map.new(), poll_at: std.i64.MAX, stopped: false } }
+
+/// What there is to do at one moment, and when to look again.
+struct Turn { due: Vec<str>, beaten: bool, poll: bool, watched: Map<str, Owned>, next: i64, stopped: bool }
+
+pub fn Hub.turn(mut h: Hub, now: i64) -> Turn {
+    let due = h.due(now)
+    let beaten = h.beat(now)
+    let poll = now >= h.poll_at
+    if poll { h.poll_at = std.i64.MAX }
+    Turn { due, beaten, poll, watched: h.watched(), next: h.next_at(), stopped: h.stopped }
+}
+
+/// The mailboxes someone listens to.
+pub fn Hub.watched(h: Hub) -> Map<str, Owned> {
+    let out = Map.new<str, Owned>()
+    for l in h.listeners.values_view() { if l.box is .Some(box) { out.insert(box.account_id.clone(), box.clone()) } }
+    out
+}
+
+/// Moves the next piece of a stream into `out`; a stream that is not known here is over.
+pub fn Hub.take(mut h: Hub, id: u64, mut out: std.bytes.Bytes) -> http.PullStep {
+    let step: http.PullStep = .Done
+    let _ = h.listeners.modify(id, |mut l| {
+        l.claimed = true
+        let end = std.num.min(l.sent + PIECE, l.backlog.len())
+        step = if end > l.sent { .More } else { .Wait }
+        out.push_bytes(l.backlog.view_range(l.sent, end))
+        l.sent = end
+        if end == l.backlog.len() {
+            l.backlog.clear()
+            l.sent = 0
+        }
+    })
+    step
+}
+
+/// Adds a frame to every stream of a mailbox, and says whether there was one.
+pub fn Hub.tell(mut h: Hub, account_id: str, frame: str) -> bool {
+    let told = false
+    h.listeners.retain(|_, l| { !(l.is_for(account_id) && l.backlog.len() - l.sent > MAX_BACKLOG) })
+    h.listeners.for_each_mut(|_, mut l| {
+        if l.is_for(account_id) {
+            l.backlog.push_str(frame)
+            told = true
+        }
+    })
+    told
+}
+priv fn Listener.is_for(l: Listener, account_id: str) -> bool { l.box is .Some(box) && box.account_id == account_id }
+
+/// Keeps a change until its burst is over.
+pub fn Hub.note(mut h: Hub, account_id: str, change: Change, now: i64) {
+    let waiting = if h.pending.remove(account_id) is .Some(earlier) { earlier.followed_by(change) } else { change.clone() }
+    h.pending.insert(account_id.clone(), waiting)
+    if !h.in_flight.contains(account_id) && !h.flush_at.contains(account_id) { h.flush_at.insert(account_id.clone(), now + THROTTLE_MS) }
+}
+
+/// The mailboxes whose burst is over, each of which [[Hub.settle]] frees again.
+pub fn Hub.due(mut h: Hub, now: i64) -> Vec<str> {
+    let out: Vec<str> = []
+    for (account_id, at) in h.flush_at.entries() { if at <= now { out.push(account_id.clone()) } }
+    for account_id in out {
+        let _ = h.flush_at.remove(account_id)
+        h.in_flight.insert(account_id.clone(), true)
+    }
+    out
+}
+
+/// Ends a flush; what changed meanwhile gets one of its own.
+pub fn Hub.settle(mut h: Hub, account_id: str, now: i64) {
+    let _ = h.in_flight.remove(account_id)
+    if h.pending.contains(account_id) { h.flush_at.insert(account_id.clone(), now + THROTTLE_MS) }
+}
+
+/// Adds the heartbeats that are due and drops streams whose client left unseen; whether there is something to send.
+pub fn Hub.beat(mut h: Hub, now: i64) -> bool {
+    let any = false
+    h.listeners.retain(|_, l| { l.claimed || now < l.joined_at + UNCLAIMED_MS })
+    h.listeners.for_each_mut(|_, mut l| {
+        if now >= l.beat_at {
+            l.backlog.push_str(HEARTBEAT)
+            l.beat_at += HEARTBEAT_MS
+            any = true
+        }
+    })
+    any
+}
+
+/// The next time [[Hub.turn]] has something to do.
+pub fn Hub.next_at(h: Hub) -> i64 {
+    let next = h.poll_at
+    for l in h.listeners.values_view() { next = std.num.min(next, l.beat_at) }
+    for at in h.flush_at.values_view() { next = std.num.min(next, at) }
+    next
+}

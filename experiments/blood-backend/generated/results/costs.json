@@ -1,0 +1,1642 @@
+{
+ "date": "2026-12-24T16:27:19.318Z",
+ "repeats": 2,
+ "seconds": 215,
+ "operations": [
+  {
+   "operation": "GET /api/auth/list-accounts",
+   "rust": {
+    "requests": 2,
+    "ms": 2.9,
+    "statements": 3,
+    "databaseMs": 0.18
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.59,
+    "statements": 3,
+    "databaseMs": 0.13
+   }
+  },
+  {
+   "operation": "GET /api/auth/list-sessions",
+   "rust": {
+    "requests": 2,
+    "ms": 3.34,
+    "statements": 3,
+    "databaseMs": 0.17
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.62,
+    "statements": 3,
+    "databaseMs": 0.14
+   }
+  },
+  {
+   "operation": "GET /api/auth/one-time-token/generate",
+   "rust": {
+    "requests": 2,
+    "ms": 2.58,
+    "statements": 3,
+    "databaseMs": 0.44
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 2.16,
+    "statements": 3,
+    "databaseMs": 0.35
+   }
+  },
+  {
+   "operation": "GET /api/auth/passkey/list-user-passkeys",
+   "rust": {
+    "requests": 2,
+    "ms": 2.2,
+    "statements": 3,
+    "databaseMs": 0.12
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.68,
+    "statements": 3,
+    "databaseMs": 0.11
+   }
+  },
+  {
+   "operation": "POST /api/auth/change-password",
+   "rust": {
+    "requests": 2,
+    "ms": 205.08,
+    "statements": 17,
+    "databaseMs": 0.36
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 538.07,
+    "statements": 14,
+    "databaseMs": 0.4
+   }
+  },
+  {
+   "operation": "POST /api/auth/revoke-other-sessions",
+   "rust": {
+    "requests": 2,
+    "ms": 2.04,
+    "statements": 3,
+    "databaseMs": 0.14
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.61,
+    "statements": 3,
+    "databaseMs": 0.11
+   }
+  },
+  {
+   "operation": "POST /api/auth/sign-in/email",
+   "rust": {
+    "requests": 6,
+    "ms": 92.05,
+    "statements": 4,
+    "databaseMs": 0.43
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 108.76,
+    "statements": 4,
+    "databaseMs": 0.34
+   }
+  },
+  {
+   "operation": "POST /api/auth/sign-out",
+   "rust": {
+    "requests": 6,
+    "ms": 1.94,
+    "statements": 2,
+    "databaseMs": 0.1
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 1.33,
+    "statements": 2,
+    "databaseMs": 0.09
+   }
+  },
+  {
+   "operation": "POST /api/auth/sign-up/email",
+   "rust": {
+    "requests": 88,
+    "ms": 93.63,
+    "statements": 13,
+    "databaseMs": 1.39
+   },
+   "blood": {
+    "requests": 88,
+    "ms": 120.79,
+    "statements": 13,
+    "databaseMs": 0.79
+   }
+  },
+  {
+   "operation": "POST /api/auth/update-user",
+   "rust": {
+    "requests": 2,
+    "ms": 2.7,
+    "statements": 3,
+    "databaseMs": 0.23
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 2.36,
+    "statements": 3,
+    "databaseMs": 0.18
+   }
+  },
+  {
+   "operation": "POST /api/auth/verify-password",
+   "rust": {
+    "requests": 2,
+    "ms": 76.69,
+    "statements": 3,
+    "databaseMs": 0.15
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 155.47,
+    "statements": 3,
+    "databaseMs": 0.14
+   }
+  },
+  {
+   "operation": "acceptListShareInvite",
+   "rust": {
+    "requests": 4,
+    "ms": 6.98,
+    "statements": 16,
+    "databaseMs": 0.65
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 4.54,
+    "statements": 16,
+    "databaseMs": 0.48
+   }
+  },
+  {
+   "operation": "authorizeMailNotificationPreview",
+   "rust": {
+    "requests": 2,
+    "ms": 2.73,
+    "statements": 5,
+    "databaseMs": 0.19
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 2.02,
+    "statements": 5,
+    "databaseMs": 0.17
+   }
+  },
+  {
+   "operation": "authorizeStalwartAdminAccess",
+   "rust": {
+    "requests": 2,
+    "ms": 16.52,
+    "statements": 3,
+    "databaseMs": 0.62
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.89,
+    "statements": 3,
+    "databaseMs": 0.14
+   }
+  },
+  {
+   "operation": "bulkEvents",
+   "rust": {
+    "requests": 6,
+    "ms": 7.77,
+    "statements": 18,
+    "databaseMs": 0.95
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 7.08,
+    "statements": 14,
+    "databaseMs": 0.76
+   }
+  },
+  {
+   "operation": "claimInvite",
+   "rust": {
+    "requests": 6,
+    "ms": 2.36,
+    "statements": 3,
+    "databaseMs": 0.11
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 1.76,
+    "statements": 3,
+    "databaseMs": 0.1
+   }
+  },
+  {
+   "operation": "completeAccountRecovery",
+   "rust": {
+    "requests": 2,
+    "ms": 257.14,
+    "statements": 16,
+    "databaseMs": 0.39
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 439.16,
+    "statements": 15,
+    "databaseMs": 0.39
+   }
+  },
+  {
+   "operation": "createCalendar",
+   "rust": {
+    "requests": 4,
+    "ms": 2.44,
+    "statements": 5,
+    "databaseMs": 0.35
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.59,
+    "statements": 5,
+    "databaseMs": 0.27
+   }
+  },
+  {
+   "operation": "createCategory",
+   "rust": {
+    "requests": 8,
+    "ms": 2.15,
+    "statements": 3,
+    "databaseMs": 0.39
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 1.49,
+    "statements": 3,
+    "databaseMs": 0.34
+   }
+  },
+  {
+   "operation": "createEvent",
+   "rust": {
+    "requests": 218,
+    "ms": 3.3,
+    "statements": 12,
+    "databaseMs": 0.46
+   },
+   "blood": {
+    "requests": 218,
+    "ms": 4.18,
+    "statements": 12,
+    "databaseMs": 0.46
+   }
+  },
+  {
+   "operation": "createListItem",
+   "rust": {
+    "requests": 6,
+    "ms": 3.32,
+    "statements": 6,
+    "databaseMs": 0.53
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 2.77,
+    "statements": 6,
+    "databaseMs": 0.47
+   }
+  },
+  {
+   "operation": "createListShare",
+   "rust": {
+    "requests": 6,
+    "ms": 5.78,
+    "statements": 11,
+    "databaseMs": 0.79
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 2.86,
+    "statements": 11,
+    "databaseMs": 0.46
+   }
+  },
+  {
+   "operation": "createListShareInvite",
+   "rust": {
+    "requests": 8,
+    "ms": 4.6,
+    "statements": 11,
+    "databaseMs": 0.67
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 3.34,
+    "statements": 11,
+    "databaseMs": 0.4
+   }
+  },
+  {
+   "operation": "declineInvitationIcs",
+   "rust": {
+    "requests": 12,
+    "ms": 7.52,
+    "statements": 8,
+    "databaseMs": 0.31
+   },
+   "blood": {
+    "requests": 12,
+    "ms": 4.86,
+    "statements": 10,
+    "databaseMs": 0.16
+   }
+  },
+  {
+   "operation": "deleteAccount",
+   "rust": {
+    "requests": 2,
+    "ms": 22.48,
+    "statements": 17,
+    "databaseMs": 5.93
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 13.95,
+    "statements": 20,
+    "databaseMs": 4.08
+   }
+  },
+  {
+   "operation": "deleteCalendar",
+   "rust": {
+    "requests": 2,
+    "ms": 6.58,
+    "statements": 10,
+    "databaseMs": 0.87
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 3.54,
+    "statements": 9,
+    "databaseMs": 0.5
+   }
+  },
+  {
+   "operation": "deleteCategory",
+   "rust": {
+    "requests": 2,
+    "ms": 2.96,
+    "statements": 5,
+    "databaseMs": 0.29
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 3.39,
+    "statements": 5,
+    "databaseMs": 0.24
+   }
+  },
+  {
+   "operation": "deleteE2eeDevice",
+   "rust": {
+    "requests": 2,
+    "ms": 3.49,
+    "statements": 4,
+    "databaseMs": 0.17
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.73,
+    "statements": 4,
+    "databaseMs": 0.17
+   }
+  },
+  {
+   "operation": "deleteEvent",
+   "rust": {
+    "requests": 6,
+    "ms": 5.85,
+    "statements": 13,
+    "databaseMs": 0.83
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 4.73,
+    "statements": 13,
+    "databaseMs": 0.45
+   }
+  },
+  {
+   "operation": "deleteEventNotifications",
+   "rust": {
+    "requests": 2,
+    "ms": 2.73,
+    "statements": 9,
+    "databaseMs": 0.29
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 4.25,
+    "statements": 9,
+    "databaseMs": 0.25
+   }
+  },
+  {
+   "operation": "deleteListItem",
+   "rust": {
+    "requests": 4,
+    "ms": 2.54,
+    "statements": 8,
+    "databaseMs": 0.17
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 2.47,
+    "statements": 8,
+    "databaseMs": 0.15
+   }
+  },
+  {
+   "operation": "deleteRecurringEvent",
+   "rust": {
+    "requests": 36,
+    "ms": 2.59,
+    "statements": 6,
+    "databaseMs": 0.29
+   },
+   "blood": {
+    "requests": 36,
+    "ms": 1.9,
+    "statements": 4,
+    "databaseMs": 0.19
+   }
+  },
+  {
+   "operation": "deleteSubscription",
+   "rust": {
+    "requests": 4,
+    "ms": 4.62,
+    "statements": 7,
+    "databaseMs": 1.02
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 4.25,
+    "statements": 7,
+    "databaseMs": 1.17
+   }
+  },
+  {
+   "operation": "deleteTrashedEvent",
+   "rust": {
+    "requests": 2,
+    "ms": 2.01,
+    "statements": 3,
+    "databaseMs": 0.12
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.55,
+    "statements": 3,
+    "databaseMs": 0.11
+   }
+  },
+  {
+   "operation": "editRecurringEvent",
+   "rust": {
+    "requests": 38,
+    "ms": 5.46,
+    "statements": 15,
+    "databaseMs": 0.89
+   },
+   "blood": {
+    "requests": 38,
+    "ms": 5.27,
+    "statements": 15,
+    "databaseMs": 0.67
+   }
+  },
+  {
+   "operation": "emptyEventTrash",
+   "rust": {
+    "requests": 2,
+    "ms": 1.89,
+    "statements": 3,
+    "databaseMs": 0.14
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.67,
+    "statements": 3,
+    "databaseMs": 0.14
+   }
+  },
+  {
+   "operation": "endListShare",
+   "rust": {
+    "requests": 6,
+    "ms": 3.39,
+    "statements": 9,
+    "databaseMs": 0.19
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 2.3,
+    "statements": 9,
+    "databaseMs": 0.17
+   }
+  },
+  {
+   "operation": "getAuthStatus",
+   "rust": {
+    "requests": 4,
+    "ms": 1.41,
+    "statements": 2,
+    "databaseMs": 0.02
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.31,
+    "statements": 2,
+    "databaseMs": 0.03
+   }
+  },
+  {
+   "operation": "getE2eeBootstrap",
+   "rust": {
+    "requests": 4,
+    "ms": 24.2,
+    "statements": 6,
+    "databaseMs": 0.62
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 2.47,
+    "statements": 6,
+    "databaseMs": 0.11
+   }
+  },
+  {
+   "operation": "getE2eeResetSnapshot",
+   "rust": {
+    "requests": 2,
+    "ms": 2.56,
+    "statements": 5,
+    "databaseMs": 0.14
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 3.22,
+    "statements": 5,
+    "databaseMs": 0.11
+   }
+  },
+  {
+   "operation": "getEmailAvailability",
+   "rust": {
+    "requests": 6,
+    "ms": 1.86,
+    "statements": 2,
+    "databaseMs": 0.1
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 1.21,
+    "statements": 2,
+    "databaseMs": 0.09
+   }
+  },
+  {
+   "operation": "getEncryptionUpgrades",
+   "rust": {
+    "requests": 2,
+    "ms": 9.82,
+    "statements": 15,
+    "databaseMs": 0.23
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 5.93,
+    "statements": 15,
+    "databaseMs": 0.18
+   }
+  },
+  {
+   "operation": "getEvent",
+   "rust": {
+    "requests": 2,
+    "ms": 2.51,
+    "statements": 5,
+    "databaseMs": 0.14
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 2.44,
+    "statements": 5,
+    "databaseMs": 0.15
+   }
+  },
+  {
+   "operation": "getEventNotifications",
+   "rust": {
+    "requests": 8,
+    "ms": 2.67,
+    "statements": 5,
+    "databaseMs": 0.2
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 2.23,
+    "statements": 5,
+    "databaseMs": 0.19
+   }
+  },
+  {
+   "operation": "getEventSearchCorpus",
+   "rust": {
+    "requests": 6,
+    "ms": 3.28,
+    "statements": 7,
+    "databaseMs": 0.23
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 3.3,
+    "statements": 7,
+    "databaseMs": 0.24
+   }
+  },
+  {
+   "operation": "getInvitationByExternalId",
+   "rust": {
+    "requests": 22,
+    "ms": 2.2,
+    "statements": 5,
+    "databaseMs": 0.17
+   },
+   "blood": {
+    "requests": 22,
+    "ms": 2.19,
+    "statements": 5,
+    "databaseMs": 0.13
+   }
+  },
+  {
+   "operation": "getListShareInvite",
+   "rust": {
+    "requests": 2,
+    "ms": 3.54,
+    "statements": 6,
+    "databaseMs": 0.25
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 2.71,
+    "statements": 6,
+    "databaseMs": 0.19
+   }
+  },
+  {
+   "operation": "getListsAccess",
+   "rust": {
+    "requests": 4,
+    "ms": 2.71,
+    "statements": 3,
+    "databaseMs": 0.05
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.9,
+    "statements": 3,
+    "databaseMs": 0.07
+   }
+  },
+  {
+   "operation": "getMailAccount",
+   "rust": {
+    "requests": 2,
+    "ms": 6.77,
+    "statements": 5,
+    "databaseMs": 0.1
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 3.65,
+    "statements": 5,
+    "databaseMs": 0.07
+   }
+  },
+  {
+   "operation": "getMailConfig",
+   "rust": {
+    "requests": 2,
+    "ms": 1.33,
+    "statements": 0,
+    "databaseMs": 0
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 2.17,
+    "statements": 0,
+    "databaseMs": 0
+   }
+  },
+  {
+   "operation": "getMailJmapHealth",
+   "rust": {
+    "requests": 2,
+    "ms": 2.97,
+    "statements": 0,
+    "databaseMs": 0
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 13.53,
+    "statements": 0,
+    "databaseMs": 0
+   }
+  },
+  {
+   "operation": "getMailKeyExpiryHealth",
+   "rust": {
+    "requests": 4,
+    "ms": 1.62,
+    "statements": 2,
+    "databaseMs": 0.11
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.05,
+    "statements": 3,
+    "databaseMs": 0.08
+   }
+  },
+  {
+   "operation": "getMailPolicyHealth",
+   "rust": {
+    "requests": 4,
+    "ms": 1.43,
+    "statements": 2,
+    "databaseMs": 0.1
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.12,
+    "statements": 3,
+    "databaseMs": 0.09
+   }
+  },
+  {
+   "operation": "getMailSettings",
+   "rust": {
+    "requests": 6,
+    "ms": 1.94,
+    "statements": 3,
+    "databaseMs": 0.09
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 1.35,
+    "statements": 3,
+    "databaseMs": 0.07
+   }
+  },
+  {
+   "operation": "getMailTrust",
+   "rust": {
+    "requests": 4,
+    "ms": 3.27,
+    "statements": 3,
+    "databaseMs": 0.06
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.6,
+    "statements": 3,
+    "databaseMs": 0.09
+   }
+  },
+  {
+   "operation": "getMailTrustRecord",
+   "rust": {
+    "requests": 2,
+    "ms": 2.86,
+    "statements": 3,
+    "databaseMs": 0.07
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.81,
+    "statements": 3,
+    "databaseMs": 0.1
+   }
+  },
+  {
+   "operation": "getMe",
+   "rust": {
+    "requests": 18,
+    "ms": 1.1,
+    "statements": 1,
+    "databaseMs": 0.03
+   },
+   "blood": {
+    "requests": 18,
+    "ms": 0.97,
+    "statements": 1,
+    "databaseMs": 0.05
+   }
+  },
+  {
+   "operation": "getRecentContacts",
+   "rust": {
+    "requests": 6,
+    "ms": 2.05,
+    "statements": 3,
+    "databaseMs": 0.09
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 1.64,
+    "statements": 3,
+    "databaseMs": 0.07
+   }
+  },
+  {
+   "operation": "getRecoveryKit",
+   "rust": {
+    "requests": 4,
+    "ms": 2.26,
+    "statements": 4,
+    "databaseMs": 0.11
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.49,
+    "statements": 4,
+    "databaseMs": 0.09
+   }
+  },
+  {
+   "operation": "getRetainedContent",
+   "rust": {
+    "requests": 2,
+    "ms": 11.19,
+    "statements": 6,
+    "databaseMs": 0.26
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 6.09,
+    "statements": 6,
+    "databaseMs": 0.17
+   }
+  },
+  {
+   "operation": "getSession",
+   "rust": {
+    "requests": 2,
+    "ms": 1.21,
+    "statements": 1,
+    "databaseMs": 0.03
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 0.99,
+    "statements": 1,
+    "databaseMs": 0.05
+   }
+  },
+  {
+   "operation": "getSettings",
+   "rust": {
+    "requests": 8,
+    "ms": 3.44,
+    "statements": 5,
+    "databaseMs": 0.42
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 1.67,
+    "statements": 4,
+    "databaseMs": 0.19
+   }
+  },
+  {
+   "operation": "getSignupConfig",
+   "rust": {
+    "requests": 2,
+    "ms": 0.42,
+    "statements": 0,
+    "databaseMs": 0
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 0.43,
+    "statements": 0,
+    "databaseMs": 0
+   }
+  },
+  {
+   "operation": "getUser",
+   "rust": {
+    "requests": 2,
+    "ms": 1.55,
+    "statements": 1,
+    "databaseMs": 0.02
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 0.87,
+    "statements": 1,
+    "databaseMs": 0.05
+   }
+  },
+  {
+   "operation": "importInvitationIcs",
+   "rust": {
+    "requests": 50,
+    "ms": 6.06,
+    "statements": 14,
+    "databaseMs": 0.55
+   },
+   "blood": {
+    "requests": 50,
+    "ms": 4.19,
+    "statements": 14,
+    "databaseMs": 0.31
+   }
+  },
+  {
+   "operation": "importSubscriptionIcs",
+   "rust": {
+    "requests": 8,
+    "ms": 5.7,
+    "statements": 9,
+    "databaseMs": 0.82
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 4.73,
+    "statements": 9,
+    "databaseMs": 0.86
+   }
+  },
+  {
+   "operation": "leaveListShare",
+   "rust": {
+    "requests": 8,
+    "ms": 3.28,
+    "statements": 10,
+    "databaseMs": 0.44
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 2.76,
+    "statements": 10,
+    "databaseMs": 0.24
+   }
+  },
+  {
+   "operation": "listCalendars",
+   "rust": {
+    "requests": 8,
+    "ms": 1.54,
+    "statements": 3,
+    "databaseMs": 0.12
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 1.92,
+    "statements": 3,
+    "databaseMs": 0.12
+   }
+  },
+  {
+   "operation": "listCategories",
+   "rust": {
+    "requests": 6,
+    "ms": 2.27,
+    "statements": 4,
+    "databaseMs": 0.11
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 1.49,
+    "statements": 4,
+    "databaseMs": 0.1
+   }
+  },
+  {
+   "operation": "listEvents",
+   "rust": {
+    "requests": 112,
+    "ms": 8.83,
+    "statements": 11,
+    "databaseMs": 3.08
+   },
+   "blood": {
+    "requests": 112,
+    "ms": 9.31,
+    "statements": 11,
+    "databaseMs": 2.9
+   }
+  },
+  {
+   "operation": "listInvites",
+   "rust": {
+    "requests": 2,
+    "ms": 2.8,
+    "statements": 3,
+    "databaseMs": 0.07
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 3.08,
+    "statements": 3,
+    "databaseMs": 0.08
+   }
+  },
+  {
+   "operation": "listPushDevices",
+   "rust": {
+    "requests": 8,
+    "ms": 2.24,
+    "statements": 4,
+    "databaseMs": 0.12
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 1.81,
+    "statements": 4,
+    "databaseMs": 0.14
+   }
+  },
+  {
+   "operation": "listRecurrencePatterns",
+   "rust": {
+    "requests": 2,
+    "ms": 2.05,
+    "statements": 2,
+    "databaseMs": 0.05
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.01,
+    "statements": 2,
+    "databaseMs": 0.06
+   }
+  },
+  {
+   "operation": "listSubscriptions",
+   "rust": {
+    "requests": 10,
+    "ms": 2.66,
+    "statements": 4,
+    "databaseMs": 0.13
+   },
+   "blood": {
+    "requests": 10,
+    "ms": 3.09,
+    "statements": 5,
+    "databaseMs": 0.18
+   }
+  },
+  {
+   "operation": "listTrashedEvents",
+   "rust": {
+    "requests": 8,
+    "ms": 2.21,
+    "statements": 4,
+    "databaseMs": 0.17
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 1.74,
+    "statements": 4,
+    "databaseMs": 0.17
+   }
+  },
+  {
+   "operation": "lookupProfiles",
+   "rust": {
+    "requests": 4,
+    "ms": 3.14,
+    "statements": 3,
+    "databaseMs": 0.08
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.79,
+    "statements": 3,
+    "databaseMs": 0.08
+   }
+  },
+  {
+   "operation": "putE2eeDevice",
+   "rust": {
+    "requests": 2,
+    "ms": 50.66,
+    "statements": 8,
+    "databaseMs": 3.98
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 2.66,
+    "statements": 7,
+    "databaseMs": 0.5
+   }
+  },
+  {
+   "operation": "putE2eePassword",
+   "rust": {
+    "requests": 6,
+    "ms": 74.36,
+    "statements": 13,
+    "databaseMs": 0.51
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 123.13,
+    "statements": 12,
+    "databaseMs": 0.4
+   }
+  },
+  {
+   "operation": "putMailSettings",
+   "rust": {
+    "requests": 4,
+    "ms": 2.42,
+    "statements": 3,
+    "databaseMs": 0.41
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.66,
+    "statements": 3,
+    "databaseMs": 0.26
+   }
+  },
+  {
+   "operation": "putMailTrust",
+   "rust": {
+    "requests": 2,
+    "ms": 7.29,
+    "statements": 9,
+    "databaseMs": 0.82
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 4.42,
+    "statements": 9,
+    "databaseMs": 0.73
+   }
+  },
+  {
+   "operation": "putRecentContacts",
+   "rust": {
+    "requests": 4,
+    "ms": 2.11,
+    "statements": 3,
+    "databaseMs": 0.31
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.65,
+    "statements": 3,
+    "databaseMs": 0.31
+   }
+  },
+  {
+   "operation": "putRecoveryKit",
+   "rust": {
+    "requests": 2,
+    "ms": 209.74,
+    "statements": 10,
+    "databaseMs": 0.52
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 389.94,
+    "statements": 10,
+    "databaseMs": 0.66
+   }
+  },
+  {
+   "operation": "receiveStalwartWebhook",
+   "rust": {
+    "requests": 20,
+    "ms": 3.04,
+    "statements": 4,
+    "databaseMs": 0.12
+   },
+   "blood": {
+    "requests": 20,
+    "ms": 3.12,
+    "statements": 4,
+    "databaseMs": 0.12
+   }
+  },
+  {
+   "operation": "registerPushDevice",
+   "rust": {
+    "requests": 12,
+    "ms": 3.99,
+    "statements": 6,
+    "databaseMs": 0.45
+   },
+   "blood": {
+    "requests": 12,
+    "ms": 2.35,
+    "statements": 5,
+    "databaseMs": 0.3
+   }
+  },
+  {
+   "operation": "removeProfileAvatar",
+   "rust": {
+    "requests": 4,
+    "ms": 14.45,
+    "statements": 11,
+    "databaseMs": 0.3
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 19.71,
+    "statements": 11,
+    "databaseMs": 0.28
+   }
+  },
+  {
+   "operation": "resetSettings",
+   "rust": {
+    "requests": 2,
+    "ms": 3.36,
+    "statements": 3,
+    "databaseMs": 0.1
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 1.29,
+    "statements": 3,
+    "databaseMs": 0.09
+   }
+  },
+  {
+   "operation": "respondToInvitation",
+   "rust": {
+    "requests": 6,
+    "ms": 14.93,
+    "statements": 10,
+    "databaseMs": 0.43
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 12.88,
+    "statements": 9,
+    "databaseMs": 0.26
+   }
+  },
+  {
+   "operation": "restoreTrashedEvent",
+   "rust": {
+    "requests": 2,
+    "ms": 5.85,
+    "statements": 17,
+    "databaseMs": 0.7
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 7.82,
+    "statements": 20,
+    "databaseMs": 0.92
+   }
+  },
+  {
+   "operation": "sealEventEncryption",
+   "rust": {
+    "requests": 2,
+    "ms": 3.48,
+    "statements": 6,
+    "databaseMs": 0.23
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 22.37,
+    "statements": 6,
+    "databaseMs": 1.99
+   }
+  },
+  {
+   "operation": "sealEventReminders",
+   "rust": {
+    "requests": 2,
+    "ms": 5.31,
+    "statements": 8,
+    "databaseMs": 0.26
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 2.74,
+    "statements": 5,
+    "databaseMs": 0.28
+   }
+  },
+  {
+   "operation": "searchEvents",
+   "rust": {
+    "requests": 2,
+    "ms": 3.72,
+    "statements": 4,
+    "databaseMs": 0.13
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 3.01,
+    "statements": 4,
+    "databaseMs": 0.17
+   }
+  },
+  {
+   "operation": "searchListTitles",
+   "rust": {
+    "requests": 2,
+    "ms": 2.24,
+    "statements": 4,
+    "databaseMs": 0.17
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 2.07,
+    "statements": 4,
+    "databaseMs": 0.13
+   }
+  },
+  {
+   "operation": "seedDefaultCalendars",
+   "rust": {
+    "requests": 36,
+    "ms": 4.51,
+    "statements": 8,
+    "databaseMs": 0.4
+   },
+   "blood": {
+    "requests": 36,
+    "ms": 3.63,
+    "statements": 8,
+    "databaseMs": 0.38
+   }
+  },
+  {
+   "operation": "sendTestPush",
+   "rust": {
+    "requests": 2,
+    "ms": 3.56,
+    "statements": 6,
+    "databaseMs": 0.7
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 3.16,
+    "statements": 6,
+    "databaseMs": 0.72
+   }
+  },
+  {
+   "operation": "setEventNotifications",
+   "rust": {
+    "requests": 2,
+    "ms": 6.13,
+    "statements": 11,
+    "databaseMs": 0.43
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 34.35,
+    "statements": 11,
+    "databaseMs": 2.86
+   }
+  },
+  {
+   "operation": "startAccountRecovery",
+   "rust": {
+    "requests": 2,
+    "ms": 109.95,
+    "statements": 4,
+    "databaseMs": 0.16
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 119.45,
+    "statements": 4,
+    "databaseMs": 0.13
+   }
+  },
+  {
+   "operation": "syncListItems",
+   "rust": {
+    "requests": 12,
+    "ms": 4.57,
+    "statements": 10,
+    "databaseMs": 0.2
+   },
+   "blood": {
+    "requests": 12,
+    "ms": 2.22,
+    "statements": 10,
+    "databaseMs": 0.16
+   }
+  },
+  {
+   "operation": "syncMail",
+   "rust": {
+    "requests": 14,
+    "ms": 3.8,
+    "statements": 3,
+    "databaseMs": 0.14
+   },
+   "blood": {
+    "requests": 14,
+    "ms": 5.34,
+    "statements": 5,
+    "databaseMs": 0.17
+   }
+  },
+  {
+   "operation": "unregisterPushDevice",
+   "rust": {
+    "requests": 4,
+    "ms": 2.43,
+    "statements": 4,
+    "databaseMs": 0.18
+   },
+   "blood": {
+    "requests": 4,
+    "ms": 1.86,
+    "statements": 4,
+    "databaseMs": 0.18
+   }
+  },
+  {
+   "operation": "updateCalendar",
+   "rust": {
+    "requests": 6,
+    "ms": 2.34,
+    "statements": 6,
+    "databaseMs": 0.14
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 1.93,
+    "statements": 6,
+    "databaseMs": 0.15
+   }
+  },
+  {
+   "operation": "updateCategory",
+   "rust": {
+    "requests": 6,
+    "ms": 2.61,
+    "statements": 4,
+    "databaseMs": 0.14
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 1.48,
+    "statements": 4,
+    "databaseMs": 0.13
+   }
+  },
+  {
+   "operation": "updateEvent",
+   "rust": {
+    "requests": 8,
+    "ms": 6.54,
+    "statements": 10,
+    "databaseMs": 0.53
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 4.48,
+    "statements": 10,
+    "databaseMs": 0.39
+   }
+  },
+  {
+   "operation": "updateListItem",
+   "rust": {
+    "requests": 8,
+    "ms": 3.63,
+    "statements": 9,
+    "databaseMs": 0.35
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 2.61,
+    "statements": 9,
+    "databaseMs": 0.24
+   }
+  },
+  {
+   "operation": "updateListShareSettings",
+   "rust": {
+    "requests": 2,
+    "ms": 3.5,
+    "statements": 8,
+    "databaseMs": 0.24
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 3.61,
+    "statements": 8,
+    "databaseMs": 0.18
+   }
+  },
+  {
+   "operation": "updateSettings",
+   "rust": {
+    "requests": 8,
+    "ms": 3.45,
+    "statements": 6,
+    "databaseMs": 0.15
+   },
+   "blood": {
+    "requests": 8,
+    "ms": 2.15,
+    "statements": 6,
+    "databaseMs": 0.23
+   }
+  },
+  {
+   "operation": "updateSubscription",
+   "rust": {
+    "requests": 6,
+    "ms": 3.91,
+    "statements": 9,
+    "databaseMs": 0.26
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 3.08,
+    "statements": 9,
+    "databaseMs": 0.23
+   }
+  },
+  {
+   "operation": "uploadProfileAvatar",
+   "rust": {
+    "requests": 2,
+    "ms": 23.42,
+    "statements": 11,
+    "databaseMs": 0.35
+   },
+   "blood": {
+    "requests": 2,
+    "ms": 32.12,
+    "statements": 11,
+    "databaseMs": 0.32
+   }
+  },
+  {
+   "operation": "validateInvite",
+   "rust": {
+    "requests": 6,
+    "ms": 2.56,
+    "statements": 2,
+    "databaseMs": 0.08
+   },
+   "blood": {
+    "requests": 6,
+    "ms": 1.34,
+    "statements": 2,
+    "databaseMs": 0.08
+   }
+  },
+  {
+   "operation": "validateRecurrenceRule",
+   "rust": {
+    "requests": 24,
+    "ms": 1.2,
+    "statements": 2,
+    "databaseMs": 0.06
+   },
+   "blood": {
+    "requests": 24,
+    "ms": 0.97,
+    "statements": 2,
+    "databaseMs": 0.06
+   }
+  }
+ ]
+}

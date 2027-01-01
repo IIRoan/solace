@@ -1,0 +1,94 @@
+/// Device registration, the test push outbox row and credentials for the Mail notification extension.
+namespace solace.push
+
+const TEST_EVENT: str = "test-notification"
+
+/// One budget per user and path, which a query string does not change.
+priv fn enforce(cx: solace.web.Context, user: solace.web.User, per_minute: i64) needs { sql.Db, solace.Settings, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    solace.web.limit("push-devices", "${user.id}:${cx.path}", per_minute)?
+}
+
+pub layer Live: Push needs { sql.Db, solace.auth.CookieJar, solace.mail.Process, solace.Settings, std.Log, solace.System } {
+    fn list(mut cx: solace.web.Context, user: solace.web.User) -> PushDeviceList fails { solace.AppError, sql.Error } {
+        enforce(cx, user, 60)?
+        PushDeviceList {
+            devices: sql"""
+                SELECT id, platform, bundle_id, environment, is_enabled, last_seen_at, created_at FROM push_device
+                WHERE user_id = ${user.id} AND is_enabled ORDER BY last_seen_at DESC
+                """.query_as<PushDevice>()?,
+        }
+    }
+
+    fn register_device(mut cx: solace.web.Context, user: solace.web.User, body: RegisterPushDeviceRequest) -> PushDeviceRegistration fails { solace.AppError, sql.Error } {
+        enforce(cx, user, 30)?
+        let hash = solace.sha256_hex(body.token)
+        let at = solace.now()
+        let _ = sql"DELETE FROM push_device WHERE token_hash = $hash AND user_id <> ${user.id}".exec()?
+        // Platform and bundle follow the client; the environment the worker learned is kept.
+        let device_id = sql"""
+            INSERT INTO push_device (id, user_id, platform, bundle_id, environment, token, token_hash, is_enabled, last_seen_at, created_at, updated_at)
+            VALUES (${solace.cuid()}, ${user.id}, ${body.platform}, ${body.bundle_id}, ${body.environment}, ${body.token}, $hash, true, $at, $at, $at)
+            ON CONFLICT (user_id, token_hash) DO UPDATE SET platform = excluded.platform, bundle_id = excluded.bundle_id, token = excluded.token,
+            is_enabled = excluded.is_enabled, last_seen_at = excluded.last_seen_at, updated_at = excluded.updated_at
+            RETURNING id
+            """.scalar<str>()?
+        PushDeviceRegistration { success: true, device_id }
+    }
+
+    fn unregister_device(mut cx: solace.web.Context, user: solace.web.User, body: UnregisterPushDeviceRequest) -> PushDeviceUnregistration fails { solace.AppError, sql.Error } {
+        enforce(cx, user, 30)?
+        let deleted_count = if body.token is .Some(token) {
+            sql"DELETE FROM push_device WHERE user_id = ${user.id} AND token_hash = ${solace.sha256_hex(token)}".exec()?
+        } else {
+            sql"DELETE FROM push_device WHERE user_id = ${user.id}".exec()?
+        }
+        PushDeviceUnregistration { success: true, deleted_count }
+    }
+
+    fn send_test(mut cx: solace.web.Context, user: solace.web.User) -> PushTestResult fails { solace.AppError, sql.Error } {
+        enforce(cx, user, 5)?
+        if sql"SELECT EXISTS(SELECT 1 FROM user_settings WHERE user_id = ${user.id} AND NOT push_notifications)".scalar<bool>()? {
+            fail solace.AppError.validation("App notifications are turned off. Enable them before sending a test.")
+        }
+        if !sql"SELECT EXISTS(SELECT 1 FROM push_device WHERE user_id = ${user.id} AND is_enabled)".scalar<bool>()? {
+            fail solace.AppError.validation("No iPhone is registered for push yet. Open Solace on your phone with notifications allowed.")
+        }
+        let at = solace.now()
+        let job_id = sql"""
+            INSERT INTO notification_job (id, user_id, kind, channel, event_id, payload, status, available_at, created_at, updated_at)
+            VALUES (${solace.cuid()}, ${user.id}, 'event_reminder', 'push', $TEST_EVENT,
+            jsonb_build_object('kind', 'event_reminder', 'eventId', $TEST_EVENT::text, 'minutesBefore', 15), 'pending', $at, $at, $at)
+            RETURNING id
+            """.scalar<str>()?
+        std.Log.info("Test push queued", [.Str("job_id", job_id)])
+        PushTestResult { success: true, job_id }
+    }
+
+    fn preview(mut cx: solace.web.Context) -> MailNotificationPreview fails { solace.AppError, sql.Error } {
+        // The credential answers before the body is looked at.
+        let (claims, user_id) = reader(cx)?
+        let body = cx.read_body<MailNotificationPreviewRequest>()?
+        let shown = read_preview(claims, user_id, body.notification_job_id)?
+        cx.answer_header("cache-control", "no-store")
+        shown
+    }
+
+    fn authorize_preview(mut cx: solace.web.Context, user: solace.web.User, body: NotificationPreviewAuthorizationRequest) -> NotificationPreviewAuthorization fails { solace.AppError, sql.Error } {
+        solace.web.limit("notification-preview-grant", user.id, 30)?
+        let device = sql"""
+            SELECT id FROM push_device WHERE user_id = ${user.id} AND token_hash = ${solace.sha256_hex(body.token)} AND is_enabled
+            AND platform = 'ios' AND bundle_id IN (${BUNDLES[2]}, ${BUNDLES[3]})
+            """.scalar_opt<str>()? ?? { fail solace.AppError.not_found("Notification preview is unavailable.") }
+        // The guard already answered this request's renewal cookies.
+        let renewed = cx.set_cookies.clone()
+        let found = solace.auth.lookup(mut cx, true)?
+        cx.set_cookies = renewed
+        let .Some(active) = found.active else { fail solace.AppError.unauthenticated() }
+        let ends = active.session.expires_at.seconds()
+        let expires = std.num.min(ends, found.step_up_expires ?? ends)
+        if expires <= solace.now().seconds() { fail solace.AppError.unauthenticated() }
+        let claims = Claims { session: active.session.id.clone(), device, expires, stepped_up: found.step_up_expires is .Some(_) }
+        cx.answer_header("cache-control", "no-store")
+        NotificationPreviewAuthorization { token: claims.sign(solace.Settings.config().auth_secret), expires_at: solace.Instant { ms: expires * 1000 } }
+    }
+}

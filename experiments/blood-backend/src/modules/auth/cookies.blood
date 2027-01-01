@@ -1,0 +1,136 @@
+/// Better Auth's cookies byte for byte, and the step-up cookie that records a used passkey.
+namespace solace.auth
+
+pub const SESSION_SECONDS: i64 = 1_209_600
+pub const DAY_SECONDS: i64 = 86_400
+
+pub struct Cookies {
+    secret: str,
+    prefix: str,
+    pub step_up_name: str,
+    secure: bool,
+    same_site: solace.SameSite,
+    domain: str,
+    step_up_domain: Option<str>,
+    production: bool,
+}
+
+/// The last two labels of a host, or none for `localhost` and bare hosts.
+pub fn registrable_domain(host: str) -> Option<str> {
+    let labels = solace.split(host, '.')
+    if host == "localhost" || labels.len() < 2 { return .None }
+    .Some("${labels[labels.len() - 2]}.${labels[labels.len() - 1]}")
+}
+
+pub fn Cookies.new(c: solace.Config) -> Cookies {
+    let host = solace.web.hostname(c.backend_url) ?? "localhost"
+    let root = registrable_domain(host)
+    let base = c.cookie_prefix ?? "better-auth"
+    Cookies {
+        secret: c.auth_secret.clone(),
+        prefix: if c.is_production { "__Secure-$base" } else { base.clone() },
+        step_up_name: if c.cookie_prefix is .Some(p) { "$p-passkey-step-up" } else { "solace-passkey-step-up" },
+        secure: c.is_production || c.same_site == solace.SameSite.None,
+        same_site: c.same_site,
+        domain: if c.is_production { root.clone() ?? host.clone() } else { host.clone() },
+        step_up_domain: if c.is_production { root } else { .None },
+        production: c.is_production,
+    }
+}
+
+pub fn Cookies.name(c: Cookies, suffix: str) -> str { "${c.prefix}.$suffix" }
+/// The prefix without `__Secure-`.
+pub fn Cookies.base(c: Cookies) -> str { std.text.strip_prefix(c.prefix, "__Secure-") ?? c.prefix.clone() }
+
+/// JavaScript's `encodeURIComponent`.
+pub fn encode_component(s: str) -> str {
+    let out: str = ""
+    std.enc.push_percent(mut out, s, .Component)
+    out
+}
+
+priv fn Cookies.mac(c: Cookies, data: str) -> [u8; 32] { std.crypto.hmac_sha256(c.secret, data) }
+
+priv fn Cookies.build(c: Cookies, name: str, value: str, max_age: Option<i64>) -> str {
+    let out: str = "$name=$value"
+    if max_age is .Some(n) { out.push("; Max-Age=$n") }
+    out.push("; Domain=${c.domain}; Path=/; HttpOnly")
+    if c.secure { out.push("; Secure") }
+    out.push("; SameSite=${c.same_site.text()}")
+    out
+}
+
+/// `name=encodeURIComponent(value.signature)` with the shared attributes.
+pub fn Cookies.signed(c: Cookies, name: str, value: str, max_age: Option<i64>) -> str {
+    let tag = c.mac(value)
+    c.build(name, encode_component("$value.${std.enc.base64_str(tag, .Standard)}"), max_age)
+}
+pub fn Cookies.expired(c: Cookies, name: str) -> str { c.build(name, "", .Some(0)) }
+
+/// The value of `value.signature` when the signature is ours.
+pub fn Cookies.verify(c: Cookies, signed: str) -> Option<str> {
+    let dot = std.text.rfind(signed, ".") ?? { return .None }
+    let value = signed[0..dot].clone()
+    let signature = signed[dot + 1..signed.len()].clone()
+    if value.is_empty() || signature.len() != 44 { return .None }
+    let tag = std.enc.base64_decode_vec(signature, .Standard) ?? { return .None }
+    if std.crypto.hmac_sha256_verify(c.secret, value, tag) { .Some(value) } else { .None }
+}
+
+priv fn Cookies.step_up_cookie(c: Cookies, value: str, max_age: i64) -> str {
+    let out: str = "${c.step_up_name}=$value; Path=/; Max-Age=$max_age; SameSite=${std.text.ascii_lower_str(c.same_site.text())}; HttpOnly"
+    if c.production { out.push("; Secure") }
+    if c.step_up_domain is .Some(domain) { out.push("; Domain=$domain") }
+    out
+}
+
+/// Binds a passkey verification to one user and session for two weeks.
+pub fn Cookies.step_up(c: Cookies, user_id: str, session_id: str, now_seconds: i64) -> str {
+    let o = std.json.object()
+    o.push("u", .Str { value: user_id.clone() })
+    o.push("s", .Str { value: session_id.clone() })
+    o.push("e", std.json.Value.from_i64(now_seconds + SESSION_SECONDS))
+    let payload = std.enc.base64_str(o.finish().encode(), .UrlNoPad)
+    let tag = c.mac(payload)
+    c.step_up_cookie(encode_component("$payload.${std.enc.base64_str(tag, .UrlNoPad)}"), SESSION_SECONDS)
+}
+pub fn Cookies.step_up_cleared(c: Cookies) -> str { c.step_up_cookie("", 0) }
+
+/// When the step-up cookie expires, if it is genuine and bound to this user and session.
+pub fn Cookies.verified_step_up(c: Cookies, raw: str, user_id: str, session_id: str, now_seconds: i64) -> Option<i64> {
+    let dot = std.text.rfind(raw, ".") ?? { return .None }
+    let payload = raw[0..dot].clone()
+    let expected = c.mac(payload)
+    if !solace.same_secret(raw[dot + 1..raw.len()], std.enc.base64_str(expected, .UrlNoPad)) { return .None }
+    let bytes = std.enc.base64_decode_vec(payload, .UrlNoPad) ?? { return .None }
+    let v: std.json.Value = std.json.Value.parse(std.bytes.to_str(bytes) ?? "") ?? { return .None }
+    let expires = (v.get("e") ?? .Null).as_i64() ?? 0
+    if expires <= now_seconds || (v.get("u") ?? .Null).as_str() != .Some(user_id.clone()) || (v.get("s") ?? .Null).as_str() != .Some(session_id.clone()) { return .None }
+    .Some(expires)
+}
+
+/// The request's cookies: the first of a name wins, quotes are stripped and values percent-decoded when valid.
+pub fn request_cookies(cx: solace.web.Context) -> Vec<solace.web.Pair> {
+    let out: Vec<solace.web.Pair> = []
+    for h in cx.headers {
+        if !h.name.eq_ignore_ascii_case("cookie") { continue }
+        for part in solace.split(h.value, ';') {
+            let cut = std.text.find(part, "=") ?? { continue }
+            let name = std.text.trim(part[0..cut])
+            if name.is_empty() || cookie(out, name) is .Some(_) { continue }
+            let value = std.text.trim(part[cut + 1..part.len()])
+            if value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"") { value = value[1..value.len() - 1].clone() }
+            let decoded: Option<str> = try {
+                let bytes = std.enc.percent_decode_bytes(value)?
+                .Some(std.text.from_utf8_slice(bytes)?)
+            } catch { std.Malformed { .. } => .None }
+            out.push(solace.web.Pair { name, value: decoded ?? value })
+        }
+    }
+    out
+}
+
+pub fn cookie(cookies: Vec<solace.web.Pair>, name: str) -> Option<str> {
+    for c in cookies { if c.name == name { return .Some(c.value.clone()) } }
+    .None
+}

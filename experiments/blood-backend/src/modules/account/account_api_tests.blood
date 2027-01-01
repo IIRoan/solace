@@ -1,0 +1,61 @@
+/// The public sign-up helpers and the end of an account, through the whole API.
+namespace solace.account
+
+test "an address is available until somebody has it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let guest = solace.web.guest()
+        assert app.send(guest, "GET", "/api/account/signup-config", "").at("/defaultEmailDomain") == "solace.test"
+        let name = solace.cuid()
+        let cases: Vec<(str, str)> = [(name.clone(), "available"), (ada.email.clone(), "already_in_use"), ("postmaster", "reserved"), ("someone@example.com", "invalid_email"), ("%F0%9F%A6%8A", "invalid_email"), ("a%20b", "invalid_email")]
+        for (given, code) in cases {
+            let answer = app.send(guest, "GET", "/api/account/email-availability?email=$given", "")
+            std.test.assert_eq(given, answer.at("/code"), code)
+            assert answer.at("/available") == (if code == "available" { "true" } else { "false" })
+        }
+        assert app.send(guest, "GET", "/api/account/email-availability?email=${std.text.ascii_upper_str(name)}@SOLACE.test", "").at("/normalizedEmail") == "$name@solace.test"
+        // One address asks sixty times a minute, another is not held up by it.
+        let statuses = std.tasks.for_n_bounded<u16>(70, 8, |i| app.send(guest, "GET", "/api/account/email-availability?email=name$i", "").status)
+        assert statuses.count { s => s == 429 } >= 10 && app.send(solace.web.guest(), "GET", "/api/account/email-availability?email=x", "").status == 200
+    }
+}
+
+test "the auth status says who is signed in and nothing more" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        assert app.send(solace.web.guest(), "GET", "/api/account/auth-status", "").text == "{\"authenticated\":false,\"hasPasskeys\":false,\"requiresPasskeyStepUp\":false}"
+        assert app.send(ada, "GET", "/api/account/auth-status", "").text == "{\"authenticated\":true,\"hasPasskeys\":false,\"requiresPasskeyStepUp\":false}"
+        for cookie in ["${ada.cookie}x", "better-auth.session_token=", "better-auth.session_token=.", "better-auth.session_token=%", "better-auth.session_token=é.é"] {
+            std.test.assert_eq(cookie, app.send(ada.with(cookie), "GET", "/api/account/auth-status", "").at("/authenticated"), "false")
+        }
+        assert app.send(solace.web.guest(), "DELETE", "/api/account", "").status == 401
+    }
+}
+
+test "a deleted account leaves nothing behind" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let (id, event) = (d.who.id.clone(), d.event(",'reminder':10,'participants':[{'email':'guest@example.com'}]"))
+        let _ = d.send("GET", "/api/settings", "")
+        assert d.send("DELETE", "/api/events/${d.event("")}", "").status == 200
+        // While the mail server is away the account waits, refuses other requests and can be asked for again.
+        for _ in 0..2 { assert d.send("DELETE", "/api/account", "").status == 503 }
+        assert d.send("GET", "/api/calendars", "").at("/message") == "Account deletion is pending. Retry deleting your account."
+        d.app.config.stalwart_base_url = "http://127.0.0.1:58180"
+        d.app.config.provision_token = provision_key()?
+        let gone = d.send("DELETE", "/api/account", "")
+        assert gone.status == 200 && gone.at("/deletedUserId") == id
+        assert d.count(sql"""
+            SELECT 1 FROM "user" WHERE id = $id UNION ALL SELECT 1 FROM session WHERE user_id = $id UNION ALL SELECT 1 FROM calendar WHERE user_id = $id
+            UNION ALL SELECT 1 FROM calendar_event WHERE user_id = $id UNION ALL SELECT 1 FROM event_trash WHERE user_id = $id
+            UNION ALL SELECT 1 FROM user_settings WHERE user_id = $id UNION ALL SELECT 1 FROM event_participant WHERE event_id = $event
+            UNION ALL SELECT 1 FROM event_notification WHERE event_id = $event UNION ALL SELECT 1 FROM account_deletion WHERE user_id = $id
+            """)? == 0
+        assert d.send("GET", "/api/calendars", "").status == 401
+    }
+}

@@ -1,0 +1,66 @@
+namespace solace.ics
+
+test "TZIDs resolve like node-ical" {
+    provide { std.sys.SystemFs, SystemZones } {
+        let bangkok = resolve_tzid("(UTC+07:00) Bangkok, Hanoi, Jakarta")
+        assert bangkok.iana == .Some("Asia/Bangkok")
+        assert bangkok.original == "(UTC+07:00) Bangkok, Hanoi, Jakarta"
+        let unknown = resolve_tzid("(UTC+01:00) Somewhere")
+        assert unknown.iana is .None && unknown.offset_minutes == .Some(60)
+        assert resolve_tzid("W. Europe Standard Time").iana == .Some("Europe/Berlin")
+        assert resolve_tzid("GMT-4").offset_minutes == .Some(-240)
+        assert resolve_tzid("+0530").offset_minutes == .Some(330)
+        assert resolve_tzid("europe/amsterdam").iana == .Some("europe/amsterdam")
+        assert find_zone("europe/amsterdam") == .Some(.Named("Europe/Amsterdam"))
+        assert resolve_tzid("Customized Time Zone").iana == .Some("UTC")
+        assert resolve_tzid("Foo/Bar").iana is .None
+        assert find_zone("+0100") == .Some(.Fixed(60))
+        for bad in ["posix/Europe/Paris", "tzdata.zi", "../passwd", "zone.tab", "Etc/Unknown", "+24", "+1", "€€"] { assert find_zone(bad) is .None }
+    }
+}
+
+test "offset labels keep to ±14:00" {
+    assert offset_label_minutes("+14:00") == .Some(840)
+    assert offset_label_minutes(" (GMT) -3 ") == .Some(-180)
+    assert offset_label_minutes("(UTC-02:30)") == .Some(-150)
+    assert offset_label_minutes("+123") == .Some(83)
+    for bad in ["+14:01", "+15", "+01:60", "UTC", "(UTC)", "a€b", "€", ""] { assert offset_label_minutes(bad) is .None }
+}
+
+test "labels become tz database zones" {
+    provide { std.sys.SystemFs, SystemZones } {
+        assert iana_zone("Romance Standard Time") == .Some("Europe/Paris")
+        assert iana_zone("Manitoba Standard Time") == .Some("America/Winnipeg")
+        assert iana_zone("(UTC+01:00) Brussels, Copenhagen, Madrid, Paris") == .Some("Europe/Paris")
+        assert iana_zone("UTC+11") == .Some("Etc/GMT-11")
+        assert iana_zone("(UTC+05:45) Somewhere new") is .None
+        assert iana_zone("custom_Pacific/Fiji") is .None
+    }
+}
+
+test "VTIMEZONE offsets match the first zone in Bun's order" {
+    provide { std.sys.SystemFs, SystemZones } {
+        assert zone_with_offsets(60, 120, 2025) == .Some("Africa/Ceuta")
+        assert zone_with_offsets(-300, -240, 2025) == .Some("America/Detroit")
+        assert vtimezone_zone(.Some(420), .None, 2019) == .Some("Etc/GMT-7")
+        assert vtimezone_zone(.Some(330), .None, 2019) == .Some("+05:30")
+    }
+}
+
+test "wall times resolve in zones" {
+    provide { std.sys.SystemFs, SystemZones } {
+        let amsterdam = find_zone("Europe/Amsterdam") ?? Zone.Fixed(0)
+        assert shown(parse_in_zone("20240331T023000", amsterdam)) == "2024-03-31T01:30:00.000Z"
+        assert shown(parse_in_zone("20241027T023000", amsterdam)) == "2024-10-27T01:30:00.000Z"
+        assert shown(parse_in_zone("20241399T250000", .Fixed(0))) == "2024-12-31T23:00:00.000Z"
+        assert shown(parse_in_zone("2024-07-01 10:00", amsterdam)) == "2024-07-01T08:00:00.000Z"
+        assert shown(parse_at_offset("20240101T100000", 60)) == "2024-01-01T09:00:00.000Z"
+        assert parse_at_offset("20240101T10", 60) is .None
+    }
+}
+
+test "common Windows names normalize" {
+    assert normalize_timezone(" \"W. Europe Standard Time\" ") == .Some("Europe/Amsterdam")
+    assert normalize_timezone("tzone://Microsoft/Utc") == .Some("UTC")
+    assert normalize_timezone("  ") is .None
+}

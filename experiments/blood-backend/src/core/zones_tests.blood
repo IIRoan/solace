@@ -1,0 +1,26 @@
+namespace solace.zones
+
+test "zone names are accepted like Intl does" {
+    let valid: Vec<str> = ["Europe/Amsterdam", "europe/amsterdam", "UTC", "utc", "GMT", "EST", "US/Pacific", "US/Pacific-New", "Asia/Calcutta", "Etc/GMT+5", "+05:30", "+0530", "-08", "+23:59"]
+    for name in valid { std.test.assert_eq(name, is_valid(name), true) }
+    let refused: Vec<str> = ["Mars/Base", "", " Europe/Amsterdam", "Z", "+24:00", "+05:30:00", "+5", "05:30", "Factory", "localtime", "posixrules", "Etc/Unknown", "+0é0", "../etc/passwd"]
+    for name in refused { std.test.assert_eq(name, is_valid(name), false) }
+}
+
+test "every listed zone loads, and the binary search finds each" {
+    provide { std.sys.SystemFs } {
+        for name in NAMES {
+            std.test.assert_eq(name, is_valid(name), true)
+            std.test.assert_eq(name, load(name) is .Some(_), true)
+        }
+        let alias = load("us/pacific-new") ?? time.TimeZone.utc()
+        assert offset_ms(alias, 0) == -28_800_000
+        assert offset_ms(load("+05:30") ?? time.TimeZone.utc(), 0) == 19_800_000
+        assert load("Mars/Base") is .None
+    }
+}
+
+test "names are trimmed like JavaScript trims" {
+    assert resolve(.Some("\u{feff} Europe/Berlin ")) == "Europe/Berlin"
+    assert resolve(.Some(" \t")) == "Europe/Amsterdam" && resolve(.None) == "Europe/Amsterdam"
+}

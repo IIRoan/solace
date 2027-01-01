@@ -1,0 +1,190 @@
+/// Subscribing to feeds, changing and deleting them, and syncing one on request.
+namespace solace.subscriptions
+
+const FEED: str = "id, name, url, encrypted_url, is_active, sync_interval_minutes, last_sync_at, last_sync_status, last_error_message, etag, last_modified, user_id, calendar_id, created_at, updated_at"
+const CALENDAR: str = "id, name, encrypted_name, blind_index_tokens, encryption_state, encryption_key_version, color, kind, is_public, is_visible, is_default, is_sync_only, stalwart_account_id, stalwart_calendar_id, stalwart_synced_at, user_id, created_at, updated_at"
+const NOT_FOUND: str = "Subscription not found"
+
+@derive(sql.Row)
+struct LogCount { subscription_id: str, logs: i64 }
+
+/// What a sealed feed keeps in `url`: unique per user, no user data, and refused by the checked client.
+priv fn sealed_placeholder(id: str) -> str { "sealed:$id" }
+
+/// An opaque compare-and-replace token over a feed's name and URL state, bound to the feed.
+fn name_revision(feed: Feed, calendar: SubscribedCalendar) -> str {
+    let out = std.bytes.of_str("")
+    let values = [
+        feed.id.clone(), feed.name.clone(), feed.url.clone(), feed.encrypted_url.clone() ?? "",
+        calendar.name.clone(), calendar.encrypted_name.value.clone() ?? "", calendar.encryption_state.clone(),
+    ]
+    for value in values {
+        out.append_move(std.bytes.of_str("${value.len()}:$value"))
+    }
+    let version = calendar.encryption_key_version.to_u32()
+    for shift in [24u32, 16u32, 8u32, 0u32] { out.push((version >> shift & 0xff).to_u8()) }
+    std.enc.hex_32(std.crypto.sha256(out))
+}
+
+priv fn view_of(move feed: Feed, move calendar: SubscribedCalendar, move count: Option<SyncLogCount>) -> CalendarSubscription {
+    CalendarSubscription {
+        name_revision: name_revision(feed, calendar),
+        id: feed.id,
+        name: feed.name,
+        url: feed.url,
+        encrypted_url: contract.Nullable.of(feed.encrypted_url),
+        is_active: feed.is_active,
+        sync_interval_minutes: feed.sync_interval_minutes,
+        last_sync_at: contract.Nullable.of(feed.last_sync_at),
+        last_sync_status: feed.last_sync_status,
+        last_error_message: contract.Nullable.of(feed.last_error_message),
+        etag: contract.Nullable.of(feed.etag),
+        last_modified: contract.Nullable.of(feed.last_modified),
+        user_id: feed.user_id,
+        calendar_id: feed.calendar_id,
+        created_at: feed.created_at,
+        updated_at: feed.updated_at,
+        calendar,
+        count,
+    }
+}
+
+priv fn owned(user: str, id: str) -> Feed needs { sql.Db } fails { solace.AppError, sql.Error } {
+    sql"SELECT ${sql.frag(FEED)} FROM calendar_subscription WHERE id = $id AND user_id = $user".query_opt<Feed>()? ?? { fail solace.AppError.not_found(NOT_FOUND) }
+}
+
+/// Changes the locked feed and its calendar; a sealed name blanks both readable copies.
+priv fn change(feed: Feed, calendar: SubscribedCalendar, name: Option<solace.SealedName>, body: UpdateSubscriptionRequest) -> CalendarSubscription
+    needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = solace.now()
+    let changed: Option<SubscribedCalendar> = if name is .None && body.color is .None { .None } else {
+        let sets = sql.set_all([solace.SealedName.changes(name), sql"color = COALESCE(${body.color}, color)", sql"updated_at = $at"])
+        .Some(sql"UPDATE calendar $sets WHERE id = ${calendar.id} RETURNING ${sql.frag(CALENDAR)}".returning_one<SubscribedCalendar>()?)
+    }
+    let renamed = if name is .Some(_) { sql", name = ''" } else { sql"" }
+    let resealed = if body.encrypted_url is .Some(url) { sql", url = ${sealed_placeholder(feed.id)}, encrypted_url = $url" } else { sql"" }
+    let stored = sql"""
+        UPDATE calendar_subscription SET is_active = COALESCE(${body.is_active}, is_active),
+        sync_interval_minutes = COALESCE(${body.sync_interval_minutes}, sync_interval_minutes), updated_at = $at $renamed $resealed
+        WHERE id = ${feed.id} RETURNING ${sql.frag(FEED)}
+        """.returning_one<Feed>()?
+    view_of(stored, changed ?? calendar.clone(), .None)
+}
+
+/// Locks the caller's feed and its calendar; every writer takes the calendar first.
+priv fn hold(user: str, id: str) -> (Feed, SubscribedCalendar) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let found = owned(user, id)?
+    let calendar = sql"SELECT ${sql.frag(CALENDAR)} FROM calendar WHERE id = ${found.calendar_id} AND user_id = $user FOR UPDATE".query_opt<SubscribedCalendar>()?
+    let feed = sql"SELECT ${sql.frag(FEED)} FROM calendar_subscription WHERE id = $id AND user_id = $user FOR UPDATE".query_opt<Feed>()?
+    (feed ?? { fail solace.AppError.not_found(NOT_FOUND) }, calendar ?? { fail solace.AppError.not_found(NOT_FOUND) })
+}
+
+pub layer Live: Subscriptions needs { sql.Db, Process, solace.fetch.Outside, std.sys.Clock, std.sys.Random } {
+    fn list_subscriptions(user: solace.web.User) -> Vec<CalendarSubscription> fails { sql.Error } {
+        let feeds = sql"SELECT ${sql.frag(FEED)} FROM calendar_subscription WHERE user_id = ${user.id} ORDER BY created_at DESC".query_as<Feed>()?
+        let calendars: Map<str, SubscribedCalendar> = Map.new()
+        for c in move sql"""
+            SELECT ${sql.frag(CALENDAR)} FROM calendar WHERE id IN (SELECT calendar_id FROM calendar_subscription WHERE user_id = ${user.id})
+            """.query_as<SubscribedCalendar>()? { calendars.insert(c.id.clone(), c) }
+        let logs: Map<str, i64> = Map.new()
+        for row in move sql"""
+            SELECT subscription_id, count(*) AS logs FROM calendar_sync_log
+            WHERE subscription_id IN (SELECT id FROM calendar_subscription WHERE user_id = ${user.id}) GROUP BY subscription_id
+            """.query_as<LogCount>()? { logs.insert(row.subscription_id, row.logs) }
+        let out: Vec<CalendarSubscription> = []
+        for feed in move feeds {
+            let calendar = calendars.get_cloned(feed.calendar_id) ?? { continue }
+            let sync_logs = logs.get_cloned(feed.id) ?? 0
+            out.push(view_of(feed, calendar, .Some(SyncLogCount { sync_logs })))
+        }
+        out
+    }
+
+    fn create_subscription(user: solace.web.User, body: CreateSubscriptionRequest) -> CalendarSubscription fails { solace.AppError, sql.Error } {
+        let name = solace.SealedName.of("calendar", .Some(body.encrypted_name.clone()), .Some(body.encryption_key_version))? ?? {
+            fail solace.AppError.internal("a feed without a name")
+        }
+        if sql"SELECT EXISTS(SELECT 1 FROM calendar_subscription WHERE user_id = ${user.id} AND url = ${body.url})".scalar<bool>()? {
+            fail solace.AppError.field("You are already subscribed to this calendar URL", "url")
+        }
+        let fetched = try { probe(user.id, body.url)? } catch {
+            solace.AppError { message, .. } => fail solace.AppError.field("Unable to fetch or parse calendar from URL: $message", "url"),
+            e => fail solace.AppError.field("Unable to fetch or parse calendar from URL: ${solace.AppError.of_sql(e).message}", "url"),
+        }
+        let holiday = is_holiday_feed(body.url)
+        let color = body.color.clone() ?? (if holiday { "#ef5a3c" } else { "#6366f1" })
+        let kind: str = if holiday { "public_holiday" } else { "subscribed" }
+        // Holiday feeds change rarely, so they poll weekly.
+        let interval: i32 = if holiday { 10_080 } else { 15 }
+        let at = solace.now()
+        let (feed, calendar) = sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                let calendar = sql"""
+                    INSERT INTO calendar (id, name, encrypted_name, encryption_state, encryption_key_version, color, kind, is_public, is_sync_only, is_default,
+                    user_id, created_at, updated_at)
+                    VALUES (${solace.cuid()}, '', ${name.encrypted_name}, 'encrypted', ${name.key_version}, $color, $kind, $holiday, true, false, ${user.id}, $at, $at)
+                    RETURNING ${sql.frag(CALENDAR)}
+                    """.returning_one<SubscribedCalendar>()?
+                // The readable URL never reaches the row.
+                let feed = sql"""
+                    INSERT INTO calendar_subscription (id, name, url, encrypted_url, user_id, calendar_id, last_sync_status, sync_interval_minutes, created_at, updated_at)
+                    VALUES (${body.id}, '', ${sealed_placeholder(body.id)}, ${body.encrypted_url}, ${user.id}, ${calendar.id}, 'pending', $interval, $at, $at)
+                    RETURNING ${sql.frag(FEED)}
+                    """.returning_one<Feed>()?
+                (feed, calendar)
+            }
+        })?
+        // The first sync mirrors what the probe fetched, so the feed is requested once and its URL is not kept.
+        Process.start_first_sync(FirstSync { feed: feed.clone(), fetched })
+        view_of(feed, calendar, .None)
+    }
+
+    fn update_subscription(user: solace.web.User, path: solace.schemas.IdPath, body: UpdateSubscriptionRequest) -> CalendarSubscription
+        fails { solace.AppError, sql.Error } {
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                let (feed, calendar) = hold(user.id, path.id)?
+                if body.expected_name_revision is .Some(expected) {
+                    if expected != name_revision(feed, calendar) { fail solace.AppError.conflict("The calendar name changed on another device. Try again.") }
+                }
+                let name = solace.SealedName.of("calendar", body.encrypted_name, body.encryption_key_version)?
+                change(feed, calendar, name, body)?
+            }
+        })?
+    }
+
+    fn delete_subscription(user: solace.web.User, path: solace.schemas.IdPath, query: DeleteSubscriptionQuery) -> DeleteSubscriptionResponse
+        fails { solace.AppError, sql.Error } {
+        let deletes_events = if query.delete_events is .Some(given) { given.value ?? false } else { false }
+        sql.tx(|tx| {
+            provide { sql.InTx(tx.id()) } {
+                let (feed, calendar) = hold(user.id, path.id)?
+                if deletes_events { delete_events(sql"subscription_id = ${feed.id}")? } else {
+                    let _ = sql"""
+                        UPDATE calendar_event SET subscription_id = NULL, is_synced = false, external_id = NULL, synced_at = NULL, updated_at = ${solace.now()}
+                        WHERE subscription_id = ${feed.id}
+                        """.exec()?
+                }
+                let _ = sql"DELETE FROM calendar_subscription WHERE id = ${feed.id}".exec()?
+                let kept = if deletes_events { sql"DELETE FROM calendar" } else { sql"UPDATE calendar SET is_sync_only = false, kind = 'owned', updated_at = ${solace.now()}" }
+                let _ = sql"$kept WHERE id = ${calendar.id} AND is_sync_only".exec()?
+            }
+        })?
+        DeleteSubscriptionResponse { success: true }
+    }
+
+    fn sync_subscription(user: solace.web.User, path: solace.schemas.IdPath, body: Option<SyncSubscriptionRequest>) -> SubscriptionSyncResult
+        fails { solace.AppError, sql.Error } {
+        let feed = owned(user.id, path.id)?
+        let url = feed.url.clone()
+        if feed.encrypted_url is .Some(_) {
+            let sent: Option<str> = if body is .Some(request) { request.url.clone() } else { .None }
+            url = sent ?? { fail solace.AppError.field("Update the app to sync this calendar.", "url") }
+        }
+        sync_feed(feed, .Url(url))?
+    }
+
+    fn import_subscription_ics(user: solace.web.User, body: EncryptedIcsImportRequest) -> ImportIcsResponse fails { solace.AppError, sql.Error } {
+        import_events(user.id, body)?
+    }
+}

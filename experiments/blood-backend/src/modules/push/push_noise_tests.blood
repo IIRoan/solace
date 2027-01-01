@@ -1,0 +1,19 @@
+/// Preview credentials and the text a notification shows, from hostile input.
+namespace solace.push
+
+test "a preview credential nobody signed is refused, and shown text stays one short line" {
+    let claims = Claims { session: "s", device: "d", expires: 100, stepped_up: true }
+    let genuine = claims.sign("secret")
+    assert Claims.verified("Bearer $genuine", "secret", 50) is .Some(_) && Claims.verified("Bearer $genuine", "secret", 100) is .None
+    let own: Vec<str> = ["Bearer np1.", "np1.", ".", "eyJzZXNzaW9uIjoicyJ9", genuine[4..genuine.len()].clone(), "AAAA", "\u{85}", "\u{7f}", "\u{202e}", "Ada", "\n\n"]
+    verify.property(seed: 61, trials: 6000) { mut t =>
+        let text = solace.noise(mut t, own)
+        let value = solace.jmap.object([("subject", solace.jmap.text(text))])
+        let line = display_text(value, "/subject", 8) ?? "x"
+        let length: u64 = 0
+        let clean = true
+        for c in line.chars() { length += 1; if c < 32 || (c >= 127 && c < 160) { clean = false } }
+        clean && length > 0 && length <= 8 && !line.contains("  ")
+            && (text.contains(genuine) || (Claims.verified(text, "secret", 0) is .None && Claims.verified("Bearer np1.$text", "secret", 0) is .None || text.contains(genuine[4..genuine.len()])))
+    }
+}

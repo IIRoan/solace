@@ -1,0 +1,128 @@
+/// The stored JSON recurrence rule, read the way JavaScript reads it.
+namespace solace.recurrence
+
+@derive(Copy, Eq)
+pub enum Frequency { Daily, Weekly, Monthly, Yearly }
+
+pub fn Frequency.parse(s: str) -> Option<Frequency> {
+    match s {
+        "daily" => .Some(.Daily),
+        "weekly" => .Some(.Weekly),
+        "monthly" => .Some(.Monthly),
+        "yearly" => .Some(.Yearly),
+        _ => .None,
+    }
+}
+
+/// A usable rule. `count` and `until` are JavaScript numbers, `until` NaN for a date that does not parse.
+pub struct Rule {
+    pub frequency: Frequency,
+    /// 1 to 999.
+    pub interval: i64,
+    pub count: Option<f64>,
+    /// Epoch milliseconds.
+    pub until: Option<f64>,
+    pub timezone: Option<str>,
+    /// Sunday is 0; each list is empty when the rule names none.
+    pub by_week_day: Vec<i64>,
+    pub by_month_day: Vec<i64>,
+    pub by_month: Vec<i64>,
+    /// The JSON as written, for [[validate]].
+    pub raw: std.json.Value,
+}
+
+/// `Boolean(value)`.
+pub fn truthy(v: std.json.Value) -> bool {
+    match v {
+        .Null => false,
+        .Bool { value } => value,
+        .Number { value } => {
+            let n = contract.parse_f64(value.text)
+            n != 0.0 && !std.f64.is_nan(n)
+        },
+        .Str { value } => !value.is_empty(),
+        _ => true,
+    }
+}
+
+/// `Number(value)` for the values a rule's count may hold.
+priv fn to_number(v: std.json.Value) -> f64 {
+    match v {
+        .Number { value } => contract.parse_f64(value.text),
+        .Str { value } => contract.js_number(value),
+        .Bool { value } => if value { 1.0 } else { 0.0 },
+        .Null => 0.0,
+        _ => std.f64.NAN,
+    }
+}
+
+/// `new Date(value)` in milliseconds.
+priv fn date_value(v: std.json.Value) -> f64 {
+    match v {
+        .Number { value } => {
+            let n = contract.parse_f64(value.text)
+            if !std.f64.is_finite(n) || std.f64.abs(n) > 8.64e15 { std.f64.NAN } else { std.f64.trunc(n) }
+        },
+        .Str { value } => if solace.Instant.parse(value) is .Some(t) { t.ms.to_f64() } else { std.f64.NAN },
+        .Bool { value } => if value { 1.0 } else { 0.0 },
+        _ => std.f64.NAN,
+    }
+}
+
+/// A member of the rule when it is truthy.
+priv fn given(rule: std.json.Value, key: str) -> Option<view std.json.Value> from { rule } {
+    let v = rule.get_view(key) ?? { return .None }
+    if truthy(v) { .Some(v) } else { .None }
+}
+
+priv fn whole_within(v: std.json.Value, low: i64, high: i64) -> Option<i64> {
+    let .Number { value } = v else { return .None }
+    let n = contract.parse_f64(value.text)
+    if std.f64.trunc(n) != n || n < low.to_f64() || n > high.to_f64() { return .None }
+    .Some(n.to_i64())
+}
+
+/// Empty when absent or falsy, and `None` unless every member is a whole number in range.
+priv fn list_within(v: Option<view std.json.Value>, low: i64, high: i64) -> Option<Vec<i64>> {
+    let out: Vec<i64> = []
+    let .Some(list) = v else { return .Some(out) }
+    let .List { items } = list else { return .None }
+    for i in 0..items.len() { out.push(whole_within(items.get(i), low, high) ?? { return .None }) }
+    .Some(out)
+}
+
+/// The rule `json` holds, or `None` when it is not a usable one.
+pub fn parse(json: str) -> Option<Rule> {
+    let raw = std.json.Value.parse(json) ?? { return .None }
+    let frequency = Frequency.parse((raw.get_view("frequency") ?? { return .None }).as_str() ?? { return .None }) ?? { return .None }
+    let interval = whole_within(raw.get_view("interval") ?? { return .None }, 1, 999) ?? { return .None }
+    let timezone: Option<str> = if given(raw, "timezone") is .Some(v) { .Some(v.as_str() ?? { return .None }) } else { .None }
+    let count: Option<f64> = if given(raw, "count") is .Some(v) { .Some(to_number(v)) } else { .None }
+    let until: Option<f64> = if given(raw, "until") is .Some(v) { .Some(date_value(v)) } else { .None }
+    let by_week_day = list_within(given(raw, "byWeekDay"), 0, 6) ?? { return .None }
+    let by_month_day = list_within(given(raw, "byMonthDay"), 1, 31) ?? { return .None }
+    let by_month = list_within(given(raw, "byMonth"), 1, 12) ?? { return .None }
+    .Some(Rule { frequency, interval, count, until, timezone, by_week_day, by_month_day, by_month, raw })
+}
+
+/// What is wrong with a rule that parses, in the order and words clients know.
+pub fn validate(rule: Rule) -> Vec<str> {
+    let out: Vec<str> = []
+    let f = rule.frequency
+    if rule.count is .Some(count) { if count < 1.0 { out.push("Count must be greater than 0") } }
+    if rule.count is .Some(_) && rule.until is .Some(_) { out.push("Cannot specify both count and until date") }
+    if given(rule.raw, "byWeekDay") is .Some(_) && f != Frequency.Weekly && f != Frequency.Daily {
+        out.push("byWeekDay can only be used with weekly or daily frequency")
+    }
+    if given(rule.raw, "byMonthDay") is .Some(_) && f != Frequency.Monthly && f != Frequency.Yearly {
+        out.push("byMonthDay can only be used with monthly or yearly frequency")
+    }
+    if given(rule.raw, "byMonth") is .Some(_) && f != Frequency.Yearly { out.push("byMonth can only be used with yearly frequency") }
+    out
+}
+
+/// A rule the API may store.
+pub fn is_valid(json: str) -> bool {
+    let rule = parse(json) ?? { return false }
+    validate(rule).is_empty()
+}

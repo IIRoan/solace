@@ -1,0 +1,101 @@
+/// ORGANIZER and ATTENDEE properties as participants.
+namespace solace.ics
+
+@derive(Copy, Eq, Show)
+pub enum Role { Organizer, Attendee }
+
+@derive(Copy, Eq, Show)
+pub enum Status { Pending, Accepted, Declined, Tentative }
+
+pub fn Role.name(r: Role) -> str { match r { .Organizer => "organizer", .Attendee => "attendee" } }
+pub fn Status.name(s: Status) -> str {
+    match s { .Pending => "pending", .Accepted => "accepted", .Declined => "declined", .Tentative => "tentative" }
+}
+pub fn status_named(name: str) -> Option<Status> {
+    match name {
+        "pending" => .Some(.Pending),
+        "accepted" => .Some(.Accepted),
+        "declined" => .Some(.Declined),
+        "tentative" => .Some(.Tentative),
+        _ => .None,
+    }
+}
+
+@derive(Eq, Show)
+pub struct Participant {
+    pub email: str,
+    pub display_name: Option<str> = .None,
+    pub role: Role = .Attendee,
+    pub status: Status = .Pending,
+}
+
+/// The trimmed, lowercase address without `mailto:`.
+pub fn normalize_email(email: str) -> str {
+    let trimmed = contract.js_trim(email)
+    std.text.lower(if has_word_at(trimmed, 0, "mailto:") { trimmed[7..trimmed.len()].clone() } else { trimmed })
+}
+
+/// The trimmed text, unless it is blank.
+pub fn trimmed_text(value: str) -> Option<str> {
+    let text = contract.js_trim(value)
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+/// The trimmed text of a property, with or without parameters.
+fn text_value(val: Option<view Val>) -> Option<str> {
+    let .Some(found) = val else { return .None }
+    match found { .Text(text) | .Param { text, .. } => trimmed_text(text), _ => .None }
+}
+
+/// A parameter in its usual spelling or in lowercase.
+priv fn parameter(val: Val, name: str) -> Option<str> {
+    match val {
+        .Param { params, .. } => {
+            let found = text_value(params.get(name))
+            if found is .Some(_) { found } else { text_value(params.get(std.text.lower(name))) }
+        },
+        _ => .None,
+    }
+}
+
+priv fn read_participant(val: Val, organizer: bool) -> Option<Participant> {
+    let email = normalize_email(text_value(.Some(val)) ?? "")
+    if email.is_empty() { return .None }
+    let name = parameter(val, "CN")
+    if name is .None { name = parameter(val, "name") }
+    let chair = std.text.upper(parameter(val, "ROLE") ?? "") == "CHAIR"
+    let role: Role = if organizer || chair { .Organizer } else { .Attendee }
+    let answer = parameter(val, "PARTSTAT")
+    if answer is .None { answer = parameter(val, "status") }
+    let status: Status = if role == .Organizer { .Accepted } else {
+        match std.text.upper(answer ?? "") { "ACCEPTED" => .Accepted, "DECLINED" => .Declined, "TENTATIVE" => .Tentative, _ => .Pending }
+    }
+    .Some(Participant { email, display_name: name, role, status })
+}
+
+/// The organizer and attendees, one per address in first-seen order; an organizer anywhere wins.
+fn read_participants(event: Obj, key: std.crypto.SipKey) -> Vec<Participant> {
+    let found: Vec<Participant> = []
+    let positions: std.SecureMap<str, u64> = std.SecureMap.with_key(key)
+    if event.get("organizer") is .Some(val) { if read_participant(val, true) is .Some(p) { merge_participant(mut found, mut positions, p) } }
+    match event.get("attendee") {
+        .Some(.List(items)) => for item in items { if read_participant(item, false) is .Some(p) { merge_participant(mut found, mut positions, p) } },
+        .Some(val) => if read_participant(val, false) is .Some(p) { merge_participant(mut found, mut positions, p) },
+        .None => {},
+    }
+    found
+}
+
+priv fn merge_participant(mut found: Vec<Participant>, mut positions: std.SecureMap<str, u64>, move next: Participant) {
+    let .Some(at) = positions.get_cloned_str(next.email) else {
+        positions.insert(next.email.clone(), found.len())
+        found.push(next)
+        return
+    }
+    if next.display_name is .None { next.display_name = found[at].display_name.clone() }
+    if found[at].role == .Organizer || next.role == .Organizer {
+        next.role = .Organizer
+        next.status = .Accepted
+    }
+    found[at] = next
+}

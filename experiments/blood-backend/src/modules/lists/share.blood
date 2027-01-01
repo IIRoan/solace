@@ -1,0 +1,173 @@
+/// Shared lists: one key per list, sealed separately with each member's account key; an invite carries it sealed with a secret only its link holds.
+namespace solace.lists
+
+const MAX_MEMBERS: i64 = 2
+const INVITE_DAYS: i64 = 7
+const MEMBER_COLUMNS: str = "user_id, share_id, encrypted_key, encryption_key_version"
+
+priv fn share_not_found() -> solace.AppError { solace.AppError.not_found("Shared list not found") }
+priv fn share_ended() -> solace.AppError { solace.AppError.conflict("This shared list has ended") }
+priv fn share_full() -> solace.AppError { solace.AppError.conflict("This shared list already has two members") }
+priv fn invite_gone() -> solace.AppError { solace.AppError.not_found("This invite has expired or was already used") }
+
+/// A member's row: the list and its key sealed with that member's account key.
+@derive(sql.Row)
+struct Member { user_id: str, share_id: str, encrypted_key: str, encryption_key_version: i32 }
+
+@derive(sql.Row)
+struct Share { id: str, ended_at: Option<solace.Instant>, encrypted_settings: Option<str> }
+
+@derive(sql.Row)
+struct Joined { user_id: str, name: str, email: str }
+
+@derive(sql.Row)
+struct Invite { id: str, share_id: str, inviter_id: str, sealed_key: str, expires_at: solace.Instant }
+
+@derive(sql.Row)
+struct Inviter { name: str, email: str }
+
+priv fn membership(user_id: str) -> Option<Member> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(MEMBER_COLUMNS)} FROM list_share_member WHERE user_id = $user_id".query_opt<Member>()?
+}
+
+/// The caller's list, locked against item writes and other membership changes.
+priv fn locked_share(member: Member) -> Share needs { sql.Db } fails { solace.AppError, sql.Error } {
+    sql"SELECT id, ended_at, encrypted_settings FROM list_share WHERE id = ${member.share_id} FOR UPDATE".query_opt<Share>()? ?? { fail share_not_found() }
+}
+
+priv fn member_count(share_id: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM list_share_member WHERE share_id = $share_id".scalar<i64>()?
+}
+
+/// The list as `caller` sees it, with their own sealed copy of its key.
+priv fn view_share(caller: Member) -> ListShare needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let share = sql"SELECT id, ended_at, encrypted_settings FROM list_share WHERE id = ${caller.share_id}".query_opt<Share>()? ?? { fail share_not_found() }
+    let joined = sql"""
+        SELECT m.user_id, u.name, u.email FROM list_share_member m JOIN "user" u ON u.id = m.user_id
+        WHERE m.share_id = ${share.id} ORDER BY m.created_at, m.user_id
+        """.query_as<Joined>()?
+    let open = sql"SELECT id FROM list_share_invite WHERE share_id = ${share.id} AND expires_at > ${solace.now()} LIMIT 1".scalar_opt<str>()?
+    ListShare {
+        id: share.id,
+        encrypted_key: caller.encrypted_key.clone(),
+        encryption_key_version: caller.encryption_key_version,
+        ended: share.ended_at is .Some(_),
+        members: [ListShareMember { name: m.name.clone(), email: m.email.clone(), you: m.user_id == caller.user_id } for m in joined],
+        encrypted_settings: contract.Nullable.of(share.encrypted_settings),
+        open_invite_id: contract.Nullable.of(open),
+    }
+}
+
+priv fn add_member(user_id: str, share_id: str, encrypted_key: str, version: i32) -> Member needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let at = solace.now()
+    sql"""
+        INSERT INTO list_share_member (user_id, share_id, encrypted_key, encryption_key_version, created_at, updated_at)
+        VALUES ($user_id, $share_id, $encrypted_key, $version, $at, $at) RETURNING ${sql.frag(MEMBER_COLUMNS)}
+        """.returning_one<Member>()?
+}
+
+pub fn start_share(user_id: str, body: CreateListShareRequest) -> ListShare needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let at = solace.now()
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            if membership(user_id)? is .Some(_) { fail solace.AppError.conflict("Stop sharing your lists before starting a new shared list") }
+            let _ = sql"INSERT INTO list_share (id, encrypted_settings, created_at, updated_at) VALUES (${body.id}, ${given(body.encrypted_settings)}, $at, $at)".exec()?
+            view_share(add_member(user_id, body.id, body.encrypted_key, body.encryption_key_version)?)?
+        }
+    })?
+}
+
+/// Stops sharing for both members: nothing more can be written, and open invites go.
+pub fn stop_sharing(user_id: str) needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let caller = membership(user_id)? ?? { fail share_not_found() }
+            let share = locked_share(caller)?
+            let at = solace.now()
+            let _ = sql"DELETE FROM list_share_invite WHERE share_id = ${share.id}".exec()?
+            let _ = sql"UPDATE list_share SET ended_at = $at, updated_at = $at WHERE id = ${share.id} AND ended_at IS NULL".exec()?
+        }
+    })?
+}
+
+/// Compare-and-replace, so one member's change never silently overwrites the other's.
+pub fn replace_settings(user_id: str, sealed: str, expected: Option<str>) needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let caller = membership(user_id)? ?? { fail share_not_found() }
+            let share = locked_share(caller)?
+            if share.ended_at is .Some(_) { fail share_ended() }
+            if share.encrypted_settings != expected { fail solace.AppError.conflict("The shared list's sections changed; reload and try again") }
+            let _ = sql"UPDATE list_share SET encrypted_settings = $sealed, updated_at = ${solace.now()} WHERE id = ${share.id}".exec()?
+        }
+    })?
+}
+
+/// Leaves an ended list once its ideas are copied; the last member to leave takes the list and its ideas with them.
+pub fn leave_ended(user_id: str) needs { sql.Db } fails { solace.AppError, sql.Error } {
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let caller = membership(user_id)? ?? { fail share_not_found() }
+            let share = locked_share(caller)?
+            if share.ended_at is .None { fail solace.AppError.conflict("Stop sharing before leaving this shared list") }
+            let _ = sql"DELETE FROM list_share_member WHERE user_id = $user_id".exec()?
+            if member_count(share.id)? == 0 { let _ = sql"DELETE FROM list_share WHERE id = ${share.id}".exec()? }
+        }
+    })?
+}
+
+/// One open invite per list: a new one replaces the last, and it lasts a week.
+pub fn invite(user_id: str, body: CreateListShareInviteRequest) -> ListShareInviteCreated needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let at = solace.now()
+    let expires_at = at.plus_days(INVITE_DAYS)
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let caller = membership(user_id)? ?? { fail share_not_found() }
+            let share = locked_share(caller)?
+            if share.ended_at is .Some(_) { fail share_ended() }
+            if member_count(share.id)? >= MAX_MEMBERS { fail share_full() }
+            let _ = sql"DELETE FROM list_share_invite WHERE share_id = ${share.id}".exec()?
+            let _ = sql"""
+                INSERT INTO list_share_invite (id, share_id, inviter_id, sealed_key, expires_at, created_at)
+                VALUES (${body.id}, ${share.id}, $user_id, ${body.sealed_key}, $expires_at, $at)
+                """.exec()?
+        }
+    })?
+    ListShareInviteCreated { id: body.id.clone(), expires_at }
+}
+
+priv fn open_invite(id: str) -> Invite needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    sql"SELECT id, share_id, inviter_id, sealed_key, expires_at FROM list_share_invite WHERE id = $id AND expires_at > ${solace.now()}".query_opt<Invite>()? ?? { fail invite_gone() }
+}
+
+pub fn shown_invite(id: str) -> ListShareInvite needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let found = open_invite(id)?
+    let inviter = sql"SELECT name, email FROM \"user\" WHERE id = ${found.inviter_id}".query_opt<Inviter>()? ?? { fail invite_gone() }
+    ListShareInvite {
+        id: found.id,
+        share_id: found.share_id,
+        sealed_key: found.sealed_key,
+        inviter_name: inviter.name,
+        inviter_email: inviter.email,
+        expires_at: found.expires_at,
+    }
+}
+
+/// Joins with the list key the caller sealed with their own account key; an invite is used once.
+pub fn join(user_id: str, id: str, body: JoinListShareRequest) -> ListShare needs { sql.Db, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let observed = open_invite(id)?
+            // The list's row is locked before the invite's, the order every membership change takes them in.
+            let share = sql"SELECT id, ended_at, encrypted_settings FROM list_share WHERE id = ${observed.share_id} FOR UPDATE".query_opt<Share>()? ?? { fail invite_gone() }
+            let held = sql"SELECT id FROM list_share_invite WHERE id = $id AND expires_at > ${solace.now()} FOR UPDATE".scalar_opt<str>()?
+            if held is .None { fail invite_gone() }
+            if membership(user_id)? is .Some(_) { fail solace.AppError.conflict("Stop sharing your lists before joining another shared list") }
+            if share.ended_at is .Some(_) { fail share_ended() }
+            if member_count(share.id)? >= MAX_MEMBERS { fail share_full() }
+            let caller = add_member(user_id, share.id, body.encrypted_key, body.encryption_key_version)?
+            let _ = sql"DELETE FROM list_share_invite WHERE id = $id".exec()?
+            view_share(caller)?
+        }
+    })?
+}

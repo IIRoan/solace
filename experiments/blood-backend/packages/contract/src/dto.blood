@@ -1,0 +1,231 @@
+/// The one trait every request and response type derives.
+namespace contract
+
+/// Values accepted in `@contract.Dto(...)`. The header takes `strict`, `case` and `name`; fields take the rest.
+///
+/// Three more keys name functions: a header's `refine` is `.superRefine()` over the object, a field's `rule`
+/// replaces its inner type's rule inside `Option` and `Nullable`, and `exact` replaces the field's whole rule.
+pub struct DtoAttrs {
+    /// Refuse keys the struct does not declare.
+    pub strict: bool = false,
+    /// How a fieldless enum spells its variants: `lower` (default), `camel`, `snake`, `kebab` or `upper_snake`.
+    pub case: str = "",
+    /// The JSON key, enum value or component name, when the Blood name does not give it.
+    pub name: str = "",
+    /// The named scalar component this text is, such as `UserId`.
+    pub alias: str = "",
+    /// Writes and documents the member's own keys in place.
+    pub flatten: bool = false,
+    /// JSON Schema keywords for the document only, as a JSON object without its braces.
+    pub schema: str = "",
+}
+
+/// The validated value does not fit the DTO: a rule and its struct disagree, which is a server bug.
+@derive(Copy, Show)
+pub struct Mismatch {}
+
+/// Derive it on structs, fieldless enums and enums whose variants each hold one DTO (`oneOf`).
+///
+/// `Option<T>` may be absent, `Nullable<T>` is present and may be `null`, `Option<Nullable<T>>` is both.
+@deriver(contract.derive_dto, attrs: contract.DtoAttrs, uses: [
+    contract.Rule,
+    contract.Shape,
+    contract.internal.object_rule,
+    contract.internal.add_rule,
+    contract.internal.refined,
+    contract.internal.member,
+    contract.internal.put_member,
+    contract.internal.open,
+    contract.internal.close,
+    contract.internal.begin_shape,
+    contract.internal.add_shape,
+    contract.internal.add_flat,
+    contract.internal.end_shape,
+    contract.internal.put_text,
+    contract.internal.text_is,
+    contract.internal.enum_rule,
+    contract.internal.enum_shape,
+    contract.internal.add_option,
+    contract.internal.end_union,
+    contract.internal.fits,
+    contract.internal.no_match,
+    contract.internal.union_rule,
+    contract.internal.add_union,
+])
+pub trait Dto {
+    /// The JSON Schema of this type, registering any component it names.
+    fn shape(mut doc: Doc) -> std.json.Value
+    /// What requests must satisfy.
+    fn rule() -> Rule
+    /// The field attribute `exact`.
+    fn exact() -> Rule { .Any }
+    /// The header attribute `refine`.
+    fn refine(v: std.json.Value, mut c: Issues) -> () { () }
+    /// Puts this type's `optional()` and `nullable()` around another rule for its inner value.
+    fn wrap(move rule: Rule) -> Rule { rule }
+    /// Whether a member of this type may be left out.
+    fn may_be_absent() -> bool { false }
+    /// Whether this value is written at all.
+    fn is_present(x: Self) -> bool { true }
+    fn read(v: Option<view std.json.Value>) -> Self from {} fails { Mismatch }
+    fn write(x: Self, mut out: std.bytes.Bytes)
+    /// Writes an object's members without its braces.
+    fn write_members(x: Self, mut out: std.bytes.Bytes) { () }
+}
+
+/// Present, and `null` when it holds nothing.
+@derive(Copy)
+pub struct Nullable<T> {
+    pub value: Option<T>,
+}
+
+pub fn Nullable.of<T>(move value: Option<T>) -> Nullable<T> { Nullable { value } }
+
+/// What an optional field holds, absent and `null` alike.
+pub fn sent<T: std.Clone>(field: Option<Nullable<T>>) -> Option<T> { if field is .Some(given) { given.value.clone() } else { .None } }
+
+/// `x` as compact JSON.
+pub fn encode<T: Dto>(x: T) -> str {
+    let out = std.bytes.Bytes.new()
+    T.write(x, mut out)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Validates `input` against `T`'s rule and reads it.
+pub fn validate<T: Dto>(input: Option<view std.json.Value>) -> T from {} fails { Issues, Mismatch } {
+    let output = T.rule().parse(input)?
+    let seen: Option<view std.json.Value> = if output is .Some(v) { .Some(v) } else { .None }
+    T.read(seen)?
+}
+
+// Scalars
+
+priv fn schema_of(kind: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", .Str { value: kind.clone() })
+    o.finish()
+}
+priv fn schema_with(kind: str, format: str) -> std.json.Value {
+    let o = std.json.object()
+    o.push("type", .Str { value: kind.clone() })
+    o.push("format", .Str { value: format.clone() })
+    o.finish()
+}
+
+impl Dto for str {
+    fn shape(mut _doc: Doc) -> std.json.Value { schema_of("string") }
+    fn rule() -> Rule { text() }
+    fn read(v: Option<view std.json.Value>) -> str fails { Mismatch } {
+        let .Some(.Str { value }) = v else { fail Mismatch {} }
+        value.clone()
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) { std.json.push_str(mut out, x) }
+}
+
+impl Dto for bool {
+    fn shape(mut _doc: Doc) -> std.json.Value { schema_of("boolean") }
+    fn rule() -> Rule { boolean() }
+    fn read(v: Option<view std.json.Value>) -> bool fails { Mismatch } {
+        let .Some(.Bool { value }) = v else { fail Mismatch {} }
+        value
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) { out.push_str(if x { "true" } else { "false" }) }
+}
+
+impl Dto for i64 {
+    fn shape(mut _doc: Doc) -> std.json.Value { schema_with("integer", "int64") }
+    fn rule() -> Rule { integer() }
+    fn read(v: Option<view std.json.Value>) -> i64 fails { Mismatch } {
+        let .Some(n) = v else { fail Mismatch {} }
+        let .Some(value) = n.as_i64() else { fail Mismatch {} }
+        value
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) { out.push_str("$x") }
+}
+
+impl Dto for i32 {
+    fn shape(mut _doc: Doc) -> std.json.Value { schema_with("integer", "int32") }
+    fn rule() -> Rule { integer() }
+    fn read(v: Option<view std.json.Value>) -> i32 fails { Mismatch } {
+        let wide: i64 = Dto.read(v)?
+        if wide < std.i32.MIN.to_i64() || wide > std.i32.MAX.to_i64() { fail Mismatch {} }
+        wide.to_i32()
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) { out.push_str("$x") }
+}
+
+impl Dto for f64 {
+    fn shape(mut _doc: Doc) -> std.json.Value { schema_with("number", "double") }
+    fn rule() -> Rule { number() }
+    fn read(v: Option<view std.json.Value>) -> f64 fails { Mismatch } {
+        let .Some(.Number { value }) = v else { fail Mismatch {} }
+        parse_f64(value.text)
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) { out.push_str(std.json.encode(x)) }
+}
+
+/// Any JSON, passed through.
+impl Dto for std.json.Value {
+    fn shape(mut _doc: Doc) -> std.json.Value { std.json.object().finish() }
+    fn rule() -> Rule { .Any }
+    fn read(v: Option<view std.json.Value>) -> std.json.Value fails { Mismatch } {
+        let .Some(value) = v else { fail Mismatch {} }
+        value.to_owned()
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) { out.push_str(x.encode()) }
+}
+
+impl<T: Dto> Dto for Vec<T> {
+    fn shape(mut doc: Doc) -> std.json.Value {
+        let o = std.json.object()
+        o.push("type", .Str { value: "array" })
+        o.push("items", T.shape(mut doc))
+        o.finish()
+    }
+    fn rule() -> Rule { list(T.rule()) }
+    fn read(v: Option<view std.json.Value>) -> Vec<T> fails { Mismatch } {
+        let .Some(.List { items }) = v else { fail Mismatch {} }
+        let out: Vec<T> = Vec.with_capacity(items.len())
+        for i in 0..items.len() { out.push(T.read(.Some(items.get(i)))?) }
+        out
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) {
+        out.push_str("[")
+        for i in 0..x.len() {
+            if i > 0 { out.push_str(",") }
+            T.write(x[i], mut out)
+        }
+        out.push_str("]")
+    }
+}
+
+impl<T: Dto> Dto for Option<T> {
+    fn shape(mut doc: Doc) -> std.json.Value { T.shape(mut doc) }
+    fn rule() -> Rule { T.rule().optional() }
+    fn wrap(move rule: Rule) -> Rule { T.wrap(move rule).optional() }
+    fn may_be_absent() -> bool { true }
+    fn is_present(x: Self) -> bool { x is .Some(_) }
+    fn read(v: Option<view std.json.Value>) -> Option<T> fails { Mismatch } {
+        if v is .None { return .None }
+        .Some(T.read(v)?)
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) {
+        if x is .Some(value) { T.write(value, mut out) } else { out.push_str("null") }
+    }
+    fn write_members(x: Self, mut out: std.bytes.Bytes) {
+        if x is .Some(value) { T.write_members(value, mut out) }
+    }
+}
+
+impl<T: Dto> Dto for Nullable<T> {
+    fn shape(mut doc: Doc) -> std.json.Value { or_null_shape(T.shape(mut doc)) }
+    fn rule() -> Rule { T.rule().or_null() }
+    fn wrap(move rule: Rule) -> Rule { T.wrap(move rule).or_null() }
+    fn read(v: Option<view std.json.Value>) -> Nullable<T> fails { Mismatch } {
+        if v is .Some(.Null) { return Nullable { value: .None } }
+        Nullable { value: .Some(T.read(v)?) }
+    }
+    fn write(x: Self, mut out: std.bytes.Bytes) {
+        if x.value is .Some(value) { T.write(value, mut out) } else { out.push_str("null") }
+    }
+}

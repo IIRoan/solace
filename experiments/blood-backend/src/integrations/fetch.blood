@@ -1,0 +1,118 @@
+/// Outgoing HTTP: configured services over any address, and links users give us with every hop checked.
+namespace solace.fetch
+
+/// Some hosts refuse requests that do not look like a browser.
+pub const BROWSER_USER_AGENT: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+
+@derive(Copy, Eq, Show)
+pub enum Failure {
+    InvalidUrl, UnsupportedScheme, PrivateNetworkHost, TooManyRedirects, RedirectWithoutLocation, Timeout, ResponseTooLarge, RequestFailed,
+}
+
+/// The reason as the API reports and logs it.
+pub fn Failure.text(f: Failure) -> str {
+    match f {
+        .InvalidUrl => "invalid-url", .UnsupportedScheme => "unsupported-scheme", .PrivateNetworkHost => "private-network-host",
+        .TooManyRedirects => "too-many-redirects", .RedirectWithoutLocation => "redirect-without-location", .Timeout => "timeout",
+        .ResponseTooLarge => "response-too-large", .RequestFailed => "request-failed",
+    }
+}
+
+/// The category of a client's failure.
+pub fn classify(e: http.ClientError) -> Failure {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Timeout { .. } => .Timeout,
+            .InvalidUrl { .. } => .InvalidUrl,
+            // The client names a refused address only in its text.
+            .Connect { detail } => if detail.starts_with("private address ") { .PrivateNetworkHost } else { .RequestFailed },
+            _ => .RequestFailed,
+        },
+        .Response { kind, .. } => if kind is .BodyTooLarge { .. } { .ResponseTooLarge } else { .RequestFailed },
+    }
+}
+
+/// Decodes the body but keeps the `ETag`: `http.Client.Decompress` weakens it, and some servers compare it as text.
+priv fn decoded(move answer: http.ClientResponse, max_bytes: u64) -> http.ClientResponse fails { Failure } {
+    let encoding = answer.headers.get("content-encoding") ?? { return answer }
+    answer.body = try { http.decode_content(encoding, answer.body, max_bytes)? } catch {
+        http.ResponseError.BodyTooLarge { .. } => fail Failure.ResponseTooLarge,
+        _ => fail Failure.RequestFailed,
+    }
+    answer
+}
+
+/// A request to one of our own services, which may be on a private network and plain HTTP. Any status is an answer.
+pub fn internal(request: http.ClientRequest) -> http.ClientResponse needs { solace.System } fails { Failure } {
+    provide { http.DnsLookup } {
+        provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+            try { http.Client.execute(request)? } catch { e => fail classify(e) }
+        }
+    }
+}
+
+/// How far a user's link may take us; `max_ms` covers every hop.
+@derive(Copy)
+pub struct Limits {
+    pub max_ms: u64 = 10_000,
+    pub max_bytes: u64 = 1_000_000,
+    /// A request with a body should allow none, because every hop would receive it.
+    pub max_redirects: u64 = 5,
+}
+
+/// A request to a URL a user gave us: public hosts only, redirects re-checked, and the address checked again when connecting.
+pub fn public(move request: http.ClientRequest, limits: Limits) -> http.ClientResponse needs { solace.System } fails { Failure } {
+    let started = solace.now().ms
+    let url = checked(request.url)?
+    request.max_response_bytes = limits.max_bytes
+    request.headers.set("accept-encoding", "gzip, deflate, zstd") ?? { fail Failure.RequestFailed }
+    for _ in 0..limits.max_redirects + 1 {
+        let spent = (solace.now().ms - started).to_u64()
+        if spent >= limits.max_ms { fail Failure.Timeout }
+        request.timeout = http.ClientTimeout { connect_ms: limits.max_ms - spent, headers_ms: limits.max_ms - spent, total_ms: limits.max_ms - spent, idle_ms: limits.max_ms - spent }
+        request.url = url.href()
+        let answer = provide { http.DnsLookup } {
+            provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: false }) } {
+                try { http.Client.execute(request)? } catch { e => fail classify(e) }
+            }
+        }
+        let redirects = answer.status == 301 || answer.status == 302 || answer.status == 303 || answer.status == 307 || answer.status == 308
+        if !redirects { return decoded(move answer, limits.max_bytes)? }
+        let location = answer.headers.get("location") ?? { fail Failure.RedirectWithoutLocation }
+        let next = url.resolve(location) ?? { fail Failure.InvalidUrl }
+        url = checked(next.href())?
+    }
+    fail Failure.TooManyRedirects
+}
+
+/// [[public]] as a service, so tests can answer for the outside world.
+pub shareable service Outside { fn send(move request: http.ClientRequest, limits: Limits) -> http.ClientResponse fails { Failure } }
+
+pub layer Online: Outside needs { solace.System } {
+    fn send(move request: http.ClientRequest, limits: Limits) -> http.ClientResponse fails { Failure } { public(move request, limits)? }
+}
+
+/// http(s) only (`webcal:` as `https:`), no credentials, and no private literal host.
+pub fn checked(raw: str) -> std.url.Url fails { Failure } {
+    let text = solace.trim(raw)
+    if std.text.ascii_lower_str(text).starts_with("webcal:") { text = "https:${text[7..text.len()]}" }
+    let url = std.url.parse(text) ?? { fail Failure.InvalidUrl }
+    if url.scheme != "http" && url.scheme != "https" { fail Failure.UnsupportedScheme }
+    if !url.username().is_empty() || !url.password().is_empty() || url.host.is_empty() { fail Failure.InvalidUrl }
+    if is_private_host(url.host) { fail Failure.PrivateNetworkHost }
+    url
+}
+
+/// True unless the host is a plain public IP or DNS name; anything unrecognised is refused.
+pub fn is_private_host(host: str) -> bool {
+    let name = std.text.lower(solace.trim(host))
+    if name.starts_with("[") && name.ends_with("]") { name = name[1..name.len() - 1].clone() }
+    if name.ends_with(".") { name = name[0..name.len() - 1].clone() }
+    if name.is_empty() || http.is_private(name) { return true }
+    if solace.web.is_ip(name) { return false }
+    if name == "localhost" { return true }
+    for suffix in [".localhost", ".local", ".internal"] { if name.ends_with(suffix) { return true } }
+    let numeric = true
+    for i in 0..name.len() { if name.byte(i) != '.' && !std.text.is_ascii_digit(name.byte(i)) { numeric = false } }
+    numeric || name.starts_with("0x")
+}

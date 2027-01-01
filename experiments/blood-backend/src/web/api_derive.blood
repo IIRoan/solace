@@ -1,0 +1,182 @@
+/// Compile-time `@derive(web.Api)`.
+namespace solace.web
+
+priv fn refuse(at: str, reason: str) -> std.meta.Refused { std.meta.Refused { field: at.clone(), reason: reason.clone() } }
+
+priv struct Marker {
+    method: str,
+    path: str,
+    status: u16,
+    id: str,
+    errors: str,
+    tag: str,
+    media: str,
+    reads: str,
+    hidden: bool,
+}
+
+/// `list_categories` as `listCategories`.
+priv fn camel(name: str) -> str {
+    let out: str = ""
+    let upper = false
+    for i in 0..name.len() {
+        if name.byte(i) == '_' { upper = true; continue }
+        let letter = name[i..i + 1].clone()
+        out.push(if upper { std.text.ascii_upper_str(letter) } else { letter })
+        upper = false
+    }
+    out
+}
+
+priv fn marker_of(s: std.meta.Schema, op: std.meta.OpSig) -> Marker fails { std.meta.Refused } {
+    let methods = ["get", "post", "put", "patch", "delete"]
+    for a in op.attrs {
+        for i in 0..methods.len() {
+            if a.by.id != std.meta.declared_use(s, "solace.web.${methods[i]}")?.id { continue }
+            let status: u16 = 200
+            for arg in a.args {
+                if arg.key == "status" { if arg.value is .Int { value } { status = value.to_u16() } }
+            }
+            let path = std.meta.attr_str(a.args, "path", "")?
+            if path.is_empty() { fail refuse(op.sig.name, "needs `path:`") }
+            return Marker {
+                method: std.text.ascii_upper_str(methods[i]), path, status,
+                id: std.meta.attr_str(a.args, "id", camel(op.sig.name))?,
+                errors: std.meta.attr_str(a.args, "errors", "")?,
+                tag: std.meta.attr_str(a.args, "tag", "")?,
+                media: std.meta.attr_str(a.args, "media", "")?,
+                reads: std.meta.attr_str(a.args, "reads", "")?,
+                hidden: std.meta.attr_bool(a.args, "hidden")?,
+            }
+        }
+    }
+    fail refuse(op.sig.name, "every operation needs `@solace.web.get`, `post`, `put`, `patch` or `delete`")
+}
+
+priv fn call_arg(p: std.meta.ParamSig, value: std.meta.Expr) -> std.meta.CallArg { std.meta.CallArg { value, convention: p.convention } }
+
+priv fn names(s: std.meta.Schema, ty: std.meta.Ty, path: str) -> bool {
+    match s.types[ty.id] {
+        .Named { def, .. } => std.meta.def_info(s, def).path == path,
+        _ => false,
+    }
+}
+priv fn is_unit(s: std.meta.Schema, ty: std.meta.Ty) -> bool { s.types[ty.id] is .Unit }
+
+priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let .Service { ops, .. } = info.shape else { fail refuse("", "`web.Api` derives on services") }
+    let short = info.name.clone()
+    let from: u64 = 0
+    for i in 0..short.len() { if short.byte(i) == '.' { from = i + 1 } }
+    let name = short[from..short.len()].clone()
+
+    let b = std.meta.builder(s)
+    let cx_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "solace.web.Context")?)
+    let table_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "solace.web.Table")?)
+    let response = std.meta.declared_use(s, "http.Response")?
+    let response_ty = std.meta.named_ty(mut b, response)
+    let service_ty = std.meta.named_ty(mut b, s.target)
+    let (begin, path_of, query_of, body_of, returns, end) = (
+        std.meta.declared_use(s, "solace.web.internal.begin")?,
+        std.meta.declared_use(s, "solace.web.internal.path_of")?,
+        std.meta.declared_use(s, "solace.web.internal.query_of")?,
+        std.meta.declared_use(s, "solace.web.internal.body_of")?,
+        std.meta.declared_use(s, "solace.web.internal.returns")?,
+        std.meta.declared_use(s, "solace.web.internal.end")?,
+    )
+    let (signed_in, read_path, read_query, read_body, to_json, empty, no_operation) = (
+        std.meta.declared_use(s, "solace.web.internal.signed_in")?,
+        std.meta.declared_use(s, "solace.web.internal.read_path")?,
+        std.meta.declared_use(s, "solace.web.internal.read_query")?,
+        std.meta.declared_use(s, "solace.web.internal.read_body")?,
+        std.meta.declared_use(s, "solace.web.internal.json")?,
+        std.meta.declared_use(s, "solace.web.internal.empty")?,
+        std.meta.declared_use(s, "solace.web.internal.no_operation")?,
+    )
+    let (p0, p1) = (std.meta.param(mut b, 0u32), std.meta.param(mut b, 1u32))
+    let entries: Vec<std.meta.Expr> = []
+    let arms: Vec<std.meta.MatchArm> = []
+    let index: u32 = 0
+    for op in ops {
+        let m = marker_of(s, op)?
+        let (guarded, hidden) = (false, m.hidden)
+        for p in op.sig.params { if p.name == "user" { guarded = true } }
+        let (method, path, id, about, errors, tag, media, reads) = (m.method.clone(), m.path.clone(), m.id.clone(), op.doc.clone(), m.errors.clone(), m.tag.clone(), m.media.clone(), m.reads.clone())
+        let number = std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.U32 { value: index } })
+        let status = std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: std.meta.Literal.U16 { value: m.status } })
+        entries.push(quote { $begin(mut $p0, $number, $method, $path, $id, $about, $status, $guarded, $errors, $tag, $media, $reads, $hidden) })
+
+        let args: Vec<std.meta.CallArg> = []
+        for i in 0..op.sig.params.len() {
+            let p = op.sig.params[i]
+            let ty = p.ty
+            args.push(call_arg(p, if p.name == "cx" { p1 } else { std.meta.local(mut b, "arg_${p.name}") }))
+            if p.name == "path" { entries.push(quote { $path_of::<$(ty)>(mut $p0) }) }
+            if p.name == "query" { entries.push(quote { $query_of::<$(ty)>(mut $p0) }) }
+            if p.name == "body" { entries.push(quote { $body_of::<$(ty)>(mut $p0) }) }
+        }
+        let result = op.sig.return_type
+        let raw = std.meta.push_expr(mut b, std.meta.ExprNode.Call { callee: s.target, type_args: [], has_member: true, member: op.sig.name.clone(), args })
+        let called: std.meta.Expr = if op.sig.fails.is_empty() { raw } else { quote { $raw? } }
+        let answer: std.meta.Expr = if names(s, result, "http.Response") {
+            called
+        } else if is_unit(s, result) {
+            quote { $called; $empty($status) }
+        } else {
+            entries.push(quote { $returns::<$(result)>(mut $p0) })
+            quote { $to_json::<$(result)>($status, $called) }
+        }
+        entries.push(quote { $end(mut $p0) })
+        for i in 0..op.sig.params.len() {
+            let p = op.sig.params[op.sig.params.len() - 1 - i]
+            let ty = p.ty
+            if p.name == "cx" { continue }
+            let value: std.meta.Expr = if p.name == "user" {
+                quote { $signed_in($p1)? }
+            } else if p.name == "path" {
+                quote { $read_path::<$(ty)>($p1)? }
+            } else if p.name == "query" {
+                quote { $read_query::<$(ty)>($p1)? }
+            } else if p.name == "body" {
+                quote { $read_body::<$(ty)>($p1)? }
+            } else {
+                fail refuse(op.sig.name, "parameters are named `user`, `path`, `query`, `body` or `cx`")
+            }
+            answer = std.meta.let_expr(mut b, "arg_${p.name}", ty, value, answer)
+        }
+        let pat = std.meta.push_pat(mut b, std.meta.PatNode.Lit { lit: std.meta.Literal.U32 { value: index } })
+        arms.push(std.meta.arm(mut b, pat, answer))
+        index += 1
+    }
+    let otherwise = std.meta.push_pat(mut b, std.meta.PatNode.Wildcard)
+    arms.push(std.meta.arm(mut b, otherwise, quote { $no_operation() }))
+    let register: std.meta.Expr = quote { ..$entries; }
+    let serve = std.meta.match_expr(mut b, p0, arms)
+    let u32_ty = std.meta.push_ty(mut b, std.meta.TyNode.Scalar { kind: std.meta.Scalar.U32 })
+    let unit_ty = std.meta.push_ty(mut b, std.meta.TyNode.Unit)
+    std.meta.DerivePlan.Items {
+        items: [
+            std.meta.Item.Fn {
+                name: "$name.register",
+                params: [std.meta.ParamSig { name: "t", ty: table_ty, convention: .Inout, attrs: [], refined: .None }],
+                return_type: unit_ty, needs: [], overflow: .Default, body: register,
+            },
+            std.meta.Item.Fn {
+                name: "$name.serve",
+                params: [
+                    std.meta.ParamSig { name: "operation", ty: u32_ty, convention: .Read, attrs: [], refined: .None },
+                    std.meta.ParamSig { name: "cx", ty: cx_ty, convention: .Inout, attrs: [], refined: .None },
+                ],
+                return_type: response_ty, needs: [service_ty], overflow: .Default, body: serve,
+            },
+        ],
+        types: b.types, pats: b.pats, exprs: b.exprs,
+    }
+}
+
+/// Deriver entry point.
+@budget(max_steps: 8000000)
+pub fn derive_api(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}

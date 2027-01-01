@@ -1,0 +1,93 @@
+/// Lists through the whole API: a board of one's own, and one shared by two.
+namespace solace.lists
+
+const ITEMS: str = "/api/lists/items"
+const SHARE: str = "/api/lists/share"
+
+priv fn idea(id: str, text: str, more: str) -> str { "{'id':'$id','encryptedContent':'$text','encryptionKeyVersion':2$more}" }
+priv fn change(text: str, seen: str, more: str) -> str { "{'encryptedContent':'$text','encryptionKeyVersion':2,'expectedUpdatedAt':'$seen'$more}" }
+priv fn admit(app: solace.web.App, who: solace.web.Client) needs { solace.System } fails { sql.Error } {
+    app.run(sql"INSERT INTO list_access (user_id, granted_at) VALUES (${who.id}, now())")?
+}
+
+test "a board needs the grant, and sends a device only what it lacks" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        assert d.send("GET", "/api/lists/access", "").at("/enabled") == "false"
+        assert d.send("POST", "/api/lists/sync", "{'known':[]}").status == 403 && d.send("POST", ITEMS, idea(solace.web.proposed_id(), "x", "")).status == 403
+        admit(d.app, d.who)?
+        assert d.send("GET", "/api/lists/access", "").at("/enabled") == "true"
+        let (one, two) = (solace.web.proposed_id(), solace.web.proposed_id())
+        let first = d.send("POST", ITEMS, idea(one, "sealed-one", ""))
+        assert first.at("/id") == one && first.at("/shareId") == "null"
+        assert d.send("POST", ITEMS, idea(one, "again", "")).status == 409 && d.send("POST", ITEMS, idea("not-an-id", "x", "")).status == 400
+        assert d.send("POST", ITEMS, idea(two, "sealed-two", "")).status == 200
+        let known = "{'known':[{'id':'$one','updatedAt':'${first.at("/updatedAt")}'}]}"
+        let board = d.send("POST", "/api/lists/sync", known)
+        assert board.at("/ids") == "[\"$one\",\"$two\"]" && board.at("/items/0/id") == two && board.at("/items/1") == "null" && board.at("/share") == "null"
+        // A change over an older version is refused, and a changed idea comes back sealed.
+        let changed = d.send("PUT", "$ITEMS/$one", change("sealed-new", first.at("/updatedAt"), ""))
+        assert changed.at("/encryptedContent") == "sealed-new" && changed.at("/updatedAt") != first.at("/updatedAt")
+        assert d.send("PUT", "$ITEMS/$one", change("stale", first.at("/updatedAt"), "")).status == 409
+        assert d.send("POST", "/api/lists/sync", known).at("/items/0/encryptedContent") == "sealed-new"
+        let other = d.app.account()?
+        admit(d.app, other)?
+        assert d.app.send(other, "DELETE", "$ITEMS/$one", "").status == 404 && d.app.send(other, "PUT", "$ITEMS/$one", change("mine", changed.at("/updatedAt"), "")).status == 404
+        assert d.app.send(other, "POST", "/api/lists/sync", "{'known':[]}").at("/ids") == "[]"
+        assert d.send("DELETE", "$ITEMS/$one", "").status == 200 && d.send("DELETE", "$ITEMS/$one", "").status == 404
+    }
+}
+
+test "two members share a list until one stops, and the last to leave deletes it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let (bob, eve) = (d.app.account()?, d.app.account()?)
+        for who in [d.who.with(d.who.cookie), bob.with(bob.cookie), eve.with(eve.cookie)] { admit(d.app, who)? }
+        let (share, invite, item) = (solace.web.proposed_id(), solace.web.proposed_id(), solace.web.proposed_id())
+        assert d.send("POST", "$SHARE/invites", "{'id':'$invite','sealedKey':'k'}").status == 404
+        let made = d.send("POST", SHARE, "{'id':'$share','encryptedKey':'key-ada','encryptionKeyVersion':2}")
+        assert made.at("/id") == share && made.at("/encryptedKey") == "key-ada" && made.at("/members/0/you") == "true" && made.at("/openInviteId") == "null"
+        assert d.send("POST", SHARE, "{'id':'${solace.web.proposed_id()}','encryptedKey':'k','encryptionKeyVersion':2}").status == 409
+        assert d.send("POST", "$SHARE/invites", "{'id':'$invite','sealedKey':'sealed-with-the-link'}").at("/id") == invite
+        assert d.app.send(bob, "GET", "/api/lists/invites/$invite", "").at("/sealedKey") == "sealed-with-the-link"
+        let joined = d.app.send(bob, "POST", "/api/lists/invites/$invite/accept", "{'encryptedKey':'key-bob','encryptionKeyVersion':2}")
+        assert joined.at("/encryptedKey") == "key-bob" && joined.at("/members/1/you") == "true" && joined.at("/openInviteId") == "null"
+        // The invitation is used up, and a full list takes no third member.
+        assert d.app.send(eve, "GET", "/api/lists/invites/$invite", "").status == 404 && d.send("POST", "$SHARE/invites", "{'id':'${solace.web.proposed_id()}','sealedKey':'k'}").status == 409
+        assert d.app.send(eve, "POST", ITEMS, idea(solace.web.proposed_id(), "x", ",'shareId':'$share'")).status == 404
+        let shared = d.send("POST", ITEMS, idea(item, "ours", ",'shareId':'$share'"))
+        assert shared.at("/shareId") == share && d.app.send(eve, "DELETE", "$ITEMS/$item", "").status == 404
+        assert d.app.send(bob, "PUT", "$ITEMS/$item", change("ours, by bob", shared.at("/updatedAt"), ",'shareId':'$share'")).at("/encryptedContent") == "ours, by bob"
+        assert d.send("POST", "/api/lists/sync", "{'known':[]}").at("/items/0/encryptedContent") == "ours, by bob"
+        assert d.send("PUT", "$SHARE/settings", "{'encryptedSettings':'v1','expectedEncryptedSettings':null}").status == 204
+        assert d.app.send(bob, "PUT", "$SHARE/settings", "{'encryptedSettings':'v2','expectedEncryptedSettings':null}").status == 409
+        // Nobody leaves a running list; an ended one takes no writes, and goes with its last member.
+        assert d.app.send(bob, "DELETE", SHARE, "").status == 409 && d.app.send(bob, "POST", "$SHARE/end", "").status == 200
+        assert d.send("POST", ITEMS, idea(solace.web.proposed_id(), "late", ",'shareId':'$share'")).status == 409 && d.send("DELETE", "$ITEMS/$item", "").status == 409
+        assert d.send("POST", "/api/lists/sync", "{'known':[]}").at("/share/ended") == "true"
+        assert d.send("DELETE", SHARE, "").status == 200 && d.count(sql"SELECT 1 FROM list_item WHERE id = $item")? == 1
+        assert d.app.send(bob, "DELETE", SHARE, "").status == 200 && d.count(sql"SELECT 1 FROM list_share WHERE id = $share")? == 0
+        assert d.count(sql"SELECT 1 FROM list_item WHERE id = $item")? == 0 && d.send("DELETE", SHARE, "").status == 404
+    }
+}
+
+test "no idea is written into a list that ends meanwhile" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        admit(d.app, d.who)?
+        for _ in 0..5 {
+            let share = solace.web.proposed_id()
+            assert d.send("POST", SHARE, "{'id':'$share','encryptedKey':'k','encryptionKeyVersion':2}").status == 200
+            let statuses = std.tasks.for_n_bounded<u16>(8, 8, |i| {
+                if i == 4 { d.send("POST", "$SHARE/end", "").status } else { d.send("POST", ITEMS, idea(solace.web.proposed_id(), "x", ",'shareId':'$share'")).status }
+            })
+            let made: i64 = (statuses.count { s => s == 200 }).to_i64() - 1
+            assert statuses.count { s => s != 200 && s != 409 } == 0 && d.count(sql"SELECT 1 FROM list_item WHERE share_id = $share")? == made
+            assert d.count(sql"SELECT 1 FROM list_item i JOIN list_share s ON s.id = i.share_id WHERE s.id = $share AND i.created_at > s.ended_at + interval '1 second'")? == 0
+            assert d.send("DELETE", SHARE, "").status == 200
+        }
+    }
+}

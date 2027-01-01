@@ -1,0 +1,111 @@
+/// Settings from the environment and the `.env` files local runs find.
+namespace solace.notifications.worker
+
+priv fn sender(name: str, value: str) -> Option<str> fails { std.Malformed } {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([(name.clone(), value.clone())])?) } { sender_address() }
+}
+priv fn port_of(pairs: [(str, str)]) -> u16 fails { std.Malformed, solace.ConfigError } { provide { std.sys.Env.Fixed(std.sys.EnvMap.from(pairs)?) } { port()? } }
+priv fn mailer_of(pairs: [(str, str)]) -> Option<solace.Mailer> fails { std.Malformed } { provide { std.sys.Env.Fixed(std.sys.EnvMap.from(pairs)?) } { mailer() } }
+
+test "env files are found up the tree, local first" {
+    provide { std.sys.Host } {
+        let root = "/tmp/solace-notif-env-${std.text.to_hex(solace.random_bytes(8))}"
+        defer { std.sys.Fs.remove_tree(root) ?? () }
+        let (worker, backend) = ("$root/apps/notifications", "$root/apps/backend")
+        std.sys.Fs.make_dir_all(worker)?
+        std.sys.Fs.make_dir_all(backend)?
+        std.sys.Fs.write("$backend/.env", std.bytes.of_str("DATABASE_URL=backend\nPORT=4001\nSTALWART_JMAP_PASSWORD=secret\n"))?
+        assert discover_env_files(worker) == ["$backend/.env"]
+        std.sys.Fs.write("$worker/.env", std.bytes.of_str("DATABASE_URL=local\nSTALWART_JMAP_PASSWORD=\"\"\n"))?
+        let files = discover_env_files(worker)
+        assert files == ["$worker/.env", "$backend/.env"]
+        let values = read_env_files(files)
+        assert values.get("DATABASE_URL")? == "local"
+        assert values.get("STALWART_JMAP_PASSWORD")? == "secret"
+        assert !values.contains("PORT")
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("DATABASE_URL", "process"), ("STALWART_JMAP_PASSWORD", "")])?) } {
+            let merged = merged_env(files)?
+            assert merged.get("DATABASE_URL") == .Some("process") && merged.get("STALWART_JMAP_PASSWORD") == .Some("secret")
+        }
+    }
+}
+
+test "the sender address drops the display name" {
+    assert sender("EMAIL_FROM", "Solace <noreply@solace.onl>")? == .Some("noreply@solace.onl")
+    assert sender("EMAIL_FROM", " noreply@solace.onl ")? == .Some("noreply@solace.onl")
+    assert sender("EMAIL_FROM", "not an address")? is .None
+    assert sender("EMAIL_FROM", "noreply@solace.onl (Solace)")? == .Some("noreply@solace.onl")
+    assert sender("FROM_EMAIL", "a@b.test")? == .Some("a@b.test")
+}
+
+test "the mailer needs Stalwart, credentials and a sender" {
+    let full = [
+        ("STALWART_BASE_URL", "http://stalwart.invalid"), ("STALWART_JMAP_USERNAME", "noreply"), ("STALWART_JMAP_PASSWORD", "secret"),
+        ("EMAIL_FROM", "noreply@solace.onl"),
+    ]
+    let .Some(found) = mailer_of(full)? else { fail std.Malformed { at: 0 } }
+    assert found.base_url == "http://stalwart.invalid"
+    assert found.from_name == "Solace"
+    for missing in 0..full.len() {
+        let partial: Vec<(str, str)> = []
+        for i in 0..full.len() { if i != missing { partial.push(full[i].clone()) } }
+        assert mailer_of(partial)? is .None
+    }
+}
+
+test "the Apple key names what is missing and armors a bare key" {
+    provide { std.sys.Host } {
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+            let missing: Vec<str> = try { let _ = apple_key()?; [] } catch { Incomplete { missing } => missing }
+            assert missing == ["APNS_KEY_ID", "APNS_TEAM_ID", "APNS_AUTH_KEY"]
+        }
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("APNS_KEY_ID", "K"), ("APNS_TEAM_ID", "T"), ("APNS_AUTH_KEY", "QUJD")])?) } {
+            assert apple_key()?.pem == "-----BEGIN PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----"
+        }
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("APNS_KEY_ID", "K"), ("APNS_TEAM_ID", "T"), ("APNS_AUTH_KEY_FILE", "/nonexistent.p8")])?) } {
+            let missing: Vec<str> = try { let _ = apple_key()?; [] } catch { Incomplete { missing } => missing }
+            assert missing == ["APNS_AUTH_KEY_FILE"]
+        }
+    }
+}
+
+test "the web app's address is required and its trailing slash does not matter" {
+    provide { std.sys.Host } {
+        let event = solace.email.ReminderEvent { id: "e 1", start: solace.now(), end: solace.now(), all_day: false, timezone: "UTC" }
+        provide { solace.SettingsOf(config_of([("FRONTEND_URL", "https://solace.onl/")])?) } {
+            let mail = solace.email.event_reminder(event, 15, "noreply@solace.onl")
+            assert mail.text.contains("Open event: https://solace.onl/calendar?eventId=e+1\n")
+            assert mail.text.contains("Settings: https://solace.onl/settings\n")
+        }
+    }
+    assert config_of([("NEXT_PUBLIC_APP_URL", "https://solace.test")])?.frontend_url == "https://solace.test"
+    let refused: str = try { let _ = config_of([])?; "" } catch { solace.ConfigError { reason } => reason, e => fail e }
+    assert refused == "FRONTEND_URL must be set"
+}
+
+test "the port defaults to 4002" {
+    assert port_of([])? == 4002
+    assert port_of([("PORT", "8080")])? == 8080
+    let refused: str = try { let _ = port_of([("PORT", "eighty")])?; "" } catch { solace.ConfigError { reason } => reason, e => fail e }
+    assert refused == "PORT \"eighty\" is not a port"
+}
+
+test "the mailer uses the configured private gate" {
+    let config = config_of([
+        ("FRONTEND_URL", "https://solace.onl"), ("STALWART_BASE_URL", "http://stalwart-gate.solace.internal:8081"), ("STALWART_GATE_KEY", "solace-test-private-gate"),
+        ("STALWART_JMAP_USERNAME", "noreply@solace.test"), ("STALWART_JMAP_PASSWORD", "test-password"), ("EMAIL_FROM", "noreply@solace.test"),
+    ])?
+    assert solace.stalwart.gate_key(config, "http://stalwart-gate.solace.internal:8081/jmap/") == .Some("solace-test-private-gate")
+    assert solace.stalwart.gate_key(config, "http://elsewhere.solace.internal:8081/jmap/") is .None
+}
+
+test "a reminder mail is tagged for the webhook and its subject names nothing" {
+    provide { std.sys.Host } { provide { solace.SettingsOf(offline()?) } {
+        let start = solace.Instant.parse("2026-07-15T13:30:00Z") ?? solace.now()
+        let event = solace.email.ReminderEvent { id: "evt1", start, end: start.plus_minutes(60), all_day: false, timezone: "UTC" }
+        let mail = solace.email.event_reminder(event, 15, "noreply@solace.onl")
+        let id = mail.message_id ?? ""
+        assert id.starts_with("solace-reminder.") && id.ends_with("@solace.onl")
+        assert mail.subject == "Event reminder"
+    } }
+}

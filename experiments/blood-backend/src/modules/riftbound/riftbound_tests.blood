@@ -1,0 +1,85 @@
+namespace solace.riftbound
+
+const STORE: str = "00000000-0000-4000-8000-000000000001"
+
+priv fn read(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+test "identities are normalized like JavaScript's Unicode and whitespace" {
+    provide { native.Library, native.Rust } {
+        assert identity_hash("\u{feff}ΟΣ", "ＥＵ")? == "effc6743672534bc0208eac8efda65d33512fce23bf74eada3c5b91301e3ed3a"
+        assert identity_hash("FixtureUser", "EU")? != identity_hash("Fixture User", "EU")?
+    }
+}
+
+test "a roster gives the hashes of registered players only, and a missing or oversized one nothing" {
+    provide { native.Library, native.Rust } {
+        let hashes = registered_hashes(read(r#"{"tournamentRegistrants":[
+            {"status":"REGISTERED","player":{"displayName":"Fixture User","tagLine":"EU"}},{"status":"WAITLISTED","player":{"displayName":"Other","tagLine":"EU"}},
+            {"status":"REGISTERED","player":null},{"status":"REGISTERED","player":{"displayName":"No Tag"}}]}"#))
+        assert hashes == .Some([identity_hash("fixture user", "eu")?])
+        assert registered_hashes(read(r#"{"id":"123"}"#)) is .None
+        let rows = std.text.join([r#"{"status":"REGISTERED"}"# for _ in 0..MAX_ROSTER + 1], ",")
+        assert registered_hashes(read("{\"tournamentRegistrants\":[$rows]}")) is .None
+    }
+}
+
+priv fn event(id: str, start: str) -> RiftboundPublicEvent {
+    let at = solace.Instant.parse(start) ?? solace.Instant { ms: 0 }
+    RiftboundPublicEvent { id: id.clone(), store_id: "store", title: "Fixture", start: at, location: "", registered_riot_id_hashes: [] }
+}
+
+test "the cap keeps upcoming events before older past ones" {
+    let events = [event("$id", "2026-10-10T18:00:00.000Z") for id in 0..MAX_EVENTS]
+    events.push(event("900", "2026-10-29T18:00:00.000Z"))
+    events.push(event("901", "2026-11-05T18:00:00.000Z"))
+    events.push(event("902", "2026-11-01T18:00:00.000Z"))
+    events.push(event("902", "2026-11-01T18:00:00.000Z"))
+    let kept = prioritize(events, solace.Instant.parse("2026-10-31T12:00:00.000Z") ?? { assert false; return })
+    assert kept.len() == MAX_EVENTS
+    assert [e.id.clone() for e in kept[0..3]] == ["902", "901", "900"]
+}
+
+test "unusable records are skipped and text is cleaned to what clients accept" {
+    let model = event_of(read(r#"{"id":"123","name":"  Fixture\nNight ","startsAt":"2026-10-30T18:00:00Z","tournamentLocation":{"formattedAddress":"Street 1\nCity"}}"#), "store")
+    let kept = model ?? { assert false; return }
+    assert kept.title == "Fixture Night" && kept.location == "Street 1 City" && kept.start.iso() == "2026-10-30T18:00:00.000Z"
+    assert event_of(read(r#"{"id":"123","name":" \n ","startsAt":"2026-10-30T18:00:00Z"}"#), "store") is .None
+    assert event_of(read(r#"{"id":"x1","name":"Fixture","startsAt":"2026-10-30T18:00:00Z"}"#), "store") is .None
+    assert event_of(read(r#"{"id":"123","name":"Fixture","startsAt":"soon"}"#), "store") is .None
+    assert std.text.char_count(plain(.Some("😀".repeat(EVENT_TEXT)), EVENT_TEXT)) == EVENT_TEXT / 2
+}
+
+priv fn found(id: str, organizer: str) -> str {
+    "{\"node\":{\"organizer\":{\"id\":\"$organizer\"},\"tournament\":{\"id\":\"$id\",\"name\":\"Night $id\",\"startsAt\":\"1970-01-02T18:00:00Z\"}}}"
+}
+
+test "a store's events are crawled page by page, matched to their rosters and remembered" {
+    let memories = solace.Memories.new()?
+    defer memories.release()
+    let seen = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move seen)
+    let more = "\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"next\"}"
+    let roster = "\"tournamentRegistrants\":[{\"status\":\"REGISTERED\",\"player\":{\"displayName\":\"Fixture User\",\"tagLine\":\"EU\"}}]"
+    let answers: Vec<solace.fetch.Answer> = [
+        solace.fetch.Answer { on: "operationName=OrganizerSummary", with: STORE, body: "{\"data\":{\"organizerSummary\":{\"id\":\"$STORE\",\"name\":\"Example Store\",\"physicalAddress\":{\"latitude\":52.0,\"longitude\":4.0}}}}" },
+        solace.fetch.Answer { on: "operationName=CompeteTournamentSearch", with: "%22after%22%3Anull", body: "{\"data\":{\"competeTournamentSearch\":{\"edges\":[${found("1", STORE)},${found("2", "elsewhere")}],$more}}}" },
+        solace.fetch.Answer { on: "operationName=CompeteTournamentSearch", with: "%22after%22%3A%22next%22", body: "{\"data\":{\"competeTournamentSearch\":{\"edges\":[${found("3", STORE)}],$more}}}" },
+        solace.fetch.Answer { on: "operationName=GetCompeteTournamentForRiftboundPlayer", with: "%22tournamentId%22%3A%221%22", body: "{\"data\":{\"competeTournaments\":[{\"id\":\"1\",\"organizerId\":\"$STORE\",$roster}]}}" },
+        solace.fetch.Answer { on: "operationName=GetCompeteTournamentForRiftboundPlayer", status: 500, body: "" },
+    ]
+    provide { std.sys.Clock.Test, native.Library, native.Rust, std.tasks.PoolTasks, std.Log.Null } {
+        provide { solace.Remembering(memories), solace.fetch.Scripted(answers, seen) } {
+            let listed = load_events([STORE, STORE], false)?
+            assert [e.id.clone() for e in listed] == ["1", "3"]
+            assert solace.fetch.times(seen, "OrganizerSummary") == 1 && solace.fetch.times(seen, "CompeteTournamentSearch") == 2
+            let registered = load_events([STORE], true)?
+            assert [e.id.clone() for e in registered] == ["1"] && registered[0].registered_riot_id_hashes == [identity_hash("Fixture User", "EU")?]
+            assert solace.fetch.times(seen, "CompeteTournamentSearch") == 2
+            assert load_events([STORE], true)?.len() == 1
+            assert solace.fetch.times(seen, "%22tournamentId%22%3A%221%22") == 1
+            // Only a sync left with nothing fails.
+            let status = try { let _ = load_events(["00000000-0000-4000-8000-000000000002"], false)?; 200u16 } catch { solace.AppError { status, .. } => status }
+            assert status == 502
+        }
+    }
+}

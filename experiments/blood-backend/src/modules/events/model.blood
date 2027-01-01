@@ -1,0 +1,222 @@
+/// What event routes answer.
+namespace solace.events
+
+/// A `calendar_event` row with its relations, as create, read, update and list return it.
+@derive(contract.Dto)
+pub struct Event {
+    /// A recurring instance in a list is `<seriesId>_<occurrence ISO instant>`.
+    @contract.Dto(alias: "EventId") pub id: str,
+    /// Empty for encrypted events: the content lives in `encryptedContent`.
+    pub title: str,
+    pub description: contract.Nullable<str>,
+    pub encrypted_content: contract.Nullable<str>,
+    /// A JSON array of blind-index tokens, stored as text.
+    pub blind_index_tokens: contract.Nullable<str>,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub start: solace.Instant,
+    pub end: solace.Instant,
+    pub all_day: bool,
+    pub location: contract.Nullable<str>,
+    pub color: contract.Nullable<str>,
+    pub timezone: str,
+    pub is_private: bool,
+    pub reminder: contract.Nullable<i32>,
+    /// A JSON recurrence rule, stored as text.
+    pub recurrence: contract.Nullable<str>,
+    @contract.Dto(alias: "EventId") pub parent_event_id: contract.Nullable<str>,
+    pub is_cancelled: bool,
+    pub is_synced: bool,
+    pub external_id: contract.Nullable<str>,
+    @contract.Dto(alias: "SubscriptionId") pub subscription_id: contract.Nullable<str>,
+    pub synced_at: contract.Nullable<solace.Instant>,
+    pub stalwart_account_id: contract.Nullable<str>,
+    pub stalwart_calendar_id: contract.Nullable<str>,
+    pub stalwart_event_id: contract.Nullable<str>,
+    pub stalwart_uid: contract.Nullable<str>,
+    pub stalwart_synced_at: contract.Nullable<solace.Instant>,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    @contract.Dto(alias: "CalendarId") pub calendar_id: str,
+    @contract.Dto(alias: "CategoryId") pub category_id: contract.Nullable<str>,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+    pub category: contract.Nullable<EventCategory>,
+    pub calendar: EventCalendar,
+    /// Absent only on whole-series recurring edits that carry no participants.
+    pub participants: Option<Vec<EventParticipant>>,
+    /// Set on recurring series rows in a list: `false` for the series row itself, `true` for generated instances.
+    pub is_recurring_instance: Option<bool>,
+    /// Present on recurring series rows and their instances in a list.
+    pub recurrence_exceptions: Option<Vec<RecurrenceException>>,
+    pub warnings: Option<Vec<solace.schemas.OperationWarning>>,
+}
+
+/// The full `calendar` row an event embeds.
+@derive(contract.Dto, sql.Row)
+pub struct EventCalendar {
+    @contract.Dto(alias: "CalendarId") pub id: str,
+    pub name: str,
+    pub encrypted_name: contract.Nullable<str>,
+    pub blind_index_tokens: contract.Nullable<str>,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub color: str,
+    pub kind: str,
+    pub is_public: bool,
+    pub is_visible: bool,
+    pub is_default: bool,
+    pub is_sync_only: bool,
+    pub stalwart_account_id: contract.Nullable<str>,
+    pub stalwart_calendar_id: contract.Nullable<str>,
+    pub stalwart_synced_at: contract.Nullable<solace.Instant>,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+/// The full `event_category` row an event embeds.
+@derive(contract.Dto, sql.Row)
+pub struct EventCategory {
+    @contract.Dto(alias: "CategoryId") pub id: str,
+    pub name: str,
+    pub encrypted_name: contract.Nullable<str>,
+    pub blind_index_tokens: contract.Nullable<str>,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub color: str,
+    pub is_active: bool,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto)
+pub struct EventParticipant {
+    @contract.Dto(alias: "EventParticipantId") pub id: str,
+    @contract.Dto(alias: "EventId") pub event_id: str,
+    /// The Solace user behind the address, when there is one.
+    @contract.Dto(alias: "UserId") pub user_id: contract.Nullable<str>,
+    pub email: str,
+    pub display_name: str,
+    /// A Solace avatar path (`/api/profiles/avatars/:id`), never a remote URL.
+    pub image: contract.Nullable<str>,
+    pub role: str,
+    pub status: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto, sql.Row)
+pub struct RecurrenceException {
+    @contract.Dto(alias: "RecurrenceExceptionId") pub id: str,
+    @contract.Dto(alias: "EventId") pub parent_event_id: str,
+    pub exception_date: solace.Instant,
+    @contract.Dto(alias: "EventId") pub modified_event_id: contract.Nullable<str>,
+    /// `modified` or `deleted`.
+    @contract.Dto(name: "type") @sql.Row(column: "type") pub kind: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+@derive(contract.Dto)
+pub struct EventList {
+    /// Regular events, recurring series and instances, and detached occurrences, by start.
+    pub events: Vec<Event>,
+    pub categories: Vec<EventCategory>,
+    pub calendars: Vec<EventCalendar>,
+}
+
+@derive(contract.Dto)
+pub struct EventSearchResults {
+    pub events: Vec<SearchEvent>,
+    pub total: i64,
+}
+
+/// A search hit: a subset of the row with trimmed calendar and category.
+@derive(contract.Dto)
+pub struct SearchEvent {
+    @contract.Dto(alias: "EventId") pub id: str,
+    pub title: str,
+    pub description: contract.Nullable<str>,
+    pub start: solace.Instant,
+    pub end: solace.Instant,
+    pub all_day: bool,
+    pub location: contract.Nullable<str>,
+    pub color: contract.Nullable<str>,
+    pub timezone: str,
+    pub recurrence: contract.Nullable<str>,
+    pub encrypted_content: contract.Nullable<str>,
+    pub blind_index_tokens: contract.Nullable<str>,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    @contract.Dto(alias: "CalendarId") pub calendar_id: str,
+    @contract.Dto(alias: "CategoryId") pub category_id: contract.Nullable<str>,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    pub calendar: contract.Nullable<SearchLabel>,
+    pub category: contract.Nullable<SearchLabel>,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+    pub participants: Vec<EventParticipant>,
+}
+
+@derive(contract.Dto)
+pub struct SearchLabel {
+    pub id: str,
+    pub name: str,
+    pub encrypted_name: contract.Nullable<str>,
+    pub encryption_key_version: i32,
+    pub color: str,
+}
+
+@derive(contract.Dto)
+pub struct EventSearchCorpus {
+    pub events: Vec<Event>,
+    pub total: i64,
+    pub next_offset: contract.Nullable<i64>,
+}
+
+@derive(contract.Dto)
+pub struct EventDeleted {
+    pub success: bool,
+    pub message: str,
+    @contract.Dto(alias: "EventId") pub deleted_event_id: str,
+    /// The trash entry that can restore the event for 30 days; absent when the delete was permanent.
+    @contract.Dto(alias: "TrashedEventId") pub trash_id: Option<str>,
+}
+
+/// A deleted event in the trash, read from its stored row: ciphertext only, restorable until `purgeAt`.
+@derive(contract.Dto)
+pub struct TrashedEvent {
+    @contract.Dto(alias: "TrashedEventId") pub id: str,
+    /// The id the event keeps when restored.
+    @contract.Dto(alias: "EventId") pub event_id: str,
+    @contract.Dto(alias: "CalendarId") pub calendar_id: str,
+    /// The original calendar is gone or read-only, so a restore lands in the default calendar.
+    pub calendar_missing: bool,
+    pub title: str,
+    pub encrypted_content: contract.Nullable<str>,
+    pub encryption_state: str,
+    pub encryption_key_version: i32,
+    pub start: solace.Instant,
+    pub end: solace.Instant,
+    pub all_day: bool,
+    pub timezone: str,
+    pub recurrence: contract.Nullable<str>,
+    pub trashed_at: solace.Instant,
+    pub purge_at: solace.Instant,
+}
+
+/// `GET /api/events/trash`, newest first.
+@derive(contract.Dto)
+pub struct TrashedEventList {
+    pub events: Vec<TrashedEvent>,
+}
+
+@derive(contract.Dto)
+pub struct BulkEventResult {
+    pub success: bool,
+    pub message: str,
+    pub events_processed: i64,
+    pub action: str,
+    pub created_events: Option<Vec<Event>>,
+}

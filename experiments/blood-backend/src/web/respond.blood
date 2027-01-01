@@ -1,0 +1,74 @@
+/// Headers every answer carries: security, CORS and collected cookies.
+namespace solace.web
+
+const API_CSP: str = "default-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+/// Better Auth's error page is the only HTML the API serves, and it uses an inline `<style>`.
+const ERROR_PAGE_CSP: str = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+const PERMISSIONS: str = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()"
+const ALLOW_METHODS: str = "GET, POST, PUT, DELETE, PATCH, OPTIONS"
+const ALLOW_HEADERS: str = "Content-Type, Authorization, Cookie, X-Requested-With, Accept, Origin, X-Solace-Encryption-Version, X-Solace-Account-Key-Version"
+
+/// What answering needs to know about the deployment.
+pub struct Front { pub origins: Origins, pub is_production: bool }
+
+pub fn Front.new(c: solace.Config) -> Front { Front { origins: Origins.new(c), is_production: c.is_production } }
+
+/// The request's Origin when it is trusted.
+priv fn Front.allowed_origin(f: Front, cx: Context) -> Option<str> {
+    let origin = cx.header("origin") ?? { return .None }
+    let host: Option<str> = if f.is_production { .None } else { hostname("http://${cx.header("host") ?? ""}") }
+    if f.origins.allows(origin, host) { .Some(origin) } else { .None }
+}
+
+/// Browsers name the page on every cross-site write; native apps and servers send no Origin.
+pub fn Front.refuses(f: Front, cx: Context) -> bool {
+    let writes = cx.method != "GET" && cx.method != "HEAD" && cx.method != "OPTIONS"
+    writes && cx.header("origin") is .Some(_) && !cx.path.starts_with("/api/auth/") && f.allowed_origin(cx) is .None
+}
+
+/// Adds the common headers, the handler's own and the collected cookies.
+pub fn Front.finish(f: Front, cx: Context, move response: http.Response) -> http.Response {
+    let headers = http.HeaderBuf.new()
+    let preflight = cx.method == "OPTIONS"
+    let pairs: Vec<(str, str)> = [
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "DENY"),
+        ("referrer-policy", "no-referrer"),
+        ("content-security-policy", if cx.path == "/api/auth/error" { ERROR_PAGE_CSP } else { API_CSP }),
+        ("cross-origin-resource-policy", if cx.path.contains("/profiles/avatar") { "cross-origin" } else { "same-site" }),
+        ("permissions-policy", PERMISSIONS),
+    ]
+    for (name, value) in pairs { let _ = headers.push(name, value) }
+    if f.is_production { let _ = headers.push("strict-transport-security", "max-age=63072000; includeSubDomains; preload") }
+    if !f.refuses(cx) {
+        let cors: Vec<(str, str)> = [
+            ("access-control-expose-headers", "Set-Cookie, Server-Timing"),
+            ("access-control-allow-headers", ALLOW_HEADERS),
+            ("access-control-allow-credentials", "true"),
+            ("vary", "Origin"),
+        ]
+        for (name, value) in cors { let _ = headers.push(name, value) }
+        if f.allowed_origin(cx) is .Some(origin) { let _ = headers.push("access-control-allow-origin", origin) }
+        if !preflight || cx.header("access-control-request-method") is .Some(_) { let _ = headers.push("access-control-allow-methods", ALLOW_METHODS) }
+        if preflight { let _ = headers.push("access-control-max-age", "86400") }
+    }
+    for p in cx.extra { let _ = headers.push(p.name, p.value) }
+    for cookie in cx.set_cookies { let _ = headers.push("set-cookie", cookie) }
+    for cookie in cx.last_cookies { let _ = headers.push("set-cookie", cookie) }
+    response.with_headers(headers)
+}
+
+/// The envelope for a failure, logged unless it is the guard's.
+pub fn failed(mut cx: Context, e: solace.AppError) -> http.Response needs { std.Log, std.sys.Clock } {
+    if !e.anonymous {
+        cx.answer_header("x-request-id", cx.request_id)
+        let text = solace.redact_pii(if e.cause.is_empty() { e.message } else { e.cause })
+        let url = solace.sanitize_url(if cx.query.is_empty() { cx.path.clone() } else { "${cx.path}?" })
+        let level: std.log.Level = if e.status >= 500 || e.status == 429 { .Error } else { .Warn }
+        std.Log.log(level, "solace.web", "Request failed", [
+            .Str("request_id", cx.request_id), .Str("code", e.code), .Str("method", cx.method), .Str("url", url), .Str("message", text),
+        ])
+    }
+    if e.retry_after is .Some(seconds) { cx.answer_header("retry-after", "$seconds") }
+    json_value(e.status, e.body(cx.request_id, solace.now()))
+}

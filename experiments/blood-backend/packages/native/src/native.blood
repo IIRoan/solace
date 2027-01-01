@@ -1,0 +1,28 @@
+/// Operations that run in the Rust static library, because no Blood package covers them yet.
+namespace native
+
+/// The C interface: `call` keeps its answer for this thread until `take` copies it. Only `main` and tests may provide it.
+pub shareable extern service Library {
+    fn call(name: [u8], input: [u8]) -> i64 = "solace_native_call"
+    fn take(mut out: [u8]) = "solace_native_take"
+}
+
+/// Why an operation refused, without any of its input.
+pub struct Refused { pub reason: str }
+
+pub shareable service Native {
+    /// Runs one operation of `rust/src/lib.rs`.
+    fn run(name: str, input: [u8]) -> Vec<u8> fails { Refused }
+}
+
+pub layer Rust: Native needs { Library } {
+    fn run(name: str, input: [u8]) -> Vec<u8> fails { Refused } {
+        let answer = Library.call(name, input)
+        let refused = answer < 0
+        let length = if refused { -1 - answer } else { answer }
+        let out: Vec<u8> = Vec.filled(length.to_u64(), 0u8)
+        Library.take(mut out)
+        if refused { fail Refused { reason: std.text.from_utf8_lossy(out) } }
+        out
+    }
+}

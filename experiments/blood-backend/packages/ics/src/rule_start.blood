@@ -1,0 +1,62 @@
+/// The END handler's RRULE preparation: the rule on its own, with UNTIL in the form its start needs.
+namespace solace.ics
+
+const MILLIS: Option<regex.Matcher> = (try regex.Matcher.compile(r"\.\d{3}", SEARCH)).ok()
+const UNTIL: Option<regex.Matcher> = (try regex.Matcher.compile(r"UNTIL=(\d{8})(T\d{6})?(Z)?", SEARCH)).ok()
+
+/// Reads the component's stored RRULE line into its options.
+fn Obj.convert_rule(mut o: Obj) needs { Zones } fails { Unreadable } {
+    let .Some(line) = o.text("rrule") else { return }
+    let rule: str = if (try std.text.rfind(line, "FREQ=")).ok() is .Some(at) { line[at..line.len()].clone() } else { "" }
+    let .Some(found) = o.date("start") else {
+        if std.text.contains(rule, "DTSTART") && !o.is_truthy("start") { return }
+        fail Unreadable { reason: unusable_start(o) }
+    }
+    let start: JsDate = found.to_owned()
+    let at = start.ms ?? {
+        fail Unreadable { reason: if start.date_only { "invalid RFC 9557 string: NaNN-aN-Na" } else { "ERROR when trying to convert to ISOString RangeError: Invalid Date" } }
+    }
+    if find_first(MILLIS, rule) is .Some(span) { rule = replace_span(rule, span.lo, span.hi, "") }
+    let parts: Vec<str> = []
+    for part in split(rule, ';') {
+        if !part.starts_with("DTSTART") && !part.starts_with("VALUE=") && !part.starts_with("TZID=") { parts.push(part.clone()) }
+    }
+    rule = until_for(std.text.join(parts, ";"), start)
+    let options = if start.date_only {
+        let day = fields(at)
+        let date = "${day.year}${pad(day.month, 2)}${pad(day.day, 2)}"
+        if day.year < 1000 { fail Unreadable { reason: "invalid RFC 9557 string: $date" } }
+        read_all_day_rule(rule)?
+    } else {
+        let zone = find_zone(resolve_tzid(start.tz ?? "").zone() ?? "")
+        read_timed_rule(rule, if zone is .Some(known) { known.id() } else { "UTC" })?
+    }
+    o.set("rrule", .Rule(options))
+}
+
+priv fn unusable_start(o: Obj) -> str {
+    if o.text("datetype") is .Some("date") {
+        return "originalStart.getFullYear is not a function. (In 'originalStart.getFullYear()', 'originalStart.getFullYear' is undefined)"
+    }
+    "No toISOString function in curr.start ${if o.get("start") is .Some(val) { val.js_string() } else { "undefined" }}"
+}
+
+priv fn replace_span(s: str, from: u64, to: u64, with: str) -> str { "${s[0..from]}$with${s[to..s.len()]}" }
+
+/// An all-day rule keeps only UNTIL's date; a floating UNTIL becomes UTC through the start's zone, or just gets a `Z`.
+priv fn until_for(rule: str, start: JsDate) -> str needs { Zones } {
+    let found = capture(UNTIL, rule) ?? { return rule.clone() }
+    let whole = found.get(0) ?? { return rule.clone() }
+    let date = found.get(1) ?? { return rule.clone() }
+    let time = found.get(2) ?? { return rule.clone() }
+    if start.date_only { return replace_span(rule, date.hi, whole.hi, "") }
+    if found.get(3) is .Some(_) { return rule.clone() }
+    let info = resolve_tzid(start.tz ?? "")
+    let local: str = rule[date.lo..time.hi].clone()
+    let ms: Option<i64> = .None
+    if info.offset_minutes is .Some(minutes) { ms = parse_at_offset(local, minutes) }
+    if info.iana is .Some(name) { if find_zone(name) is .Some(zone) { ms = parse_in_zone(local, zone) } }
+    let utc: str = if ms is .Some(at) { "${basic_stamp(at / 1000)}Z" } else { "${local}Z" }
+    replace_span(rule, date.lo, time.hi, utc)
+}
+

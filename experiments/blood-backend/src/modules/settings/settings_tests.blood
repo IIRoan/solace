@@ -1,0 +1,26 @@
+namespace solace.settings
+
+test "working days are a JSON array of weekday numbers" {
+    let refused = "Working days must be a JSON array of numbers 0-6"
+    let cases: Vec<(str, str)> = [
+        ("[0,6]", ""), ("[]", ""), ("[1.5]", ""), ("[7]", refused.clone()), ("[-1]", refused.clone()), ("[\"1\"]", refused.clone()), ("{}", refused.clone()),
+        ("mon", "Invalid working days format - must be valid JSON array"),
+    ]
+    for (days, problem) in cases { std.test.assert_eq(days, working_days_problem(days) ?? "", problem) }
+}
+
+priv fn first_issue(json: str) -> str {
+    let v: std.json.Value = std.json.Value.parse(json) ?? .Null
+    try { let _ = contract.validate<UpdateSettingsRequest>(.Some(v))?; "" } catch {
+        contract.Issues { found, .. } => "${found[0].path_string()}: ${found[0].message}",
+        contract.Mismatch {} => "mismatch",
+    }
+}
+
+test "settings requests are strict and may clear nullable fields" {
+    assert first_issue("{\"defaultCalendarId\":null,\"expectedEncryptedPreferences\":null,\"timezone\":\"europe/amsterdam\"}") == ""
+    assert first_issue("{\"defaultCalendarId\":5}") == "defaultCalendarId: Invalid input"
+    assert first_issue("{\"timezone\":\"Mars/Base\"}") == "timezone: Invalid timezone identifier"
+    assert first_issue("{\"defaultReminder\":5}") == "root: Unrecognized key(s) in object: 'defaultReminder'"
+    assert first_issue("{\"theme\":\"neon\"}") == "theme: Invalid enum value. Expected 'light' | 'dark' | 'system', received 'neon'"
+}

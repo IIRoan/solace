@@ -1,0 +1,61 @@
+/// Riot's public GraphQL: fixed persisted queries, GET only, no user URLs, cookies or arbitrary documents.
+namespace solace.riftbound
+
+const GQL: str = "https://playriftbound.com/api/gql"
+const VERSION: str = "0.1.0"
+const ANSWER_BYTES: u64 = 2_000_000
+const QUERY_MS: u64 = 20_000
+
+/// A persisted query's name and hash.
+priv struct Operation { pub name: str, pub hash: str }
+const TOURNAMENT: Operation = Operation { name: "GetCompeteTournamentForRiftboundPlayer", hash: "912eeffcfcdf67370405d9bab56be8bff864760111cd533108d12214f79cce04" }
+const SEARCH: Operation = Operation { name: "CompeteTournamentSearch", hash: "868030f676276bec926c740aada7129713d4097f6e2dd7c3a0451c4fb43852eb" }
+const ORGANIZER: Operation = Operation { name: "OrganizerSummary", hash: "3c1b5c84a25e8c304922e4130a99a196e6eac6c90d740690ba1afd0f040010cf" }
+
+pub fn unavailable(reason: str) -> solace.AppError needs { std.Log } {
+    std.Log.warn("Riftbound upstream unavailable", [.Str("reason", reason)])
+    solace.AppError.upstream(502, "Riftbound is unavailable right now. Try again later.")
+}
+
+pub fn query(operation: Operation, variables: std.json.Value) -> std.json.Value needs { solace.fetch.Outside, std.Log } fails { solace.AppError } {
+    let extensions = "{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"${operation.hash}\"}}"
+    let request = http.ClientRequest.get("$GQL?operationName=${operation.name}&variables=${solace.lists.encoded(variables.encode())}&extensions=${solace.lists.encoded(extensions)}")
+    // Apollo's CSRF guard refuses a GET without a JSON content type.
+    for h in [("content-type", "application/json"), ("apollographql-client-name", "Solace Calendar"), ("apollographql-client-version", VERSION)] {
+        request.headers.set(h.0, h.1) ?? ()
+    }
+    let limits = solace.fetch.Limits { max_ms: QUERY_MS, max_bytes: ANSWER_BYTES, max_redirects: 0 }
+    let answer = try { solace.fetch.Outside.send(move request, limits)? } catch { failure => fail unavailable(failure.text()) }
+    if !answer.is_ok() { fail unavailable("status") }
+    let body = std.json.Value.parse_bytes(answer.body) ?? { fail unavailable("json") }
+    for error in solace.list_at(body, "/errors") {
+        if solace.text_at(error, "/extensions/classification") != .Some("NOT_FOUND") { fail unavailable("graphql") }
+    }
+    let data = solace.pointer(body, "/data")
+    if data is .Some(found) && !(found is .Null) { return found.to_owned() }
+    fail unavailable("data")
+}
+
+/// The tournament with this id, or none when Riot has no single match for it.
+pub fn tournament(id: str) -> Option<std.json.Value> needs { solace.fetch.Outside, std.Log } fails { solace.AppError } {
+    let data = query(TOURNAMENT, about("tournamentId", id))?
+    if !(solace.pointer(data, "/competeTournaments") is .Some(.List { .. })) { fail unavailable("tournament") }
+    let rows = solace.list_at(data, "/competeTournaments")
+    if rows.len() == 1 && solace.text_at(rows[0], "/id") == .Some(id.clone()) { .Some(rows[0].clone()) } else { .None }
+}
+
+/// The store with this id, or none when Riot does not know it.
+pub fn organizer(id: str) -> Option<std.json.Value> needs { solace.fetch.Outside, std.Log } fails { solace.AppError } {
+    if !is_uuid(id) { return .None }
+    let data = query(ORGANIZER, about("id", id))?
+    let .Some(store) = solace.pointer(data, "/organizerSummary") else { return .None }
+    if solace.text_at(store, "/id") == .Some(id.clone()) { .Some(store.to_owned()) } else { .None }
+}
+
+pub fn is_uuid(id: str) -> bool { (try std.Uuid.parse(id)).ok() is .Some(_) }
+
+priv fn about(name: str, value: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push(name, .Str { value: value.clone() })
+    out.finish()
+}

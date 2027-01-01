@@ -1,0 +1,107 @@
+/// Events as the API returns them: the row with its calendar, category, participants and, for series, exceptions.
+namespace solace.events
+
+const CALENDAR_COLUMNS: str = "id, name, encrypted_name, blind_index_tokens, encryption_state, encryption_key_version, color, kind, is_public, is_visible, is_default, is_sync_only, stalwart_account_id, stalwart_calendar_id, stalwart_synced_at, user_id, created_at, updated_at"
+const CATEGORY_COLUMNS: str = "id, name, encrypted_name, blind_index_tokens, encryption_state, encryption_key_version, color, is_active, user_id, created_at, updated_at"
+
+/// The relations of a batch of events, loaded once per batch.
+pub struct Relations {
+    pub calendars: Map<str, EventCalendar>,
+    pub categories: Map<str, EventCategory>,
+    pub participants: Map<str, Vec<ParticipantRow>>,
+    pub exceptions: Map<str, Vec<RecurrenceException>>,
+}
+
+pub fn calendars_by_id(ids: Vec<str>) -> Vec<EventCalendar> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(CALENDAR_COLUMNS)} FROM calendar WHERE ${sql.in_list(sql.frag("id"), ids)}".query_as<EventCalendar>()?
+}
+
+pub fn owned_calendars(user: str) -> Vec<EventCalendar> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(CALENDAR_COLUMNS)} FROM calendar WHERE user_id = $user ORDER BY is_default DESC, name ASC".query_as<EventCalendar>()?
+}
+
+pub fn find_calendar(user: str, id: str) -> Option<EventCalendar> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(CALENDAR_COLUMNS)} FROM calendar WHERE id = $id AND user_id = $user".query_opt<EventCalendar>()?
+}
+
+priv fn categories_by_id(ids: Vec<str>) -> Vec<EventCategory> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(CATEGORY_COLUMNS)} FROM event_category WHERE ${sql.in_list(sql.frag("id"), ids)}".query_as<EventCategory>()?
+}
+
+pub fn active_categories(user: str) -> Vec<EventCategory> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(CATEGORY_COLUMNS)} FROM event_category WHERE user_id = $user AND is_active ORDER BY name".query_as<EventCategory>()?
+}
+
+pub fn find_category(user: str, id: str) -> Option<EventCategory> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(CATEGORY_COLUMNS)} FROM event_category WHERE id = $id AND user_id = $user AND is_active".query_opt<EventCategory>()?
+}
+
+/// The relations of `events`, reading only the calendars `held` lacks.
+pub fn relations_of(events: Vec<EventRow>, with_exceptions: bool, held: Vec<EventCalendar>) -> Relations needs { sql.Db } fails { sql.Error } {
+    let out = Relations { calendars: Map.new(), categories: Map.new(), participants: Map.new(), exceptions: Map.new() }
+    if events.is_empty() { return out }
+    for c in held { out.calendars.insert(c.id.clone(), c.clone()) }
+    let calendars: Set<str> = Set.new()
+    let categories: Set<str> = Set.new()
+    let ids: Vec<str> = []
+    for e in events {
+        if !out.calendars.contains(e.calendar_id) { calendars.insert(e.calendar_id.clone()) }
+        if e.category_id is .Some(id) { categories.insert(id.clone()) }
+        ids.push(e.id.clone())
+    }
+    if !calendars.is_empty() { for c in move calendars_by_id(calendars.items())? { out.calendars.insert(c.id.clone(), c) } }
+    if !categories.is_empty() { for c in move categories_by_id(categories.items())? { out.categories.insert(c.id.clone(), c) } }
+    for p in move participant_rows(ids)? { out.participants.push_entry(p.event_id.clone(), p) }
+    if with_exceptions {
+        let found = sql"""
+            SELECT id, parent_event_id, exception_date, modified_event_id, type, created_at, updated_at FROM recurrence_exception
+            WHERE ${sql.in_list(sql.frag("parent_event_id"), ids)} ORDER BY exception_date
+            """.query_as<RecurrenceException>()?
+        for e in move found { out.exceptions.push_entry(e.parent_event_id.clone(), e) }
+    }
+    out
+}
+
+/// The event's own participant rows.
+pub fn Relations.participants_of(r: Relations, event_id: str) -> Vec<ParticipantRow> { r.participants.lookup(event_id) ?? [] }
+pub fn Relations.exceptions_of(r: Relations, series_id: str) -> Vec<RecurrenceException> { r.exceptions.lookup(series_id) ?? [] }
+
+/// The row with its calendar and category; participants are the caller's.
+pub fn Relations.event(r: Relations, move row: EventRow) -> Event fails { solace.AppError } {
+    let calendar = r.calendars.lookup(row.calendar_id) ?? { fail solace.AppError.internal("event without its calendar") }
+    let category: Option<EventCategory> = if row.category_id is .Some(id) { r.categories.lookup(id) } else { .None }
+    event_of(row, calendar, category)
+}
+
+/// [[Relations.event]] with its sorted participants, the shape most reads answer.
+pub fn Relations.full_event(r: Relations, move row: EventRow) -> Event fails { solace.AppError } {
+    let people = sorted_participants(r.participants_of(row.id))
+    let event = r.event(row)?
+    event.participants = .Some(people)
+    event
+}
+
+/// One event with everything it shows.
+pub fn view_event(move row: EventRow) -> Event needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let relations = relations_of([row.clone()], false, [])?
+    relations.full_event(row)?
+}
+
+/// One event beside the calendar and category its request already checked; participants are the caller's.
+pub fn view_beside(move row: EventRow, move calendar: EventCalendar, move category: Option<EventCategory>) -> Event needs { sql.Db } fails { solace.AppError, sql.Error } {
+    // A concurrent edit can move a series between the check and its update.
+    let home = if calendar.id == row.calendar_id { calendar } else {
+        let moved = calendars_by_id([row.calendar_id.clone()])?
+        moved.try_pop() ?? { fail solace.AppError.internal("event without its calendar") }
+    }
+    let kind: Option<EventCategory> = .None
+    if row.category_id is .Some(id) {
+        kind = category
+        let held = if kind is .Some(c) { c.id == id } else { false }
+        if !held {
+            let found = categories_by_id([id.clone()])?
+            kind = found.try_pop()
+        }
+    }
+    event_of(row, home, kind)
+}

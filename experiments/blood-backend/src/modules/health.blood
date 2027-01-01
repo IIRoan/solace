@@ -1,0 +1,107 @@
+/// Liveness, mail server reachability, the mail monitor's verdicts and the connectivity test.
+namespace solace.health
+
+@derive(contract.Dto)
+pub struct HealthStatus { pub status: str }
+
+@derive(contract.Dto)
+pub struct ConnectionTest { pub message: str, pub timestamp: solace.Instant }
+
+@derive(contract.Dto)
+pub struct MailHealthFailure { pub status: str, @contract.Dto(schema: "\"minimum\":0") pub upstream_status: i32 }
+
+@derive(solace.web.Api)
+pub service Health {
+    /// Liveness probe for uptime checks and deploys.
+    @solace.web.get(path: "/api/health", id: "getHealth")
+    fn health() -> HealthStatus
+    /// One unauthenticated request to Stalwart's JMAP discovery; 503 when the API cannot reach the mail server.
+    @solace.web.get(path: "/api/health/mail-jmap", id: "getMailJmapHealth", errors: "503:MailHealthFailure")
+    fn mail_jmap(mut cx: solace.web.Context) -> HealthStatus fails { solace.AppError }
+    /// Fresh complete metadata cycles without encryption-policy drift; never gates mail delivery.
+    @solace.web.get(path: "/api/health/mail-policy", id: "getMailPolicyHealth", errors: "503:HealthStatus, 429:HealthStatus")
+    fn mail_policy(mut cx: solace.web.Context) -> HealthStatus fails { solace.AppError }
+    /// Fresh complete user-directory cycles without keys expired or expiring within fourteen days.
+    @solace.web.get(path: "/api/health/mail-key-expiry", id: "getMailKeyExpiryHealth", errors: "503:HealthStatus, 429:HealthStatus")
+    fn mail_key_expiry(mut cx: solace.web.Context) -> HealthStatus fails { solace.AppError }
+    /// Confirms request routing and shows the server time.
+    @solace.web.get(path: "/api/test", id: "testConnection")
+    fn connection_test() -> ConnectionTest
+}
+
+pub layer Live: Health needs { sql.Db, solace.Settings, std.Log, solace.System } {
+    fn health() -> HealthStatus { HealthStatus { status: "ok" } }
+    fn mail_jmap(mut cx: solace.web.Context) -> HealthStatus fails { solace.AppError } {
+        let timer = std.time.Timer.start()
+        let failed: Option<u16> = try { solace.stalwart.probe()?; .None } catch { solace.stalwart.Unanswered { status } => .Some(status) }
+        let micros = (timer.elapsed_ns() / 1000).to_i64()
+        let timing: str = "stalwart-jmap;dur=${micros / 1000}."
+        solace.push_padded(mut timing, micros % 1000, 3)
+        cx.answer_header("server-timing", timing)
+        cx.answer_header("cache-control", "no-store")
+        if failed is .Some(status) { fail answered(503, MailHealthFailure { status: "error", upstream_status: status.to_i32() }) }
+        HealthStatus { status: "ok" }
+    }
+    fn mail_policy(mut cx: solace.web.Context) -> HealthStatus fails { solace.AppError } { monitored(mut cx, "mail-policy-health", false)? }
+    fn mail_key_expiry(mut cx: solace.web.Context) -> HealthStatus fails { solace.AppError } { monitored(mut cx, "mail-key-expiry-health", true)? }
+    fn connection_test() -> ConnectionTest { ConnectionTest { message: "Backend connection working", timestamp: solace.now() } }
+}
+
+/// A failing health answer with its own body, which monitors poll too often to log.
+priv fn answered<T: contract.Dto>(status: u16, body: T) -> solace.AppError {
+    let e = solace.AppError.upstream(status, "")
+    e.anonymous = true
+    e.raw = (try std.json.Value.parse(contract.encode(body))).ok()
+    e
+}
+
+/// The metadata monitor's verdict on the policy or on key expiry, 30 a minute per client.
+priv fn monitored(mut cx: solace.web.Context, store: str, expiry: bool) -> HealthStatus needs { sql.Db, solace.Settings, std.Log, std.sys.Clock } fails { solace.AppError } {
+    cx.answer_header("cache-control", "no-store")
+    // Only a full limit refuses: a limiter without its database must not hide the verdict.
+    try { solace.web.limit(store, cx.client_ip(), 30)? } catch {
+        solace.AppError { status, .. } if status == 429 => fail answered(429, HealthStatus { status: "error" }),
+        _ => std.Log.warn("a health check went without its rate limit", []),
+    }
+    let health = solace.mail.monitor_health() ?? solace.mail.MonitorHealth { policy: false, expiry: false }
+    if !(if expiry { health.expiry } else { health.policy }) { fail answered(503, HealthStatus { status: "error" }) }
+    HealthStatus { status: "ok" }
+}
+
+@derive(solace.web.Api)
+pub service Public {
+    /// Better Auth sends OAuth errors to the API root, which forwards them to the app's login page.
+    @solace.web.get(path: "/api", hidden: true)
+    fn root(mut cx: solace.web.Context) -> http.Response
+    /// RFC 9116 contact file, the same as the web and mail copies.
+    @solace.web.get(path: "/.well-known/security.txt", hidden: true)
+    fn security_txt(mut cx: solace.web.Context) -> http.Response
+}
+
+pub layer PublicPages: Public needs { solace.Settings } {
+    fn root(mut cx: solace.web.Context) -> http.Response {
+        let target = solace.Settings.config().frontend_url
+        let error = (solace.web.form_value(cx.query).get("error") ?? .Null).as_str() ?? ""
+        if !error.is_empty() {
+            target.push("/login?error=")
+            std.enc.push_percent(mut target, error, .Form)
+        }
+        cx.answer_header("location", target)
+        http.Response.empty(302)
+    }
+    fn security_txt(mut cx: solace.web.Context) -> http.Response {
+        cx.answer_header("cache-control", "public, max-age=86400")
+        http.Response.text(200, SECURITY_TXT.clone()).with_content_type("text/plain; charset=utf-8")
+    }
+}
+
+const SECURITY_TXT: str = """
+Contact: mailto:support@solace.onl
+Expires: 2027-11-01T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://solace.onl/.well-known/security.txt
+Canonical: https://api.solace.onl/.well-known/security.txt
+Canonical: https://mail.solace.onl/.well-known/security.txt
+Policy: https://github.com/IIRoan/solace/blob/master/SECURITY.md
+
+"""

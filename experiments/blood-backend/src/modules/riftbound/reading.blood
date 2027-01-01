@@ -1,0 +1,83 @@
+/// What Solace keeps of Riot's records; records the clients cannot use are dropped.
+namespace solace.riftbound
+
+/// The clients accept this many events per sync; later ones arrive as earlier ones pass.
+const MAX_EVENTS: u64 = 200
+const MAX_ROSTER: u64 = 2000
+const EVENT_TEXT: u64 = 1000
+/// Store names and addresses live in sealed settings, which have a size cap.
+const STORE_TEXT: u64 = 200
+
+/// Upstream text as the clients accept it: no control characters, trimmed, at most `max` UTF-16 units.
+pub fn plain(value: Option<str>, max: u64) -> str {
+    let spaced: str = ""
+    for c in (value ?? "").chars() { std.text.push_scalar(mut spaced, if c < 32 || (c >= 127 && c < 160) { ' ' } else { c }) }
+    let out: str = ""
+    let units: u64 = 0
+    for c in contract.js_trim(spaced).chars() {
+        units += if c > 0xffff { 2 } else { 1 }
+        if units > max { break }
+        std.text.push_scalar(mut out, c)
+    }
+    contract.js_trim(out)
+}
+
+priv fn is_id(id: str) -> bool {
+    for i in 0..id.len() { if !std.text.is_ascii_digit(id.byte(i)) { return false } }
+    !id.is_empty()
+}
+
+pub fn store_of(record: std.json.Value) -> Option<RiftboundStore> {
+    let name = plain(solace.text_at(record, "/name"), STORE_TEXT)
+    if name.is_empty() { return .None }
+    .Some(RiftboundStore { id: solace.text_at(record, "/id") ?? "", name, address: plain(solace.text_at(record, "/physicalAddress/formattedAddress"), STORE_TEXT) })
+}
+
+/// Where a store is, when Riot knows a place on earth for it.
+pub fn coordinates(store: std.json.Value) -> Option<(f64, f64)> {
+    let latitude = solace.number_at(store, "/physicalAddress/latitude") ?? { return .None }
+    let longitude = solace.number_at(store, "/physicalAddress/longitude") ?? { return .None }
+    if std.f64.abs(latitude) <= 90.0 && std.f64.abs(longitude) <= 180.0 { .Some((latitude, longitude)) } else { .None }
+}
+
+pub fn event_of(record: std.json.Value, store_id: str) -> Option<RiftboundPublicEvent> {
+    let id = solace.text_at(record, "/id").filter({ id => id.len() <= 30 && is_id(id) }) ?? { return .None }
+    let start = solace.text_at(record, "/startsAt").and_then({ move text => solace.Instant.parse(text) }) ?? { return .None }
+    let title = plain(solace.text_at(record, "/name"), EVENT_TEXT)
+    if title.is_empty() { return .None }
+    .Some(RiftboundPublicEvent {
+        id, store_id: store_id.clone(), title, start,
+        location: plain(solace.text_at(record, "/tournamentLocation/formattedAddress"), EVENT_TEXT), registered_riot_id_hashes: [],
+    })
+}
+
+priv fn normalized(text: str) -> str needs { native.Native } fails { native.Refused } {
+    contract.js_trim(std.text.from_utf8_lossy(native.Native.run("text.nfkc_lower", text)?))
+}
+/// The hash a client compares with its own Riot ID's, so no player's name leaves the server.
+pub fn identity_hash(name: str, tag: str) -> str needs { native.Native } fails { native.Refused } { solace.sha256_hex("${normalized(name)?}#${normalized(tag)?}") }
+
+/// Hashes of the registered players' Riot IDs, or none when the roster is missing or too large.
+pub fn registered_hashes(tournament: std.json.Value) -> Option<Vec<str>> needs { native.Native } {
+    if !(solace.pointer(tournament, "/tournamentRegistrants") is .Some(.List { .. })) { return .None }
+    let roster = solace.list_at(tournament, "/tournamentRegistrants")
+    if roster.len() > MAX_ROSTER { return .None }
+    let hashes: Vec<str> = []
+    for row in roster {
+        if solace.text_at(row, "/status") != .Some("REGISTERED") { continue }
+        let name = solace.text_at(row, "/player/displayName") ?? continue
+        let tag = solace.text_at(row, "/player/tagLine") ?? continue
+        hashes.push(identity_hash(name, tag) ?? continue)
+    }
+    .Some(hashes)
+}
+
+/// Each event once, upcoming ones first and then the most recent past ones, so the cap never hides what is next.
+pub fn prioritize(events: Vec<RiftboundPublicEvent>, now: solace.Instant) -> Vec<RiftboundPublicEvent> {
+    let kept = events.clone()
+    kept.sort_by_key({ event => event.id.clone() })
+    kept.dedup_by({ a, b => a.id == b.id })
+    kept.sort_by_key({ event => if event.start.is_before(now) { (1u8, 0 - event.start.ms) } else { (0u8, event.start.ms) } })
+    kept.truncate(MAX_EVENTS)
+    kept
+}

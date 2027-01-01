@@ -1,0 +1,146 @@
+/// `/api/auth/*` in Better Auth's wire format, and `/api/me` and `/api/user`.
+namespace solace.auth
+
+/// The user as Better Auth returns it: core fields only.
+@derive(contract.Dto, sql.Row)
+pub struct AuthUser {
+    @contract.Dto(alias: "UserId") pub id: str,
+    pub name: str,
+    pub email: str,
+    pub email_verified: bool,
+    pub image: contract.Nullable<str>,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+}
+
+/// A session row; the client IP and user agent are never stored, so both are always null.
+@derive(contract.Dto)
+pub struct AuthSession {
+    @contract.Dto(alias: "SessionId") pub id: str,
+    pub token: str,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    pub expires_at: solace.Instant,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+    pub ip_address: contract.Nullable<str>,
+    pub user_agent: contract.Nullable<str>,
+}
+
+/// A linked sign-in method; tokens and the password hash are never returned.
+@derive(contract.Dto)
+pub struct LinkedAccount {
+    pub id: str,
+    pub account_id: str,
+    pub provider_id: str,
+    @contract.Dto(alias: "UserId") pub user_id: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+    pub scopes: Vec<str>,
+}
+
+@derive(contract.Dto)
+pub struct SessionWithUser { pub session: AuthSession, pub user: AuthUser }
+
+@derive(contract.Dto)
+pub struct SignUpResponse { pub token: str, pub user: AuthUser }
+
+@derive(contract.Dto)
+pub struct SignInResponse { pub redirect: bool, pub token: str, pub user: AuthUser }
+
+/// Better Auth's error body: a message and a machine-readable code.
+@derive(contract.Dto)
+pub struct AuthError { pub message: str, pub code: str }
+
+@derive(contract.Dto, Copy)
+pub struct StatusFlag { pub status: bool }
+
+/// `GET /api/me`: the session user, or null without a session.
+@derive(contract.Dto)
+pub struct MeResponse { pub user: contract.Nullable<AuthUser> }
+
+priv fn required_text() -> contract.Rule { contract.text().at_least(1) }
+priv fn email_text() -> contract.Rule { contract.text().email() }
+
+/// Extra fields are allowed and ignored.
+@derive(contract.Dto)
+struct SignUpBody {
+    name: str,
+    @contract.Dto(rule: solace.auth.email_text) email: str,
+    @contract.Dto(rule: solace.auth.required_text) password: str,
+    @contract.Dto(name: "callbackURL") callback_url: Option<str>,
+    remember_me: Option<bool>,
+}
+
+@derive(contract.Dto)
+struct SignInBody {
+    email: str,
+    password: str,
+    @contract.Dto(name: "callbackURL") callback_url: Option<str>,
+    remember_me: Option<bool>,
+}
+
+@derive(contract.Dto)
+struct SignOutBody {
+    @contract.Dto(name: "callbackURL") callback_url: Option<str>,
+    disable_redirect: Option<bool>,
+    state: Option<str>,
+}
+
+@derive(contract.Dto)
+struct TokenBody { token: str }
+
+@derive(contract.Dto)
+struct PasswordBody { password: str }
+
+@derive(solace.web.Api)
+pub service Auth {
+    /// The session user, or `{ user: null }` without a session.
+    @solace.web.get(path: "/api/me", id: "getMe")
+    fn me(mut cx: solace.web.Context) -> MeResponse
+    /// The session user; 401 without a session.
+    @solace.web.get(path: "/api/user", id: "getUser", errors: "401:ErrorResponse")
+    fn user_profile(mut cx: solace.web.Context) -> AuthUser fails { solace.AppError, sql.Error }
+    /// The session and user behind the cookie, or null; renews sessions older than a day.
+    @solace.web.get(path: "/api/auth/get-session")
+    fn get_session(mut cx: solace.web.Context) -> contract.Nullable<SessionWithUser> fails { solace.AppError, sql.Error }
+    /// Better Auth's error page, or in production the app with the code.
+    @solace.web.get(path: "/api/auth/error", hidden: true)
+    fn error_page(mut cx: solace.web.Context) -> http.Response
+    @solace.web.post(path: "/api/auth/sign-up/email", hidden: true)
+    fn sign_up(mut cx: solace.web.Context) -> SignUpResponse fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/auth/sign-in/email", hidden: true)
+    fn sign_in(mut cx: solace.web.Context) -> SignInResponse fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/auth/sign-out", hidden: true)
+    fn sign_out(mut cx: solace.web.Context) -> SuccessFlag fails { solace.AppError }
+    /// Needs a session younger than a day.
+    @solace.web.get(path: "/api/auth/list-sessions", hidden: true)
+    fn list_sessions(mut cx: solace.web.Context) -> Vec<AuthSession> fails { solace.AppError, sql.Error }
+    @solace.web.get(path: "/api/auth/list-accounts", hidden: true)
+    fn list_accounts(mut cx: solace.web.Context) -> Vec<LinkedAccount> fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/auth/revoke-session", hidden: true)
+    fn revoke_session(mut cx: solace.web.Context) -> StatusFlag fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/auth/revoke-sessions", hidden: true)
+    fn revoke_sessions(mut cx: solace.web.Context) -> StatusFlag fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/auth/revoke-other-sessions", hidden: true)
+    fn revoke_other_sessions(mut cx: solace.web.Context) -> StatusFlag fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/auth/verify-password", hidden: true)
+    fn verify_password_route(mut cx: solace.web.Context) -> StatusFlag fails { solace.AppError, sql.Error }
+    /// Needs the rewrapped password envelope once the account has one.
+    @solace.web.post(path: "/api/auth/change-password", hidden: true)
+    fn change_password(mut cx: solace.web.Context) -> ChangePasswordResponse fails { solace.AppError, sql.Error }
+    /// The account keys wrapped under the recovery key, for the key's holder to open on the device.
+    @solace.web.post(path: "/api/auth/recovery/start", id: "startAccountRecovery", errors: "401:AuthError")
+    fn recovery_start(body: RecoveryStartRequest) -> RecoveryEnvelope fails { solace.AppError, sql.Error }
+    /// Sets the new password and its envelope, ends every session and consumes the kit; the client then signs in as usual.
+    @solace.web.post(path: "/api/auth/recovery/complete", id: "completeAccountRecovery", errors: "401:AuthError")
+    fn recovery_complete(mut cx: solace.web.Context, body: RecoveryCompleteRequest) -> StatusFlag fails { solace.AppError, sql.Error }
+    /// Renames the user; pictures change only through `/api/profiles/me/avatar`.
+    @solace.web.post(path: "/api/auth/update-user", hidden: true)
+    fn update_user(mut cx: solace.web.Context) -> StatusFlag fails { solace.AppError, sql.Error }
+    /// Accounts are deleted through `DELETE /api/account`, so this answers an empty 404.
+    @solace.web.post(path: "/api/auth/delete-user", hidden: true)
+    fn delete_user(mut cx: solace.web.Context) -> http.Response fails { solace.AppError, sql.Error }
+}
+
+@derive(contract.Dto, Copy)
+pub struct SuccessFlag { pub success: bool }

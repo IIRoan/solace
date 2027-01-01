@@ -1,0 +1,86 @@
+/// Validating, describing and splitting rules.
+namespace solace.recurring
+
+const WEEKDAYS: [str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+/// `new Date(ms)` as JSON: ISO text, or null when it is invalid.
+priv fn date_json(ms: Option<f64>) -> std.json.Value {
+    let .Some(at) = ms else { return .Null }
+    if std.f64.is_nan(at) { .Null } else { .Str { value: solace.Instant { ms: at.to_i64() }.iso() } }
+}
+
+/// The rule object with `until` replaced, and with the last member in the place of `count` when asked, as the reference stores it.
+priv fn with_until(rule: std.json.Value, until: std.json.Value, drop_count: bool) -> std.json.Value {
+    let .Object { keys, values } = rule else { return rule.clone() }
+    let out = std.json.object()
+    let placed = false
+    let kept = keys.len()
+    let cut = kept
+    if drop_count { for i in 0..kept { if keys[i] == "count" { cut = i } } }
+    if cut < kept { kept -= 1 }
+    for at in 0..kept {
+        let i = if at == cut { kept } else { at }
+        if keys[i] == "until" { placed = true }
+        out.push(keys[i], if keys[i] == "until" { until } else { values[i] })
+    }
+    if !placed { out.push("until", until) }
+    out.finish()
+}
+
+/// `toLocaleDateString()` in en-US and UTC.
+priv fn locale_date(ms: f64) -> str {
+    if std.f64.is_nan(ms) { return "Invalid Date" }
+    let d = solace.Instant { ms: ms.to_i64() }.date()
+    "${d.month.to_i64()}/${d.day.to_i64()}/${d.year}"
+}
+
+fn describe(rule: solace.recurrence.Rule) -> str {
+    let (each, many): (str, str) = match rule.frequency {
+        .Daily => ("Daily", "days"),
+        .Weekly => ("Weekly", "weeks"),
+        .Monthly => ("Monthly", "months"),
+        .Yearly => ("Yearly", "years"),
+    }
+    let out: str = if rule.interval == 1 { each } else { "Every ${rule.interval} $many" }
+    if rule.frequency == .Weekly && !rule.by_week_day.is_empty() {
+        for i in 0..rule.by_week_day.len() {
+            out.push(if i == 0 { " on " } else { ", " })
+            out.push(WEEKDAYS[rule.by_week_day[i].to_u64()])
+        }
+    }
+    if rule.count is .Some(count) {
+        let whole = std.f64.trunc(count) == count && std.f64.abs(count) < 1e15
+        out.push(if whole { ", ${count.to_i64()} times" } else { ", $count times" })
+    } else if rule.until is .Some(until) {
+        out.push(", until ${locale_date(until)}")
+    }
+    out
+}
+
+priv fn invalid(message: str) -> RecurrenceValidation {
+    RecurrenceValidation { valid: false, errors: [message.clone()], description: contract.Nullable.of(.None), rule: .None }
+}
+
+/// The parsed rule, its errors and description; rule text is read leniently, a rule object was validated.
+fn validate(input: RecurrenceRuleInput) -> RecurrenceValidation {
+    let (text, is_text): (str, bool) = match input {
+        .Json { value } => (value.clone(), true),
+        .Rule { value } => (contract.encode(value), false),
+    }
+    let rule = solace.recurrence.parse(text) ?? { return invalid("Invalid recurrence rule format") }
+    let errors = solace.recurrence.validate(rule)
+    // Clients know this answer for a rule object's text date, which could never be described.
+    if errors.is_empty() && !is_text && rule.count is .None && rule.until is .Some(_) { return invalid("Failed to parse recurrence rule") }
+    let description: Option<str> = if errors.is_empty() { .Some(describe(rule)) } else { .None }
+    let shown = if is_text && rule.until is .Some(_) { with_until(rule.raw, date_json(rule.until), false) } else { rule.raw.clone() }
+    RecurrenceValidation { valid: errors.is_empty(), errors, description: contract.Nullable.of(description), rule: .Some(shown) }
+}
+
+/// The stored rule ending the day before `at`, or `None` when it is unreadable.
+fn split_rule(recurrence: Option<str>, at: Option<solace.Instant>) -> Option<str> {
+    let rule = solace.recurrence.parse(recurrence ?? "") ?? { return .None }
+    let until: std.json.Value = if at is .Some(t) { .Str { value: t.plus_days(-1).iso() } } else { .Null }
+    // A rule holds COUNT or UNTIL, and a split at an occurrence ends before its COUNT runs out.
+    let ends = until is .Str { .. }
+    .Some(with_until(rule.raw, until, ends).encode())
+}

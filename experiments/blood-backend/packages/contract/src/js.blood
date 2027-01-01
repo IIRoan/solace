@@ -1,0 +1,241 @@
+/// JavaScript's string and number behavior, which Zod's checks inherit.
+namespace contract
+
+/// `String.prototype.length`: UTF-16 units.
+pub fn js_length(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b & 0xc0 != 0x80 { n += if b >= 0xf0 { 2 } else { 1 } }
+    }
+    n
+}
+
+/// The byte length of the JavaScript white space or line terminator at `at`, or 0.
+pub fn js_space_at(s: str, at: u64) -> u64 {
+    let b = s.byte(at)
+    if b == ' ' || (b >= 9 && b <= 13) { return 1 }
+    if b < 0x80 { return 0 }
+    if b == 0xc2 && at + 1 < s.len() { return if s.byte(at + 1) == 0xa0 { 2 } else { 0 } }
+    if at + 2 >= s.len() { return 0 }
+    let (c, d) = (s.byte(at + 1), s.byte(at + 2))
+    let spaced = (b == 0xe1 && c == 0x9a && d == 0x80)
+        || (b == 0xe2 && c == 0x80 && ((d >= 0x80 && d <= 0x8a) || d == 0xa8 || d == 0xa9 || d == 0xaf))
+        || (b == 0xe2 && c == 0x81 && d == 0x9f)
+        || (b == 0xe3 && c == 0x80 && d == 0x80)
+        || (b == 0xef && c == 0xbb && d == 0xbf)
+    if spaced { 3 } else { 0 }
+}
+
+/// As [[js_space_at]] for the white space of Unicode, which has U+0085 and not U+FEFF.
+priv fn unicode_space_at(s: str, at: u64) -> u64 {
+    if s.byte(at) == 0xef { return 0 }
+    if s.byte(at) == 0xc2 && at + 1 < s.len() && s.byte(at + 1) == 0x85 { return 2 }
+    js_space_at(s, at)
+}
+
+/// `String.prototype.trim`.
+pub fn js_trim(s: str) -> str { trimmed(s, false) }
+/// Rust's `str::trim`, where `std.text.trim` knows only five ASCII characters.
+pub fn unicode_trim(s: str) -> str { trimmed(s, true) }
+
+priv fn trimmed(s: str, unicode: bool) -> str {
+    let from: u64 = 0
+    while from < s.len() {
+        let n = if unicode { unicode_space_at(s, from) } else { js_space_at(s, from) }
+        if n == 0 { break }
+        from += n
+    }
+    let end = s.len()
+    while end > from {
+        let start = end - 1
+        while start > from && s.byte(start) & 0xc0 == 0x80 { start -= 1 }
+        let n = if unicode { unicode_space_at(s, start) } else { js_space_at(s, start) }
+        if n == 0 || start + n != end { break }
+        end = start
+    }
+    s[from..end].clone()
+}
+
+/// The text unless it is missing or blank after [[js_trim]].
+pub fn non_blank(s: Option<str>) -> Option<str> {
+    if s is .Some(text) { if js_trim(text).is_empty() { .None } else { .Some(text.clone()) } } else { .None }
+}
+
+pub fn parse_f64(s: str) -> f64 {
+    std.json.decode<f64>(s) ?? std.f64.NAN
+}
+
+/// Digits only: no sign, none empty, and no ceiling.
+priv fn radix_number(s: str, from: u64, radix: u32) -> f64 {
+    if from >= s.len() { return std.f64.NAN }
+    let value: f64 = 0.0
+    for i in from..s.len() {
+        let b = s.byte(i)
+        let digit: u32 = if b >= '0' && b <= '9' {
+            (b - '0').to_u32()
+        } else if b >= 'a' && b <= 'z' {
+            (b - 'a').to_u32() + 10
+        } else if b >= 'A' && b <= 'Z' {
+            (b - 'A').to_u32() + 10
+        } else {
+            99
+        }
+        if digit >= radix { return std.f64.NAN }
+        value = value * radix.to_f64() + digit.to_f64()
+    }
+    value
+}
+
+/// `Number(string)`.
+pub fn js_number(raw: str) -> f64 {
+    let s = js_trim(raw)
+    if s.is_empty() { return 0.0 }
+    if s.len() >= 2 && s.byte(0) == '0' {
+        match s.byte(1) {
+            'x' | 'X' => return radix_number(s, 2, 16),
+            'o' | 'O' => return radix_number(s, 2, 8),
+            'b' | 'B' => return radix_number(s, 2, 2),
+            _ => (),
+        }
+    }
+    let negative = s.byte(0) == '-'
+    let at: u64 = if negative || s.byte(0) == '+' { 1 } else { 0 }
+    let body: str = s[at..s.len()].clone()
+    if body == "Infinity" { return if negative { std.f64.NEG_INFINITY } else { std.f64.INFINITY } }
+    // JSON's grammar lacks the leading zeros and bare dots JavaScript reads, so rebuild the number from its digits.
+    let whole: str = ""
+    let i: u64 = 0
+    while i < body.len() && std.text.is_ascii_digit(body.byte(i)) { whole.push(body[i..i + 1]); i += 1 }
+    let part: str = ""
+    if i < body.len() && body.byte(i) == '.' {
+        i += 1
+        while i < body.len() && std.text.is_ascii_digit(body.byte(i)) { part.push(body[i..i + 1]); i += 1 }
+    }
+    if whole.is_empty() && part.is_empty() { return std.f64.NAN }
+    let exponent: str = ""
+    if i < body.len() && (body.byte(i) == 'e' || body.byte(i) == 'E') {
+        i += 1
+        if i < body.len() && (body.byte(i) == '+' || body.byte(i) == '-') { exponent.push(body[i..i + 1]); i += 1 }
+        let digits = i
+        while i < body.len() && std.text.is_ascii_digit(body.byte(i)) { exponent.push(body[i..i + 1]); i += 1 }
+        if i == digits { return std.f64.NAN }
+    }
+    if i != body.len() { return std.f64.NAN }
+    let start: u64 = 0
+    while start + 1 < whole.len() && whole.byte(start) == '0' { start += 1 }
+    let text: str = if whole.is_empty() { "0" } else { whole[start..whole.len()].clone() }
+    if !part.is_empty() { text.push("."); text.push(part) }
+    if !exponent.is_empty() { text.push("e"); text.push(exponent) }
+    let value = parse_f64(text)
+    if negative { -value } else { value }
+}
+
+/// `Number(value)` for what a query or body can hold.
+priv fn coerce_number(input: Option<view std.json.Value>) -> f64 {
+    match input {
+        .None => std.f64.NAN,
+        .Some(.Null) => 0.0,
+        .Some(.Bool { value }) => if value { 1.0 } else { 0.0 },
+        .Some(.Number { value }) => parse_f64(value.text),
+        .Some(.Str { value }) => js_number(value),
+        .Some(.List { items }) => if items.len() == 0 {
+            0.0
+        } else if items.len() == 1 {
+            coerce_number(.Some(items.get(0)))
+        } else {
+            std.f64.NAN
+        },
+        .Some(.Object { .. }) => std.f64.NAN,
+    }
+}
+
+/// How JavaScript prints a number inside a message.
+pub fn number_text(n: f64) -> str {
+    if std.f64.is_nan(n) { return "NaN" }
+    if !std.f64.is_finite(n) { return if n > 0.0 { "Infinity" } else { "-Infinity" } }
+    if std.f64.trunc(n) == n && std.f64.abs(n) < 9.0e18 {
+        "${n.to_i64()}"
+    } else {
+        std.json.encode(n)
+    }
+}
+
+priv fn digits_at(s: str, from: u64, count: u64) -> Option<u32> {
+    if from + count > s.len() { return .None }
+    let n: u32 = 0
+    for i in from..from + count {
+        if !std.text.is_ascii_digit(s.byte(i)) { return .None }
+        n = n * 10 + (s.byte(i) - '0').to_u32()
+    }
+    .Some(n)
+}
+
+priv fn is_leap(year: u32) -> bool { year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) }
+
+/// `z.string().datetime()` without options: UTC `Z` only, seconds optional, any fraction.
+pub fn is_datetime(s: str) -> bool {
+    try { check_datetime(s)?; true } catch { std.Malformed { .. } => false }
+}
+
+priv fn check_datetime(s: str) -> () fails { std.Malformed } {
+    let bad = std.Malformed { at: 0 }
+    let .Some(year) = digits_at(s, 0, 4) else { fail bad }
+    let .Some(month) = digits_at(s, 5, 2) else { fail bad }
+    let .Some(day) = digits_at(s, 8, 2) else { fail bad }
+    let .Some(hour) = digits_at(s, 11, 2) else { fail bad }
+    let .Some(minute) = digits_at(s, 14, 2) else { fail bad }
+    if s.byte(4) != '-' || s.byte(7) != '-' || s.byte(10) != 'T' || s.byte(13) != ':' { fail bad }
+    let longest: u32 = match month {
+        2 => if is_leap(year) { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+    if month < 1 || month > 12 || day < 1 || day > longest || hour > 23 || minute > 59 { fail bad }
+    let at: u64 = 16
+    if at < s.len() && s.byte(at) == ':' {
+        let .Some(second) = digits_at(s, 17, 2) else { fail bad }
+        if second > 59 { fail bad }
+        at = 19
+        if at < s.len() && s.byte(at) == '.' {
+            let from = at + 1
+            at = from
+            while at < s.len() && std.text.is_ascii_digit(s.byte(at)) { at += 1 }
+            if at == from { fail bad }
+        }
+    }
+    if at + 1 != s.len() || s.byte(at) != 'Z' { fail bad }
+}
+
+/// What the WHATWG parser accepts for the absolute URLs clients send.
+pub fn is_url(s: str) -> bool {
+    try { let _ = std.url.parse(js_trim(s))?; true } catch { std.Malformed { .. } => false }
+}
+
+/// Zod's `email()` pattern.
+pub fn is_email(s: str) -> bool {
+    let at = std.text.rfind(s, "@") ?? s.len()
+    if at == 0 || at == s.len() || s.byte(0) == '.' || std.text.contains(s, "..") { return false }
+    for i in 0..at {
+        let b = s.byte(i)
+        let plain = std.text.is_ascii_alnum(b) || b == '_' || b == '+' || b == '-'
+        if !plain && !(i + 1 < at && (b == '\'' || b == '.')) { return false }
+    }
+    let label_start = at + 1
+    let labels: u64 = 0
+    for i in at + 1..s.len() {
+        let b = s.byte(i)
+        if b == '.' {
+            if i == label_start { return false }
+            labels += 1
+            label_start = i + 1
+        } else if b == '-' {
+            if i == label_start { return false }
+        } else if !std.text.is_ascii_alnum(b) {
+            return false
+        }
+    }
+    if labels == 0 || s.len() - label_start < 2 { return false }
+    for i in label_start..s.len() { if !std.text.is_ascii_alpha(s.byte(i)) { return false } }
+    true
+}

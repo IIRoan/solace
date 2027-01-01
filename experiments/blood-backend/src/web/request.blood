@@ -1,0 +1,62 @@
+/// Reads the server's request into a `Context`.
+namespace solace.web
+
+const MAX_REQUEST_ID: u64 = 128
+
+/// Header lines as pairs, in order.
+priv fn header_pairs(lines: [u8]) -> Vec<Pair> {
+    let out: Vec<Pair> = []
+    let from: u64 = 0
+    let n = lines.len()
+    while from < n {
+        let end = std.bytes.find_byte(lines, from, n, '\n')
+        let stop = if end > from && lines[end - 1] == '\r' { end - 1 } else { end }
+        let colon = std.bytes.find_byte(lines, from, stop, ':')
+        if colon < stop {
+            let name = std.text.from_utf8_lossy(lines[from..colon])
+            out.push(Pair { name: std.text.ascii_lower_str(name), value: std.text.trim(std.text.from_utf8_lossy(lines[colon + 1..stop])) })
+        }
+        from = end + 1
+    }
+    out
+}
+
+/// The names between braces in a route pattern.
+priv fn param_names(pattern: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in solace.split(pattern, '/') {
+        if part.starts_with("{") && part.ends_with("}") { out.push(part[1..part.len() - 1].clone()) }
+    }
+    out
+}
+
+priv fn method_name(m: http.Method) -> str {
+    match m {
+        .Get => "GET", .Head => "HEAD", .Post => "POST", .Put => "PUT", .Patch => "PATCH", .Delete => "DELETE", .Options => "OPTIONS",
+        _ => "OTHER",
+    }
+}
+
+/// `pattern` is the matched route's, or empty.
+pub fn Context.read(req: http.Request, pattern: str) -> Context needs { std.sys.Random } {
+    let head = req.head()
+    let start = head.headers.off.to_u64()
+    let headers = header_pairs(req.rx.view_range(start, start + head.headers.len.to_u64()))
+    let path = std.text.from_utf8_lossy(req.path())
+    // The proxy's own `jmap/jmap/` paths keep their slash.
+    while path.len() > 1 && path.ends_with("/") && !path.starts_with("/api/mail/jmap/jmap/") { path = path[0..path.len() - 1].clone() }
+    let params: Vec<Pair> = []
+    let names = param_names(pattern)
+    for i in 0..names.len() {
+        let value = ""
+        std.enc.push_percent_decode_lossy(mut value, req.param(i) ?? "")
+        params.push(Pair { name: names[i].clone(), value })
+    }
+    let cx = Context {
+        method: method_name(head.method), path, query: std.text.from_utf8_lossy(req.query()), headers, params,
+        body: req.body_bytes().to_vec(), request_id: "",
+    }
+    let given = std.text.trim(cx.header("x-request-id") ?? "")
+    cx.request_id = if given.is_empty() || given.len() > MAX_REQUEST_ID { solace.uuid() } else { given }
+    cx
+}

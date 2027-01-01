@@ -1,0 +1,424 @@
+/// Feeds against a scratch database, with the outside world answered by the test.
+namespace solace.subscriptions
+
+const USER: str = "user"
+const STABLE: str = "BEGIN:VEVENT\r\nUID:stable@example.com\r\nDTSTART:20261214T090000Z\r\nDTEND:20261214T100000Z\r\nSUMMARY:Synthetic feed event\r\nEND:VEVENT\r\n"
+const DETAILS: str = "DESCRIPTION:Synthetic description\r\nLOCATION:Example meeting room\r\nEND:VEVENT"
+const WEEKLY: str = "BEGIN:VEVENT\r\nUID:weekly@example.com\r\nDTSTART:20991102T090000Z\r\nDTEND:20991102T100000Z\r\nSUMMARY:Synthetic weekly\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEXDATE:20991109T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:weekly@example.com\r\nRECURRENCE-ID:20991116T090000Z\r\nDTSTART:20991116T140000Z\r\nDTEND:20991116T150000Z\r\nSUMMARY:Synthetic moved\r\nEND:VEVENT\r\n"
+const DAILY: str = "BEGIN:VEVENT\r\nUID:daily@example.com\r\nDTSTART;VALUE=DATE:20991102\r\nSUMMARY:Synthetic daily\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEXDATE;VALUE=DATE:20991103\r\nEND:VEVENT\r\n"
+
+priv fn calendar_of(events: str) -> str { "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Solace Test//EN\r\n${events}END:VCALENDAR\r\n" }
+
+/// Answers every request with one status, tag and body, and keeps what was asked.
+struct Served { status: u16, etag: str, body: str, asked: Vec<str> }
+struct Answers { shared: std.sync.Shared<std.sync.Mutex<Served>> }
+priv fn Answers.new(body: str) -> Answers { Answers { shared: std.sync.Shared.new_mutex(Served { status: 200, etag: "good", body: body.clone(), asked: [] }) } }
+priv fn Answers.set(a: Answers, status: u16, etag: str, body: str) {
+    a.shared.with_mutex(|mut s: Served| { s.status = status; s.etag = etag.clone(); s.body = body.clone() })
+}
+priv fn Answers.release(move a: Answers) {
+    let Answers { shared } = move a
+    std.sync.Shared.release_mutex(move shared)
+}
+priv fn Answers.asked(a: Answers) -> Vec<str> { a.shared.with_mutex(|mut s: Served| -> Vec<str> { s.asked.clone() }) }
+
+/// `private.test` stands for a host that resolves to a private address, `/missing` for one that has no such feed.
+layer FakeServer(answers: Answers): solace.fetch.Outside {
+    fn send(move request: http.ClientRequest, limits: solace.fetch.Limits) -> http.ClientResponse fails { solace.fetch.Failure } {
+        assert limits.max_ms == 10_000 && limits.max_bytes == 15 * 1024 * 1024 && limits.max_redirects == 5
+        if request.url.contains("private.test") { fail solace.fetch.Failure.PrivateNetworkHost }
+        answers.shared.with_mutex(|mut s: Served| -> http.ClientResponse {
+            s.asked.push("${request.url} ${request.headers.get("if-none-match") ?? "-"}")
+            let headers = http.ClientHeaders.new()
+            headers.set("etag", s.etag) ?? ()
+            http.ClientResponse { status: if request.url.contains("/missing") { 404 } else { s.status }, headers, body: std.bytes.of_str(s.body) }
+        })
+    }
+}
+
+priv fn open() -> sql.pg.Pool needs { std.sys.Host } fails { sql.Error } {
+    let url = std.sys.Env.var("TEST_DATABASE_URL") ?? ""
+    assert url.contains("/solace_test_blood")
+    let config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(url) ?? { fail sql.Error.Usage })
+    config.max_size = 4
+    let pool = sql.pg.Pool.open(config)?
+    provide { sql.pg.Pooled(pool) } { let _ = solace.database.migrate("migrations") ?? 0 }
+    pool
+}
+
+priv fn new_user() -> solace.web.User needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let id = solace.cuid()
+    let email = "$id@solace.test"
+    let _ = sql"INSERT INTO \"user\" (id, name, email, email_verified, created_at, updated_at) VALUES ($id, 'Test', $email, true, now(), now())".exec()?
+    solace.web.User { id, email, name: "Test" }
+}
+
+/// A stored feed, sealed unless the scheduler has to find it.
+priv fn new_feed(user: str, url: str, sealed: Option<str>, interval: i32) -> Feed needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let (id, calendar) = (solace.cuid(), solace.cuid())
+    let _ = sql"INSERT INTO calendar (id, name, color, kind, is_sync_only, user_id, updated_at) VALUES ($calendar, '', '#6366f1', 'subscribed', true, $user, now())".exec()?
+    sql"""
+        INSERT INTO calendar_subscription (id, name, url, encrypted_url, user_id, calendar_id, sync_interval_minutes, updated_at)
+        VALUES ($id, '', $url, $sealed, $user, $calendar, $interval, now()) RETURNING ${sql.frag(FEED)}
+        """.returning_one<Feed>()?
+}
+priv fn stored_feed(id: str) -> Feed needs { sql.Db } fails { sql.Error } { sql"SELECT ${sql.frag(FEED)} FROM calendar_subscription WHERE id = $id".query_one<Feed>()? }
+priv fn count(query: sql.Query) -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM ($query) AS found".scalar<i64>()? }
+priv fn events_of(feed: str) -> i64 needs { sql.Db } fails { sql.Error } { count(sql"SELECT 1 FROM calendar_event WHERE subscription_id = $feed")? }
+
+/// What a sync changed as `added/updated/deleted`, or its error message.
+priv fn outcome(feed: Feed) -> str needs { sql.Db, Process, solace.fetch.Outside, std.sys.Clock, std.sys.Random } {
+    try {
+        let r = sync_feed(feed, .Url("https://feeds.example.com/feed.ics"))?
+        r.message ?? "${r.events_added ?? -1}/${r.events_updated ?? -1}/${r.events_deleted ?? -1}"
+    } catch { e => e.message }
+}
+
+priv fn outcome_on(pool: sql.pg.Pool, feed: Feed) -> str needs { Process, solace.fetch.Outside, solace.System } {
+    provide { sql.pg.Pooled(pool) } { outcome(feed) }
+}
+priv fn sync_due_on(pool: sql.pg.Pool) -> bool needs { Process, solace.fetch.Outside, std.Log, solace.System } {
+    provide { sql.pg.Pooled(pool) } { sync_due() }
+    true
+}
+
+test "a new feed is fetched once, stored sealed and mirrored after the answer" {
+    provide { std.sys.Host, std.Log.Null, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let answers = Answers.new(calendar_of(STABLE))
+        defer answers.release()
+        provide { sql.pg.Pooled(pool), Running(queue), FakeServer(answers) } { provide { Live } {
+            let user = new_user()?
+            let id = solace.random_text(32, "0123456789abcdef")
+            let body = CreateSubscriptionRequest {
+                id: id.clone(), encrypted_name: "sealed-name", encryption_key_version: 2, url: "https://feeds.example.com/feed.ics?private=token",
+                encrypted_url: "sealed-url", color: .None,
+            }
+            let created = Subscriptions.create_subscription(user, body)?
+            assert created.id == id && created.name.is_empty() && created.url == "sealed:$id" && created.encrypted_url.value == .Some("sealed-url")
+            assert created.last_sync_status == "pending" && created.sync_interval_minutes == 15 && created.count is .None
+            assert created.calendar.encrypted_name.value == .Some("sealed-name") && created.calendar.encryption_key_version == 2
+            assert created.calendar.kind == "subscribed" && created.calendar.is_sync_only && created.calendar.color == "#6366f1"
+
+            let replayed = try { let _ = Subscriptions.create_subscription(user, body)?; false } catch { sql.Error.UniqueViolation => true, e => fail e }
+            assert replayed
+            assert count(sql"SELECT 1 FROM calendar WHERE user_id = ${user.id}")? == 1
+
+            queue.close()
+            queue.run(pool)
+            assert answers.asked() == ["https://feeds.example.com/feed.ics?private=token -", "https://feeds.example.com/feed.ics?private=token -"]
+            let listed = Subscriptions.list_subscriptions(user)?
+            assert listed.len() == 1 && listed[0].last_sync_status == "success" && listed[0].etag.value == .Some("good") && events_of(id)? == 1
+            assert (if listed[0].count is .Some(logs) { logs.sync_logs } else { 0 }) == 1
+            assert count(sql"SELECT 1 FROM calendar_subscription WHERE id = $id AND url LIKE '%token%'")? == 0
+        } }
+    }
+}
+
+test "a feed that does not answer creates nothing and says why" {
+    provide { std.sys.Host, std.Log.Null, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let answers = Answers.new("not a calendar")
+        defer answers.release()
+        provide { sql.pg.Pooled(pool), Running(queue), FakeServer(answers) } { provide { Live } {
+            let user = new_user()?
+            let cases: Vec<(str, str)> = [
+                ("https://private.test/feed.ics", "URLs pointing to internal or private networks are not allowed"),
+                ("https://feeds.example.com/missing.ics", "Calendar not found at the provided URL. Please check the URL and try again."),
+                ("https://feeds.example.com/feed.ics", "The calendar feed is invalid"),
+            ]
+            for (url, reason) in cases {
+                let body = CreateSubscriptionRequest {
+                    id: solace.random_text(32, "0123456789abcdef"), encrypted_name: "sealed", encryption_key_version: 1, url: url.clone(), encrypted_url: "sealed", color: .None,
+                }
+                let message = try { let _ = Subscriptions.create_subscription(user, body)?; "" } catch { solace.AppError { message, .. } => message, e => fail e }
+                assert message == "Unable to fetch or parse calendar from URL: $reason"
+            }
+            assert Subscriptions.list_subscriptions(user)?.is_empty() && count(sql"SELECT 1 FROM calendar WHERE user_id = ${user.id}")? == 0
+        } }
+    }
+}
+
+test "broken feeds keep the mirror and validators, a valid empty one clears it" {
+    provide { std.sys.Host, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let answers = Answers.new(calendar_of(STABLE))
+        defer answers.release()
+        provide { sql.pg.Pooled(pool), Running(queue), FakeServer(answers) } {
+            let feed = new_feed(new_user()?.id, "sealed:1", .Some("sealed"), 15)?
+            assert outcome(feed) == "1/0/0"
+            for broken in ["not a calendar", calendar_of("BEGIN:VEVENT\r\nUID:broken@example.com\r\nDTSTART:invalid\r\nEND:VEVENT\r\n")] {
+                answers.set(200, "broken", broken)
+                assert outcome(stored_feed(feed.id)?) == "The calendar feed is invalid"
+                let now = stored_feed(feed.id)?
+                assert events_of(feed.id)? == 1 && now.etag == .Some("good") && now.last_sync_status == "error" && now.last_error_message == .Some("The calendar feed is invalid")
+            }
+            answers.set(503, "down", "")
+            assert outcome(stored_feed(feed.id)?) == "HTTP 503: Service Unavailable"
+            answers.set(304, "good", "")
+            assert outcome(stored_feed(feed.id)?) == "Calendar not modified, no sync needed"
+            let now = stored_feed(feed.id)?
+            assert events_of(feed.id)? == 1 && now.last_sync_status == "success" && now.last_error_message is .None
+            let asked = answers.asked()
+            assert asked[0].ends_with(" -") && asked[asked.len() - 1].ends_with(" good")
+            answers.set(200, "empty", calendar_of(""))
+            assert outcome(stored_feed(feed.id)?) == "0/0/1"
+            assert events_of(feed.id)? == 0 && stored_feed(feed.id)?.etag == .Some("empty")
+            let logs = sql"SELECT string_agg(status || ':' || coalesce(http_status_code::text, '-'), ' ' ORDER BY started_at, id) FROM calendar_sync_log WHERE subscription_id = ${feed.id}".scalar<str>()?
+            assert logs == "success:200 error:- error:- error:- success:304 success:200"
+        }
+    }
+}
+
+test "details the provider removes are cleared once" {
+    provide { std.sys.Host, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let answers = Answers.new(calendar_of(std.text.replace(STABLE, "END:VEVENT", DETAILS)))
+        defer answers.release()
+        provide { sql.pg.Pooled(pool), Running(queue), FakeServer(answers) } {
+            let feed = new_feed(new_user()?.id, "sealed:1", .Some("sealed"), 15)?
+            assert outcome(feed) == "1/0/0"
+            assert count(sql"SELECT 1 FROM calendar_event WHERE subscription_id = ${feed.id} AND description = 'Synthetic description' AND location = 'Example meeting room'")? == 1
+            answers.set(200, "removed", calendar_of(STABLE))
+            assert outcome(feed) == "0/1/0"
+            assert count(sql"SELECT 1 FROM calendar_event WHERE subscription_id = ${feed.id} AND description IS NULL AND location IS NULL")? == 1
+            assert outcome(feed) == "0/0/0"
+        }
+    }
+}
+
+test "an unchanged series rewrites nothing and a dropped one takes its exceptions" {
+    provide { std.sys.Host, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let answers = Answers.new(calendar_of("$WEEKLY$DAILY"))
+        defer answers.release()
+        provide { sql.pg.Pooled(pool), Running(queue), FakeServer(answers) } {
+            let feed = new_feed(new_user()?.id, "sealed:1", .Some("sealed"), 15)?
+            assert outcome(feed) == "3/0/0"
+            let exceptions = sql"""
+                SELECT x.id || ' ' || e.external_id || ' ' || x.type || ' ' || (x.modified_event_id IS NOT NULL) AS line FROM recurrence_exception x
+                JOIN calendar_event e ON e.id = x.parent_event_id WHERE e.subscription_id = ${feed.id} ORDER BY e.external_id, x.type
+                """
+            let first = exceptions.query_as<Line>()?
+            assert first.len() == 3
+            assert first[0].line.ends_with(" daily@example.com deleted false") && first[1].line.ends_with(" weekly@example.com deleted false")
+            assert first[2].line.ends_with(" weekly@example.com modified true")
+            assert count(sql"SELECT 1 FROM calendar_event o JOIN calendar_event s ON s.id = o.parent_event_id WHERE o.subscription_id = ${feed.id} AND s.external_id = 'weekly@example.com'")? == 1
+            assert outcome(feed) == "0/0/0"
+            assert exceptions.query_as<Line>()? == first
+
+            answers.set(200, "daily", calendar_of(DAILY))
+            assert outcome(feed) == "0/0/2"
+            let kept = exceptions.query_as<Line>()?
+            assert kept.len() == 1 && kept[0] == first[0]
+            assert count(sql"SELECT 1 FROM recurrence_exception x WHERE NOT EXISTS (SELECT 1 FROM calendar_event e WHERE e.id = x.parent_event_id)")? == 0
+        }
+    }
+}
+@derive(Eq, sql.Row)
+struct Line { line: str }
+
+test "concurrent syncs never store one UID twice" {
+    provide { std.sys.Host, std.tasks.PoolTasks, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let burst: str = ""
+        for n in 0..40 { burst.push("BEGIN:VEVENT\r\nUID:burst-$n@example.com\r\nDTSTART:20261214T090000Z\r\nDTEND:20261214T100000Z\r\nSUMMARY:Burst $n\r\nEND:VEVENT\r\n") }
+        let answers = Answers.new(calendar_of(burst))
+        defer answers.release()
+        let feed = provide { sql.pg.Pooled(pool) } { new_feed(new_user()?.id, "sealed:1", .Some("sealed"), 15)? }
+        let outcomes = provide { Running(queue), FakeServer(answers) } {
+            std.tasks.for_n_bounded<str>(4, 4, |_| outcome_on(pool, feed))
+        }
+        outcomes.sort()
+        assert outcomes == ["0/0/0", "0/0/0", "0/0/0", "40/0/0"]
+        provide { sql.pg.Pooled(pool) } {
+            assert sql"SELECT count(DISTINCT external_id) FROM calendar_event WHERE subscription_id = ${feed.id}".scalar<i64>()? == 40 && events_of(feed.id)? == 40
+        }
+    }
+}
+
+test "oversized guest lists keep the organizer and 200 people on every sync" {
+    provide { std.sys.Host, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let guests: str = "ORGANIZER;CN=Host:mailto:host@example.com\r\n"
+        for n in 0..250 { guests.push("ATTENDEE;CN=Guest $n:mailto:guest-$n@example.com\r\n") }
+        let answers = Answers.new(calendar_of(std.text.replace(STABLE, "END:VEVENT", "${guests}END:VEVENT")))
+        defer answers.release()
+        provide { sql.pg.Pooled(pool), Running(queue), FakeServer(answers) } {
+            let feed = new_feed(new_user()?.id, "sealed:1", .Some("sealed"), 15)?
+            let people = sql"SELECT 1 FROM event_participant p JOIN calendar_event e ON e.id = p.event_id WHERE e.subscription_id = ${feed.id}"
+            for expected in ["1/0/0", "0/0/0"] {
+                assert outcome(feed) == expected
+                assert count(people)? == 200 && count(sql"$people AND p.role = 'organizer' AND p.email = 'host@example.com' AND p.status = 'accepted'")? == 1
+            }
+        }
+    }
+}
+
+test "the scheduler syncs due feeds once, skips recent, paused and sealed ones and keeps fifty logs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let answers = Answers.new(calendar_of(STABLE))
+        defer answers.release()
+        provide { sql.pg.Pooled(pool) } {
+            let user = new_user()?.id
+            let base = "https://feeds.example.com/$user"
+            let never = new_feed(user, "$base/never", .None, 15)?
+            let stale = new_feed(user, "$base/stale", .None, 15)?
+            let missing = new_feed(user, "$base/missing", .None, 15)?
+            let recent = new_feed(user, "$base/recent", .None, 60)?
+            let paused = new_feed(user, "$base/paused", .None, 15)?
+            let sealed = new_feed(user, "sealed:$user", .Some("sealed"), 15)?
+            let _ = sql"UPDATE calendar_subscription SET last_sync_at = now() - interval '20 minutes' WHERE id IN (${stale.id}, ${recent.id})".exec()?
+            let _ = sql"UPDATE calendar_subscription SET is_active = false WHERE id = ${paused.id}".exec()?
+            let _ = sql"""
+                INSERT INTO calendar_sync_log (id, subscription_id, status, started_at)
+                SELECT $user || '-' || g, ${recent.id}, 'success', now() - make_interval(mins => g) FROM generate_series(1, 55) AS g
+                """.exec()?
+            assert claim(paused)? is .None
+            provide { Running(queue), FakeServer(answers) } {
+                std.tasks.for_n_bounded<bool>(2, 2, |_| sync_due_on(pool))
+            }
+            let logs = sql"""
+                SELECT s.url || ' ' || count(l.id) || ' ' || coalesce(min(l.error_message), '') AS line FROM calendar_subscription s
+                LEFT JOIN calendar_sync_log l ON l.subscription_id = s.id WHERE s.user_id = $user GROUP BY s.id, s.url ORDER BY s.url
+                """.query_as<Line>()?
+            assert [l.line.clone() for l in logs] == [
+                "$base/missing 1 HTTP 404: Not Found", "$base/never 1 ", "$base/paused 0 ", "$base/recent 50 ", "$base/stale 1 ", "sealed:$user 0 ",
+            ]
+            assert count(sql"SELECT 1 FROM calendar_sync_log WHERE subscription_id = ${recent.id} AND started_at < now() - interval '51 minutes'")? == 0
+            assert sealed.last_sync_at is .None && missing.last_sync_at is .None && never.last_sync_at is .None
+        }
+    }
+}
+
+test "catalog holiday feeds match after normalizing" {
+    for url in [
+        "https://www.thunderbird.net/media/caldata/autogen/DutchHolidays.ics", " https://WWW.thunderbird.net:443/media/caldata/autogen/USHolidays.ics/?x=1#y ",
+    ] { assert is_holiday_feed(url) }
+    for url in [
+        "webcal://www.thunderbird.net/media/caldata/autogen/DutchHolidays.ics", "https://www.thunderbird.net.example/media/caldata/autogen/DutchHolidays.ics",
+        "https://user@www.thunderbird.net/media/caldata/autogen/DutchHolidays.ics", "https://www.thunderbird.net/media/caldata/autogen/Unknown.ics", "not a url",
+    ] { assert !is_holiday_feed(url) }
+}
+
+test "feed text is UTF-8 without a byte-order mark" {
+    assert feed_text([0xef, 0xbb, 0xbf, 'a', 0xff, 'b']) == "a\u{fffd}b"
+    assert feed_text([]) == ""
+}
+
+/// `external id|zone|start|end|all day|rule` of every mirrored event.
+priv fn stored_rows(feed: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"""
+        SELECT concat_ws('|', external_id, timezone, to_char(start, 'YYYY-MM-DD"T"HH24:MI:SS.MS'), to_char("end", 'YYYY-MM-DD"T"HH24:MI:SS.MS'), all_day, coalesce(recurrence, '-')) AS line
+        FROM calendar_event WHERE subscription_id = $feed ORDER BY external_id
+        """.query_as<Line>()?
+    [r.line.clone() for r in rows]
+}
+
+priv fn zone(id: str, tzid: str) -> str { "BEGIN:VEVENT\r\nUID:$id\r\nDTSTART;TZID=$tzid:20260715T090000\r\nDTEND;TZID=$tzid:20260715T100000\r\nSUMMARY:Zone\r\nEND:VEVENT\r\n" }
+priv fn ruled(id: str, rule: str) -> str { "BEGIN:VEVENT\r\nUID:$id\r\nSUMMARY:Ruled\r\nDTSTART:20990302T090000Z\r\nDTEND:20990302T100000Z\r\nRRULE:$rule\r\n€X-A:1\r\nEND:VEVENT\r\n" }
+
+test "zones, all-day ends and rules are stored as events accept them" {
+    provide { std.sys.Host, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let answers = Answers.new("")
+        defer answers.release()
+        provide { sql.pg.Pooled(pool), Running(queue), FakeServer(answers) } {
+            let user = new_user()?.id
+            let _ = solace.settings.ensured(user)?
+            let _ = sql"UPDATE user_settings SET timezone = 'Europe/Amsterdam' WHERE user_id = $user".exec()?
+            let local = new_feed(user, "sealed:1", .Some("sealed"), 15)?
+            answers.set(200, "a", calendar_of(std.text.join([
+                zone("a-windows", "Romance Standard Time"), zone("b-label", "\"(UTC+05:45) Somewhere new\""), zone("c-unknown", "Mars/Olympus_Mons"),
+                "BEGIN:VEVENT\r\nUID:d-floating\r\nSUMMARY:Floating\r\nDTSTART:20260715T090000\r\nDTEND:20260715T100000\r\nEND:VEVENT\r\n",
+                "BEGIN:VEVENT\r\nUID:e-day\r\nSUMMARY:Day\r\nDTSTART;VALUE=DATE:20990302\r\nDTEND;VALUE=DATE:20990303\r\nEND:VEVENT\r\n",
+            ], "")))
+            assert outcome(local) == "5/0/0"
+            assert stored_rows(local.id)? == [
+                "a-windows|Europe/Paris|2026-07-15T07:00:00.000|2026-07-15T08:00:00.000|f|-",
+                "b-label|Europe/Amsterdam|2026-07-15T03:15:00.000|2026-07-15T04:15:00.000|f|-",
+                "c-unknown|Europe/Amsterdam|2026-07-15T07:00:00.000|2026-07-15T08:00:00.000|f|-",
+                "d-floating|Europe/Amsterdam|2026-07-15T07:00:00.000|2026-07-15T08:00:00.000|f|-",
+                "e-day|Europe/Amsterdam|2099-03-01T23:00:00.000|2099-03-02T22:59:59.999|t|-",
+            ]
+
+            let utc = new_feed(new_user()?.id, "sealed:1", .Some("sealed"), 15)?
+            answers.set(200, "broken", calendar_of(ruled("a-broken", "FREQ=FORTNIGHTLY")))
+            assert outcome(utc) == "The calendar feed is invalid"
+            answers.set(200, "b", calendar_of(std.text.join([
+                ruled("b-yearly", "FREQ=YEARLY;BYMONTH=11;BYDAY=4TH"),
+                ruled("c-both-ends", "FREQ=DAILY;COUNT=3;UNTIL=20990310T090000Z"), ruled("d-sparse", "FREQ=DAILY;INTERVAL=1000"),
+            ], "")))
+            assert outcome(utc) == "3/0/0"
+            let at = "Etc/UTC|2099-03-02T09:00:00.000|2099-03-02T10:00:00.000|f|"
+            assert stored_rows(utc.id)? == [
+                "b-yearly|$at${r#"{"frequency":"yearly","interval":1,"byMonth":[11],"timezone":"Etc/UTC"}"#}",
+                "c-both-ends|$at${r#"{"frequency":"daily","interval":1,"until":"2099-03-10T09:00:00.000Z","timezone":"Etc/UTC"}"#}",
+                "d-sparse|${at}-",
+            ]
+        }
+    }
+}
+
+test "a feed deleted while it syncs leaves nothing behind, and neither waits for the other forever" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, solace.ics.SystemZones } {
+        let pool = open()?
+        defer pool.close()
+        let queue = FirstSyncs.open()
+        defer queue.release()
+        let answers = Answers.new(calendar_of(STABLE))
+        defer answers.release()
+        provide { sql.pg.Pooled(pool), Running(queue), FakeServer(answers) } {
+            for round in 0..10 {
+                let user = new_user()?
+                let feed = new_feed(user.id, "sealed:x", .Some("sealed-url"), 15)?
+                answers.set(200, "good", calendar_of(STABLE))
+                assert outcome(feed) == "1/0/0"
+                // The next answer changes the first event and adds two, so the sync holds one row and needs the calendar for the others.
+                answers.set(200, "next", calendar_of("${std.text.replace(STABLE, "END:VEVENT", DETAILS)}$WEEKLY"))
+                let keeps = round % 2 == 0
+                let replies = std.tasks.for_n_bounded<str>(3, 3, |i| if i == 1 { delete_on(pool, user, feed.id, keeps) } else { outcome_on(pool, feed) })
+                assert replies[1] == "deleted"
+                for i in [0u64, 2u64] { assert replies[i] == NOT_FOUND || replies[i] == "3/1/0" || replies[i] == "0/0/0" || replies[i] == "2/1/0" }
+                assert count(sql"SELECT 1 FROM calendar_subscription WHERE id = ${feed.id}")? == 0 && events_of(feed.id)? == 0
+                assert count(sql"SELECT 1 FROM calendar WHERE id = ${feed.calendar_id}")? == (if keeps { 1 } else { 0 })
+            }
+        }
+    }
+}
+priv fn delete_on(pool: sql.pg.Pool, user: solace.web.User, id: str, keeps: bool) -> str needs { Process, solace.fetch.Outside, solace.System } {
+    provide { sql.pg.Pooled(pool) } { provide { Live } {
+        try {
+            let _ = Subscriptions.delete_subscription(user, solace.schemas.IdPath { id: id.clone() }, DeleteSubscriptionQuery { delete_events: .Some(contract.Nullable.of(.Some(!keeps))) })?
+            "deleted"
+        } catch { solace.AppError { message, .. } => message, e => solace.AppError.of_sql(e).message }
+    } }
+}

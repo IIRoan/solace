@@ -1,0 +1,141 @@
+/// node-ical 0.26's parser: content lines into the object tree the event mapping reads, with its merging and date handling, minus the quirks Solace fixes.
+namespace solace.ics
+
+/// Set on a component whose RRULE could not be read, so only that event fails instead of the whole feed.
+const RRULE_ERROR: str = "\0rrule-error"
+
+/// Real files open at most four components at once and each concatenated VCALENDAR adds one; far deeper trees would exhaust the stack.
+const MAX_DEPTH: u64 = 64
+/// Years of a busy calendar with alarms is tens of thousands of components; this bounds a 15 MiB feed of empty ones.
+const MAX_COMPONENTS: u64 = 100_000
+
+struct Reader {
+    key: std.crypto.SipKey,
+    /// The parents of `curr`.
+    stack: Vec<Obj> = [],
+    curr: Obj,
+    components: u64 = 0,
+    next_id: u64 = 0,
+    zones: Vec<FileZone>,
+    /// Where floating times are read when the calendar names no zone: the user's.
+    floating: Option<str> = .None,
+}
+
+/// `parseICS`: the root object, or the error that aborts the whole feed.
+fn read_file(content: str, user_timezone: str, key: std.crypto.SipKey) -> Obj needs { Zones } fails { Unreadable } {
+    read_calendar(content, .Some(user_timezone.clone()), read_file_zones(content, key), key)?
+}
+
+fn read_calendar(content: str, user_timezone: Option<str>, move zones: Vec<FileZone>, key: std.crypto.SipKey) -> Obj needs { Zones } fails { Unreadable } {
+    let r = Reader { key, curr: Obj.new(key), zones }
+    if normalize_timezone(user_timezone ?? "") is .Some(zone) { if find_zone(zone) is .Some(_) { r.floating = .Some(zone) } }
+    let at: u64 = 0
+    while next_content_line(content, mut at) is .Some(line) {
+        if std.text.contains(line, "TZID=") && !std.text.contains(line, "\"(") { line = line.replace("\"", "") }
+        if read_line(line) is .Some(property) { r.read_property(property, line)? }
+    }
+    r.curr.remove("type")
+    r.curr.remove("params")
+    std.mem.replace(mut r.curr, Obj.new(key))
+}
+
+fn Reader.read_property(mut r: Reader, property: ContentLine, line: str) needs { Zones } fails { Unreadable } {
+    let value = property.value
+    match property.name {
+        "BEGIN" => r.begin(value)?,
+        "END" => r.end(value)?,
+        "SUMMARY" => r.curr.add_property("summary", property, r.key),
+        "DESCRIPTION" => r.curr.add_property("description", property, r.key),
+        "URL" => r.curr.add_property("url", property, r.key),
+        "UID" => r.curr.add_property("uid", property, r.key),
+        "LOCATION" => r.curr.add_property("location", property, r.key),
+        "CLASS" => r.curr.add_property("class", property, r.key),
+        "TRANSP" => r.curr.add_property("transparency", property, r.key),
+        "PERCENT-COMPLETE" => r.curr.add_property("completion", property, r.key),
+        // A repeated DTSTART, DTEND or DUE is ignored; node-ical failed the whole feed on it.
+        "DTSTART" => if !r.curr.has("start") {
+            r.add_date("start", property)
+            r.curr.add("datetype", .Text(if is_date_only(property.value, property.params) { "date" } else { "date-time" }))
+        },
+        "DTEND" => if !r.curr.has("end") { r.add_date("end", property) },
+        "DUE" => if !r.curr.has("due") { r.add_date("due", property) },
+        "COMPLETED" => r.add_date("completed", property),
+        "DTSTAMP" => r.add_date("dtstamp", property),
+        "CREATED" => r.add_date("created", property),
+        "LAST-MODIFIED" => r.add_date("lastmodified", property),
+        "RECURRENCE-ID" => r.add_date("recurrenceid", property),
+        "EXDATE" => r.add_excluded_dates(property),
+        // Stored by node-ical but never read by the event mapping, and they cannot fail.
+        "GEO" | "CATEGORIES" | "FREEBUSY" => {},
+        "SEQUENCE" => r.curr.set("sequence", read_value(value)),
+        "RRULE" => r.curr.set("rrule", .Text(line.clone())),
+        name => {
+            let key: str = if is_extension(name) && !r.stack.is_empty() { name[2..name.len()].clone() } else { std.text.lower(name) }
+            r.curr.add_property(key, property, r.key)
+        },
+    }
+}
+
+/// Whether the name holds `X-` and more; node-ical then drops its first two characters.
+priv fn is_extension(name: str) -> bool { (std.text.find(name, "X-") ?? name.len()) + 2 < name.len() }
+
+/// Stores a text property, with its parameters when it has any that matter.
+fn Obj.add_property(mut o: Obj, name: str, property: ContentLine, key: std.crypto.SipKey) {
+    let params = property.params
+    let plain = params.is_empty() || (params.len() == 1 && (params[0] == "CHARSET=utf-8" || params[0] == "VALUE=TEXT"))
+    let text = unescape(property.value)
+    o.add(name, if plain { .Text(text) } else { .Param { params: read_params(params, key), text } })
+}
+
+fn Reader.begin(mut r: Reader, kind: str) fails { Unreadable } {
+    // The stack bounds the tree's depth, even when END:VCALENDAR leaves its parent on it.
+    if r.stack.len() >= MAX_DEPTH { fail Unreadable { reason: "components nest more than $MAX_DEPTH deep" } }
+    r.components += 1
+    if r.components > MAX_COMPONENTS { fail Unreadable { reason: "more than $MAX_COMPONENTS components" } }
+    let component = Obj.new(r.key)
+    component.set("type", .Text(kind.clone()))
+    r.stack.push(std.mem.replace(mut r.curr, component))
+}
+
+/// The END handler: RRULE conversion, then filing the component into its parent.
+fn Reader.end(mut r: Reader, kind: str) needs { Zones } fails { Unreadable } {
+    if (kind == "VEVENT" || kind == "VTODO" || kind == "VJOURNAL") && r.curr.is_truthy("rrule") {
+        try { r.curr.convert_rule()? } catch { Unreadable { reason } => r.curr.set(RRULE_ERROR, .Text(reason)) }
+    }
+    if kind == "VCALENDAR" {
+        r.curr.group_calendar_texts(r.key)
+        return
+    }
+    if !r.curr.is_truthy("end") { r.curr.set("end", .Date(default_end(r.curr))) }
+    let filed = r.curr.is_truthy("uid")
+    let .Some(parent) = r.stack.try_pop() else {
+        let access = if filed { "par[curr.uid]" } else if kind == "VALARM" { "par.type" } else { "par[id] = curr" }
+        fail Unreadable { reason: "undefined is not an object (evaluating '$access')" }
+    }
+    let done = std.mem.replace(mut r.curr, parent)
+    if !filed && kind == "VALARM" && (r.curr.is_kind("VEVENT") || r.curr.is_kind("VTODO")) { return }
+    if filed {
+        let uid = if done.get("uid") is .Some(val) { val.js_string() } else { "" }
+        return r.curr.file_by_uid(uid, done, r.key)?
+    }
+    done.inherit_method(r.curr)
+    r.next_id += 1
+    r.curr.set("\0component-${r.next_id}", .Object(done))
+}
+
+/// A finished VCALENDAR keeps its own text properties in one `vcalendar` object.
+priv fn Obj.group_calendar_texts(mut o: Obj, key: std.crypto.SipKey) {
+    let own = Obj.new(key)
+    let order = o.order()
+    let names = o.map.keys_view()
+    let slots = o.map.values_view()
+    for at in order { if slots[at] is .Text(text) { own.set(names[at], .Text(text.clone())) } }
+    if own.map.is_empty() { return }
+    let kept = o.map.values_view_mut()
+    for at in order { if kept[at] is .Text(_) { kept[at] = .Undefined } }
+    o.set("vcalendar", .Object(own))
+}
+
+fn Obj.inherit_method(mut o: Obj, parent: Obj) {
+    if parent.is_truthy("method") { if parent.get("method") is .Some(method) { o.set("method", method.to_owned()) } }
+}

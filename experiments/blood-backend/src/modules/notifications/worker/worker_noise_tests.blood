@@ -1,0 +1,12 @@
+/// Ids of any script in Apple's narrow header fields.
+namespace solace.notifications.worker
+
+test "a collapse id fits Apple's limit without cutting a character" {
+    let own: Vec<str> = ["cmabcdefghijklmnopqrstuvwxyz", "日本語日本語日本語", "😀😀😀😀😀", "_2026-06-01T09:00:00.000Z"]
+    verify.property(seed: 71, trials: 4000) { mut t =>
+        let text = solace.noise(mut t, own)
+        let id = collapse_id("mail:", text)
+        let known = Payload.parse("{\"eventId\":${solace.jmap.text(text).encode()}}")
+        id.starts_with("mail:") && id.len() <= MAX_COLLAPSE_BYTES && "mail:${solace.trim(text)}".starts_with(id) && (known is .Some(_)) == (solace.trim(text).len() <= MAX_OPAQUE_ID)
+    }
+}

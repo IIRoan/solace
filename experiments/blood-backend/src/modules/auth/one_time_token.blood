@@ -1,0 +1,48 @@
+/// Better Auth's one-time-token plugin: hands a session to the native apps once, within three minutes.
+namespace solace.auth
+
+const LIFETIME_SECONDS: i64 = 180
+
+@derive(contract.Dto)
+pub struct OneTimeToken { pub token: str }
+
+@derive(solace.web.Api)
+pub service OneTimeTokens {
+    @solace.web.get(path: "/api/auth/one-time-token/generate", hidden: true)
+    fn generate_token(mut cx: solace.web.Context) -> OneTimeToken fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/auth/one-time-token/verify", hidden: true)
+    fn verify_token(mut cx: solace.web.Context) -> SessionWithUser fails { solace.AppError, sql.Error }
+}
+
+/// Only the SHA-256 of the token is stored, so a leaked verification row cannot be replayed.
+priv fn token_identifier(token: str) -> str {
+    let digest = std.crypto.sha256(token)
+    "one-time-token:${std.enc.base64_str(digest, .UrlNoPad)}"
+}
+
+pub layer OneTimeTokensLive: OneTimeTokens needs { sql.Db, CookieJar, std.sys.Clock, std.sys.Random } {
+    fn generate_token(mut cx: solace.web.Context) -> OneTimeToken fails { solace.AppError, sql.Error } {
+        let active = require_session(mut cx)?
+        // The receiver can then take this session's step-up through `complete-step-up`, as native passkey setup needs.
+        if step_up_verified(cx, active) {
+            let marker = bridge_step_up(active.session.id)
+            let _ = consume_verification(marker)?
+            create_verification(marker, active.user.id, LIFETIME_SECONDS)?
+        }
+        let token = solace.random_text(32, solace.URL_SAFE)
+        create_verification(token_identifier(token), active.session.token, LIFETIME_SECONDS)?
+        OneTimeToken { token }
+    }
+
+    fn verify_token(mut cx: solace.web.Context) -> SessionWithUser fails { solace.AppError, sql.Error } {
+        let body = read<TokenBody>(cx)?
+        let token = consume_verification(token_identifier(body.token))? ?? { fail refused(400, "", "Invalid token") }
+        let session = session_by_token(token)? ?? { fail refused(400, "", "Session not found") }
+        let user = user_by_id(session.user_id)? ?? { fail refused(400, "", "Session not found") }
+        let active = ActiveSession { session, user }
+        // Better Auth sets the cookie before it checks the expiry, and the error reply keeps it.
+        adopt_session(mut cx, active)
+        if active.session.expires_at.is_before(solace.now()) { fail refused(400, "", "Session expired") }
+        SessionWithUser { session: session_dto(active.session), user: user_dto(active.user) }
+    }
+}

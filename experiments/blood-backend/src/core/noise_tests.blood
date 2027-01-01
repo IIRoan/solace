@@ -1,0 +1,69 @@
+/// Random text for everything that reads what others wrote: a slice inside a character ends the whole process, so nothing may trap.
+namespace solace
+
+/// Pieces every reader has to survive: characters of one to four bytes, marks, controls and joints of other formats.
+const ANYTHING: Vec<str> = [
+    "é", "日本", "😀", "\u{feff}", "\u{0}", "\u{a0}", "\u{2028}", "ß", "İ", "\u{301}", " ", "  ", "\t", "\r\n", "\"", "'", "\\", "/", "//", ":", ";", ",", ".", "=", "&", "?", "#", "%", "%2", "%C3", "%00",
+    "@", "<", ">", "<>", "[", "]", "{", "}", "(", ")", "+", "-", "_", "0", "00", "9", "-1", "99999999999999999999", "a", "Z", "null", "true",
+]
+
+/// Up to twelve pieces in a row, half of them from `own`.
+pub fn noise(mut t: std.Tape, own: Vec<str>) -> str {
+    let out: str = ""
+    for _ in 0..t.uint_span(0, 12) { out.push(if t.pick(2) == 0 { own[t.pick(own.len())].clone() } else { ANYTHING[t.pick(ANYTHING.len())].clone() }) }
+    out
+}
+
+test "dates, zones and offsets are read or refused, and what is read survives writing" {
+    provide { std.sys.SystemFs, solace.ics.SystemZones } {
+        let own: Vec<str> = ["2026", "2026-06-01", "T09:00:00", ".123", "Z", "+02:00", "Mon, 01 Jun 2026", " GMT", "BC", "24:00", "Europe/Amsterdam", "UTC", "+", "12", "-0001"]
+        verify.property(seed: 11, trials: 6000) { mut t =>
+            let text = noise(mut t, own)
+            let minutes = offset_minutes(text) ?? 0
+            let known = solace.zones.is_valid(text) || solace.zones.load(text) is .None
+            let zone = solace.zones.resolve(.Some(text.clone()))
+            let back = if Instant.parse(text) is .Some(at) { Instant.parse(at.iso()) == .Some(at) } else { true }
+            back && known && !solace.is_blank(zone) && minutes > -1440 && minutes < 1440
+        }
+    }
+}
+
+test "no address, bearer or link survives redaction, whatever stands around it" {
+    let own: Vec<str> = ["ada@solace.test ", "Bearer abc.def ", "https://solace.test/a?b=c ", "ada%40solace.test ", "@solace.test"]
+    verify.property(seed: 12, trials: 6000) { mut t =>
+        let text = noise(mut t, own)
+        let shown = redact_pii(text)
+        let target = sanitize_url(text)
+        let _ = log_ref(text)
+        !shown.contains("ada@solace.test") && !shown.contains("ada%40solace.test") && !shown.contains("abc.def") && !shown.contains("solace.test/a")
+            && !target.contains("ada@solace.test") && redact_pii(shown) == shown
+    }
+}
+
+test "addresses come out trimmed, in lower case and the same the second time" {
+    let own: Vec<str> = ["Ada", "ada@solace.test", "Ada <", "root", "solace.onl", ".onl", "mailto:", "(comment)", "MAILTO:"]
+    verify.property(seed: 13, trials: 6000) { mut t =>
+        let text = noise(mut t, own)
+        let address = solace.addresses.parse_recipient(text)
+        let _ = solace.addresses.is_reserved(text, .Some("solace.test"))
+        let sender = sender_address(text) ?? "none@"
+        let local = solace.addresses.is_local_part(text)
+        let own_address = solace.events.normalize_email(text)
+        solace.trim(address) == address && std.text.lower(address) == address && sender.contains("@") && (!local || std.text.is_ascii(text))
+            && solace.addresses.is_simple_email(text) <= !text.contains(" ") && std.text.lower(own_address) == own_address
+    }
+}
+
+test "JSON, pointers, ids, rules and colours never trap" {
+    let own: Vec<str> = ["{\"a\":", "[1,", "\"é", "/a", "/0", "~1", "~0", "1e999", "\\u00e", "\\ud83d", "FREQ=DAILY", "{\"frequency\":\"daily\",\"interval\":1}", "#ff", "#ff00ff", "red", "v1.", "_2026-06-01T09:00:00.000Z"]
+    let value = strict_json("{\"a\":[{\"é\":1},null,\"x\"],\"\":2}") ?? .Null
+    verify.property(seed: 14, trials: 6000) { mut t =>
+        let text = noise(mut t, own)
+        let encoded = if strict_json(text) is .Some(read) { strict_json(read.encode()) is .Some(_) } else { true }
+        let _ = text_at(value, text)
+        let _ = pointer(value, "/$text")
+        let _ = solace.recurrence.is_valid(text)
+        let _ = solace.schemas.is_color(text)
+        encoded && text.starts_with(solace.events.series_id(text)) && std.text.join(split(text, ';'), ";") == text && (!solace.schemas.is_client_id(text) || text.len() == 32)
+    }
+}

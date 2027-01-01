@@ -1,0 +1,63 @@
+namespace solace.push
+
+test "a preview credential is its claims and their purpose-bound signature" {
+    let token = Claims { session: "s", device: "d", expires: 5, stepped_up: false }.sign("secret")
+    let parts = solace.split(token, '.')
+    assert parts.len() == 3 && parts[0] == "np1"
+    let claims = std.text.from_utf8_lossy(std.enc.base64_decode_vec(parts[1], .UrlNoPad)?)
+    assert claims == "{\"session\":\"s\",\"device\":\"d\",\"expires\":5,\"stepped_up\":false}"
+    let tag = std.crypto.hmac_sha256("secret", "solace:mail-notification-preview:v1:${parts[1]}")
+    assert parts[2] == std.enc.base64_str(tag, .UrlNoPad)
+    assert parts[2] != std.enc.base64_str(std.crypto.hmac_sha256("secret", parts[1]), .UrlNoPad)
+}
+
+test "a credential is accepted only whole, genuine and in time" {
+    let claims = Claims { session: "s", device: "d", expires: 100, stepped_up: true }
+    let token = claims.sign("secret")
+    let header = "Bearer $token"
+    let .Some(read) = Claims.verified(header, "secret", 99) else { assert false; return }
+    assert read.session == "s" && read.device == "d" && read.expires == 100 && read.stepped_up
+    assert Claims.verified(header, "secret", 100) is .None && Claims.verified(header, "other", 99) is .None
+    assert Claims.verified("${header}A", "secret", 99) is .None && Claims.verified("$header.x", "secret", 99) is .None
+    assert Claims.verified(token, "secret", 99) is .None && Claims.verified("bearer $token", "secret", 99) is .None && Claims.verified("", "secret", 99) is .None
+    let forged = claims.clone()
+    forged.device = "e"
+    let parts = solace.split(token, '.')
+    let other = solace.split(forged.sign("other"), '.')
+    assert Claims.verified("Bearer np1.${other[1]}.${parts[2]}", "secret", 99) is .None
+    assert Claims.verified("Bearer np1.${parts[1]}", "secret", 99) is .None && Claims.verified("Bearer np1.${parts[1]}.", "secret", 99) is .None
+}
+
+priv fn signed(claims: str) -> bool {
+    let payload = std.enc.base64_str(claims, .UrlNoPad)
+    Claims.verified("Bearer np1.$payload.${std.enc.base64_str(signature(payload, "secret"), .UrlNoPad)}", "secret", 0) is .Some(_)
+}
+
+test "signed claims must have exactly the known shape" {
+    assert signed("{\"session\":\"s\",\"device\":\"d\",\"expires\":5,\"stepped_up\":false}")
+    assert !signed("{\"session\":\"s\",\"device\":\"d\",\"expires\":5}") && !signed("[]") && !signed("")
+    assert !signed("{\"session\":\"s\",\"device\":\"d\",\"expires\":5,\"stepped_up\":false,\"admin\":true}")
+    assert !signed("{\"session\":\"s\",\"device\":1,\"expires\":5,\"stepped_up\":false}") && !signed("{\"session\":\"s\",\"device\":\"d\",\"expires\":\"5\",\"stepped_up\":false}")
+}
+
+priv fn mail_answer(account: str, id: str, name: str, call: str) -> std.json.Value fails { std.json.Bad } {
+    std.json.Value.parse("{\"methodResponses\":[[\"Email/get\",{\"accountId\":\"$account\",\"list\":[{\"id\":\"$id\",\"from\":[{\"name\":\"$name\",\"email\":\"a@example.com\"}],\"subject\":\"Subject\"}]},\"$call\"]]}")?
+}
+
+priv fn status_of(answer: std.json.Value) -> i64 { try { preview_fields(answer, "account", "message")?; 200 } catch { solace.AppError { status, .. } => status.to_i64() } }
+
+test "a preview never uses another account, message or method response" {
+    let shown = preview_fields(mail_answer("account", "message", "Sender", PREVIEW_CALL)?, "account", "message")?
+    assert contract.encode(shown) == "{\"sender\":\"Sender\",\"subject\":\"Subject\",\"preview\":null}"
+    let nameless = preview_fields(mail_answer("account", "message", "", PREVIEW_CALL)?, "account", "message")?
+    assert contract.encode(nameless).contains("\"sender\":\"a@example.com\"")
+    assert status_of(mail_answer("other", "message", "", PREVIEW_CALL)?) == 502 && status_of(mail_answer("account", "other", "", PREVIEW_CALL)?) == 502
+    assert status_of(mail_answer("account", "message", "", "other")?) == 502 && status_of(std.json.Value.parse("{}")?) == 502
+    assert status_of(std.json.Value.parse("{\"methodResponses\":[[\"Email/get\",{\"accountId\":\"account\",\"list\":[]},\"$PREVIEW_CALL\"]]}")?) == 404
+}
+
+test "display text is one bounded line without control characters" {
+    let value = std.json.Value.parse("{\"a\":\"  Hello\\n\\r\\tworld\\u0000! \",\"b\":false,\"c\":\"\\u0007 \"}")?
+    assert display_text(value, "/a", 256) == .Some("Hello world!") && display_text(value, "/a", 6) == .Some("Hello")
+    assert display_text(value, "/b", 256) is .None && display_text(value, "/c", 256) is .None && display_text(value, "/d", 256) is .None
+}

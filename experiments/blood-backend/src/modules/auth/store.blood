@@ -1,0 +1,81 @@
+/// Better Auth's tables: users, credential accounts, sessions and verifications.
+namespace solace.auth
+
+const USER_COLUMNS: str = "id, name, email, email_verified, image, created_at, updated_at"
+const SESSION_COLUMNS: str = "id, token, user_id, expires_at, created_at, updated_at"
+
+pub fn user_by_email(email: str) -> Option<Account> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(USER_COLUMNS)} FROM \"user\" WHERE email = $email".query_opt<Account>()?
+}
+pub fn user_by_id(id: str) -> Option<Account> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(USER_COLUMNS)} FROM \"user\" WHERE id = $id".query_opt<Account>()?
+}
+
+/// The stored password hash; the outer option is the credential account.
+@derive(sql.Row)
+pub struct Credential { pub id: str, pub password: Option<str> }
+pub fn credential(user_id: str) -> Option<Credential> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, password FROM account WHERE user_id = $user_id AND provider_id = 'credential' AND account_id = $user_id".query_opt<Credential>()?
+}
+pub fn stored_password(user_id: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    match move credential(user_id)? { .Some(c) => c.password, .None => .None }
+}
+
+/// The user and the credential account that holds the password hash, both or neither.
+priv fn create_user(email: str, name: str, hash: str) -> Account needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let id = solace.generate_id()
+    let at = solace.now()
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let user = sql"""
+                INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at) VALUES ($id, $name, $email, false, $at, $at)
+                RETURNING ${sql.frag(USER_COLUMNS)}
+                """.returning_one<Account>()?
+            let _ = sql"""
+                INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at)
+                VALUES (${solace.generate_id()}, $id, 'credential', $id, $hash, $at, $at)
+                """.exec()?
+            user
+        }
+    })?
+}
+
+/// Never stores the client's IP or user agent. A session that is not remembered lasts a day.
+pub fn create_session(user_id: str, forgetful: bool) -> Session needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let at = solace.now()
+    let expires = at.plus_seconds(if forgetful { DAY_SECONDS } else { SESSION_SECONDS })
+    sql"""
+        INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at)
+        VALUES (${solace.generate_id()}, ${solace.generate_id()}, $user_id, $expires, $at, $at) RETURNING ${sql.frag(SESSION_COLUMNS)}
+        """.returning_one<Session>()?
+}
+
+pub fn session_by_token(token: str) -> Option<Session> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT ${sql.frag(SESSION_COLUMNS)} FROM session WHERE token = $token".query_opt<Session>()?
+}
+
+/// A short-lived secret or challenge. The derive writes the INSERT and the column list.
+@derive(sql.Table)
+@sql.Table(name: "verification")
+struct Verification {
+    id: str, identifier: str, value: str, expires_at: solace.Instant,
+    created_at: Option<solace.Instant>, updated_at: Option<solace.Instant>,
+}
+
+pub fn create_verification(identifier: str, value: str, seconds: i64) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let at = solace.now()
+    let _ = Verification.insert(Verification {
+        id: solace.generate_id(), identifier: identifier.clone(), value: value.clone(), expires_at: at.plus_seconds(seconds), created_at: .Some(at), updated_at: .Some(at),
+    })?
+}
+
+/// One DELETE takes every row of the identifier, so concurrent requests consume it once.
+pub fn consume_verification(identifier: str) -> Option<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let newest: Option<Verification> = .None
+    for row in move sql"DELETE FROM verification WHERE identifier = $identifier RETURNING ${Verification.cols()}".returning_all<Verification>()? {
+        let later = if newest is .Some(n) { (row.created_at ?? solace.Instant { ms: 0 }).ms >= (n.created_at ?? solace.Instant { ms: 0 }).ms } else { true }
+        if later { newest = .Some(row) }
+    }
+    let .Some(found) = move newest else { return .None }
+    if found.expires_at.ms >= solace.now().ms { .Some(found.value) } else { .None }
+}

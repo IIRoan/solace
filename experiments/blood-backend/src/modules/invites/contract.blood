@@ -1,0 +1,66 @@
+/// `/api/invites`: the sender's routes, and what a token's holder is told.
+namespace solace.invites
+
+@derive(contract.Dto, Copy, Eq)
+pub enum InviteStatus { Pending, Claimed, Accepted, Revoked }
+
+@derive(contract.Dto)
+pub struct Invite {
+    @contract.Dto(alias: "InviteId") pub id: str,
+    pub token: str,
+    pub email: str,
+    pub status: InviteStatus,
+    pub expires_at: solace.Instant,
+    pub created_at: solace.Instant,
+    @contract.Dto(alias: "UserId") pub invited_by_id: str,
+    /// Present only when the invite mail could not be delivered.
+    pub warnings: Option<Vec<solace.schemas.OperationWarning>>,
+}
+
+@derive(contract.Dto)
+pub struct InviteList { pub invites: Vec<Invite> }
+
+@derive(contract.Dto)
+pub struct InviteValid {
+    @contract.Dto(schema: "\"enum\":[true]") pub valid: bool,
+    @contract.Dto(alias: "InviteId") pub invite_id: str,
+    pub email: str,
+    pub inviter_name: str,
+}
+@derive(contract.Dto)
+pub struct InviteInvalid { @contract.Dto(schema: "\"enum\":[false]") pub valid: bool, pub reason: str }
+
+/// `GET /api/account/invite/validate`: whether a token can still be used to sign up.
+@derive(contract.Dto)
+pub enum InviteValidation { Valid { invite: InviteValid }, Invalid { refusal: InviteInvalid } }
+
+@derive(contract.Dto)
+pub struct InviteClaimed { @contract.Dto(schema: "\"enum\":[true]") pub success: bool, @contract.Dto(alias: "InviteId") pub invite_id: str }
+@derive(contract.Dto)
+pub struct InviteClaimRefused { @contract.Dto(schema: "\"enum\":[false]") pub success: bool, pub reason: str }
+
+/// `POST /api/account/invite/claim`: the claimed invite, or why it cannot be claimed.
+@derive(contract.Dto)
+pub enum InviteClaimResult { Claimed { invite: InviteClaimed }, Refused { refusal: InviteClaimRefused } }
+
+priv fn not_reserved(v: std.json.Value) -> bool { !solace.addresses.is_reserved(v.as_str() ?? "", .None) }
+/// An address someone else picks, refusing the system's own.
+pub fn open_address(message: str) -> contract.Rule { contract.text().at_least(1).at_most(320).refine(not_reserved, message, []) }
+priv fn invited_address() -> contract.Rule { open_address("Cannot send an invite to a reserved system email address.") }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct CreateInviteRequest { @contract.Dto(rule: solace.invites.invited_address) pub email: str }
+
+@derive(solace.web.Api)
+pub service Invites {
+    /// Invites someone outside Solace and mails them the link; a failed mail is a warning, not an error.
+    @solace.web.post(path: "/api/invites")
+    fn create_invite(user: solace.web.User, body: CreateInviteRequest) -> Invite fails { solace.AppError, sql.Error }
+    /// The caller's invites, newest first.
+    @solace.web.get(path: "/api/invites")
+    fn list_invites(user: solace.web.User) -> InviteList fails { sql.Error }
+    /// Revokes one of the caller's invites unless it was already accepted.
+    @solace.web.delete(path: "/api/invites/{id}")
+    fn revoke_invite(user: solace.web.User, path: solace.schemas.IdPath) -> solace.auth.SuccessFlag fails { solace.AppError, sql.Error }
+}

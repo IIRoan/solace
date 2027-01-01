@@ -1,0 +1,264 @@
+/// The calendar range with recurring instances, search, and the pages of the on-device search corpus.
+namespace solace.events
+
+/// The rule a series without a usable one gets when its title says it repeats on weekdays.
+const WEEKDAY_RULE: str = "{\"frequency\":\"daily\",\"interval\":1,\"byWeekDay\":[1,2,3,4,5]}"
+/// The widest client range is native's five months of month pages; two years leaves room to spare.
+const MAX_RANGE_DAYS: i64 = 732
+const BUDGET_BYTES: i64 = 16_777_216
+const MAX_ROWS: i64 = 10_000
+const OVER_BUDGET: str = "Too many events in this date range. Request a shorter range."
+const ISO_HINT: str = "Use ISO 8601 format (YYYY-MM-DDTHH:mm:ss.sssZ)"
+
+/// Whether the caller declined the invitation as an attendee, which keeps it out of lists.
+pub fn declined_by(user: str, people: Vec<EventParticipant>) -> bool {
+    for p in people { if p.role != "organizer" && p.user_id.value == .Some(user.clone()) { return p.status == "declined" } }
+    false
+}
+
+priv fn instant_or(text: str, message: str) -> solace.Instant fails { solace.AppError } {
+    solace.Instant.parse(text) ?? { fail solace.AppError.validation(message) }
+}
+
+/// Charges `copies` of the event's JSON and refuses the response before it outgrows the budget.
+priv fn charge(mut left: i64, event: Event, copies: u64) fails { solace.AppError } {
+    if copies == 0 { return }
+    left -= (contract.encode(event).len() * copies).to_i64()
+    if left < 0 { fail solace.AppError.validation(OVER_BUDGET) }
+}
+
+@derive(sql.Row)
+struct Inventory { ids: str, rows: i64, bytes: i64 }
+
+/// The events of the range, measured with their relations and calendar metadata before any content loads; the caller holds one snapshot.
+priv fn listed_in_range(user: str, start: solace.Instant, end: solace.Instant) -> Vec<EventRow> needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let limit = MAX_ROWS + 1
+    let found = sql"""
+        WITH listed AS MATERIALIZED (
+            SELECT id FROM calendar_event
+            WHERE user_id = $user AND (
+                recurrence IS NOT NULL
+                OR (parent_event_id IS NULL AND (
+                    start BETWEEN $start AND $end OR "end" BETWEEN $start AND $end
+                    OR (start <= $start AND "end" >= $end)
+                ))
+                OR (parent_event_id IS NOT NULL AND start BETWEEN $start AND $end)
+            ) LIMIT $limit
+        ), inventory AS (
+            SELECT octet_length(to_jsonb(e)::text) AS bytes FROM calendar_event e JOIN listed l ON e.id = l.id
+            UNION ALL
+            SELECT octet_length(to_jsonb(p)::text) + octet_length(COALESCE(to_jsonb(u)::text, ''))
+                FROM event_participant p JOIN listed l ON p.event_id = l.id LEFT JOIN "user" u ON u.id = p.user_id
+            UNION ALL
+            SELECT octet_length(to_jsonb(e)::text) FROM recurrence_exception e JOIN listed l ON e.parent_event_id = l.id
+            UNION ALL
+            SELECT octet_length(to_jsonb(c)::text) FROM calendar c WHERE user_id = $user
+                OR id IN (SELECT e.calendar_id FROM calendar_event e JOIN listed l ON e.id = l.id)
+            UNION ALL
+            SELECT octet_length(to_jsonb(c)::text) FROM event_category c WHERE (user_id = $user AND is_active)
+                OR id IN (SELECT e.category_id FROM calendar_event e JOIN listed l ON e.id = l.id)
+            LIMIT $limit
+        )
+        SELECT (SELECT coalesce(string_agg(id, ' '), '') FROM listed) AS ids, count(*) AS rows, COALESCE(sum(bytes), 0)::bigint AS bytes FROM inventory
+        """.query_one<Inventory>()?
+    if found.rows > MAX_ROWS || found.bytes > BUDGET_BYTES { fail solace.AppError.validation(OVER_BUDGET) }
+    if found.ids.is_empty() { return [] }
+    find_events(user, solace.split(found.ids, ' '))?
+}
+
+priv fn rule_of(series: EventRow) -> Option<solace.recurrence.Rule> {
+    let stored = solace.recurrence.parse(series.recurrence ?? "")
+    if stored is .Some(_) { return stored }
+    let title = std.text.lower(series.title)
+    if std.text.contains(title, "standup") || std.text.contains(title, "daily") { solace.recurrence.parse(WEEKDAY_RULE) } else { .None }
+}
+
+/// The series itself when its first occurrence falls inside the range, and one copy per later instance.
+priv fn push_series(mut out: Vec<Event>, mut left: i64, series: EventRow, relations: Relations, from: solace.Instant, to: solace.Instant)
+    needs { std.sys.Fs, std.Log } fails { solace.AppError } {
+    let base = relations.full_event(series.clone())?
+    let exceptions = relations.exceptions_of(series.id)
+    let excepted: Vec<solace.Instant> = exceptions.map { e => e.exception_date }
+    base.recurrence_exceptions = .Some(exceptions)
+    base.is_recurring_instance = .Some(false)
+    let in_range = !series.start.is_before(from) && !series.start.is_after(to)
+    let once: Vec<solace.recurrence.Occurrence> = if in_range { [solace.recurrence.Occurrence { at: series.start, is_original: true }] } else { [] }
+    let found = if rule_of(series) is .Some(rule) {
+        solace.recurrence.expand(series.start, rule, from, to, excepted) ?? {
+            std.Log.error("Error generating instances for a recurring event", [.Str("event_id", series.id)])
+            once
+        }
+    } else { [] }
+    // Every instance is a copy of the series, so the whole expansion is paid for before any is cloned.
+    charge(mut left, base, found.len())?
+    for o in found {
+        if o.is_original {
+            if !o.at.is_before(from) && !o.at.is_after(to) { out.push(base.clone()) }
+            continue
+        }
+        let copy = base.clone()
+        copy.id = "${series.id}_${o.at.iso()}"
+        copy.start = o.at
+        copy.end = solace.Instant { ms: o.at.ms + series.end.ms - series.start.ms }
+        copy.parent_event_id = contract.Nullable.of(.Some(series.id.clone()))
+        copy.is_recurring_instance = .Some(true)
+        out.push(copy)
+    }
+}
+
+/// Everything the range shows, by start: single events, every series' instances and detached occurrences.
+priv fn list_range(user: str, query: EventListQuery) -> EventList needs { sql.Db, std.sys.Fs, std.Log } fails { solace.AppError, sql.Error } {
+    if query.start.is_empty() || query.end.is_empty() { fail solace.AppError.validation("Start and end date parameters are required") }
+    let from = instant_or(query.start, "Invalid start date format. $ISO_HINT")?
+    let to = instant_or(query.end, "Invalid end date format. $ISO_HINT")?
+    if !from.is_before(to) { fail solace.AppError.validation("End date must be after start date") }
+    if to.is_after(from.plus_days(MAX_RANGE_DAYS)) { fail solace.AppError.validation("Date range must not exceed $MAX_RANGE_DAYS days") }
+    let (rows, relations, categories, calendars) = sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            solace.read_snapshot()?
+            let rows = listed_in_range(user, from, to)?
+            let categories = active_categories(user)?
+            let calendars = owned_calendars(user)?
+            let relations = relations_of(rows, true, calendars)?
+            (rows, relations, categories, calendars)
+        }
+    })?
+    let left = BUDGET_BYTES
+    let events: Vec<Event> = []
+    for row in rows {
+        if row.recurrence is .Some(_) {
+            push_series(mut events, mut left, row, relations, from, to)?
+        } else {
+            let event = relations.full_event(row.clone())?
+            charge(mut left, event, 1)?
+            events.push(event)
+        }
+    }
+    events.retain { e => !declined_by(user, e.participants ?? []) }
+    events.sort_by { a, b => a.start.ms.cmp(b.start.ms) }
+    EventList { events, categories, calendars }
+}
+
+@derive(sql.Row)
+struct Hit {
+    id: str,
+    title: str,
+    description: Option<str>,
+    start: solace.Instant,
+    end: solace.Instant,
+    all_day: bool,
+    location: Option<str>,
+    color: Option<str>,
+    timezone: str,
+    recurrence: Option<str>,
+    encrypted_content: Option<str>,
+    blind_index_tokens: Option<str>,
+    encryption_state: str,
+    encryption_key_version: i32,
+    calendar_id: str,
+    category_id: Option<str>,
+    user_id: str,
+    created_at: solace.Instant,
+    updated_at: solace.Instant,
+}
+
+const VECTOR: str = "to_tsvector('english', coalesce(e.title, '') || ' ' || coalesce(e.description, '') || ' ' || coalesce(e.location, ''))"
+
+/// Plaintext full-text search with a title substring fallback, best first.
+priv fn search(user: str, query: EventSearchQuery) -> EventSearchResults needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let text = contract.js_trim(query.q)
+    if contract.js_length(text) < 2 { return EventSearchResults { events: [], total: 0 } }
+    let (first, last) = ((contract.sent(query.start_date) ?? "").clone(), (contract.sent(query.end_date) ?? "").clone())
+    let dates = sql""
+    if !first.is_empty() && !last.is_empty() {
+        let from = solace.Instant.parse(first) ?? { fail solace.AppError.internal("search dates are not valid instants") }
+        let to = solace.Instant.parse(last) ?? { fail solace.AppError.internal("search dates are not valid instants") }
+        dates = sql"AND e.start <= $from AND e.\"end\" >= $to"
+    }
+    let matching = sql"""
+        e.user_id = $user AND (${sql.frag(VECTOR)} @@ plainto_tsquery('english', $text) OR e.title ILIKE '%' || $text::text || '%') $dates
+        """
+    let hits = sql"""
+        SELECT e.id, e.title, e.description, e.start, e."end", e.all_day, e.location, e.color, e.timezone, e.recurrence, e.encrypted_content,
+        e.blind_index_tokens, e.encryption_state, e.encryption_key_version, e.calendar_id, e.category_id, e.user_id, e.created_at, e.updated_at
+        FROM calendar_event e WHERE $matching
+        ORDER BY ts_rank(${sql.frag(VECTOR)}, plainto_tsquery('english', $text)) DESC, e.start DESC
+        LIMIT ${contract.sent(query.limit) ?? 20} OFFSET ${contract.sent(query.offset) ?? 0}
+        """.query_as<Hit>()?
+    let total = sql"SELECT count(*) FROM calendar_event e WHERE $matching".scalar<i64>()?
+    let calendars: Map<str, SearchLabel> = Map.new()
+    let categories: Map<str, SearchLabel> = Map.new()
+    let people: Map<str, Vec<ParticipantRow>> = Map.new()
+    if !hits.is_empty() {
+        for c in calendars_by_id(hits.map { h => h.calendar_id.clone() })? {
+            calendars.insert(c.id.clone(), SearchLabel { id: c.id.clone(), name: c.name.clone(), encrypted_name: c.encrypted_name.clone(), encryption_key_version: c.encryption_key_version, color: c.color.clone() })
+        }
+        let used: Vec<str> = []
+        for h in hits { if h.category_id is .Some(id) { used.push(id.clone()) } }
+        for c in categories_by_id(used)? {
+            categories.insert(c.id.clone(), SearchLabel { id: c.id.clone(), name: c.name.clone(), encrypted_name: c.encrypted_name.clone(), encryption_key_version: c.encryption_key_version, color: c.color.clone() })
+        }
+        for p in move participant_rows(hits.map { h => h.id.clone() })? { people.push_entry(p.event_id.clone(), p) }
+    }
+    let events: Vec<SearchEvent> = []
+    for h in move hits {
+        let participants = sorted_participants(people.lookup(h.id) ?? [])
+        if declined_by(user, participants) { continue }
+        let category: Option<SearchLabel> = if h.category_id is .Some(id) { categories.lookup(id) } else { .None }
+        events.push(SearchEvent {
+            calendar: contract.Nullable.of(calendars.lookup(h.calendar_id)),
+            category: contract.Nullable.of(category),
+            id: h.id,
+            title: h.title,
+            description: contract.Nullable.of(h.description),
+            start: h.start,
+            end: h.end,
+            all_day: h.all_day,
+            location: contract.Nullable.of(h.location),
+            color: contract.Nullable.of(h.color),
+            timezone: h.timezone,
+            recurrence: contract.Nullable.of(h.recurrence),
+            encrypted_content: contract.Nullable.of(h.encrypted_content),
+            blind_index_tokens: contract.Nullable.of(h.blind_index_tokens),
+            encryption_state: h.encryption_state,
+            encryption_key_version: h.encryption_key_version,
+            calendar_id: h.calendar_id,
+            category_id: contract.Nullable.of(h.category_id),
+            user_id: h.user_id,
+            created_at: h.created_at,
+            updated_at: h.updated_at,
+            participants,
+        })
+    }
+    EventSearchResults { events, total }
+}
+
+/// Copies of mailed invitations the server still holds readable, for the device to seal.
+const READABLE_INVITATIONS: str = "external_id <> '' AND NOT is_synced AND subscription_id IS NULL AND encryption_state <> 'encrypted' AND coalesce(encrypted_content, '') = '' AND (title <> '' OR description <> '' OR location <> '')"
+
+/// The owner's events by `updatedAt`, in pages, for the on-device index.
+priv fn corpus(user: str, query: EventSearchCorpusQuery) -> EventSearchCorpus needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let after = contract.sent(query.updated_after) ?? ""
+    let changed = if after.is_empty() { sql"" } else { sql"AND updated_at > ${instant_or(after, "Invalid updatedAfter date format. $ISO_HINT")?}" }
+    let chosen = if contract.sent(query.readable_invitations) ?? false {
+        sql"user_id = $user AND ${sql.frag(READABLE_INVITATIONS)}"
+    } else {
+        sql"""
+            user_id = $user AND id NOT IN (SELECT event_id FROM event_participant WHERE user_id = $user AND role <> 'organizer' AND status = 'declined') $changed
+            """
+    }
+    let offset = contract.sent(query.offset) ?? 0
+    let rows = sql"SELECT ${sql.frag(COLUMNS)} FROM calendar_event WHERE $chosen ORDER BY updated_at, id LIMIT ${contract.sent(query.limit) ?? 100} OFFSET $offset".query_as<EventRow>()?
+    let total = sql"SELECT count(*) FROM calendar_event WHERE $chosen".scalar<i64>()?
+    let with_exceptions = contract.sent(query.include_exceptions) ?? false
+    let relations = relations_of(rows, with_exceptions, [])?
+    let events: Vec<Event> = []
+    for row in move rows {
+        let exceptions: Option<Vec<RecurrenceException>> = if with_exceptions && row.recurrence is .Some(_) { .Some(relations.exceptions_of(row.id)) } else { .None }
+        let event = relations.full_event(row)?
+        event.recurrence_exceptions = exceptions
+        events.push(event)
+    }
+    let consumed = offset + events.len().to_i64()
+    EventSearchCorpus { events, total, next_offset: contract.Nullable.of(if consumed < total { .Some(consumed) } else { .None }) }
+}

@@ -1,0 +1,182 @@
+/// IGDB, Twitch's game database: games beyond Steam for search and pasted links, and the IGDB entry of a Steam game.
+namespace solace.lists
+
+const TOKEN_URL: str = "https://id.twitch.tv/oauth2/token"
+const IGDB_URL: str = "https://api.igdb.com/v4"
+const COVER_URL: str = "https://images.igdb.com/igdb/image/upload"
+const IGDB_TOKEN: str = "igdb-token"
+/// Renewed this long before Twitch's expiry, so no request carries a token that lapses on the way.
+const IGDB_MARGIN: i64 = 600
+const GAME_FIELDS: str = "name,url,summary,first_release_date,total_rating,total_rating_count,cover.image_id,platforms.abbreviation,external_games.external_game_source,external_games.uid,websites.type,websites.url"
+/// Main games, remakes, remasters, expanded games and ports; never DLC, bundles or mods.
+const GAME_TYPES: str = "(0,8,9,10,11)"
+/// `external_game_sources` id of Steam.
+const STEAM_SOURCE: i64 = 1
+/// IGDB's own ranking buries popular games, so this many matches are ranked here by how often they were rated.
+const SEARCH_POOL: u64 = 50
+const MEDIA_TYPE_MAX: u64 = 40
+/// Store pages by IGDB `website_types` id, in the order an idea's platform is picked from.
+const STORES: [(i64, str); 9] = [
+    (13, "Steam"), (24, "Nintendo eShop"), (23, "PlayStation Store"), (22, "Xbox"), (17, "GOG"),
+    (16, "Epic Games Store"), (15, "itch.io"), (10, "App Store"), (12, "Google Play"),
+]
+const SLUG: Option<regex.Matcher> = (try regex.Matcher.compile("^/games/([a-z0-9-]{1,200})/?$$", SEARCH)).ok()
+const STEAM_APP: Option<regex.Matcher> = (try regex.Matcher.compile("^/app/([0-9]{1,10})(?:/|$$)", SEARCH)).ok()
+
+/// The cached app token, or a new one from Twitch's client-credentials grant.
+priv fn igdb_token(app: solace.Igdb) -> Option<str> needs { solace.fetch.Outside, solace.Memory } {
+    if solace.Memory.recall(IGDB_TOKEN) is .Some(token) { return .Some(token) }
+    let form = "client_id=${encoded(app.client_id)}&client_secret=${encoded(app.client_secret)}&grant_type=client_credentials"
+    let headers = [("accept", "application/json"), ("content-type", "application/x-www-form-urlencoded")]
+    let answer = call(TOKEN_URL, headers, .Some(form), JSON_BYTES) ?? { return .None }
+    let body = json_of(answer) ?? { return .None }
+    let token = solace.text_at(body, "/access_token") ?? { return .None }
+    let lifetime = solace.int_at(body, "/expires_in") ?? { return .None }
+    solace.Memory.remember(IGDB_TOKEN, token, std.num.max(lifetime, 0) - IGDB_MARGIN)
+    .Some(token)
+}
+
+/// One Apicalypse query.
+pub fn igdb_query(app: solace.Igdb, endpoint: str, query: str) -> Option<std.json.Value> needs { solace.fetch.Outside, solace.Memory } {
+    let token = igdb_token(app) ?? { return .None }
+    let bearer = "Bearer $token"
+    let headers = [("accept", "application/json"), ("content-type", "text/plain"), ("client-id", app.client_id.clone()), ("authorization", bearer)]
+    let answer = call("$IGDB_URL/$endpoint", headers, .Some(query.clone()), JSON_BYTES) ?? { return .None }
+    // Twitch can revoke a token before it expires; the next request buys a fresh one.
+    if answer.status == 401 { solace.Memory.forget(IGDB_TOKEN) }
+    json_of(answer)
+}
+
+/// The search words without what could end Apicalypse's quoted string.
+priv fn quoted(keyword: str) -> str { clean(std.text.replace(std.text.replace(keyword, "\"", " "), "\\", " "), 100) }
+
+/// Games whose name matches `keyword`, the most rated first.
+pub fn igdb_search(app: solace.Igdb, keyword: str) -> Vec<std.json.Value> needs { solace.fetch.Outside, solace.Memory } {
+    let term = quoted(keyword)
+    if std.text.char_count(term) < 2 { return [] }
+    let query = "search \"$term\"; fields $GAME_FIELDS; where game_type = $GAME_TYPES & version_parent = null; limit $SEARCH_POOL;"
+    let games = solace.list_at(igdb_query(app, "games", query) ?? .Null, "")
+    games.sort_by_key({ game => 0 - std.num.max(solace.int_at(game, "/total_rating_count") ?? -1, -1) })
+    games
+}
+
+/// The game an igdb.com link names, read through the API because the site's pages challenge servers.
+pub fn igdb_game(app: solace.Igdb, slug: str) -> Option<std.json.Value> needs { solace.fetch.Outside, solace.Memory } {
+    let games = igdb_query(app, "games", "fields $GAME_FIELDS; where slug = \"$slug\"; limit 1;") ?? { return .None }
+    (try games.at(0)).ok()
+}
+
+/// The IGDB entry of a Steam app, with its page, release date and cover.
+pub fn steam_entry(app: solace.Igdb, app_id: str) -> Option<std.json.Value> needs { solace.fetch.Outside, solace.Memory } {
+    let query = "fields game.url,game.first_release_date,game.cover.image_id; where external_game_source = $STEAM_SOURCE & uid = \"$app_id\"; limit 1;"
+    let found = igdb_query(app, "external_games", query) ?? { return .None }
+    let .Some(game) = solace.pointer(found, "/0/game") else { return .None }
+    .Some(game.to_owned())
+}
+
+/// The slug of an igdb.com game page.
+pub fn igdb_slug(url: std.url.Url) -> Option<str> { if site_of(url) == "igdb.com" { captured(SLUG, url.path) } else { .None } }
+/// The app id of a Steam store page.
+pub fn steam_app(url: std.url.Url) -> Option<str> { if url.host == "store.steampowered.com" { captured(STEAM_APP, url.path) } else { .None } }
+pub fn steam_url(app_id: str) -> str { "https://store.steampowered.com/app/$app_id/" }
+
+/// A cover in IGDB's size `size`, such as `t_cover_small_2x` for a search row or `t_1080p` for an idea.
+pub fn cover(game: std.json.Value, size: str) -> Option<str> {
+    let id = solace.text_at(game, "/cover/image_id") ?? { return .None }
+    for i in 0..id.len() { if !std.text.is_ascii_alnum(id.byte(i)) { return .None } }
+    .Some("$COVER_URL/$size/$id.jpg")
+}
+
+/// The game's Steam app id, when it is on Steam.
+pub fn steam_id(game: std.json.Value) -> Option<str> {
+    for external in solace.list_at(game, "/external_games") {
+        if solace.int_at(external, "/external_game_source") != .Some(STEAM_SOURCE) { continue }
+        return solace.text_at(external, "/uid").filter({ uid => all_digits(uid) })
+    }
+    .None
+}
+
+pub fn game_year(game: std.json.Value) -> Option<i32> {
+    let seconds = solace.int_at(game, "/first_release_date") ?? { return .None }
+    // 1950 up to 3001, which also keeps a nonsense instant from overflowing.
+    if seconds < -631_152_000 || seconds >= 32_535_216_000 { return .None }
+    .Some(solace.Instant { ms: seconds * 1000 }.date().year)
+}
+
+/// IGDB rates out of 100; ideas show scores out of 10.
+priv fn game_score(game: std.json.Value) -> Option<f64> {
+    let rating = solace.number_at(game, "/total_rating") ?? { return .None }
+    if rating >= 0.0 && rating <= 100.0 { .Some(std.f64.round(rating) / 10.0) } else { .None }
+}
+
+/// "Switch, PS5, PC", as many platforms as fit.
+priv fn platforms(game: std.json.Value) -> Option<str> {
+    let joined: str = ""
+    for platform in solace.list_at(game, "/platforms") {
+        let name = solace.text_at(platform, "/abbreviation") ?? continue
+        let next = if joined.is_empty() { name } else { "$joined, $name" }
+        if std.text.char_count(next) > MEDIA_TYPE_MAX { break }
+        joined = next
+    }
+    cleaned(.Some(joined), MEDIA_TYPE_MAX)
+}
+
+priv fn is_https(link: str) -> bool {
+    let url = std.url.parse(link) ?? { return false }
+    url.scheme == "https"
+}
+
+/// The game's store pages, Steam first; the Steam app counts when IGDB lists no Steam website.
+priv fn stores(game: std.json.Value) -> Vec<ListRelatedLink> {
+    let websites = solace.list_at(game, "/websites")
+    let links: Vec<ListRelatedLink> = []
+    for store in STORES {
+        let page: Option<str> = .None
+        for site in websites {
+            if page is .Some(_) || solace.int_at(site, "/type") != .Some(store.0) { continue }
+            page = solace.text_at(site, "/url").filter({ link => is_https(link) })
+        }
+        if page is .None && store.1 == "Steam" { page = steam_id(game).map({ move id => steam_url(id) }) }
+        if page is .Some(url) { links.push(ListRelatedLink { label: store.1.clone(), url: url.clone() }) }
+    }
+    links
+}
+
+/// The game's igdb.com page.
+pub fn igdb_page(game: std.json.Value) -> Option<str> {
+    let link = solace.text_at(game, "/url") ?? { return .None }
+    let url = std.url.parse(link) ?? { return .None }
+    if url.scheme == "https" && igdb_slug(url) is .Some(_) { .Some(link) } else { .None }
+}
+
+/// A search row for a game, and the cover still to shrink for it.
+pub fn igdb_row(game: std.json.Value) -> Option<Row> {
+    let title = cleaned(solace.text_at(game, "/name"), TITLE_MAX) ?? { return .None }
+    let url = igdb_page(game) ?? { return .None }
+    let media_type = platforms(game) ?? "Game"
+    .Some(Row {
+        result: ListSearchResult {
+            kind: .Play, title, url, site: "IGDB", media_type: contract.Nullable.of(.Some(media_type)),
+            year: contract.Nullable.of(game_year(game)), score: contract.Nullable.of(game_score(game)),
+        },
+        poster: cover(game, "t_cover_small_2x"),
+    })
+}
+
+/// What a pasted igdb.com link becomes, and the cover to show for it.
+pub fn igdb_reading(game: std.json.Value) -> Option<Reading> {
+    let title = cleaned(solace.text_at(game, "/name"), TITLE_MAX) ?? { return .None }
+    let url = igdb_page(game) ?? { return .None }
+    .Some(Reading {
+        preview: ListLinkPreview {
+            url, source: .Igdb, kind: contract.Nullable.of(.Some(.Play)), title,
+            description: contract.Nullable.of(cleaned(solace.text_at(game, "/summary"), DESCRIPTION_MAX)),
+            site_name: contract.Nullable.of(.Some("IGDB")),
+            score: contract.Nullable.of(game_score(game)),
+            year: contract.Nullable.of(game_year(game)),
+            media_type: contract.Nullable.of(platforms(game)),
+            related: stores(game),
+        },
+        image_url: cover(game, "t_1080p"),
+    })
+}

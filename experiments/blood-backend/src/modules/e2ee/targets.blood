@@ -1,0 +1,162 @@
+/// Closed retained-record sources and locked field-only writes; every identifier comes from the fixed list of kinds.
+namespace solace.e2ee
+
+/// One kind's records as `id, content, version, event_id`, and the expression that reads their key generation.
+struct Source { label: str, rows: sql.Query, generation: sql.Query }
+
+/// Reminder wires name no key generation.
+priv fn is_reminder(kind: RetainedContentKind) -> bool {
+    match kind { .ReminderTitle | .ReminderLead | .TrashReminderTitle | .TrashReminderLead => true, _ => false }
+}
+
+/// A trashed event's saved rows; a malformed entry counts as one unclassified record.
+priv fn trash_array(field: str) -> sql.Query {
+    sql.unsafe_raw("CASE WHEN jsonb_typeof(t.rows -> '$field') = 'array' THEN t.rows -> '$field' ELSE '[null]'::jsonb END")
+}
+
+/// Invalid JSON stays unclassified instead of turning a malformed blob into an empty backlog.
+priv fn generation_of(column: str) -> sql.Query { sql.unsafe_raw("public.solace_retained_content_generation($column)") }
+
+/// The table, ciphertext column and format column of kinds stored in one row each.
+struct Column { table: str, name: str, version: str }
+priv fn Column.of(kind: RetainedContentKind) -> Column {
+    let (table, name, version) = match kind {
+        .CalendarName => ("calendar", "encrypted_name", "encryption_key_version"),
+        .CategoryName => ("event_category", "encrypted_name", "encryption_key_version"),
+        .AppSettings => ("user_settings", "encrypted_preferences", "1"),
+        .MailSettings => ("user_mail_settings", "encrypted_content", "encryption_key_version"),
+        .RecentContacts => ("user_recent_contacts", "encrypted_content", "encryption_key_version"),
+        .SubscriptionUrl => ("calendar_subscription", "encrypted_url", "1"),
+        .TrashEvent => ("events", "encrypted_content", "encryption_key_version"),
+        .ReminderTitle => ("event_notification", "encrypted_display_title", "1"),
+        .ReminderLead => ("event_notification", "encrypted_lead", "1"),
+        .TrashReminderTitle => ("reminders", "encrypted_display_title", "1"),
+        .TrashReminderLead => ("reminders", "encrypted_lead", "1"),
+    }
+    Column { table, name, version }
+}
+
+priv fn source_of(kind: RetainedContentKind, user: str) -> Source {
+    let label = match kind {
+        .CalendarName => "calendarName", .CategoryName => "categoryName", .AppSettings => "appSettings", .MailSettings => "mailSettings",
+        .RecentContacts => "recentContacts", .SubscriptionUrl => "subscriptionUrls", .TrashEvent => "trashEvents",
+        .ReminderTitle => "reminderTitle", .ReminderLead => "reminderLead",
+        .TrashReminderTitle => "trashReminderTitle", .TrashReminderLead => "trashReminderLead",
+    }
+    let c = Column.of(kind)
+    let column = sql.unsafe_raw(c.name)
+    let field = sql.unsafe_raw("'${c.name}'")
+    let rows = match kind {
+        .TrashEvent => sql"""
+            SELECT t.id || ':' || (e ->> 'id') AS id, e ->> 'encrypted_content' AS content,
+            CASE e -> 'encryption_key_version' WHEN '1'::jsonb THEN 1 WHEN '2'::jsonb THEN 2 ELSE 0 END AS version, e ->> 'id' AS event_id
+            FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements(${trash_array("events")}) e WHERE t.user_id = $user
+            AND e ->> 'subscription_id' IS NULL AND (e ->> 'encryption_state' = 'encrypted' OR e ->> 'encryption_state' IS NULL)
+            """,
+        .ReminderTitle | .ReminderLead => sql"""
+            SELECT n.id, n.$column AS content, 1 AS version, n.event_id FROM event_notification n JOIN calendar_event e ON e.id = n.event_id
+            WHERE e.user_id = $user AND n.$column IS NOT NULL
+            """,
+        .TrashReminderTitle | .TrashReminderLead => sql"""
+            SELECT t.id || ':' || (n ->> 'id') AS id, n ->> $field AS content, 1 AS version, n ->> 'event_id' AS event_id
+            FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements(${trash_array("reminders")}) n
+            WHERE t.user_id = $user AND n ->> $field IS NOT NULL
+            """,
+        _ => sql"""
+            SELECT id, $column AS content, ${sql.unsafe_raw(c.version)} AS version, NULL::text AS event_id
+            FROM ${sql.unsafe_raw(c.table)} WHERE user_id = $user AND $column IS NOT NULL
+            """,
+    }
+    let content = generation_of("content")
+    let generation = if is_reminder(kind) {
+        sql"NULL::jsonb"
+    } else if kind == .TrashEvent {
+        sql"CASE WHEN version IN (1, 2) AND id IS NOT NULL AND event_id IS NOT NULL THEN $content ELSE NULL::jsonb END"
+    } else {
+        content
+    }
+    Source { label, rows, generation }
+}
+
+/// Domains that are only counted, as the `generation` of every record.
+priv fn inventory_only(user: str) -> Vec<(str, sql.Query)> {
+    let stored = sql"SELECT NULL::jsonb AS generation FROM event_notification n JOIN calendar_event e ON e.id = n.event_id WHERE e.user_id = $user"
+    [
+        ("liveEvents", sql"""
+            SELECT ${generation_of("encrypted_content")} AS generation FROM calendar_event
+            WHERE user_id = $user AND subscription_id IS NULL AND encryption_state = 'encrypted'
+            """),
+        ("pendingReminders", sql"$stored AND NOT n.is_sent AND n.is_enabled AND n.notification_time > (now() AT TIME ZONE 'UTC')"),
+        ("storedReminders", stored),
+        ("trashedReminders", sql"""
+            SELECT NULL::jsonb AS generation FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements(${trash_array("reminders")}) n
+            WHERE t.user_id = $user
+            """),
+    ]
+}
+
+/// How many records changed: one, or none when the stored ciphertext is no longer the expected one.
+priv fn replace_retained(user: str, r: ResealRetainedContentRequest, replacement: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    let c = Column.of(r.kind)
+    let column = sql.unsafe_raw(c.name)
+    match r.kind {
+        .ReminderTitle | .ReminderLead => {
+            if r.encryption_key_version != 1 { return 0 }
+            return sql.tx(|tx| {
+                provide { sql.InTx(tx.id()) } {
+                    // Lock the event first, like trash creation, so the ciphertext cannot be copied while its schedule changes.
+                    let owned = sql"""
+                        SELECT e.id FROM calendar_event e JOIN event_notification n ON n.event_id = e.id
+                        WHERE n.id = ${r.id} AND e.user_id = $user FOR UPDATE OF e
+                        """.scalar_opt<str>()?
+                    if owned is .None { return 0 }
+                    sql"UPDATE event_notification SET $column = $replacement WHERE id = ${r.id} AND $column = ${r.expected_encrypted_content}".exec()?
+                }
+            })?
+        },
+        .TrashEvent | .TrashReminderTitle | .TrashReminderLead => return replace_trashed(user, r, replacement)?,
+        _ => {},
+    }
+    // URL binding also needs current-root ciphertext; the inventory still offers only historical-root envelopes.
+    let historical = if r.kind == .SubscriptionUrl { sql"IN ('1'::jsonb, '2'::jsonb)" } else { sql"= '1'::jsonb" }
+    sql"""
+        UPDATE ${sql.unsafe_raw(c.table)} SET $column = $replacement WHERE id = ${r.id} AND user_id = $user
+        AND $column = ${r.expected_encrypted_content} AND ${sql.unsafe_raw(c.version)} = ${r.encryption_key_version}::int4
+        AND ${generation_of(c.name)} $historical
+        """.exec()?
+}
+
+/// Changes one field of one saved row; ambiguous saved identities are not safe to migrate.
+priv fn replace_trashed(user: str, r: ResealRetainedContentRequest, replacement: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    let cut = std.text.find(r.id, ":") ?? { return 0 }
+    let (trash_id, record_id) = (r.id[0..cut].clone(), r.id[cut + 1..r.id.len()].clone())
+    let c = Column.of(r.kind)
+    let events = r.kind == .TrashEvent
+    if !events && r.encryption_key_version != 1 { return 0 }
+    let expected = r.expected_encrypted_content
+    let current = if events {
+        sql"""
+            found.record -> 'encryption_key_version' = to_jsonb(${r.encryption_key_version}::int4) AND found.record ->> 'encryption_state' = 'encrypted'
+            AND found.record ->> 'subscription_id' IS NULL AND public.solace_retained_content_generation($expected::text) = '1'::jsonb
+            """
+    } else {
+        sql"true"
+    }
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            // Restore and purge take this same row lock; a reseal never restores or recreates an entry.
+            let locked = sql"SELECT id FROM event_trash WHERE id = $trash_id AND user_id = $user FOR UPDATE".scalar_opt<str>()?
+            if locked is .None { return 0 }
+            sql"""
+                WITH found AS (
+                    SELECT (e.position - 1)::text AS at, e.record, count(*) OVER () AS same
+                    FROM event_trash t CROSS JOIN LATERAL jsonb_array_elements(${trash_array(c.table)}) WITH ORDINALITY AS e(record, position)
+                    WHERE t.id = $trash_id AND e.record -> 'id' = to_jsonb($record_id::text)
+                )
+                UPDATE event_trash SET rows = jsonb_set(rows, ARRAY[${c.table}::text, found.at, ${c.name}::text], to_jsonb($replacement::text))
+                FROM found WHERE event_trash.id = $trash_id AND found.same = 1
+                AND found.record -> ${c.name}::text = to_jsonb($expected::text) AND ($current)
+                """.exec()?
+        }
+    })?
+}

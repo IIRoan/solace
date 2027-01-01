@@ -1,0 +1,170 @@
+/// `solace notifications`: reminder mail, Apple push and hourly retention, with `/health` and `/status` on a port of its own.
+namespace solace.main
+
+/// Shutdown waits this long for running passes, so a sent job is never left leased to go out again.
+const DRAIN_NS: u64 = 50_000_000_000
+/// No statement outlives the pass it belongs to.
+const WORKER_SESSION: str = "-c statement_timeout=45000 -c idle_in_transaction_session_timeout=45000"
+
+/// What `--test` (a reminder mail), `--test-push` (a lock-screen push) and an address ask for; without them the worker runs.
+priv struct Trial { mail: bool = false, push: bool = false, recipient: Option<str> = .None, extra: Vec<str> = [] }
+
+priv fn trial_of(args: Vec<str>) -> Trial fails { Stopped } {
+    let trial = Trial {}
+    let at: u64 = 0
+    while at < args.len() {
+        let arg = args[at].clone()
+        at += 1
+        if !arg.starts_with("-") {
+            trial.extra.push(arg)
+            continue
+        }
+        let flag = arg.clone()
+        while flag.starts_with("-") { flag = flag[1..flag.len()].clone() }
+        match flag {
+            "test" => trial.mail = true,
+            "test-push" => trial.push = true,
+            "test-to" => {
+                if at >= args.len() { fail Stopped.Config { reason: "--test-to needs an address" } }
+                trial.recipient = .Some(args[at].clone())
+                at += 1
+            },
+            _ => {
+                if !flag.starts_with("test-to=") { fail Stopped.Config { reason: "unknown flag $arg" } }
+                trial.recipient = .Some(flag["test-to=".len()..flag.len()].clone())
+            },
+        }
+    }
+    trial
+}
+
+/// The pool; without an explicit `sslmode` the connection requires TLS.
+priv fn worker_pool(url: str) -> sql.pg.Pool needs { std.sys.Host } fails { Stopped } {
+    if url.is_empty() { fail Stopped.Config { reason: "DATABASE_URL not found" } }
+    let connection = pg.Config.from_url(url) ?? { fail Stopped.Config { reason: "DATABASE_URL is not a Postgres URL" } }
+    if !url.contains("sslmode=") { connection.sslmode = .Require }
+    connection.options = WORKER_SESSION
+    let pool = sql.pg.PoolConfig.from_pg(connection)
+    pool.max_size = 10
+    pool.acquire_timeout_ms = 5_000
+    pool.max_lifetime_ns = 1_800_000_000_000
+    sql.pg.Pool.open(pool) ?? { fail Stopped.Database }
+}
+
+priv fn notifications(args: Vec<str>) needs { std.sys.Host, std.tasks.Tasks, native.Native } fails { Stopped } {
+    let files = solace.notifications.worker.discover_env_files(std.sys.Fs.resolve(".") ?? "")
+    let env = try { solace.notifications.worker.merged_env(files)? } catch { solace.ConfigError { reason } => fail Stopped.Config { reason } }
+    provide { std.sys.Env.Fixed(env) } {
+        let config = try { solace.notifications.worker.mail_config()? } catch { solace.ConfigError { reason } => fail Stopped.Config { reason } }
+        let format: log.Stderr.Format = if config.is_production { .Json } else { .Text }
+        let memories = solace.Memories.new() ?? { fail Stopped.Server }
+        defer memories.release()
+        let lines = solace.notifications.worker.Lines.new()
+        defer lines.release()
+        provide { std.Log.Null, http.DnsLookup } { provide {
+            log.Stderr(log.Stderr.Config { format }), solace.SettingsOf(config), solace.Remembering(memories), solace.notifications.worker.Dialled(lines),
+        } {
+            for file in files { std.Log.info("Loaded environment file", [.Str("file", file)]) }
+            let trial = trial_of(args)?
+            if trial.mail || trial.push { try_out(trial, config.database_url)? } else {
+                if !trial.extra.is_empty() { fail Stopped.Config { reason: "unexpected arguments: ${std.text.join(trial.extra, " ")}" } }
+                deliver(config)?
+            }
+        } }
+    }
+}
+
+/// Runs the passes, the cleanups and the health server until SIGINT or SIGTERM.
+priv fn deliver(config: solace.Config)
+    needs { std.sys.Host, solace.Settings, solace.Memory, native.Native, solace.notifications.worker.Apple, std.tasks.Tasks, std.Log } fails { Stopped } {
+    let db = worker_pool(config.database_url)?
+    defer db.close()
+    std.Log.info("Database connection initialized", [])
+    await_migrations(db)?
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) ?? { fail Stopped.Server }
+    defer { signals.close() ?? () }
+    let listener = listen(config.port) ?? { fail Stopped.Config { reason: "Port ${config.port} is not free" } }
+    defer std.sys.Net.close_quiet(move listener)
+    let worker = solace.notifications.worker.configured()
+    defer worker.release()
+    let (stop, stopped) = (std.tasks.CancelSource.new(), std.tasks.CancelSource.new())
+    defer stop.close()
+    defer stopped.close()
+    let ok = scope {
+        let passes = fork { provide { sql.pg.Pooled(db) } { worker.run_passes(stop.token()) } }
+        let cleanups = fork { provide { sql.pg.Pooled(db) } { worker.run_cleanups(stop.token()) } }
+        std.Log.info("Notification worker started", [])
+        std.Log.info("HTTP server listening", [.Uint("port", config.port.to_u64())])
+        let clean = provide { Reports(worker, db) } {
+            try {
+                http.serve_on_signals(listener, signals, http.ServeOptions { drain_ms: 1_000 }, |_ms: u64| -> http.TickAction { .Continue })?
+                true
+            } catch {
+                std.sys.IoError { kind, .. } => { let reason = "$kind"; std.Log.error("The server loop failed", [.Str("reason", reason)]); false },
+                e => { let reason = "$e"; std.Log.error("The server loop failed", [.Str("reason", reason)]); false },
+            }
+        }
+        std.Log.info("Shutting down notification worker", [])
+        worker.stop()
+        stop.cancel()
+        let deadline = fork {
+            if !stopped.token().wait_timeout(DRAIN_NS) {
+                std.Log.warn("Running ticks did not finish before shutdown", [])
+                std.sys.Process.exit(if clean { 0 } else { 1 })
+            }
+        }
+        passes.join_ok()
+        cleanups.join_ok()
+        stopped.cancel()
+        deadline.join_ok()
+        clean
+    }
+    if !ok { fail Stopped.Server }
+    std.Log.info("Notification worker stopped", [])
+}
+
+/// `::` also takes IPv4 where the host has IPv6, so private networks and health checks both reach it.
+priv fn listen(port: u16) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let options = std.sys.ListenOptions {}
+    std.sys.Net.listen(std.sys.SocketAddr.unspecified_v6(port), options) ?? std.sys.Net.listen(std.sys.SocketAddr.unspecified(port), options)?
+}
+
+/// `/health` for the platform and `/status` for an operator, on any method.
+layer Reports(worker: solace.notifications.worker.Worker, db: sql.pg.Pool): http.App needs { std.sys.Host, solace.Settings, std.Log } {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } { () }
+    fn handle(mut req: http.Request) -> http.Response {
+        match std.text.from_utf8_lossy(req.path()) {
+            "/health" => { let (status, body) = worker.health(); http.Response.json(status, body) },
+            "/status" => http.Response.json(200, provide { sql.pg.Pooled(db) } { worker.report() }),
+            _ => http.Response.empty(404),
+        }
+    }
+}
+
+/// `--test` needs only the mailer; `--test-push` also needs the database to find the account's devices.
+priv fn try_out(trial: Trial, database_url: str)
+    needs { std.sys.Host, solace.Settings, solace.Memory, native.Native, solace.notifications.worker.Apple, std.Log } fails { Stopped } {
+    let named = trial.recipient.clone() ?? ""
+    if solace.is_blank(named) { named = if trial.extra.is_empty() { std.sys.Env.var("TEST_EMAIL") ?? "" } else { trial.extra[0].clone() } }
+    let recipient = solace.trim(named)
+    if recipient.is_empty() {
+        fail Stopped.Config { reason: "test recipient is required; use --test-to, pass an address after the flag, or set TEST_EMAIL" }
+    }
+    let failed = false
+    if trial.push {
+        let db = worker_pool(database_url)?
+        defer db.close()
+        let worker = solace.notifications.worker.configured()
+        defer worker.release()
+        provide { sql.pg.Pooled(db) } { worker.send_test_push(recipient)? } catch {
+            solace.notifications.worker.TrialFailed { reason } => { failed = true; solace.notifications.worker.log_failure("Failed to send test push", reason) },
+            e => { failed = true; solace.notifications.worker.log_failure("Failed to send test push", solace.notifications.worker.failed_query(e)) },
+        }
+    }
+    if trial.mail {
+        try { solace.notifications.worker.send_test_email(recipient)? } catch {
+            solace.notifications.worker.TrialFailed { reason } => { failed = true; solace.notifications.worker.log_failure("Failed to send test email", reason) },
+        }
+    }
+    if failed { fail Stopped.Config { reason: "The test was not sent." } }
+}

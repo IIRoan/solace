@@ -1,0 +1,68 @@
+/// The WebAuthn ceremonies: single-use challenges in PostgreSQL, and verification in the Rust library.
+namespace solace.auth
+
+const CHALLENGE_SECONDS: i64 = 300
+
+@derive(contract.Dto)
+struct ChallengeUser { id: str, name: Option<str>, display_name: Option<str> }
+
+/// What the challenge cookie's row remembers.
+@derive(contract.Dto)
+struct Challenge {
+    @contract.Dto(name: "type") ceremony: str,
+    expected_challenge: str,
+    user_data: ChallengeUser,
+    context: Option<contract.Nullable<str>>,
+}
+
+@derive(contract.Dto)
+struct Ceremony { origin: str, rp_id: str, challenge: str, response: std.json.Value }
+
+@derive(contract.Dto)
+struct Registered {
+    credential_id: str, public_key: str, counter: i64, device_type: str, backed_up: bool, aaguid: str, transports: str,
+}
+
+@derive(contract.Dto)
+struct Assertion { ceremony: Ceremony, credential_id: str, public_key: str, counter: i32, backed_up: bool }
+
+@derive(contract.Dto)
+struct Verified { counter: contract.Nullable<i64> }
+
+/// Passkeys work for the whole registrable domain, so the web app and the API share them.
+pub fn relying_party(passkey_origin: str) -> str {
+    let host = solace.web.hostname(passkey_origin) ?? "localhost"
+    registrable_domain(host) ?? host
+}
+
+priv fn challenge_not_found() -> solace.AppError { refused(400, "CHALLENGE_NOT_FOUND", "Challenge not found") }
+
+/// Stores the challenge for five minutes and gives the browser its signed reference.
+priv fn issue_challenge(mut cx: solace.web.Context, c: Challenge) needs { sql.Db, CookieJar, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let token = solace.random_text(32, solace.URL_SAFE)
+    create_verification(token, contract.encode(c), CHALLENGE_SECONDS)?
+    let jar = CookieJar.settings()
+    cx.set_cookies.push(jar.signed(jar.name("better-auth-passkey"), token, .Some(CHALLENGE_SECONDS)))
+}
+
+/// Takes the challenge the request's cookie names; it cannot be used again.
+priv fn consume_challenge(cx: solace.web.Context, ceremony: str) -> Challenge needs { sql.Db, CookieJar, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let jar = CookieJar.settings()
+    let signed = cookie(request_cookies(cx), jar.name("better-auth-passkey")) ?? { fail challenge_not_found() }
+    let token = jar.verify(signed) ?? { fail challenge_not_found() }
+    let stored = consume_verification(token)? ?? { fail challenge_not_found() }
+    let found = decoded<Challenge>(stored) ?? { fail broken() }
+    if found.ceremony != ceremony { fail challenge_not_found() }
+    found
+}
+
+priv fn decoded<T: contract.Dto>(text: str) -> Option<T> {
+    let value: std.json.Value = std.json.Value.parse(text) ?? { return .None }
+    (try contract.validate<T>(.Some(value))).ok()
+}
+
+/// Runs one ceremony in the library; a refusal says why without repeating the submitted response.
+priv fn verified<I: contract.Dto, O: contract.Dto>(operation: str, input: I) -> O needs { native.Native } fails { native.Refused } {
+    let answer = native.Native.run(operation, contract.encode(input))?
+    decoded<O>(std.text.from_utf8_lossy(answer)) ?? { fail native.Refused { reason: "unreadable answer" } }
+}

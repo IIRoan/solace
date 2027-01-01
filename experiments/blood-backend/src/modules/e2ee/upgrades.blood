@@ -1,0 +1,67 @@
+/// What an account still stores in an older form, by opaque id, for the client to re-seal in the background.
+namespace solace.e2ee
+
+/// At most this many ids of each kind per report; the next start picks up the rest.
+const BATCH: i64 = 200
+/// The first event content format bound to its row id.
+const BOUND_VERSION: i32 = 2
+const SEALED_EVENTS: str = "SELECT id FROM calendar_event WHERE subscription_id IS NULL AND encryption_state = 'encrypted'"
+
+@derive(sql.Row)
+struct Listed { id: str }
+
+priv fn ids(q: sql.Query) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<str> = []
+    for row in move q.query_as<Listed>()? { out.push(row.id) }
+    out
+}
+
+/// One snapshot, so a trash or restore between the live and trashed reads never makes both look empty.
+priv fn report_upgrades(user: str) -> EncryptionUpgrades needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            solace.read_snapshot()?
+            EncryptionUpgrades {
+                events_with_readable_attributes: ids(sql"""
+                    ${sql.frag(SEALED_EVENTS)} AND user_id = $user AND encrypted_content <> ''
+                    AND (color IS NOT NULL OR category_id IS NOT NULL) ORDER BY id LIMIT $BATCH
+                    """)?,
+                events_with_unsealed_reminders: ids(sql"""
+                    SELECT DISTINCT n.event_id AS id FROM event_notification n JOIN calendar_event e ON e.id = n.event_id
+                    WHERE e.user_id = $user AND NOT e.is_synced AND NOT n.is_sent AND n.is_enabled AND n.notification_time > ${solace.now()}
+                    AND (n.encrypted_lead IS NULL OR n.encrypted_display_title IS NULL) ORDER BY id LIMIT $BATCH
+                    """)?,
+                events_with_unbound_content: ids(sql"""
+                    ${sql.frag(SEALED_EVENTS)} AND user_id = $user AND encrypted_content <> '' AND encryption_key_version < $BOUND_VERSION
+                    ORDER BY id LIMIT $BATCH
+                    """)?,
+                events_with_retired_account_key: if (envelope_key_version(user)? ?? 1) >= 2 { retired_key_events(user)? } else { [] },
+                trash_with_unbound_content: sql"""
+                    SELECT count(*) FROM event_trash t WHERE t.user_id = $user AND EXISTS (
+                        SELECT 1 FROM jsonb_array_elements(t.rows -> 'events') e
+                        WHERE e ->> 'subscription_id' IS NULL AND e ->> 'encryption_state' = 'encrypted'
+                        AND coalesce(e ->> 'encrypted_content', '') <> '' AND (e ->> 'encryption_key_version')::int < $BOUND_VERSION)
+                    """.scalar<i64>()?,
+                readable_invitations: sql"""
+                    SELECT count(*) FROM calendar_event WHERE user_id = $user AND external_id <> '' AND NOT is_synced AND subscription_id IS NULL
+                    AND encryption_state <> 'encrypted' AND coalesce(encrypted_content, '') = '' AND (title <> '' OR description <> '' OR location <> '')
+                    """.scalar<i64>()?,
+                unsealed_settings: sql"SELECT EXISTS(SELECT 1 FROM user_settings WHERE user_id = $user AND encrypted_preferences IS NULL)".scalar<bool>()?,
+                subscriptions_with_readable_names: ids(sql"""
+                    SELECT s.id FROM calendar_subscription s JOIN calendar c ON c.id = s.calendar_id
+                    WHERE s.user_id = $user AND (s.name <> '' OR c.name <> '') ORDER BY s.id LIMIT $BATCH
+                    """)?,
+                subscriptions_with_readable_urls: ids(sql"SELECT id FROM calendar_subscription WHERE user_id = $user AND encrypted_url IS NULL ORDER BY id LIMIT $BATCH")?,
+            }
+        }
+    })?
+}
+
+/// Ciphertext generation is separate from row binding; malformed legacy blobs stay untouched.
+priv fn retired_key_events(user: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    ids(sql"""
+        ${sql.frag(SEALED_EVENTS)} AND user_id = $user
+        AND CASE WHEN encrypted_content IS JSON OBJECT THEN encrypted_content::jsonb -> 'version' = '1'::jsonb ELSE false END
+        ORDER BY id LIMIT $BATCH
+        """)?
+}

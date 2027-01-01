@@ -1,0 +1,108 @@
+/// Mailed invitations: the attendee's copy of one, its import and decline, and the answer to its organizer.
+namespace solace.invitations
+
+priv fn uid() -> contract.Rule { contract.text().at_least(1).at_most(512) }
+priv fn id() -> contract.Rule { contract.text().at_least(1).at_most(64) }
+priv fn ics() -> contract.Rule { contract.text().at_least(1).at_most(MAX_ICS_BYTES) }
+priv fn import_status() -> contract.Rule { contract.one_of(["accepted", "tentative"]) }
+priv fn answer() -> contract.Rule { contract.one_of(["accepted", "declined", "tentative"]) }
+priv fn some_content() -> contract.Rule { solace.schemas.event_content().at_least(1) }
+priv fn some_tokens() -> contract.Rule { contract.list(contract.text().at_least(1)) }
+
+/// `GET /api/events/invitations/by-external-id`.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct InvitationByExternalIdQuery {
+    @contract.Dto(rule: uid) pub external_id: str,
+    @contract.Dto(exact: solace.schemas.query_flag) pub sync_remote: Option<contract.Nullable<bool>>,
+}
+
+@derive(contract.Dto)
+pub struct InvitationLookup { pub event: contract.Nullable<solace.events.Event> }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct InvitationEncryptionEntry {
+    @contract.Dto(rule: uid) pub external_id: str,
+    /// The row id the content is bound to: a new copy takes it (32 lowercase hex), an existing copy is sealed only when it is its id.
+    @contract.Dto(alias: "EventId", rule: id) pub event_id: str,
+    @contract.Dto(rule: some_content) pub encrypted_content: str,
+    @contract.Dto(rule: some_tokens) pub blind_index_tokens: Option<Vec<str>>,
+    @contract.Dto(rule: solace.schemas.key_version) pub encryption_key_version: Option<i32>,
+}
+
+/// A decrypted mailed invitation the client imports.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct ImportInvitationRequest {
+    @contract.Dto(rule: ics) pub ics_content: str,
+    /// `accepted` or `tentative`; without it the invitation is staged.
+    @contract.Dto(rule: import_status) pub status: Option<str>,
+    @contract.Dto(alias: "CalendarId", rule: id) pub calendar_id: Option<str>,
+    pub encryption: Option<Vec<InvitationEncryptionEntry>>,
+}
+
+/// What an ICS invitation import did.
+@derive(contract.Dto)
+pub struct InvitationImportSummary {
+    pub messages_scanned: i64,
+    pub ics_parts_found: i64,
+    pub events_created: i64 = 0,
+    pub events_updated: i64 = 0,
+    pub events_deleted: i64 = 0,
+    pub errors: Vec<str> = [],
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct DeclineInvitationRequest { @contract.Dto(rule: ics) pub ics_content: str }
+
+@derive(contract.Dto, Copy)
+pub struct InvitationDeclined { @contract.Dto(schema: "\"enum\":[true]") pub declined: bool }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RsvpRequest {
+    /// `accepted`, `declined` or `tentative`.
+    @contract.Dto(rule: answer) pub status: str,
+}
+
+@derive(contract.Dto, Copy)
+pub struct RsvpDeleted { @contract.Dto(schema: "\"enum\":[true]") pub deleted: bool }
+
+/// A decline answers `{ deleted: true }`; accept and tentative answer the updated event.
+@derive(contract.Dto)
+pub enum RsvpResult { Deleted { gone: RsvpDeleted }, Event { event: solace.events.Event } }
+
+@derive(solace.web.Api)
+pub service Invitations {
+    /// The local copy of a mailed invitation by its UID, or `null`.
+    @solace.web.get(path: "/api/events/invitations/by-external-id")
+    fn get_invitation_by_external_id(user: solace.web.User, query: InvitationByExternalIdQuery) -> InvitationLookup fails { solace.AppError, sql.Error }
+    /// Imports a decrypted mailed invitation: staged in the hidden Invitations calendar, or accepted onto a writable one.
+    @solace.web.post(path: "/api/events/invitations/import-ics")
+    fn import_invitation_ics(user: solace.web.User, body: ImportInvitationRequest) -> InvitationImportSummary fails { solace.AppError, sql.Error }
+    /// Declines a mailed invitation without importing it: replies to the organizer and keeps a hidden declined copy.
+    @solace.web.post(path: "/api/events/invitations/decline-ics")
+    fn decline_invitation_ics(user: solace.web.User, body: DeclineInvitationRequest) -> InvitationDeclined fails { solace.AppError, sql.Error }
+    /// Answers a mailed invitation; a decline hides the copy and answers `{ deleted: true }`.
+    @solace.web.post(path: "/api/events/{id}/rsvp")
+    fn respond_to_invitation(user: solace.web.User, path: solace.schemas.IdPath, body: RsvpRequest) -> RsvpResult fails { solace.AppError, sql.Error }
+}
+
+pub layer Live: Invitations needs { sql.Db, solace.Settings, solace.subscriptions.Process, std.Log, solace.System } {
+    fn get_invitation_by_external_id(user: solace.web.User, query: InvitationByExternalIdQuery) -> InvitationLookup fails { solace.AppError, sql.Error } {
+        lookup(user.id, query.external_id)?
+    }
+    fn import_invitation_ics(user: solace.web.User, body: ImportInvitationRequest) -> InvitationImportSummary fails { solace.AppError, sql.Error } {
+        import_ics(user, body)?
+    }
+    fn decline_invitation_ics(user: solace.web.User, body: DeclineInvitationRequest) -> InvitationDeclined fails { solace.AppError, sql.Error } {
+        decline_ics(user, body.ics_content)?
+        InvitationDeclined { declined: true }
+    }
+    fn respond_to_invitation(user: solace.web.User, path: solace.schemas.IdPath, body: RsvpRequest) -> RsvpResult fails { solace.AppError, sql.Error } {
+        let status = solace.ics.status_named(body.status) ?? { fail solace.AppError.field("Invalid RSVP status", "status") }
+        respond(user, path.id, status)?
+    }
+}

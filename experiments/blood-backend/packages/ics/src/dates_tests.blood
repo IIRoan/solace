@@ -1,0 +1,25 @@
+namespace solace.ics
+
+priv fn shown(ms: Option<i64>) -> str { if ms is .Some(at) { iso(at) } else { "NaN" } }
+
+test "dates behave like JavaScript" {
+    assert iso(0) == "1970-01-01T00:00:00.000Z"
+    assert iso(-1) == "1969-12-31T23:59:59.999Z"
+    assert shown(date_utc(2024, 12, 1, 0, 0, 0)) == "2025-01-01T00:00:00.000Z"
+    assert shown(date_utc(2024, -1, 0, 25, 61, 61)) == "2023-12-01T02:02:01.000Z"
+    assert shown(date_utc(1, 0, 1, 0, 0, 0)) == "1901-01-01T00:00:00.000Z"
+    assert shown(make_date(1, 0, 1, 0, 0, 0, 0)) == "0001-01-01T00:00:00.000Z"
+    assert shown(make_date(10_000, 0, 1, 0, 0, 0, 0)) == "NaN"
+    assert fields(-1).millisecond == 999
+    assert days_in_month(2024, 2) == 29 && days_in_month(2023, 2) == 28
+}
+
+test "date strings follow the ECMAScript format only" {
+    assert shown(parse_date("2024-02-01")) == "2024-02-01T00:00:00.000Z"
+    assert shown(parse_date("2024-02-01T10:30:00.5+01:00")) == "2024-02-01T09:30:00.500Z"
+    assert shown(parse_date("2024-02-01T24:00")) == "2024-02-02T00:00:00.000Z"
+    assert shown(parse_date("-002024-02")) == "-2024-02-01T00:00:00.000Z"
+    for bad in ["", "soon", "20240201T103000", "2024-02-30", "2024-02-01T10", "2024-02-01T10:30:00.", "2024-02-01T10:30:00 +01:00", "2024-02-01T24:01"] {
+        assert parse_date(bad) is .None
+    }
+}

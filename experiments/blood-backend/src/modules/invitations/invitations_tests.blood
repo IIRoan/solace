@@ -1,0 +1,148 @@
+/// Replies, requests and mailed parts as pure text, and background staging against `TEST_DATABASE_URL`.
+namespace solace.invitations
+
+const MARCH_2: i64 = 4_076_125_200_000
+
+priv fn reply(organizer: str, name: Option<str>, title: str) -> Reply {
+    Reply {
+        organizer: organizer.clone(), attendee: "Bee@Example.com", attendee_name: name.clone(), title: title.clone(), uid: "uid-1@example.com",
+        start: MARCH_2, end: MARCH_2 + 3_600_000, all_day: false, timezone: .None, status: .Tentative,
+    }
+}
+
+/// The unfolded lines of a message's only attachment.
+priv fn ics_lines(message: solace.email.Message) -> Vec<str> {
+    let text = std.text.from_utf8(message.attachments[0].content) ?? ""
+    std.text.split(std.text.replace(text, "\r\n ", ""), "\r\n")
+}
+priv fn starting(lines: Vec<str>, name: str) -> Vec<str> { lines.filter { line => line.starts_with(name) } }
+
+test "a reply carries the answer and the invitation's own UID" {
+    provide { std.sys.Host, solace.ics.SystemZones } {
+        let queue = solace.subscriptions.FirstSyncs.open()
+        defer queue.release()
+        provide { solace.subscriptions.Running(queue) } {
+            let .Some(mail) = reply_message(reply(" MAILTO:Org@Example.com", .Some(" <Bee> "), "Planning")) else { assert false; return }
+            let (to, message) = mail
+            assert to == "org@example.com"
+            assert message.subject == "Tentative: Planning"
+            assert message.text == "<Bee> tentative the invitation."
+            assert message.html == "<p>&lt;Bee&gt; tentative the invitation.</p>"
+            assert message.attachments[0].filename == "reply.ics" && message.attachments[0].content_type == "text/calendar; method=REPLY; charset=utf-8"
+            let lines = ics_lines(message)
+            for wanted in ["METHOD:REPLY", "UID:uid-1@example.com", "ORGANIZER:mailto:org@example.com", "ATTENDEE;CN=<Bee>;PARTSTAT=TENTATIVE:mailto:bee@example.com"] {
+                assert lines.contains(wanted)
+            }
+            let .Some(unnamed) = reply_message(reply("org@example.com", .None, "Planning")) else { assert false; return }
+            assert unnamed.1.text == "bee@example.com tentative the invitation."
+            for organizer in ["", "bee@example.com", "admin@solace.onl"] { assert reply_message(reply(organizer, .None, "Planning")) is .None }
+        }
+    }
+}
+
+test "names, titles and UIDs cannot add lines to a reply" {
+    provide { std.sys.Host, solace.ics.SystemZones } {
+        let queue = solace.subscriptions.FirstSyncs.open()
+        defer queue.release()
+        provide { solace.subscriptions.Running(queue) } {
+            let hostile = reply("org@example.com", .Some("Bee\r\nATTENDEE:mailto:evil@example.com\";X=\"1"), "Plan\r\nBcc: evil@example.com\nMETHOD:CANCEL")
+            hostile.uid = "uid\r\nMETHOD:CANCEL"
+            let .Some(mail) = reply_message(hostile) else { assert false; return }
+            let lines = ics_lines(mail.1)
+            assert starting(lines, "METHOD:") == ["METHOD:REPLY"] && starting(lines, "ATTENDEE").len() == 1 && starting(lines, "UID:").len() == 1
+            assert starting(lines, "Bcc").is_empty() && starting(lines, "BEGIN:VEVENT").len() == 1
+            // JMAP takes the subject as one value, so it reaches the mail server in one piece.
+            assert mail.1.subject == "Tentative: Plan\r\nBcc: evil@example.com\nMETHOD:CANCEL"
+        }
+    }
+}
+
+/// The time an invitation mail's subject names.
+priv fn when(zone: str, start: i64, end: i64) -> str needs { std.sys.Fs } {
+    let event = solace.ics.Event { title: "T", start, end, timezone: .Some(zone.clone()) }
+    std.text.replace(solace.email.event_invitation("A", "B", event, "https://solace.test/").subject, "Invitation: T @ ", "")
+}
+
+test "an invitation mail tells the time where the event is and escapes what people wrote" {
+    provide { std.sys.Host } {
+        assert when("Europe/Amsterdam", MARCH_2, MARCH_2 + 3_600_000) == "Mon Mar 2, 2099 · 10:00 AM – 11:00 AM (CET)"
+        assert when("America/New_York", MARCH_2, MARCH_2 + 10_800_000) == "Mon Mar 2, 2099 · 4:00 AM – 7:00 AM (EST)"
+        assert when("+05:30", MARCH_2, MARCH_2 + 60_000) == "Mon Mar 2, 2099 · 2:30 PM – 2:31 PM (+05:30)"
+        assert when("-03", MARCH_2, MARCH_2 + 60_000) == "Mon Mar 2, 2099 · 6:00 AM – 6:01 AM (-03)"
+        assert when("Nowhere/Else", MARCH_2 + 10_800_000, MARCH_2 + 57_600_000) == "Mon Mar 2, 2099 12:00 PM – Tue Mar 3, 2099 1:00 AM (UTC)"
+        let event = solace.ics.Event { title: "<b>&", start: MARCH_2, end: MARCH_2, all_day: true, location: .Some(" \"Room\" "), description: .Some("a\n<i>") }
+        let message = solace.email.event_invitation(" ", "Olive <o>", event, "https://solace.test/calendar?eventId=e")
+        assert message.text == "Hi there,\n\nOlive <o> invited you to \"<b>&\".\nWhen: Mon Mar 2, 2099 (all day)\nLocation: \"Room\"\n\na\n<i>\n\nOpen event: https://solace.test/calendar?eventId=e\n\nAn ICS calendar invite is attached."
+        for wanted in ["&lt;b&gt;&amp;</h1>", "Hi there, Olive &lt;o&gt; invited", "&quot;Room&quot;</p>", "a<br />&lt;i&gt;</p>"] { assert message.html.contains(wanted) }
+        assert !message.html.contains("<b>") && !message.html.contains("<i>") && !message.html.contains("{{")
+    }
+}
+
+priv fn email(text: str) -> Option<MailEmail> { MailEmail.read(std.json.Value.parse(text) ?? .Null) }
+
+test "calendar parts come first, then any part that holds a calendar" {
+    let .Some(message) = email("""
+        {"id": "m1", "bodyStructure": {"partId": "0", "type": "multipart/mixed", "subParts": [
+            {"partId": "text", "type": "text/plain"}, {"partId": "cal", "type": "Text/Calendar; method=REQUEST"},
+            {"partId": "file", "type": "application/octet-stream", "name": "Invite.ICS"}]},
+         "bodyValues": {"text": {"value": "  begin:vcalendar inline  "}, "file": {"value": "BEGIN:VCALENDAR file"}, "cal": {"value": "BEGIN:VCALENDAR cal"},
+            "2": {"value": "BEGIN:VCALENDAR two"}, "1": {"value": "no calendar here"}, "odd": {"value": 7}}}
+        """) else { assert false; return }
+    assert ics_payloads(message) == ["BEGIN:VCALENDAR cal", "BEGIN:VCALENDAR file", "BEGIN:VCALENDAR two", "begin:vcalendar inline"]
+    let .Some(bare) = email("{\"id\": \"m2\", \"bodyStructure\": null}") else { assert false; return }
+    assert ics_payloads(bare).is_empty()
+    for text in ["null", "[]", "{}", "{\"id\": 1}", "{\"id\": \"m\", \"bodyValues\": null}", "{\"id\": \"m\", \"bodyStructure\": []}",
+        "{\"id\": \"m\", \"bodyStructure\": {\"subParts\": [{\"type\": 1}]}}"] { assert email(text) is .None }
+}
+
+priv fn entry(uid: str, content: str) -> InvitationEncryptionEntry {
+    InvitationEncryptionEntry {
+        external_id: uid.clone(), event_id: "0123456789abcdef0123456789abcdef", encrypted_content: content.clone(), blind_index_tokens: .None,
+        encryption_key_version: .Some(2),
+    }
+}
+
+test "what a client sealed is found by the trimmed UID" {
+    provide { std.sys.Host } {
+        let index = by_uid([entry(" a ", " x "), entry("b", "  "), entry(" ", "y")])
+        assert index.len() == 1
+        assert (if index.get_view_str("a") is .Some(found) { found.encrypted_content == "x" } else { false })
+    }
+}
+
+@derive(sql.Row)
+struct Staged { title: str, calendar: str, is_visible: bool, status: str }
+
+test "mail sync stages what it finds once, and says what it could not read" {
+    provide { std.sys.Host, std.Log.Null, solace.ics.SystemZones } {
+        let url = std.sys.Env.var("TEST_DATABASE_URL") ?? ""
+        assert url.contains("/solace_test_blood")
+        let pool = sql.pg.Pool.open(sql.pg.PoolConfig.from_pg(pg.Config.from_url(url) ?? { fail sql.Error.Usage }))?
+        defer pool.close()
+        let queue = solace.subscriptions.FirstSyncs.open()
+        defer queue.release()
+        provide { sql.pg.Pooled(pool), solace.subscriptions.Running(queue) } {
+            solace.database.migrate("migrations")?
+            let user = solace.cuid()
+            let address = "$user@solace.test"
+            let _ = sql"INSERT INTO \"user\" (id, name, email, email_verified, created_at, updated_at) VALUES ($user, 'Test', $address, true, now(), now())".exec()?
+            let ics = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:sync@example.com\r\nDTSTART:20990302T090000Z\r\nDTEND:20990302T100000Z\r\nSUMMARY:Lunch\r\nORGANIZER;CN=Org:mailto:org@example.com\r\nATTENDEE;CN=Test:mailto:$address\r\nEND:VEVENT\r\nEND:VCALENDAR"
+            let mails: Vec<MailEmail> = [
+                MailEmail { id: "m1", body_values: [("1", ics.clone()), ("2", "hello")] }, MailEmail { id: "m2", body_values: [("1", "BEGIN:VCALENDAR nonsense")] },
+                MailEmail { id: "m3" },
+            ]
+            assert ingest_from_emails(user, [])?.messages_scanned == 0
+            assert sql"SELECT count(*) FROM calendar WHERE user_id = $user".scalar<i64>()? == 0
+            let first = ingest_from_emails(user, mails)?
+            assert first.messages_scanned == 3 && first.ics_parts_found == 2 && first.events_created == 1 && first.events_updated == 0
+            assert !first.errors.is_empty() && first.errors.filter({ e => !e.starts_with("Message m2: ") }).is_empty()
+            let again = ingest_from_emails(user, mails)?
+            assert again.events_created == 0 && again.events_updated == 0
+            let copy = sql"""
+                SELECT e.title, c.name AS calendar, c.is_visible, p.status FROM calendar_event e JOIN calendar c ON c.id = e.calendar_id
+                JOIN event_participant p ON p.event_id = e.id AND p.user_id = e.user_id WHERE e.user_id = $user
+                """.query_one<Staged>()?
+            assert copy.title == "Lunch" && copy.calendar == "Invitations" && !copy.is_visible && copy.status == "pending"
+        }
+    }
+}

@@ -1,0 +1,94 @@
+/// `/api/mail/*` over the mail functions of this namespace.
+namespace solace.mail
+
+pub layer Live: Mail needs { sql.Db, Process, solace.Settings, solace.auth.CookieJar, native.Native, solace.System, std.Log } {
+    fn account(user: solace.web.User) -> MailAccountStatus fails { solace.AppError, sql.Error } {
+        let email = checked_email(user.email)?
+        let mailbox = mailbox_of(user.id, email)?
+        let mailbox_approved = is_approved(user.id)?
+        let own_name = optional_text(.Some(user.name.clone()))
+        if mailbox is .Some(m) {
+            return MailAccountStatus {
+                email: m.email.clone(), display_name: contract.Nullable.of(if m.display_name is .None { own_name } else { m.display_name.clone() }),
+                provisioned: true, mailbox_approved, fingerprint: .Some(contract.Nullable.of(.Some(m.public_key_fingerprint.clone()))),
+            }
+        }
+        MailAccountStatus { email, display_name: contract.Nullable.of(own_name), provisioned: false, mailbox_approved, fingerprint: .None }
+    }
+    fn bootstrap(user: solace.web.User, body: MailBootstrapRequest) -> MailSignup fails { solace.AppError, sql.Error } { bootstrap_mailbox(user, body)? }
+    fn rotate_key(user: solace.web.User, body: MailKeyRotationRequest) -> MailSignup fails { solace.AppError, sql.Error } {
+        solace.web.limit("mail-key-rotation", user.id, 30)?
+        rotate_mailbox_key(user, body)?
+    }
+    fn disable_append_encryption(user: solace.web.User) -> solace.schemas.SuccessMessage fails { solace.AppError, sql.Error } {
+        solace.web.limit("mail-append-encryption", user.id, 30)?
+        stop_append_encryption(user)?
+    }
+    fn vault_backup(user: solace.web.User) -> MailVaultBackup fails { solace.AppError, sql.Error } { read_vault_backup(user)? }
+    fn put_vault_backup(user: solace.web.User, body: MailVaultBackupRequest) -> MailVaultBackup fails { solace.AppError, sql.Error } { replace_vault_backup(user, body)? }
+    fn config() -> MailConfig {
+        let config = solace.Settings.config()
+        let backend = solace.email.without_slash(config.backend_url)
+        MailConfig {
+            default_domain: config.mail_domain.clone(), discovery_base_url: "$backend/api/mail/jmap", signup_enabled: true,
+            oauth: MailOAuthConfig { mail_token_endpoint: "$backend/api/mail/oauth/access-token" }, server_limits: server_limits(),
+        }
+    }
+    fn directory_key(path: EmailPath, mut cx: solace.web.Context) -> MailDirectoryKey fails { solace.AppError, sql.Error } {
+        let found = (try solace.auth.lookup(mut cx, true)).ok()
+        let caller = if found is .Some(l) && l.active is .Some(a) && !solace.is_blank(a.user.email) { "user:${a.user.id}" } else { "ip:${cx.client_ip()}" }
+        try { solace.web.limit("mail-directory-keys", caller, 60)? } catch {
+            solace.AppError { status, message, .. } if status == 429 => fail plain(429, "Too many requests", message),
+            e => fail e,
+        }
+        published_key(solace.addresses.normalize(path.email))?
+    }
+    fn access_token(user: solace.web.User) -> MailAccessToken fails { solace.AppError } {
+        let email = solace.trim(user.email)
+        if email.is_empty() { fail plain(401, "Unauthorized", "A valid session is required to obtain a mail token.") }
+        try { access_token_for_user(user.id, email)? } catch {
+            solace.AppError { message, cause, .. } => {
+                let reason = solace.redact_pii(if cause.is_empty() { message.clone() } else { cause })
+                std.Log.error("Failed to issue mail access token", [.Str("user_id", user.id), .Str("reason", reason)])
+                fail plain(400, "mail_token_error", message)
+            }
+            e => {
+                let reason = "$e"
+                std.Log.error("Failed to issue mail access token", [.Str("user_id", user.id), .Str("reason", reason)])
+                fail plain(400, "mail_token_error", solace.AppError.of_sql(e).message)
+            }
+        }
+    }
+    fn trust(user: solace.web.User) -> MailTrust fails { sql.Error } { MailTrust { encrypted_trust: contract.Nullable.of(saved_trust(user.id)?) } }
+    fn put_trust(user: solace.web.User, body: PutMailTrustRequest) -> MailTrust fails { solace.AppError, sql.Error } { save_trust(user.id, body)? }
+    fn trust_record(user: solace.web.User, body: GetMailTrustRecordRequest) -> MailTrustRecord fails { solace.AppError, sql.Error } { trust_record_of(user.id, body.record_id)? }
+}
+
+/// An error answered without a request id, as the reference's routes that build their own.
+priv fn plain(status: u16, error: str, message: str) -> solace.AppError {
+    let e = solace.AppError.upstream(status, message)
+    e.error = error.clone()
+    e.anonymous = true
+    e
+}
+
+/// Only committed directory entries are published, the owner's primary address included.
+priv fn published_key(email: str) -> MailDirectoryKey needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let entry = entry_by_email(email)? ?? sql"SELECT e.* FROM mail_directory_entry e JOIN \"user\" u ON u.id = e.user_id WHERE u.email = $email".query_opt<Entry>()? ?? {
+        fail solace.AppError.not_found("No internal public key was found for that email.")
+    }
+    MailDirectoryKey { email: entry.email.clone(), public_key_armored: entry.public_key_armored.clone(), fingerprint: entry.public_key_fingerprint.clone(), source: entry.source.clone(), trust: entry.trust.clone() }
+}
+
+/// Kept for a minute after a read; a failed read is retried by the next request.
+priv fn server_limits() -> contract.Nullable<MailServerLimits> needs { Process, solace.Settings, solace.System, std.Log } {
+    if Process.limits() is .Some(kept) { return kept }
+    let read = try { provisioner().server_limits()? } catch { e => {
+        let reason = solace.redact_pii(e.text())
+        std.Log.warn("Failed to load Stalwart mail server limits", [.Str("reason", reason)])
+        return contract.Nullable.of(.None)
+    } }
+    let limits: contract.Nullable<MailServerLimits> = contract.Nullable.of(if contract.encode(read) == contract.encode(solace.stalwart.read_limits(.Null, .Null)) { .None } else { .Some(read) })
+    Process.keep_limits(limits)
+    limits
+}

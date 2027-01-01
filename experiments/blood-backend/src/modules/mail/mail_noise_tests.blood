@@ -1,0 +1,38 @@
+/// What Stalwart, senders and clients can put into mail's parsers.
+namespace solace.mail
+
+test "webhook payloads and headers are read or refused" {
+    let own: Vec<str> = ["Ada <ada@solace.test>", "<ada@solace.test>", "<", ">", "sha256=", "AAAA", "==", "reminder-", "noreply@solace.test", "v=BIMI1;", "a=https://x.test/v.pem", "l=;", "a=", "x.test", ".test", "xn--"]
+    verify.property(seed: 41, trials: 6000) { mut t =>
+        let text = solace.noise(mut t, own)
+        let _ = signature_fits(text, .Some(text.clone()), "secret")
+        let _ = bare_message_id(text)
+        let _ = is_reminder(.Some(text.clone()), [text.clone()], "noreply@solace.test")
+        let _ = moved_types(text)
+        let _ = provisioning_error(text)
+        let _ = solace.notifications.worker.Payload.parse(text)
+        let found = angle_address(text) ?? "x"
+        let line = one_line(text) ?? "x"
+        let place = certificate_location(text) ?? "https://"
+        let parents = candidates(text)
+        !signature_fits(text, .Some(text.clone()), "secret") && !found.is_empty() && !found.contains(">") && !line.contains("  ") && contract.js_trim(line) == line && !line.contains("\n")
+            && place.starts_with("https://") && parents.len() <= MAX_LOOKUPS && (!is_mailbox_name(text) || std.text.is_ascii(text))
+    }
+}
+
+test "the proxy never leaves the mail server's JMAP paths" {
+    let own: Vec<str> = ["/jmap", "/jmap/", "/jmap/upload/", "/jmap/download/", "/.well-known/jmap", "/jmap/eventsource", "..", "/../", "%2e%2e", "%2f", "/api", "/admin", "https://evil.example", "//evil.example", "@evil.example"]
+    let base: str = "http://mail.solace.test:8080"
+    verify.property(seed: 42, trials: 8000) { mut t =>
+        let (path, query) = (solace.noise(mut t, own), solace.noise(mut t, own))
+        let targets: Vec<str> = []
+        if (try upstream_url(base, path, query)).ok() is .Some(url) { targets.push(url) }
+        if (try upstream_url(base, upstream_path("$PROXY$path"), "")).ok() is .Some(url) { targets.push(url) }
+        if (try redirect_url(base, "$base/jmap/", path)).ok() is .Some(url) { targets.push(url) }
+        for target in targets {
+            let sent = std.url.parse(target) ?? { return false }
+            if sent.origin() != base || !(sent.path.starts_with("/jmap") || sent.path == "/.well-known/jmap") || sent.path.contains("/../") { return false }
+        }
+        !is_bearer(path)
+    }
+}

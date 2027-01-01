@@ -1,0 +1,51 @@
+/// What one process shares between requests: time zone data, the parse slots and the first syncs still to run.
+namespace solace.subscriptions
+
+/// A new feed to mirror from the snapshot its creation already fetched.
+pub struct FirstSync { pub feed: Feed, pub fetched: Snapshot }
+
+pub shareable service Process {
+    /// Reads a feed, two at a time, because a hostile one takes far more memory than its size.
+    fn parse_feed(content: str, timezone: str) -> solace.ics.ParseResult
+    /// Reads a mailed invitation, two at a time and never behind a feed.
+    fn parse_invitation(content: str, timezone: str) -> solace.ics.ParseResult
+    /// Writes an iTIP message about one event.
+    fn write_invitation(calendar: solace.ics.Calendar, event: solace.ics.Event) -> str
+    /// Mirrors a new feed after its request is answered.
+    fn start_first_sync(move job: FirstSync)
+}
+
+/// The queue of one process, closed after the last request.
+pub struct FirstSyncs { priv queue: std.sync.Channel<FirstSync> }
+
+/// A full queue makes creating a feed wait, so a burst cannot fill the memory.
+pub fn FirstSyncs.open() -> FirstSyncs { FirstSyncs { queue: std.sync.Channel.new(16) } }
+/// Lets [[FirstSyncs.run]] finish what is queued.
+pub fn FirstSyncs.close(q: FirstSyncs) { q.queue.close() }
+pub fn FirstSyncs.release(move q: FirstSyncs) {
+    let FirstSyncs { queue } = move q
+    std.sync.Channel.release(move queue)
+}
+
+pub layer Running(jobs: FirstSyncs): Process needs { solace.ics.Zones, std.sys.Random, std.sys.Clock } {
+    let slots: std.sync.Semaphore = std.sync.Semaphore.new(2)
+    let invitation_slots: std.sync.Semaphore = std.sync.Semaphore.new(2)
+    fn parse_feed(content: str, timezone: str) -> solace.ics.ParseResult { slots.with_permit(1, || { solace.ics.parse(content, timezone) }) }
+    fn parse_invitation(content: str, timezone: str) -> solace.ics.ParseResult {
+        invitation_slots.with_permit(1, || { solace.ics.parse(content, timezone) })
+    }
+    fn write_invitation(calendar: solace.ics.Calendar, event: solace.ics.Event) -> str { solace.ics.build_calendar(calendar, [event.clone()], solace.now().ms) }
+    fn start_first_sync(move job: FirstSync) { let _ = jobs.queue.send(move job) }
+}
+
+/// Mirrors queued feeds until the queue closes; a failure is recorded on its feed and logged.
+pub fn FirstSyncs.run(q: FirstSyncs, db: sql.pg.Pool) needs { Process, solace.fetch.Outside, std.Log, solace.System } {
+    loop {
+        let job = q.queue.recv() ?? { return }
+        let id = job.feed.id.clone()
+        let failed: Option<solace.AppError> = provide { sql.pg.Pooled(db) } {
+            try { let _ = sync_feed(job.feed, .Fetched(job.fetched))?; .None } catch { e => .Some(e) }
+        }
+        if failed is .Some(e) { std.Log.error("Initial sync failed for subscription", [.Str("subscription_id", id), .Str("code", e.code)]) }
+    }
+}

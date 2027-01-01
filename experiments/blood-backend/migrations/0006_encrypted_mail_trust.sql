@@ -1,0 +1,1 @@
+CREATE TABLE user_mail_trust (user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON UPDATE CASCADE ON DELETE CASCADE, encrypted_trust TEXT NOT NULL);

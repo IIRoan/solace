@@ -1,0 +1,117 @@
+/// Title search for adding ideas, one site per request: IMDb and MyAnimeList for watch ideas, Steam and IGDB for games.
+namespace solace.lists
+
+const MAL_SEARCH: str = "https://myanimelist.net/search/prefix.json"
+const IMDB_SEARCH: str = "https://v3.sg.media-imdb.com/suggestion/x/"
+const STEAM_SEARCH: str = "https://store.steampowered.com/api/storesearch/"
+const PER_SOURCE: u64 = 4
+const GAMES_MAX: u64 = 6
+const THUMBNAIL_WIDTH: u32 = 96
+const THUMBNAIL_HEIGHT: u32 = 144
+const IMDB_TYPES: [(str, str); 5] = [("tvSeries", "TV series"), ("tvMiniSeries", "Mini-series"), ("movie", "Film"), ("tvMovie", "TV film"), ("tvSpecial", "TV special")]
+
+/// A result and the poster still to shrink for it.
+pub struct Row { pub result: ListSearchResult, pub poster: Option<str> }
+
+/// Searches one site, so each answers on its own; a site that fails returns nothing.
+pub fn search_titles(query: str, source: ListSearchSource) -> Vec<ListSearchResult>
+    needs { solace.Settings, solace.fetch.Outside, solace.Memory, native.Native, std.tasks.Tasks } {
+    let keyword = encoded(query)
+    let rows = match source {
+        .Imdb => imdb_rows(get_json("$IMDB_SEARCH$keyword.json", "application/json") ?? .Null),
+        .Myanimelist => mal_rows(get_json("$MAL_SEARCH?type=anime&v=1&keyword=$keyword", "application/json") ?? .Null),
+        .Steam => steam_rows(get_json("$STEAM_SEARCH?term=$keyword&l=english&cc=US", "application/json") ?? .Null),
+        .Igdb => if solace.Settings.config().igdb is .Some(app) { igdb_rows(igdb_search(app, query), query) } else { [] },
+    }
+    std.tasks.par_map(rows, { row => with_thumbnail(row) })
+}
+
+priv fn with_thumbnail(row: Row) -> ListSearchResult needs { solace.fetch.Outside, native.Native } {
+    let result = row.result.clone()
+    if row.poster is .Some(url) { result.image = contract.Nullable.of(picture(url, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT)) }
+    result
+}
+
+/// A title without case or punctuation.
+priv fn plain(title: str) -> str {
+    let out: str = ""
+    for c in title.chars() { if std.text.is_alphanumeric(c) { std.text.push_scalar(mut out, c) } }
+    std.text.lower(out)
+}
+
+/// IGDB's games, exact titles first; a game Steam sells is its Steam row, which the device merges with Steam's own.
+pub fn igdb_rows(games: Vec<std.json.Value>, keyword: str) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for game in games {
+        let row = igdb_row(game) ?? continue
+        if steam_id(game) is .Some(app_id) {
+            row.result.url = steam_url(app_id)
+            row.result.site = "Steam"
+        }
+        let listed = false
+        for other in rows { if other.result.url == row.result.url { listed = true } }
+        if !listed { rows.push(row) }
+    }
+    let wanted = plain(keyword)
+    rows.sort_by_key({ row => if plain(row.result.title) == wanted { 0u8 } else { 1u8 } })
+    rows.truncate(GAMES_MAX)
+    rows
+}
+
+priv fn known_year(item: std.json.Value, path: str) -> Option<i32> { solace.small_at(item, path).filter({ year => year >= 1870 && year <= 3000 }) }
+
+pub fn imdb_rows(body: std.json.Value) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for item in solace.list_at(body, "/d") {
+        if rows.len() == PER_SOURCE { break }
+        let id = solace.text_at(item, "/id").filter({ id => is_imdb_id(id) }) ?? continue
+        let qid = solace.text_at(item, "/qid") ?? continue
+        let media_type: Option<str> = .None
+        for kind in IMDB_TYPES { if kind.0 == qid { media_type = .Some(kind.1.clone()) } }
+        if media_type is .None { continue }
+        let title = cleaned(solace.text_at(item, "/l"), TITLE_MAX) ?? continue
+        rows.push(Row {
+            result: ListSearchResult {
+                kind: .Watch, title, url: imdb_url(id), site: "IMDb",
+                media_type: contract.Nullable.of(media_type), year: contract.Nullable.of(known_year(item, "/y")),
+            },
+            poster: solace.text_at(item, "/i/imageUrl").map({ move url => std.text.replace(url, "._V1_.", "._V1_QL75_UX96_.") }),
+        })
+    }
+    rows
+}
+
+pub fn mal_rows(body: std.json.Value) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for item in solace.list_at(body, "/categories/0/items") {
+        if rows.len() == PER_SOURCE { break }
+        let id = solace.int_at(item, "/id") ?? continue
+        let title = cleaned(solace.text_at(item, "/name"), TITLE_MAX) ?? continue
+        let media_type = if solace.text_at(item, "/payload/media_type") == .Some("Movie") { "Anime film" } else { "Anime" }
+        let score = (try std.num.parse_f64(solace.text_at(item, "/payload/score") ?? "")).ok()
+        rows.push(Row {
+            result: ListSearchResult {
+                kind: .Watch, title, url: mal_url("$id"), site: "MyAnimeList",
+                media_type: contract.Nullable.of(.Some(media_type)), year: contract.Nullable.of(known_year(item, "/payload/start_year")),
+                score: contract.Nullable.of(score.filter({ x => x >= 0.0 && x <= 10.0 })),
+            },
+            poster: solace.text_at(item, "/image_url"),
+        })
+    }
+    rows
+}
+
+pub fn steam_rows(body: std.json.Value) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for item in solace.list_at(body, "/items") {
+        if rows.len() == PER_SOURCE { break }
+        let id = solace.int_at(item, "/id") ?? continue
+        let title = cleaned(solace.text_at(item, "/name"), TITLE_MAX) ?? continue
+        if title.ends_with(" Soundtrack") { continue }
+        rows.push(Row {
+            result: ListSearchResult { kind: .Play, title, url: steam_url("$id"), site: "Steam", media_type: contract.Nullable.of(.Some("Game")) },
+            poster: solace.text_at(item, "/tiny_image"),
+        })
+    }
+    rows
+}

@@ -1,0 +1,87 @@
+/// Reading the places in Apple's answers.
+namespace solace.lists
+
+const NAME_MAX: u64 = 200
+const ADDRESS_MAX: u64 = 200
+const LOCALITY_MAX: u64 = 100
+const CATEGORY_MAX: u64 = 40
+const PLACES_MAX: u64 = 10
+/// Apple places one place a few metres apart in its two answers; about 150 m.
+const SAME_PLACE_DEGREES: f64 = 0.0015
+
+/// The places in Apple's answers in their order, suggestions first, each place once with what either answer knows of it, measured from `near`.
+pub fn places_in(answers: [std.json.Value], near: Option<City>) -> Vec<ListPlaceResult> {
+    let found: Vec<ListPlaceResult> = []
+    for answer in answers {
+        for item in solace.list_at(answer, "/results") {
+            // Query suggestions such as "Search Nearby" have no location.
+            let place = place_of(item) ?? continue
+            let known = false
+            for seen in mut found {
+                if known || !same_place(seen, place) { continue }
+                known = true
+                // Only the full search names a category, and a suggestion may lack its town.
+                if seen.locality.value is .None { seen.locality = place.locality.clone() }
+                if seen.category.value is .None { seen.category = place.category.clone() }
+            }
+            if !known && found.len() < PLACES_MAX { found.push(place) }
+        }
+    }
+    if near is .Some(city) {
+        for place in mut found {
+            let km = kilometres(city, place.latitude, place.longitude)
+            place.distance_km = contract.Nullable.of(.Some(std.f64.round(km * 10.0) / 10.0))
+        }
+    }
+    found
+}
+
+/// A suggestion carries `displayLines` (name, then address) and `location`; a search result `name`, `formattedAddressLines` and `coordinate`.
+priv fn place_of(item: std.json.Value) -> Option<ListPlaceResult> {
+    let suggested = item.get_view("displayLines") is .Some(_)
+    let name = cleaned(solace.text_at(item, if suggested { "/displayLines/0" } else { "/name" }), NAME_MAX) ?? { return .None }
+    let address: Option<str> = if suggested { solace.text_at(item, "/displayLines/1") } else {
+        let lines: Vec<str> = []
+        for line in solace.list_at(item, "/formattedAddressLines") { if line is .Str { value } { lines.push(value.clone()) } }
+        .Some(std.text.join(lines, ", "))
+    }
+    let where_it_is = if item.get_view("location") is .Some(_) { "/location" } else { "/coordinate" }
+    let latitude = coordinate(item, where_it_is, "latitude", "lat", 90.0) ?? { return .None }
+    let longitude = coordinate(item, where_it_is, "longitude", "lng", 180.0) ?? { return .None }
+    .Some(ListPlaceResult {
+        name,
+        address: contract.Nullable.of(cleaned(address, ADDRESS_MAX)),
+        locality: contract.Nullable.of(cleaned(solace.text_at(item, "/structuredAddress/locality"), LOCALITY_MAX)),
+        category: contract.Nullable.of(cleaned(solace.text_at(item, "/poiCategory").map({ move id => category_label(id) }), CATEGORY_MAX)),
+        distance_km: contract.Nullable.of(.None),
+        latitude, longitude,
+    })
+}
+
+/// Apple's reference names the keys `latitude` and `longitude`, its examples `lat` and `lng`.
+priv fn coordinate(item: std.json.Value, at: str, name: str, short: str, limit: f64) -> Option<f64> {
+    either(solace.number_at(item, "$at/$name"), solace.number_at(item, "$at/$short")).filter({ value => std.f64.abs(value) <= limit })
+}
+
+priv fn same_place(a: ListPlaceResult, b: ListPlaceResult) -> bool {
+    std.text.lower(a.name) == std.text.lower(b.name)
+        && std.f64.abs(a.latitude - b.latitude) < SAME_PLACE_DEGREES && std.f64.abs(a.longitude - b.longitude) < SAME_PLACE_DEGREES
+}
+
+/// Apple's category identifier as words: `MovieTheater` is "Movie theater", `EVCharger` "EV charger".
+pub fn category_label(identifier: str) -> str {
+    let words: Vec<str> = []
+    let from: u64 = 0
+    for i in 1..identifier.len() {
+        let before = identifier.byte(i - 1)
+        let next_is_lower = i + 1 < identifier.len() && std.text.is_ascii_lower(identifier.byte(i + 1))
+        if !std.text.is_ascii_upper(identifier.byte(i)) { continue }
+        if std.text.is_ascii_lower(before) || (std.text.is_ascii_upper(before) && next_is_lower) {
+            words.push(identifier[from..i].clone())
+            from = i
+        }
+    }
+    words.push(identifier[from..identifier.len()].clone())
+    for i in 1..words.len() { if std.text.upper(words[i]) != words[i] { words[i] = std.text.lower(words[i]) } }
+    std.text.join(words, " ")
+}

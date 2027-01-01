@@ -1,0 +1,98 @@
+/// Turning what other sites write into short plain text.
+namespace solace.lists
+
+const TITLE_MAX: u64 = 300
+const DESCRIPTION_MAX: u64 = 600
+const SEARCH: regex.CompileOptions = regex.CompileOptions {}
+const TAG: Option<regex.Matcher> = (try regex.Matcher.compile("<[^>]*>", SEARCH)).ok()
+const ENTITY: Option<regex.Matcher> = (try regex.Matcher.compile("&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);", SEARCH)).ok()
+
+/// Whitespace, a control character or a no-break space.
+priv fn is_gap(c: std.text.Char) -> bool { c < 32 || (c >= 127 && c <= 160) || std.text.is_whitespace(c) }
+
+/// One line of at most `max` characters, without control characters.
+pub fn clean(value: str, max: u64) -> str {
+    let out: str = ""
+    let count: u64 = 0
+    let gap = false
+    for c in value.chars() {
+        if is_gap(c) {
+            gap = count > 0
+            continue
+        }
+        // A space may not end the line either.
+        if count + (if gap { 1 } else { 0 }) >= max { break }
+        if gap {
+            out.push(" ")
+            count += 1
+            gap = false
+        }
+        std.text.push_scalar(mut out, c)
+        count += 1
+    }
+    out
+}
+
+/// [[clean]], or nothing when nothing is left.
+pub fn cleaned(value: Option<str>, max: u64) -> Option<str> {
+    let line = clean(value ?? "", max)
+    if line.is_empty() { .None } else { .Some(line) }
+}
+
+/// The first `count` characters.
+pub fn first_chars(text: str, count: u64) -> str {
+    let out: str = ""
+    let taken: u64 = 0
+    for c in text.chars() {
+        if taken == count { break }
+        std.text.push_scalar(mut out, c)
+        taken += 1
+    }
+    out
+}
+
+/// The first of two answers that is there.
+pub fn either<T>(move first: Option<T>, move second: Option<T>) -> Option<T> { if first is .None { second } else { first } }
+
+pub fn encoded(text: str) -> str {
+    let out: str = ""
+    std.url.encode_component(mut out, text)
+    out
+}
+
+/// The first group of a pattern's first match.
+pub fn captured(pattern: Option<regex.Matcher>, text: str) -> Option<str> {
+    let .Some(m) = pattern else { return .None }
+    let .Some(found) = m.captures(text) else { return .None }
+    found.text(text, 1)
+}
+
+priv fn entity_code(name: str) -> Option<u64> {
+    if name.starts_with("#x") || name.starts_with("#X") { return (try std.num.parse_u64_radix(name[2..name.len()], 16)).ok() }
+    if name.starts_with("#") { return (try std.num.parse_u64(name[1..name.len()])).ok() }
+    match name {
+        "amp" => .Some(0x26), "lt" => .Some(0x3c), "gt" => .Some(0x3e), "quot" => .Some(0x22), "apos" => .Some(0x27),
+        "nbsp" => .Some(0xa0), "ndash" => .Some(0x2013), "mdash" => .Some(0x2014), "hellip" => .Some(0x2026),
+        "rsquo" => .Some(0x2019), "lsquo" => .Some(0x2018), "rdquo" => .Some(0x201d), "ldquo" => .Some(0x201c), "frac12" => .Some(0xbd),
+        _ => .None,
+    }
+}
+
+/// HTML as text: tags become spaces and entities their characters.
+pub fn decode_entities(html: str) -> str {
+    let text = solace.hide(TAG, html, " ")
+    let .Some(entity) = ENTITY else { return text }
+    let out: str = ""
+    let from: u64 = 0
+    let entities = regex.find_all(entity, text)
+    for i in 0..entities.len() {
+        let span = entities[i]
+        let code = entity_code(text[span.lo + 1..span.hi - 1]) ?? continue
+        if code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) { continue }
+        out.push(text[from..span.lo])
+        std.text.push_scalar(mut out, code.to_u32())
+        from = span.hi
+    }
+    out.push(text[from..text.len()])
+    out
+}

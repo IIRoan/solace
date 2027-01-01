@@ -1,0 +1,291 @@
+/// Running a [[Rule]] over a JSON value.
+namespace contract
+
+@derive(Copy, Eq)
+priv enum Status { Valid, Dirty, Aborted }
+
+/// What a rule produced. An aborted result has no value, and an absent one is JavaScript's `undefined`.
+priv struct Parsed {
+    status: Status,
+    value: Option<std.json.Value>,
+}
+
+priv fn Parsed.ok(move value: Option<std.json.Value>) -> Parsed { Parsed { status: .Valid, value } }
+priv fn Parsed.aborted() -> Parsed { Parsed { status: .Aborted, value: .None } }
+
+/// Checks `input` (`None` is `undefined`), returning it with defaults and transforms applied.
+pub fn Rule.parse(r: Rule, input: Option<view std.json.Value>) -> Option<std.json.Value> fails { Issues } {
+    let issues = Issues.new()
+    let parsed = r.run(input, mut issues)
+    if !issues.found.is_empty() || parsed.status != Status.Valid { fail issues }
+    parsed.value
+}
+
+priv fn owned(input: Option<view std.json.Value>) -> Option<std.json.Value> {
+    if input is .Some(v) { .Some(v.to_owned()) } else { .None }
+}
+
+priv fn Rule.run(r: Rule, input: Option<view std.json.Value>, mut c: Issues) -> Parsed {
+    match r {
+        .Text { checks } => run_text(checks, input, mut c),
+        .Number { coerce, checks } => run_number(coerce, checks, input, mut c),
+        .Bool => if input is .Some(.Bool { .. }) { Parsed.ok(owned(input)) } else { wrong_type("boolean", input, mut c) },
+        .Null => if input is .Some(.Null) { Parsed.ok(owned(input)) } else { wrong_type("null", input, mut c) },
+        .Any => Parsed.ok(owned(input)),
+        .OneOf { options } => run_one_of(options, input, mut c),
+        .List { element, min, max } => run_list(element.view(), min, max, input, mut c),
+        .Object { names, rules, strict } => run_object(names, rules, strict, input, mut c),
+        .Union { options } => run_union(options, input, mut c),
+        .Record => if input is .Some(.Object { .. }) {
+            Parsed.ok(owned(input))
+        } else {
+            let received = type_name(input)
+            both(mut c, if input is .None { "Required" } else { "Expected object, received $received" }, "Invalid input: expected record, received $received")
+            Parsed.aborted()
+        },
+        .Optional { inner } => if input is .None { Parsed.ok(.None) } else { inner.view().run(input, mut c) },
+        .Present { inner } => if input is .None {
+            both(mut c, "Required", "Invalid input: expected nonoptional, received undefined")
+            Parsed.aborted()
+        } else {
+            inner.view().run(input, mut c)
+        },
+        .OrNull { inner } => if input is .Some(.Null) { Parsed.ok(owned(input)) } else { inner.view().run(input, mut c) },
+        .Default { inner, value } => if input is .None { inner.view().run(.Some(value), mut c) } else { inner.view().run(input, mut c) },
+        .Preprocess { inner, change } => {
+            let before: std.json.Value = owned(input) ?? .Null
+            let changed = change(move before)
+            let after: Option<view std.json.Value> = if changed is .Some(v) { .Some(v) } else { .None }
+            inner.view().run(after, mut c)
+        },
+        .Refine { inner, holds, message, path } => {
+            let result = inner.view().run(input, mut c)
+            if result.status == Status.Aborted { return Parsed.aborted() }
+            let value: std.json.Value = if result.value is .Some(v) { v.clone() } else { .Null }
+            if !holds(value) {
+                c.add(message, path)
+                result.status = .Dirty
+            }
+            result
+        },
+        .SuperRefine { inner, check } => {
+            let result = inner.view().run(input, mut c)
+            if result.status == Status.Aborted { return Parsed.aborted() }
+            let before = c.found.len()
+            let value: std.json.Value = if result.value is .Some(v) { v.clone() } else { .Null }
+            check(value, mut c)
+            if c.found.len() > before { result.status = .Dirty }
+            result
+        },
+        .Transform { inner, change } => {
+            let result = inner.view().run(input, mut c)
+            if result.status != Status.Valid { return result }
+            match move result.value {
+                .Some(v) => Parsed.ok(.Some(change(move v))),
+                .None => Parsed.ok(.None),
+            }
+        },
+    }
+}
+
+/// `getParsedType` names as Zod prints them.
+priv fn type_name(input: Option<view std.json.Value>) -> str {
+    match input {
+        .None => "undefined",
+        .Some(.Null) => "null",
+        .Some(.Bool { .. }) => "boolean",
+        .Some(.Number { .. }) => "number",
+        .Some(.Str { .. }) => "string",
+        .Some(.List { .. }) => "array",
+        .Some(.Object { .. }) => "object",
+    }
+}
+
+priv fn wrong_type(expected: str, input: Option<view std.json.Value>, mut c: Issues) -> Parsed {
+    let received = type_name(input)
+    both(
+        mut c,
+        if input is .None { "Required" } else { "Expected $expected, received $received" },
+        "Invalid input: expected $expected, received $received",
+    )
+    Parsed.aborted()
+}
+
+priv fn run_text(checks: Vec<TextCheck>, input: Option<view std.json.Value>, mut c: Issues) -> Parsed {
+    let .Some(.Str { value }) = input else { return wrong_type("string", input, mut c) }
+    let text = value.clone()
+    let before = c.found.len()
+    for i in 0..checks.len() {
+        match checks[i] {
+            .Min { count } => if js_length(text) < count {
+                both(mut c, "String must contain at least $count character(s)", "Too small: expected string to have >=$count characters")
+            },
+            .Max { count } => if js_length(text) > count {
+                both(mut c, "String must contain at most $count character(s)", "Too big: expected string to have <=$count characters")
+            },
+            .Matches { pattern, holds } => if !holds(text) {
+                both(mut c, "Invalid", "Invalid string: must match pattern /$pattern/")
+            },
+            .Datetime => if !is_datetime(text) { both(mut c, "Invalid datetime", "Invalid ISO datetime") },
+            .Url => if !is_url(text) { both(mut c, "Invalid url", "Invalid URL") },
+            .Email => if !is_email(text) { both(mut c, "Invalid email", "Invalid email address") },
+            .Trim => { text = js_trim(text) },
+        }
+    }
+    Parsed { status: if c.found.len() > before { .Dirty } else { .Valid }, value: .Some(.Str { value: text }) }
+}
+
+priv fn run_number(coerce: bool, checks: Vec<NumberCheck>, input: Option<view std.json.Value>, mut c: Issues) -> Parsed {
+    let n: f64 = if coerce {
+        coerce_number(input)
+    } else {
+        let .Some(.Number { value }) = input else { return wrong_type("number", input, mut c) }
+        parse_f64(value.text)
+    }
+    if std.f64.is_nan(n) {
+        both(mut c, "Expected number, received nan", "Invalid input: expected number, received NaN")
+        return Parsed.aborted()
+    }
+    let before = c.found.len()
+    for i in 0..checks.len() {
+        match checks[i] {
+            .Int => if !std.f64.is_finite(n) || std.f64.trunc(n) != n {
+                both(mut c, "Expected integer, received float", "Invalid input: expected int, received number")
+            },
+            .Min { bound } => if n < bound {
+                let at = number_text(bound)
+                both(mut c, "Number must be greater than or equal to $at", "Too small: expected number to be >=$at")
+            },
+            .Max { bound } => if n > bound {
+                let at = number_text(bound)
+                both(mut c, "Number must be less than or equal to $at", "Too big: expected number to be <=$at")
+            },
+        }
+    }
+    Parsed { status: if c.found.len() > before { .Dirty } else { .Valid }, value: .Some(number_value(n)) }
+}
+
+/// An integer without a fraction when it is a safe one, so it decodes into integer fields.
+priv fn number_value(n: f64) -> std.json.Value {
+    if std.f64.is_finite(n) && std.f64.trunc(n) == n && std.f64.abs(n) <= MAX_SAFE_INTEGER {
+        std.json.Value.from_i64(n.to_i64())
+    } else {
+        std.json.Value.from_f64(n)
+    }
+}
+
+priv fn run_one_of(options: Vec<str>, input: Option<view std.json.Value>, mut c: Issues) -> Parsed {
+    if input is .Some(.Str { value }) {
+        for i in 0..options.len() { if options[i] == value { return Parsed.ok(owned(input)) } }
+    }
+    let single: str = ""
+    let double: str = ""
+    for i in 0..options.len() {
+        if i > 0 { single.push(" | "); double.push("|") }
+        single.push("'${options[i]}'")
+        double.push("\"${options[i]}\"")
+    }
+    let message: str = match input {
+        .None => "Required",
+        .Some(.Str { value }) => "Invalid enum value. Expected $single, received '$value'",
+        _ => "Expected $single, received ${type_name(input)}",
+    }
+    both(mut c, message, "Invalid option: expected one of $double")
+    Parsed.aborted()
+}
+
+priv fn run_list(element: Rule, min: Option<u64>, max: Option<u64>, input: Option<view std.json.Value>, mut c: Issues) -> Parsed {
+    let .Some(.List { items }) = input else { return wrong_type("array", input, mut c) }
+    let status: Status = .Valid
+    if min is .Some(n) {
+        if items.len() < n {
+            both(mut c, "Array must contain at least $n element(s)", "Too small: expected array to have >=$n items")
+            status = .Dirty
+        }
+    }
+    if max is .Some(n) {
+        if items.len() > n {
+            both(mut c, "Array must contain at most $n element(s)", "Too big: expected array to have <=$n items")
+            status = .Dirty
+        }
+    }
+    let out: Vec<std.json.Value> = Vec.with_capacity(items.len())
+    let aborted = false
+    for i in 0..items.len() {
+        c.at.push("$i")
+        let result = element.run(.Some(items.get(i)), mut c)
+        c.at.truncate(c.at.len() - 1)
+        if result.status == Status.Aborted { aborted = true }
+        if result.status == Status.Dirty { status = .Dirty }
+        out.push(result.value ?? .Null)
+    }
+    if aborted { return Parsed.aborted() }
+    Parsed { status, value: .Some(json_list(move out)) }
+}
+
+priv fn run_object(names: Vec<str>, rules: Vec<Rule>, strict: bool, input: Option<view std.json.Value>, mut c: Issues) -> Parsed {
+    let .Some(object) = input else { return wrong_type("object", input, mut c) }
+    let .Object { keys, .. } = object else { return wrong_type("object", input, mut c) }
+    let status: Status = .Valid
+    let aborted = false
+    let out = std.json.object()
+    for i in 0..names.len() {
+        c.at.push(names[i].clone())
+        let result = rules[i].run(object.get_view(names[i]), mut c)
+        c.at.truncate(c.at.len() - 1)
+        if result.status == Status.Aborted { aborted = true }
+        if result.status == Status.Dirty { status = .Dirty }
+        if result.value is .Some(v) { out.push(names[i], v) }
+    }
+    if strict {
+        let extra: Vec<str> = []
+        for i in 0..keys.len() {
+            if !holds_name(names, keys[i]) && !holds_name(extra, keys[i]) { extra.push(keys[i].clone()) }
+        }
+        if !extra.is_empty() {
+            let plural = if extra.len() > 1 { "s" } else { "" }
+            both(
+        mut c,
+        "Unrecognized key(s) in object: '${join(extra, "', '")}'",
+                "Unrecognized key$plural: \"${join(extra, "\", \"")}\"",
+            )
+            status = .Dirty
+        }
+    }
+    if aborted { return Parsed.aborted() }
+    Parsed { status, value: .Some(out.finish()) }
+}
+
+priv fn run_union(options: Vec<Rule>, input: Option<view std.json.Value>, mut c: Issues) -> Parsed {
+    let dirty: Option<Parsed> = .None
+    let dirty_issues: Vec<Issue> = []
+    for i in 0..options.len() {
+        let inner = Issues { found: [], at: c.at.clone() }
+        let result = options[i].run(input, mut inner)
+        if result.status == Status.Valid { return result }
+        if result.status == Status.Dirty && dirty is .None {
+            dirty = .Some(result)
+            dirty_issues = inner.found
+        }
+    }
+    if move dirty is .Some(result) {
+        for issue in move dirty_issues { c.found.push(issue) }
+        return result
+    }
+    both(mut c, "Invalid input", "Invalid input")
+    Parsed.aborted()
+}
+
+priv fn holds_name(names: Vec<str>, name: str) -> bool {
+    for i in 0..names.len() { if names[i] == name { return true } }
+    false
+}
+
+pub fn join(parts: Vec<str>, separator: str) -> str {
+    let out: str = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push(separator) }
+        out.push(parts[i])
+    }
+    out
+}

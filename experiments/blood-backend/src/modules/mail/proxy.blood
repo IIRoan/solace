@@ -1,0 +1,287 @@
+/// `/api/mail/jmap/*`: the clients' JMAP relay to Stalwart. Only Bearer tokens are relayed, the session can mint one, and paths stay on the JMAP allowlist.
+namespace solace.mail
+
+const PROXY: str = "/api/mail/jmap"
+/// Deliberately loose: real clients are chatty, and this only has to make bearer guessing against Stalwart impractical.
+const PROXY_REQUESTS: i64 = 1200
+const MAX_REDIRECTS: u64 = 5
+const SLOW_UPSTREAM_MS: u64 = 400
+/// A longer answer to a request that is safe to repeat is streamed instead of read into memory. Repeating a download is cheaper than a JMAP call.
+const READ_ANSWER: u64 = 4_194_304
+const READ_DOWNLOAD: u64 = 1_048_576
+/// The longest answer to any other request, just below the server's own limit of 16 MiB.
+const LONGEST_ANSWER: u64 = 15_728_640
+const NOT_ALLOWED: str = "Proxy path is not allowed."
+
+const READING: http.ClientTimeout = http.ClientTimeout { connect_ms: 10_000, headers_ms: 120_000, total_ms: 300_000, idle_ms: 60_000 }
+/// A download may take as long as it moves, and an event source may stay silent for good.
+const STREAMING: http.ClientTimeout = http.ClientTimeout { connect_ms: 10_000, headers_ms: 120_000, total_ms: 0, idle_ms: 0 }
+
+@derive(Copy, Eq)
+enum Source { Session, ClientBearer, Missing }
+priv fn Source.text(s: Source) -> str { match s { .Session => "session", .ClientBearer => "client-bearer", .Missing => "missing" } }
+
+/// Nanoseconds spent on each step of one try.
+@derive(Copy)
+struct Timings { auth: u64 = 0, session: u64 = 0, token: u64 = 0, upstream: u64 = 0 }
+
+/// What the client asked for.
+struct Asked { path: str, given: Option<str>, active: Option<solace.auth.ActiveSession>, session_ns: u64, repeatable: bool }
+
+enum Upstream { Answered { response: http.ClientResponse }, TooLong { request: http.ClientRequest } }
+struct Sent { upstream: Upstream, source: Source, timings: Timings }
+
+priv fn bad_request(message: str) -> solace.AppError { plain(400, "Bad request", message) }
+
+/// `/^Bearer\s/i`.
+fn is_bearer(value: str) -> bool {
+    value.len() > 6 && value.is_char_boundary(6) && value[0..6].eq_ignore_ascii_case("bearer") && (value.byte(6) == ' ' || value.byte(6) == '\t')
+}
+
+/// The upstream path a proxied one stands for, decoded once.
+fn upstream_path(path: str) -> str {
+    let rest = path[PROXY.len()..path.len()]
+    if rest == "/jmap" { return "/jmap/" }
+    let out: str = ""
+    std.enc.push_percent_decode_lossy(mut out, rest)
+    out
+}
+
+priv fn is_allowed(path: str) -> bool {
+    if path.contains("\\") { return false }
+    if path == "/.well-known/jmap" || path == "/jmap" || path == "/jmap/" || path == "/jmap/session" { return true }
+    path.starts_with("/jmap/upload/") || path.starts_with("/jmap/download/") || path.starts_with("/jmap/eventsource")
+}
+
+/// The HTTP client refuses a `%` that starts no escape, so it becomes one.
+priv fn escaped(url: str) -> str {
+    let parts = solace.split(url, '%')
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let whole = parts[i].len() >= 2 && std.text.is_ascii_hexdigit(parts[i].byte(0)) && std.text.is_ascii_hexdigit(parts[i].byte(1))
+        out.push(if whole { "%" } else { "%25" })
+        out.push(parts[i])
+    }
+    out
+}
+
+/// `path` resolved like a browser would, kept on the Stalwart origin and the JMAP allowlist.
+fn upstream_url(base: str, path: str, query: str) -> str fails { solace.AppError } {
+    let root = std.url.parse("$base/") ?? { fail bad_request("Invalid proxy path.") }
+    let resolved = root.resolve(path) ?? { fail bad_request("Invalid proxy path.") }
+    if resolved.origin() != root.origin() { fail bad_request(NOT_ALLOWED) }
+    let clean = resolved.path.clone()
+    while clean.contains("//") { clean = std.text.replace(clean, "//", "/") }
+    if !is_allowed(clean) { fail bad_request(NOT_ALLOWED) }
+    escaped(if query.is_empty() { "$base$clean" } else { "$base$clean?$query" })
+}
+
+/// A same-origin `Location`, put back through the allowlist.
+fn redirect_url(base: str, current: str, location: str) -> str fails { solace.AppError } {
+    let resolved = std.url.resolve(current, location) ?? { fail bad_request("Invalid redirect location.") }
+    let root = std.url.parse("$base/") ?? { fail bad_request("Invalid proxy path.") }
+    if resolved.origin() != root.origin() { fail bad_request("Redirect target is not allowed.") }
+    upstream_url(base, resolved.path, resolved.query ?? "")?
+}
+
+/// The refusal of a path the server's router does not match, such as one with a backslash.
+pub fn unroutable(cx: solace.web.Context) -> solace.AppError {
+    let given = cx.header("authorization")
+    if given is .Some(value) && !is_bearer(value) { return bad_request("Mailbox authorization must use a Bearer token.") }
+    if given is .None && cx.header("cookie") is .None { return plain(401, "Unauthorized", "Mailbox authorization is required.") }
+    bad_request(NOT_ALLOWED)
+}
+
+/// The client's Bearer, `Accept` and `Content-Type`, and the gate key, which replaces any the client sent.
+fn upstream_request(config: solace.Config, cx: solace.web.Context, method: http.Method, url: str, authorization: str) -> http.ClientRequest fails { http.InvalidHeader } {
+    let request = http.ClientRequest.new(method, url)
+    request.headers.set("authorization", authorization)?
+    for name in ["accept", "content-type"] { if cx.header(name) is .Some(value) { request.headers.set(name, value)? } }
+    if solace.stalwart.gate_key(config, url) is .Some(key) { request.headers.set("X-Solace-Gate", key)? }
+    request.timeout = READING
+    request
+}
+
+/// The method names of a JMAP request, for logs, `Server-Timing` and whether it only reads.
+fn method_calls(body: [u8]) -> Vec<str> {
+    let names: Vec<str> = []
+    let value = solace.strict_json(std.bytes.to_str(body) ?? "") ?? { return names }
+    for call in solace.jmap.items(solace.jmap.pointer(value, "/methodCalls")) { if solace.text_at(call, "/0") is .Some(name) { names.push(name) } }
+    names
+}
+
+fn only_reads(calls: [str]) -> bool {
+    for name in calls { if !name.ends_with("/get") && !name.ends_with("/query") && !name.ends_with("/changes") && !name.ends_with("/queryChanges") { return false } }
+    !calls.is_empty()
+}
+
+priv fn operation_of(path: str) -> str {
+    if path.contains("/upload/") { "blob-upload" } else if path.contains("/download/") { "blob-download" } else if path == "/.well-known/jmap" {
+        "discovery"
+    } else if path.starts_with("/jmap/") { "jmap-api" } else { "other" }
+}
+
+/// Answers one proxied request, or leaves the request that streams its answer in `cx.relay`.
+pub fn relay(mut cx: solace.web.Context) -> http.Response
+    needs { sql.Db, Process, solace.Settings, solace.auth.CookieJar, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let total = std.time.Timer.start()
+    try { solace.web.limit("mail-jmap-proxy", cx.client_ip(), PROXY_REQUESTS)? } catch {
+        solace.AppError { status, message, .. } if status == 429 => fail plain(429, "Too many requests", message),
+        // Mail stays readable while the counters' database is unavailable; Stalwart applies its own limits.
+        _ => std.Log.warn("JMAP proxy rate limit unavailable", []),
+    }
+    let given = cx.header("authorization")
+    // Forwarding Basic would turn the proxy into a credential-stuffing oracle against the mail server.
+    if given is .Some(value) && !is_bearer(value) { fail bad_request("Mailbox authorization must use a Bearer token.") }
+    let reading = cx.method == "GET" || cx.method == "HEAD"
+    let session = std.time.Timer.start()
+    let active = solace.auth.lookup(mut cx, true)?.active
+    if !reading && active is .Some(a) { solace.auth.check_protocol(cx, solace.e2ee.envelope_key_version(a.user.id)? ?? 1)? }
+    if reading { cx.body = [] }
+    if cx.body.len() > solace.web.BODY_LIMIT { fail plain(413, "Payload Too Large", "Request body is too large.") }
+    let path = upstream_path(cx.path)
+    let operation = operation_of(path)
+    let calls = if operation == "jmap-api" { method_calls(cx.body) } else { [] }
+    let asked = Asked { path, given, active, session_ns: session.elapsed_ns(), repeatable: reading || only_reads(calls) }
+
+    let sent = send(cx, asked, .None)?
+    let retried = sent.upstream is .Answered { response } && response.status == 401
+    if retried {
+        let source = sent.source.text()
+        std.Log.debug("JMAP proxy refreshing upstream auth after 401", [.Str("operation", operation), .Str("auth_source", source)])
+        sent = send(cx, asked, .Some(sent.source))?
+    }
+    let Sent { upstream, source, timings } = move sent
+    let shown = if calls.is_empty() { operation.clone() } else { solace.lists.first_chars(std.text.join(calls[0..std.num.min(calls.len(), 4)].to_vec(), "+"), 80) }
+    cx.answer_header("server-timing", server_timing(timings, total.elapsed_ns(), source, retried, shown))
+    match move upstream {
+        .TooLong { request } => {
+            request.timeout = STREAMING
+            cx.relay = .Some(request)
+            http.Response.empty(200)
+        }
+        .Answered { response } => {
+            report(operation, calls, response.status, source, retried, timings.upstream / 1_000_000, total.elapsed_ms())
+            if response.headers.get("cache-control") is .Some(caching) { cx.answer_header("cache-control", caching) }
+            let kind = response.headers.get("content-type") ?? ""
+            http.Response.bytes(response.status, response.body).with_content_type(kind)
+        }
+    }
+}
+
+/// One upstream try; `refused` is the source of the token Stalwart just refused.
+priv fn send(cx: solace.web.Context, asked: Asked, refused: Option<Source>) -> Sent
+    needs { sql.Db, Process, solace.Settings, solace.auth.CookieJar, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let timings = Timings { session: asked.session_ns }
+    let authorization = asked.given.clone()
+    let source: Source = if authorization is .Some(_) { .ClientBearer } else { .Missing }
+    // The session mints only without a client bearer or after a 401.
+    if refused is .Some(_) || authorization is .None {
+        let auth = std.time.Timer.start()
+        if session_token(cx, asked, refused, mut timings)? is .Some(token) {
+            authorization = .Some("Bearer $token")
+            source = .Session
+        }
+        timings.auth = auth.elapsed_ns()
+    }
+    let .Some(bearer) = authorization else { fail plain(401, "Unauthorized", "Mailbox authorization is required.") }
+    let url = upstream_url(solace.stalwart.base_url(solace.Settings.config()), asked.path, cx.query)?
+    if !solace.Settings.begin_relay() { fail plain(503, "Mail server busy", "Too many mail requests are waiting for the mail server.") }
+    defer solace.Settings.end_relay()
+    let waiting = std.time.Timer.start()
+    let upstream = fetch(cx, asked, url, bearer)?
+    timings.upstream = waiting.elapsed_ns()
+    Sent { upstream, source, timings }
+}
+
+/// A token minted from the session; one that still needs passkey step-up is refused as `/api/mail/oauth/access-token` refuses it.
+priv fn session_token(cx: solace.web.Context, asked: Asked, refused: Option<Source>, mut timings: Timings) -> Option<str>
+    needs { sql.Db, Process, solace.Settings, solace.auth.CookieJar, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let .Some(active) = asked.active else { return .None }
+    let user = active.user.id.clone()
+    if !solace.auth.step_up_verified(cx, active) && solace.auth.has_passkeys(user)? { fail solace.AppError.step_up_required() }
+    let email = solace.trim(active.user.email)
+    if email.is_empty() { return .None }
+    if refused == .Some(Source.Session) { invalidate_access_token(user) }
+    if refused == .Some(Source.ClientBearer) && asked.given is .Some(rejected) { invalidate_rejected_access_token(user, std.text.trim(rejected[7..rejected.len()])) }
+    let minting = std.time.Timer.start()
+    let token = (try access_token_for_user(user, email)).ok()
+    timings.token = minting.elapsed_ns()
+    if token is .None { std.Log.debug("JMAP proxy could not mint a mail token from the session", []) }
+    if token is .Some(t) { .Some(t.access_token.clone()) } else { .None }
+}
+
+priv fn unreachable(operation: str, e: solace.fetch.Failure) -> solace.AppError needs { std.Log } {
+    let reason = e.text()
+    std.Log.error("JMAP proxy upstream request failed", [.Str("operation", operation), .Str("error", reason)])
+    plain(503, "Mail server unreachable", "Could not connect to the mail server: $reason")
+}
+
+/// Follows same-origin redirects here, so a 307 never reaches the client.
+priv fn fetch(cx: solace.web.Context, asked: Asked, first: str, authorization: str) -> Upstream needs { solace.Settings, solace.System, std.Log } fails { solace.AppError } {
+    let config = solace.Settings.config()
+    let base = solace.stalwart.base_url(config)
+    let operation = operation_of(asked.path)
+    let method = solace.web.method_of(cx.method)
+    let with_body = !cx.body.is_empty()
+    let url = first.clone()
+    // An event source never ends, so only its token is checked before it is streamed.
+    let endless = cx.method == "GET" && asked.path.starts_with("/jmap/eventsource")
+    if endless {
+        let probe = upstream_request(config, cx, .Get, "$base/jmap/session", authorization) ?? { fail bad_request("Invalid proxy path.") }
+        let answer = try { solace.fetch.internal(probe)? } catch { e => fail unreachable("jmap-api", e) }
+        if answer.status == 401 { return .Answered { response: answer } }
+    }
+    for _ in 0..MAX_REDIRECTS + 1 {
+        let request = upstream_request(config, cx, method, url, authorization) ?? { fail bad_request("Invalid proxy path.") }
+        if with_body { request.body = .Bytes { data: cx.body.clone() } }
+        request.max_response_bytes = if !asked.repeatable { LONGEST_ANSWER } else if operation == "blob-download" { READ_DOWNLOAD } else { READ_ANSWER }
+        if endless { return .TooLong { request } }
+        let answer = try { solace.fetch.internal(request)? } catch {
+            solace.fetch.Failure.ResponseTooLarge => {
+                if asked.repeatable { return .TooLong { request } }
+                fail plain(502, "Bad gateway", "The mail server's answer is too large.")
+            }
+            e => fail unreachable(operation, e),
+        }
+        let redirects = answer.status == 301 || answer.status == 302 || answer.status == 303 || answer.status == 307 || answer.status == 308
+        let location = if redirects { answer.headers.get("location") } else { Option<str>.None }
+        let .Some(target) = location else { return .Answered { response: answer } }
+        url = redirect_url(base, url, target)?
+        if answer.status < 307 {
+            with_body = false
+            if method != .Head { method = .Get }
+        }
+    }
+    fail bad_request("Too many upstream redirects.")
+}
+
+priv fn millis(ns: u64) -> str {
+    let tenths = (ns + 50_000) / 100_000
+    "${tenths / 10}.${tenths % 10}"
+}
+
+/// Where the time went, with the source of the token and what was called.
+fn server_timing(t: Timings, total: u64, source: Source, retried: bool, shown: str) -> str {
+    let quoted = std.text.replace(std.text.replace(shown, "\\", "\\\\"), "\"", "\\\"")
+    let steps = "auth;dur=${millis(t.auth)}, session;dur=${millis(t.session)}, token;dur=${millis(t.token)}, upstream;dur=${millis(t.upstream)}, total;dur=${millis(total)}"
+    "$steps, auth_source;desc=\"${source.text()}\", retry;desc=\"${if retried { "1" } else { "0" }}\", op;desc=\"$quoted\""
+}
+
+/// Slow answers and failures, by operation and never by address or content.
+priv fn report(operation: str, calls: [str], status: u16, source: Source, retried: bool, upstream_ms: u64, total_ms: u64) needs { std.Log } {
+    let from = source.text()
+    if upstream_ms >= SLOW_UPSTREAM_MS {
+        std.Log.info("JMAP proxy slow upstream", [
+            .Str("operation", operation), .Uint("status", status.to_u64()), .Str("auth_source", from), .Bool("retried", retried),
+            .Uint("upstream_ms", upstream_ms), .Uint("total_ms", total_ms),
+        ])
+    }
+    if status >= 200 && status < 300 { return }
+    let sending = operation == "blob-upload"
+    for name in calls { if name == "Email/set" || name == "EmailSubmission/set" { sending = true } }
+    let level: std.log.Level = if status >= 500 || (status == 401 && sending) { .Error } else { .Warn }
+    std.Log.log(level, "solace.mail", "JMAP proxy upstream responded with an error", [
+        .Str("operation", operation), .Uint("status", status.to_u64()), .Str("auth_source", from), .Bool("retried", retried),
+    ])
+}

@@ -1,0 +1,84 @@
+namespace solace.ics
+
+const KEY: std.crypto.SipKey = std.crypto.SipKey.from_bytes([7u8; 16])
+
+test "objects order keys like JavaScript" {
+    let o = Obj.new(KEY)
+    for key in ["b", "10", "a", "2", "b"] { o.set(key, .Object(Obj.new(KEY))) }
+    assert o.object_names() == ["2", "10", "b", "a"]
+    o.remove("b")
+    assert o.object_names() == ["2", "10", "a"]
+    assert array_index("0") == .Some(0) && array_index("4294967294") is .Some(_)
+    for key in ["", "01", "4294967295", "-1", "a"] { assert array_index(key) is .None }
+}
+
+test "repeated properties become a list" {
+    let o = Obj.new(KEY)
+    for text in ["one", "two", "three"] { o.add("attendee", .Text(text.clone())) }
+    let shown = if o.get("attendee") is .Some(val) { val.js_string() } else { "" }
+    assert shown == "one,two,three"
+}
+
+test "text unescapes in node-ical's order" {
+    assert unescape("a\\, b\\; c\\nd\\\\e") == "a, b; c\nd\\e"
+    assert unescape("\"quoted\"") == "quoted"
+    assert unescape("x\\\\n") == "x\\\n"
+}
+
+test "folded lines join and content lines split" {
+    let content = "SUMMARY:One\r\n  two\n\tthree\r\nUID:x"
+    let at: u64 = 0
+    assert next_content_line(content, mut at) == .Some("SUMMARY:One twothree")
+    assert next_content_line(content, mut at) == .Some("UID:x")
+    assert next_content_line(content, mut at) is .None
+    let .Some(line) = read_line("ATTENDEE;CN=\"Doe; Jane\";ROLE=CHAIR:mailto:jane@example.com") else { assert false; return }
+    assert line.name == "ATTENDEE" && line.value == "mailto:jane@example.com" && line.params.len() == 3
+    for bad in ["", "NAME", ":x", "NAME;=x:y", "NAME;P=:y", "NAME;P=\"x:y", "€X-A:1", "A B:1"] { assert read_line(bad) is .None }
+}
+
+priv fn failure_of(content: str) -> str needs { Zones } {
+    try {
+        let _ = read_file(content, "UTC", KEY)?
+        ""
+    } catch { Unreadable { reason } => reason }
+}
+
+test "deep or huge files fail instead of exhausting the stack or memory" {
+    provide { std.sys.SystemFs, SystemZones } {
+        assert failure_of("BEGIN:X\n".repeat(50_000).concat("END:X\n".repeat(50_000))) == "components nest more than 64 deep"
+        assert failure_of("BEGIN:X\nEND:VCALENDAR\n".repeat(50_000)) == "components nest more than 64 deep"
+        assert failure_of("BEGIN:VCALENDAR\n${"BEGIN:X\nEND:X\n".repeat(100_000)}END:VCALENDAR\n") == "more than 100000 components"
+        let nested = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nBEGIN:PARTICIPANT\nBEGIN:VLOCATION\nEND:VLOCATION\nEND:PARTICIPANT\nEND:VEVENT\nEND:VCALENDAR\n"
+        assert failure_of(nested.repeat(40)) == ""
+        assert failure_of("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\n€X-A:1\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n") == ""
+    }
+}
+
+priv fn timed(rule: str, zone: str) -> str needs { Zones } {
+    try {
+        let o = read_timed_rule(rule, zone)?
+        "${o.freq} ${o.interval} ${o.count} ${o.until} ${o.by_day} ${o.by_month_day} ${o.by_month} ${o.tzid}"
+    } catch { Unreadable { reason } => reason }
+}
+
+test "rules parse and fail like rrule-temporal" {
+    provide { std.sys.SystemFs, SystemZones } {
+        let weekly = read_timed_rule("FREQ=WEEKLY;BYDAY=mo,1FR;UNTIL=20240301T000000Z", "Europe/Amsterdam")?
+        assert weekly.freq == "WEEKLY" && weekly.interval == 1.0 && weekly.until == .Some(1_709_251_200_000) && weekly.by_day == ["MO", "1FR"]
+        let monthly = read_timed_rule("FREQ=MONTHLY;BYMONTHDAY=15,-1;BYMONTH= 7,5L,2", "UTC")?
+        assert monthly.by_month_day == [15.0, -1.0] && monthly.by_month == [7.0, 2.0]
+        let yearly = read_all_day_rule("FREQ=YEARLY;COUNT=6;UNTIL=20290101")?
+        assert yearly.tzid == "UTC" && yearly.count == .Some(6.0) && yearly.until == .Some(1_861_920_000_000)
+        assert std.f64.is_nan(read_timed_rule("FREQ=DAILY;INTERVAL=x", "UTC")?.interval)
+        assert timed("FREQ=FOO", "UTC") == "Invalid FREQ value: FOO"
+        assert timed("COUNT=2", "UTC") == "RRULE must include FREQ"
+        assert timed("FREQ=DAILY;INTERVAL=0", "UTC") == "Cannot create RRule: interval must be greater than 0"
+        assert timed("FREQ=DAILY;BYDAY=XX", "UTC") == "Invalid BYDAY value: XX"
+        assert timed("FREQ=DAILY;BYDAY=1€", "UTC") == "Invalid BYDAY value: 1€"
+        assert timed("FREQ", "UTC") == "undefined is not an object (evaluating 'val.toUpperCase')"
+        assert timed("FREQ=DAILY;UNTIL=20240101T100000", "UTC") == "UNTIL rule part MUST always be specified as a date with UTC time"
+        assert timed("FREQ=DAILY;UNTIL=2024€€Z", "UTC") == "invalid RFC 9557 string: 2024--"
+        let all_day = try { let _ = read_all_day_rule("FREQ=DAILY;UNTIL=20241301")?; "" } catch { Unreadable { reason } => reason }
+        assert all_day == "invalid RFC 9557 string: 2024-13-01"
+    }
+}

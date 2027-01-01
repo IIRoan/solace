@@ -1,0 +1,92 @@
+/// Saved correspondent keys as ciphertext: one sealed directory and an immutable sealed record per correspondent.
+namespace solace.mail
+
+// The request limit alone cannot bound immutable records retained across many saves.
+const MAX_TRUST_BYTES: u64 = 16_777_216
+
+/// The sealed directory of opaque correspondent record ids.
+@derive(contract.Dto)
+pub struct MailTrust { @contract.Dto(schema: "\"maxLength\":1400000") pub encrypted_trust: contract.Nullable<str> }
+
+priv fn sealed_history() -> contract.Rule { contract.text().at_least(1).at_most(1_400_000) }
+priv fn expected_history() -> contract.Rule { contract.text().at_most(1_400_000).or_null() }
+priv fn record_writes() -> contract.Rule { contract.list(contract.Dto<MailTrustRecordWrite>.rule()).at_most(512) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct PutMailTrustRequest {
+    @contract.Dto(rule: sealed_history, schema: "\"maxLength\":1400000,\"minLength\":1") pub encrypted_trust: str,
+    @contract.Dto(exact: expected_history, schema: "\"maxLength\":1400000") pub expected_encrypted_trust: contract.Nullable<str>,
+    /// Retain the listed records, supplying ciphertext only for newly allocated ids.
+    @contract.Dto(exact: record_writes, schema: "\"maxItems\":512") pub records: Vec<MailTrustRecordWrite>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct MailTrustRecordWrite {
+    @contract.Dto(rule: solace.schemas.client_id, schema: "\"pattern\":\"^[0-9a-f]{32}$$\"") pub record_id: str,
+    @contract.Dto(rule: sealed_history, schema: "\"maxLength\":1400000,\"minLength\":1") pub encrypted_record: Option<str>,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct GetMailTrustRecordRequest { @contract.Dto(rule: solace.schemas.client_id, schema: "\"pattern\":\"^[0-9a-f]{32}$$\"") pub record_id: str }
+
+@derive(contract.Dto)
+pub struct MailTrustRecord { @contract.Dto(schema: "\"maxLength\":1400000,\"minLength\":1") pub encrypted_record: str }
+
+@derive(sql.Row)
+struct RecordSize { record_id: str, bytes: i64 }
+
+priv fn saved_trust(user_id: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT encrypted_trust FROM user_mail_trust WHERE user_id = $user_id".scalar_opt<str>()?
+}
+
+priv fn trust_record_of(user_id: str, record_id: str) -> MailTrustRecord needs { sql.Db } fails { solace.AppError, sql.Error } {
+    let encrypted_record = sql"SELECT encrypted_record FROM user_mail_trust_record WHERE user_id = $user_id AND record_id = $record_id".scalar_opt<str>()? ?? {
+        fail solace.AppError.not_found("Mail key record not found.")
+    }
+    MailTrustRecord { encrypted_record }
+}
+
+/// Swaps the directory it was edited from for the new one, keeping, adding and removing records in the same transaction.
+priv fn save_trust(user_id: str, body: PutMailTrustRequest) -> MailTrust needs { sql.Db } fails { solace.AppError, sql.Error } {
+    sql.tx(|tx| { provide { sql.InTx(tx.id()) } {
+        // Locking the owner's row also serializes the first save.
+        let _ = sql"SELECT id FROM \"user\" WHERE id = $user_id FOR UPDATE".scalar_opt<str>()? ?? { fail solace.AppError.not_found("Account not found.") }
+        let current = saved_trust(user_id)?
+        if current != body.expected_encrypted_trust.value || current == .Some(body.encrypted_trust.clone()) {
+            fail solace.AppError.conflict("Your saved encryption-key history changed on another device. Review it again.")
+        }
+        let sizes = Map.new<str, i64>()
+        for row in sql"SELECT record_id, octet_length(encrypted_record) AS bytes FROM user_mail_trust_record WHERE user_id = $user_id".query_as<RecordSize>()? {
+            sizes.insert(row.record_id.clone(), row.bytes)
+        }
+        check_records(sizes, body.records)?
+        sql"INSERT INTO user_mail_trust (user_id, encrypted_trust) VALUES ($user_id, ${body.encrypted_trust}) ON CONFLICT (user_id) DO UPDATE SET encrypted_trust = EXCLUDED.encrypted_trust".exec()?
+        sql"""
+            WITH wanted AS (
+                SELECT * FROM jsonb_to_recordset(${contract.encode(body.records)}::jsonb) AS r("recordId" text, "encryptedRecord" text)
+            ), removed AS (
+                DELETE FROM user_mail_trust_record WHERE user_id = $user_id AND record_id NOT IN (SELECT "recordId" FROM wanted)
+            )
+            INSERT INTO user_mail_trust_record (user_id, record_id, encrypted_record)
+            SELECT ${user_id}::text, "recordId", "encryptedRecord" FROM wanted WHERE "encryptedRecord" IS NOT NULL
+            """.exec()?
+    } })?
+    MailTrust { encrypted_trust: contract.Nullable.of(.Some(body.encrypted_trust.clone())) }
+}
+
+/// Every record is either stored already or sent now, because an id is never written twice.
+pub fn check_records(stored: Map<str, i64>, records: Vec<MailTrustRecordWrite>) fails { solace.AppError } {
+    let seen = Map.new<str, bool>()
+    let bytes: u64 = 0
+    for r in records {
+        if seen.get_view(r.record_id) is .Some(_) { fail solace.AppError.validation("Duplicate mail key record.") }
+        seen.insert(r.record_id.clone(), true)
+        let size = stored.get(r.record_id) ?? -1
+        if (size < 0) != (r.encrypted_record is .Some(_)) { fail solace.AppError.conflict("Mail key records changed. Refresh and try again.") }
+        bytes += if r.encrypted_record is .Some(added) { added.len() } else { size.to_u64() }
+    }
+    if bytes > MAX_TRUST_BYTES { fail solace.AppError.validation("Saved mail keys exceed the storage limit.") }
+}

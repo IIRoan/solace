@@ -1,0 +1,33 @@
+/// The sign-up gate invites open: a claim for the address from the last fifteen minutes.
+namespace solace.invites
+
+const CLAIM_MINUTES: i64 = 15
+
+priv fn claimed(email: str) -> Option<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let since = solace.now().plus_minutes(0 - CLAIM_MINUTES)
+    sql"SELECT id FROM invite WHERE claimed_for_email = $email AND status = 'claimed' AND claimed_at >= $since LIMIT 1".query_opt<InviteId>()?.map({ move i => i.id })
+}
+@derive(sql.Row)
+struct InviteId { id: str }
+
+/// Why this address may not sign up, if so.
+pub fn signup_refusal(email: str) -> Option<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if solace.addresses.is_reserved(email, .None) { return .Some("That email address is reserved.") }
+    if claimed(email)? is .Some(_) { return .None }
+    .Some("An invite is required to create an account. Please use your invite token before signing up.")
+}
+
+/// Accepting the invite approves the account for a mailbox, so nobody approves by hand.
+pub fn mark_accepted(user_id: str, email: str) needs { sql.Db, std.sys.Clock, std.Log } fails { sql.Error } {
+    let address = solace.addresses.normalize(email)
+    let .Some(id) = claimed(address)? else { return }
+    let at = solace.now()
+    sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let _ = sql"UPDATE invite SET status = 'accepted', updated_at = $at WHERE id = $id".exec()?
+            let _ = sql"UPDATE \"user\" SET mailbox_approved_at = $at WHERE id = $user_id AND email = $address AND mailbox_approved_at IS NULL".exec()?
+        }
+    })?
+    let recipient = solace.log_ref(address)
+    std.Log.info("Invite marked accepted", [.Str("invite_id", id), .Str("recipient_ref", recipient)])
+}

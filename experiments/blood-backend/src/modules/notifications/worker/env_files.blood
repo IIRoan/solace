@@ -1,0 +1,39 @@
+/// The shared development `.env` files that local runs of the worker pick up.
+namespace solace.notifications.worker
+
+/// `.env` here and in each parent, plus a `backend/.env` beside them (the API's, from `apps/`).
+fn discover_env_files(start: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let dir = solace.email.without_slash(start)
+    for _ in 0..8 {
+        for candidate in ["$dir/.env", "$dir/backend/.env"] {
+            let stat = std.sys.Fs.stat(candidate) ?? { continue }
+            if (stat.kind == .File || stat.kind == .Symlink) && !found.contains(candidate) { found.push(candidate.clone()) }
+        }
+        if dir.is_empty() { break }
+        dir = dir[0..std.text.rfind(dir, "/") ?? 0].clone()
+    }
+    found
+}
+
+/// The files' values in order; a later file only fills keys an earlier one left blank.
+fn read_env_files(files: Vec<str>) -> Map<str, str> needs { std.sys.Fs } {
+    let values: Map<str, str> = Map.new()
+    for file in files {
+        let entries = config.dotenv.parse(std.sys.Fs.read_text(file) ?? { continue }, file) ?? { continue }
+        for entry in entries {
+            // The backend's PORT is its own; the worker keeps its default.
+            if entry.key == "PORT" && file.ends_with("/backend/.env") { continue }
+            if solace.is_blank(values.get(entry.key) ?? "") { values.insert(entry.key.clone(), entry.value.clone()) }
+        }
+    }
+    values
+}
+
+/// The process environment, plus values the `files` add without overriding it.
+fn merged_env(files: Vec<str>) -> std.sys.EnvMap needs { std.sys.Env, std.sys.Fs } fails { solace.ConfigError } {
+    let pairs: Vec<(str, str)> = []
+    for (name, value) in move std.sys.Env.vars() { if !value.is_empty() { pairs.push((name, value)) } }
+    for (name, value) in read_env_files(files).entries() { pairs.push((name.clone(), value.clone())) }
+    std.sys.EnvMap.from(pairs) ?? { fail solace.ConfigError { reason: "An environment file sets a variable no process can hold" } }
+}

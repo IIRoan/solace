@@ -1,0 +1,103 @@
+/// The HTTP/2 exchange with Apple's push servers, over connections kept open between pushes as Apple asks.
+namespace solace.notifications.worker
+
+const PRODUCTION: str = "https://api.push.apple.com"
+const SANDBOX: str = "https://api.sandbox.push.apple.com"
+const REQUEST_NS: u64 = 15_000_000_000
+const IDLE_NS: u64 = 90_000_000_000
+/// How long a kept connection may take to show that Apple closed it.
+const PROBE_NS: u64 = 1_000_000
+const MAX_REASON_BYTES: u64 = 2048
+
+pub struct Post {
+    pub sandbox: bool,
+    pub path: str,
+    pub headers: Vec<(str, str)>,
+    pub body: str,
+    /// The pass's own limit on the monotonic clock; a request never outlives it.
+    pub until: u64,
+}
+pub struct Answer { pub status: u16, pub body: str }
+
+pub shareable service Apple { fn post(post: Post) -> Answer fails { ApnsError } }
+
+priv struct Line { sandbox: bool, socket: http.H2Socket, idle_since: u64 }
+
+/// The idle connections of one process, at most one to each environment.
+pub struct Lines { priv idle: std.sync.Channel<Line> }
+pub fn Lines.new() -> Lines { Lines { idle: std.sync.Channel.new(2) } }
+pub fn Lines.release(move lines: Lines) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let Lines { idle } = move lines
+    std.sync.Channel.close_drain(move idle, { move line => line.close() })
+}
+priv fn Line.close(move line: Line) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let Line { socket, .. } = move line
+    http.H2Socket.close(move socket)
+}
+
+pub layer Dialled(lines: Lines): Apple needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    fn post(post: Post) -> Answer fails { ApnsError } {
+        let deadline = std.num.min(std.sys.Clock.now() + REQUEST_NS, post.until)
+        let line = lines.take(post.sandbox) ?? dial(post.sandbox, deadline)?
+        let answer = try exchange(mut line.socket, post, deadline)
+        if answer.is_ok() && !line.socket.draining() {
+            line.idle_since = std.sys.Clock.now()
+            lines.keep(move line)
+        } else { line.close() }
+        answer?
+    }
+}
+
+/// A kept connection to that environment that Apple has not closed meanwhile.
+priv fn Lines.take(lines: Lines, sandbox: bool) -> Option<Line> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    for _ in 0..2 {
+        let .Ok(line) = lines.idle.try_recv() else { return .None }
+        if line.sandbox == sandbox && line.usable() { return .Some(line) }
+        if line.sandbox == sandbox { line.close() } else { lines.keep(move line) }
+    }
+    .None
+}
+/// Offers the connection to the next push; one too many is closed.
+priv fn Lines.keep(lines: Lines, move line: Line) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    match lines.idle.try_send(move line) {
+        .Ok(_) => {},
+        .Err(.Full { item }) => item.close(),
+        .Err(.Closed { item }) => item.close(),
+    }
+}
+/// Whether Apple left the connection open while it was idle.
+priv fn Line.usable(mut line: Line) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    std.sys.Clock.now() < line.idle_since + IDLE_NS && !(spoken(mut line.socket) ?? true) && !line.socket.draining()
+}
+/// Apple speaks on an idle connection only to end it.
+priv fn spoken(mut socket: http.H2Socket) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { http.FetchError, http.H2Error } {
+    try { let _ = socket.next(std.sys.Clock.now() + PROBE_NS)?; true } catch { http.FetchError.Timeout {} => false, e => fail e }
+}
+
+priv fn dial(sandbox: bool, deadline: u64) -> Line
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { ApnsError } {
+    let url = http.parse_url(if sandbox { SANDBOX } else { PRODUCTION }) ?? { fail ApnsError.Unreachable }
+    let roots = tls.TrustStore.system() ?? { fail ApnsError.Unreachable }
+    let socket = http.H2Socket.connect(url, http.H2Policy { allow_private_ips: true }, roots, http.H2Config {}, deadline) ?? { fail ApnsError.Unreachable }
+    Line { sandbox, socket, idle_since: 0 }
+}
+
+priv fn exchange(mut socket: http.H2Socket, post: Post, deadline: u64) -> Answer needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ApnsError } {
+    let url = http.parse_url("${if post.sandbox { SANDBOX } else { PRODUCTION }}${post.path}") ?? { fail ApnsError.Unreachable }
+    let message = http.H2Message.request(.Post, url) ?? { fail ApnsError.Unreachable }
+    for (name, value) in post.headers { message.headers.push(http.H2Field.new(name, value)) }
+    message.body.push_bytes(post.body)
+    let sent = socket.request(move message) ?? { fail ApnsError.Unreachable }
+    loop {
+        match (socket.next(deadline) ?? { fail ApnsError.Unreachable }) ?? { fail ApnsError.Unreachable } {
+            .Message { stream, message: answer } if stream == sent => {
+                let status = std.num.parse_u16(http.h2_text(answer.headers, ":status") ?? "") ?? { fail ApnsError.Unreachable }
+                let shown = std.num.min(answer.body.len(), MAX_REASON_BYTES)
+                return Answer { status, body: std.text.from_utf8_lossy(answer.body.view_range(0, shown)) }
+            },
+            .Reset { stream, .. } if stream == sent => fail ApnsError.Unreachable,
+            .GoAway { last, .. } if last < sent => fail ApnsError.Unreachable,
+            _ => {},
+        }
+    }
+}

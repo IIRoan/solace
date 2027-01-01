@@ -1,0 +1,95 @@
+namespace contract
+
+@derive(contract.Dto, Copy)
+priv enum Color { Red, DeepBlue }
+
+/// A nested thing.
+@derive(contract.Dto)
+priv struct Inner { label: str, note: Option<str> }
+
+priv fn short() -> Rule { text().trim().at_least(1).at_most(3) }
+priv fn needs_count(v: std.json.Value, mut c: Issues) -> () {
+    if v.get_view("tagCount") is .None { c.add("count it", ["tagCount"]) }
+}
+
+/// A thing.
+@derive(contract.Dto)
+@contract.Dto(strict: true, refine: needs_count)
+priv struct Thing {
+    /// Its id.
+    @contract.Dto(alias: "ThingId") id: str,
+    @contract.Dto(rule: short) name: str,
+    color: Option<Color>,
+    tag_count: Option<Nullable<i32>>,
+    parts: Vec<Inner>,
+    gone: Nullable<str>,
+}
+
+priv fn problems(json: str) -> str {
+    let v: std.json.Value = std.json.Value.parse(json) ?? .Null
+    try { let _ = validate<Thing>(.Some(v))?; "" } catch {
+        Issues { found, .. } => {
+            let out: str = ""
+            for i in found { out.push("${i.path_string()}: ${i.message}; ") }
+            out
+        },
+        Mismatch {} => "mismatch",
+    }
+}
+
+test "a request reads into its struct and writes back" {
+    let source = "{\"id\":\"a\",\"name\":\" bc \",\"tagCount\":null,\"parts\":[{\"label\":\"x\"}],\"gone\":null}"
+    let v = std.json.Value.parse(source)?
+    let thing = validate<Thing>(.Some(v))?
+    assert thing.name == "bc"
+    assert thing.color is .None
+    assert thing.tag_count is .Some(Nullable { value: .None })
+    assert encode(thing) == "{\"id\":\"a\",\"name\":\"bc\",\"tagCount\":null,\"parts\":[{\"label\":\"x\"}],\"gone\":null}"
+}
+
+test "issues follow the shape, then unknown keys, then refinements" {
+    assert problems("{\"id\":5,\"name\":\"long name\",\"parts\":[{}],\"gone\":null,\"x\":1,\"y\":2,\"tagCount\":1}")
+        == "id: Expected string, received number; name: String must contain at most 3 character(s); parts.0.label: Required; root: Unrecognized key(s) in object: 'x', 'y'; "
+    assert problems("{\"id\":\"a\",\"name\":\"a\",\"color\":\"green\",\"parts\":[],\"gone\":null}")
+        == "color: Invalid enum value. Expected 'red' | 'deepblue', received 'green'; "
+    assert problems("{\"id\":\"a\",\"name\":\"abcd\",\"parts\":[],\"gone\":null}")
+        == "name: String must contain at most 3 character(s); tagCount: count it; "
+    assert problems("[]") == "root: Expected object, received array; "
+}
+
+test "the document names components once and marks what is required" {
+    let doc = Doc.new()
+    let top = Dto<Thing>.shape(mut doc)
+    assert top.encode() == "{\"$$ref\":\"#/components/schemas/Thing\"}"
+    let all = doc.components().encode()
+    assert std.text.contains(all, "\"Color\":{\"type\":\"string\",\"enum\":[\"red\",\"deepblue\"]}")
+    assert std.text.contains(all, "\"required\":[\"id\",\"name\",\"parts\",\"gone\"]")
+    assert std.text.contains(all, "\"tagCount\":{\"type\":[\"integer\",\"null\"],\"format\":\"int32\"}")
+    assert std.text.contains(all, "\"id\":{\"$$ref\":\"#/components/schemas/ThingId\",\"description\":\"Its id.\"}")
+}
+
+test "JavaScript numbers, lengths and dates" {
+    assert js_number(" 10 ") == 10.0 && js_number("0x10") == 16.0 && js_number("") == 0.0
+    assert std.f64.is_nan(js_number("1e")) && std.f64.is_nan(js_number("12px")) && std.f64.is_nan(js_number("0x+1"))
+    assert js_number(".5") == 0.5 && js_number("007") == 7.0 && js_number("-1e2") == -100.0
+    assert js_length("ab😀") == 4
+    assert js_trim("\u{a0} x\u{feff}") == "x"
+    assert is_datetime("2024-02-29T10:00:00.123Z") && !is_datetime("2026-02-30T10:00:00Z") && !is_datetime("2026-02-20T10:00:00+01:00")
+    assert is_email("a.b+c@mail.example.com") && !is_email("a@b") && !is_email(".a@example.com") && !is_email("a@-x.com")
+    assert is_url("https://example.com/x") && !is_url("not a url")
+}
+
+test "JavaScript's readings hold for any text" {
+    let pieces: Vec<str> = ["é", "😀", "\u{feff}", "\u{a0}", "\u{2003}", "\u{85}", " ", "\n", "0", "1", "9", ".", "-", "+", "e", "E", "0x", "0b", "f", "Infinity", "@", "a", ".com", "https://", ":", "/", "2026-02-20T10:00:00Z", "T", "Z", "\""]
+    verify.property(seed: 81, trials: 12000) { mut t =>
+        let text: str = ""
+        for _ in 0..t.uint_span(0, 10) { text.push(pieces[t.pick(pieces.len())]) }
+        let (short, number) = (js_trim(text), js_number(text))
+        let same = std.f64.is_nan(number) && std.f64.is_nan(js_number(short)) || number == js_number(short)
+        // A number written by JavaScript's rules reads back as itself.
+        let back = std.f64.is_nan(number) || js_number(number_text(number)) == number
+        let _ = is_url(text)
+        js_trim(short) == short && unicode_trim(unicode_trim(text)) == unicode_trim(text) && same && back && js_length(text) >= js_length(short)
+            && (!is_datetime(text) || text.ends_with("Z")) && (!is_email(text) || (std.text.is_ascii(text) && text.contains("@")))
+    }
+}

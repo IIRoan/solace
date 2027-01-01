@@ -1,0 +1,96 @@
+namespace solace.lists
+
+const RECIPE_PAGE: str = r#"<!doctype html><html><head>
+<title>Ignored title</title>
+<meta property="og:title" content="Weeknight Curry &amp; Rice">
+<meta content="Cozy Kitchen" property="og:site_name">
+<meta name="description" content="A mild curry for two.">
+<meta property="og:image" content="/images/curry.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"Page"},{"@type":["Recipe"],"name":"Weeknight Curry","image":[{"@type":"ImageObject","url":"/images/curry.png"}],"recipeIngredient":["2 onions","3 carrots &frac12; peeled","1 block curry roux"],"recipeInstructions":[{"@type":"HowToSection","name":"Base","itemListElement":[{"@type":"HowToStep","text":"Fry the onions."},{"@type":"HowToStep","text":"Add the carrots &amp; water."}]},"Stir in the roux.\nServe hot."],"totalTime":"PT1H5M","recipeYield":["4","4 servings"]}]}</script>
+</head><body></body></html>"#
+
+const ANIME_PAGE: str = r#"<html><head>
+<meta property="og:title" content="Example Quest">
+<meta property="og:type" content="video.tv_show">
+<meta property="og:image" content="https://cdn.example.com/poster.jpg">
+<meta property="og:description" content="A party&#039;s long journey.">
+</head><body>
+<div><span class="dark_text">English:</span> Example Quest: Beyond the End</div>
+<div><span class="dark_text">Type:</span>
+      <a href="https://myanimelist.net/topanime.php?type=tv">TV</a></div>
+<div><span class="dark_text">Episodes:</span>
+  28
+  </div>
+<div><span class="dark_text">Aired:</span>
+  Sep 29, 2023 to Mar 22, 2024</div>
+<span itemprop="ratingValue" class="score-label score-9">9.24</span>
+</body></html>"#
+
+priv fn reading(link: str, html: str) -> Reading fails { std.Malformed } { read_page(std.url.parse(link)?, html) }
+
+test "a recipe reads its ingredients, time, servings and image" {
+    let read = reading("https://recipes.example.com/curry/", RECIPE_PAGE)?
+    let p = read.preview
+    assert p.source == .Web && p.kind.value == .Some(.Cook)
+    assert p.title == "Weeknight Curry"
+    assert p.ingredients == ["2 onions", "3 carrots ½ peeled", "1 block curry roux"]
+    assert p.steps == ["Fry the onions.", "Add the carrots & water.", "Stir in the roux.", "Serve hot."]
+    assert p.runtime_minutes.value == .Some(65)
+    assert p.servings.value == .Some("4 servings")
+    assert p.site_name.value == .Some("Cozy Kitchen")
+    assert p.description.value == .Some("A mild curry for two.")
+    assert read.image_url == .Some("https://recipes.example.com/images/curry.png")
+}
+
+test "a MyAnimeList page reads score, episodes, type and year" {
+    let read = reading("https://myanimelist.net/anime/1/Example_Quest", ANIME_PAGE)?
+    let p = read.preview
+    assert p.source == .Myanimelist && p.kind.value == .Some(.Watch)
+    assert p.title == "Example Quest"
+    assert p.score.value == .Some(9.24)
+    assert p.episodes.value == .Some(28)
+    assert p.media_type.value == .Some("TV")
+    assert p.year.value == .Some(2023)
+    assert p.english_title.value == .Some("Example Quest: Beyond the End")
+    assert p.description.value == .Some("A party's long journey.")
+    assert p.site_name.value == .Some("MyAnimeList")
+    assert read.image_url == .Some("https://cdn.example.com/poster.jpg")
+}
+
+test "kinds come from the page or its host" {
+    assert reading("https://store.steampowered.com/app/1/", "<title>Farm</title>")?.preview.kind.value == .Some(.Play)
+    let cafe = r#"<script type="application/ld+json">{"@type":"Restaurant","name":"Canal Café"}</script>"#
+    assert reading("https://food.example.com/", cafe)?.preview.kind.value == .Some(.Date)
+    assert reading("https://films.example.com/x", r#"<meta property="og:type" content="video.movie">"#)?.preview.kind.value == .Some(.Watch)
+    assert reading("https://notes.example.com/", "<title>Notes</title>")?.preview.kind.value is .None
+}
+
+test "a page without metadata falls back to its title, then its host" {
+    assert reading("https://notes.example.com/a", "<title>\n  Plain &amp; simple </title>")?.preview.title == "Plain & simple"
+    let bare = reading("https://www.notes.example.com/a", "<p>nothing</p>")?
+    assert bare.preview.title == "notes.example.com"
+    assert bare.image_url is .None
+}
+
+test "ISO durations become minutes" {
+    assert iso_minutes("PT25M") == .Some(25)
+    assert iso_minutes("PT1H20M") == .Some(80)
+    assert iso_minutes("P1DT2H") == .Some(1560)
+    assert iso_minutes("PT0S") is .None
+    assert iso_minutes("soon") is .None
+    assert iso_minutes("P2147483647D") is .None
+}
+
+test "text is one clean line within its limit" {
+    assert clean(" a\n\tb\u{a0} c\u{7} ", 100) == "a b c"
+    assert clean("ab cd", 3) == "ab"
+    assert clean("ab cd", 4) == "ab c"
+    assert clean("", 4) == ""
+    assert decode_entities("<b>1</b>&lt;2 &#x26; &#38; &nope; &#xd800; &frac12;") == " 1 <2 & & &nope; &#xd800; ½"
+}
+
+/// Unclosed tags and quotes must not make reading grow with the square of the page.
+test "a hostile page is read to its end" {
+    let read = reading("https://hostile.example.com/", "<script type=<meta a=\"<title &".repeat(40_000))?
+    assert read.preview.title == "hostile.example.com"
+}

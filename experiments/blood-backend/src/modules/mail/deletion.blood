@@ -1,0 +1,38 @@
+/// Removing a user's mailbox when their account is deleted.
+namespace solace.mail
+
+/// Deletes the linked Stalwart account, any account of theirs still holding the address, and then the directory entry; the caller holds the user's provisioning lock.
+pub fn delete_mailbox_locked(user_id: str) needs { sql.Db, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let .Some(mailbox) = entry_by_user(user_id)? else { return delete_orphans(user_id)? }
+    try { purge(user_id, mailbox)? } catch { _ => {
+        std.Log.error("Failed to delete the linked Stalwart account during account deletion", [])
+        fail solace.AppError.upstream(503, "Could not delete the linked Stalwart mailbox. Try again in a moment.")
+    } }
+    delete_orphans(user_id)?
+    let _ = sql"DELETE FROM mail_directory_entry WHERE id = ${mailbox.id}".exec()?
+    std.Log.info("Deleted linked mailbox for Solace account", [])
+}
+
+priv fn purge(user_id: str, mailbox: Entry) needs { solace.Settings, solace.System, std.Log } fails { solace.stalwart.AdminError } {
+    let admin = provisioner()
+    let linked = solace.trim(mailbox.stalwart_account_id)
+    if !linked.is_empty() { admin.delete_account(linked)? }
+    let holder = admin.find_account(mailbox.local_part, mailbox.stalwart_domain_id)? ?? { return }
+    let remote = solace.trim(solace.text_at(holder, "/id") ?? "")
+    if remote.is_empty() || remote == linked { return }
+    if !admin.is_managed(remote, solace.stalwart.managed_marker(user_id))? {
+        fail solace.stalwart.AdminError.Failed { message: "Refusing to delete an unrelated mailbox holding the old address." }
+    }
+    admin.delete_account(remote)?
+}
+
+/// Deletes accounts marked as this user's that no directory entry points at.
+priv fn delete_orphans(user_id: str) needs { sql.Db, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let admin = provisioner()
+    let accounts = try { admin.managed_accounts(solace.stalwart.managed_marker(user_id))? } catch { e => fail upstream(e) }
+    for account in accounts {
+        let id = solace.text_at(account, "/id") ?? { continue }
+        if entry_by_account(id)? is .Some(_) { continue }
+        try { admin.delete_account(id)? } catch { e => fail upstream(e) }
+    }
+}

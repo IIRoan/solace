@@ -1,0 +1,34 @@
+namespace solace.recurring
+
+priv fn validated(text: str) -> str { contract.encode(validate(.Json { value: text.clone() })) }
+
+test "rule text is described, or answered with its errors" {
+    assert(validated("nope") == r#"{"valid":false,"errors":["Invalid recurrence rule format"],"description":null}"#)
+    assert(validated(r#"{"frequency":"weekly","interval":1,"byWeekDay":[1,3]}"#)
+        == r#"{"valid":true,"errors":[],"description":"Weekly on Mon, Wed","rule":{"frequency":"weekly","interval":1,"byWeekDay":[1,3]}}"#)
+    assert(validated(r#"{"frequency":"daily","interval":1,"count":2,"until":"2099-01-01"}"#)
+        == r#"{"valid":false,"errors":["Cannot specify both count and until date"],"description":null,"rule":{"frequency":"daily","interval":1,"count":2,"until":"2099-01-01T00:00:00.000Z"}}"#)
+}
+
+priv fn described(text: str) -> str { if solace.recurrence.parse(text) is .Some(rule) { describe(rule) } else { "unreadable" } }
+
+test "descriptions name the interval, the count and the last day" {
+    assert(described(r#"{"frequency":"monthly","interval":3,"count":10}"#) == "Every 3 months, 10 times")
+    assert(described(r#"{"frequency":"yearly","interval":1,"until":"2099-12-01T00:00:00.000Z"}"#) == "Yearly, until 12/1/2099")
+}
+
+test "a rule object with a text date cannot be described" {
+    let rule = RecurrenceRule { frequency: "weekly", interval: 1, count: .None, until: .Some("2099-12-01T00:00:00.000Z"), timezone: .None, by_week_day: .None, by_month_day: .None, by_month: .None }
+    assert(contract.encode(validate(.Rule { value: rule })) == r#"{"valid":false,"errors":["Failed to parse recurrence rule"],"description":null}"#)
+}
+
+test "a split ends the rule a day early and drops its count" {
+    let at = solace.Instant.parse("2026-03-10T09:00:00Z")
+    assert(split_rule(.Some(r#"{"frequency":"daily","interval":1,"count":9}"#), at) == .Some(r#"{"frequency":"daily","interval":1,"until":"2026-03-09T09:00:00.000Z"}"#))
+    assert(split_rule(.Some(r#"{"frequency":"weekly","count":9,"interval":1,"byWeekDay":[1]}"#), at) == .Some(r#"{"frequency":"weekly","byWeekDay":[1],"interval":1,"until":"2026-03-09T09:00:00.000Z"}"#))
+    assert(split_rule(.Some(r#"{"until":"2027-01-01","frequency":"daily","interval":1}"#), at) == .Some(r#"{"until":"2026-03-09T09:00:00.000Z","frequency":"daily","interval":1}"#))
+    // Without a readable date the count stays, and an unreadable rule is left alone.
+    assert(split_rule(.Some(r#"{"frequency":"daily","interval":1,"count":9}"#), .None) == .Some(r#"{"frequency":"daily","interval":1,"count":9,"until":null}"#))
+    assert(split_rule(.Some("nope"), at) == .None)
+    assert(split_rule(.None, at) == .None)
+}

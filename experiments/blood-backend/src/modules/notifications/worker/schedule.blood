@@ -1,0 +1,79 @@
+/// Due `event_notification` rows become one `notification_job` per channel, in the transaction that marks them sent.
+namespace solace.notifications.worker
+
+const DUE_PER_PASS: i64 = 50
+
+@derive(sql.Row)
+pub struct Due {
+    pub id: str = "",
+    pub event_id: str = "",
+    pub user_id: str = "",
+    pub minutes_before: i32 = 0,
+    pub notification_time: solace.Instant = solace.Instant { ms: 0 },
+    pub email: bool,
+    pub push: bool,
+    pub has_push_device: bool,
+    /// The account email is the user's own Solace mailbox.
+    pub mails_to_own_mailbox: bool,
+}
+
+/// Claims reminders due by `now` (to the minute) and queues their jobs; returns how many were claimed.
+fn claim_due(now: solace.Instant) -> u64 needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let minute = solace.Instant { ms: now.ms - solace.floor_mod(now.ms, 60_000) }
+    sql.tx(|tx| { provide { sql.InTx(tx.id()) } {
+        let found = sql"""
+            SELECT en.id, en.event_id, ce.user_id, en.minutes_before, en.notification_time,
+                COALESCE(us."emailNotifications", TRUE) AS email, COALESCE(us.push_notifications, TRUE) AS push,
+                EXISTS (SELECT 1 FROM push_device pd WHERE pd.user_id = ce.user_id AND pd.is_enabled = TRUE) AS has_push_device,
+                EXISTS (SELECT 1 FROM mail_directory_entry mde WHERE mde.user_id = ce.user_id AND LOWER(mde.email) = LOWER(u.email)) AS mails_to_own_mailbox
+            FROM event_notification en
+            INNER JOIN calendar_event ce ON ce.id = en.event_id
+            INNER JOIN "user" u ON u.id = ce.user_id
+            LEFT JOIN user_settings us ON us.user_id = ce.user_id
+            WHERE en.notification_time <= $minute AND en.is_enabled = TRUE AND en.is_sent = FALSE
+            ORDER BY en.notification_time ASC
+            LIMIT ${DUE_PER_PASS}
+            FOR UPDATE OF en SKIP LOCKED
+            """.query_as<Due>()?
+        for due in found {
+            let _ = sql"UPDATE event_notification SET is_sent = TRUE, updated_at = NOW() WHERE id = ${due.id} AND is_sent = FALSE".exec()?
+            for channel in due.channels() { queue(due.user_id, channel, due.payload(channel))? }
+        }
+        found.len()
+    } })?
+}
+
+/// Reminder mail into the user's own Solace inbox would only duplicate the push on the same device.
+priv fn Due.defers_email(due: Due) -> bool { due.email && due.push && due.has_push_device && due.mails_to_own_mailbox }
+
+fn Due.channels(due: Due) -> Vec<str> {
+    let channels: Vec<str> = []
+    if due.email && !due.defers_email() { channels.push("email") }
+    if due.push && due.has_push_device { channels.push("push") }
+    channels
+}
+
+/// Opaque refs only; the encrypted title is read at push time.
+fn Due.payload(due: Due, channel: str) -> Payload {
+    Payload {
+        kind: "event_reminder", event_id: due.event_id.clone(), schedule_id: due.id.clone(), minutes_before: .Some(due.minutes_before.to_i64()),
+        due_at: .Some(due.notification_time.seconds()), email_fallback: channel == "push" && due.defers_email(),
+    }
+}
+
+/// Queues one reminder job, to go out at once.
+priv fn queue(user_id: str, channel: str, payload: Payload) needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let id = std.text.to_hex(solace.random_bytes(16))
+    let _ = sql"""
+        INSERT INTO notification_job (id, user_id, kind, channel, event_id, payload, status, attempts, available_at, created_at, updated_at)
+        VALUES ($id, $user_id, 'event_reminder', $channel, ${payload.event_id}, ${payload.json()}::jsonb, 'pending', 0, NOW(), NOW(), NOW())
+        """.exec()?
+}
+
+/// Queues the reminder email that was deferred to a push job which ended skipped.
+fn queue_email_fallback(job: Job) needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let p = job.payload
+    queue(job.user_id, "email", Payload {
+        kind: "event_reminder", event_id: job.event().clone(), schedule_id: p.schedule_id.clone(), minutes_before: .Some(job.minutes_before()), due_at: p.due_at,
+    })?
+}

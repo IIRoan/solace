@@ -1,0 +1,183 @@
+namespace solace.recurrence
+
+/// `packages/calendar-ics/src/recurrence-cases.json`, which the web and Rust engines run too.
+const SHARED_CASES: str = """
+    [
+    {"name":"weekly every other Monday","start":"2027-01-04T09:00:00.000Z","rule":{"frequency":"weekly","interval":2,"byWeekDay":[1]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-02-07T23:59:59.999Z","dates":["2027-01-04T09:00:00.000Z","2027-01-18T09:00:00.000Z","2027-02-01T09:00:00.000Z"]},
+    {"name":"weekly every other Monday and Wednesday","start":"2027-01-04T09:00:00.000Z","rule":{"frequency":"weekly","interval":2,"byWeekDay":[1,3]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-02-07T23:59:59.999Z","dates":["2027-01-04T09:00:00.000Z","2027-01-06T09:00:00.000Z","2027-01-18T09:00:00.000Z","2027-01-20T09:00:00.000Z","2027-02-01T09:00:00.000Z","2027-02-03T09:00:00.000Z"]},
+    {"name":"monthly on the 1st and the 15th","start":"2027-01-01T09:00:00.000Z","rule":{"frequency":"monthly","interval":1,"byMonthDay":[1,15]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-03-31T23:59:59.999Z","dates":["2027-01-01T09:00:00.000Z","2027-01-15T09:00:00.000Z","2027-02-01T09:00:00.000Z","2027-02-15T09:00:00.000Z","2027-03-01T09:00:00.000Z","2027-03-15T09:00:00.000Z"]},
+    {"name":"yearly on the 15th of March and September","start":"2027-03-15T09:00:00.000Z","rule":{"frequency":"yearly","interval":1,"byMonth":[3,9],"byMonthDay":[15]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2028-12-31T23:59:59.999Z","dates":["2027-03-15T09:00:00.000Z","2027-09-15T09:00:00.000Z","2028-03-15T09:00:00.000Z","2028-09-15T09:00:00.000Z"]},
+    {"name":"every other day, only on Monday, Wednesday and Friday","start":"2027-01-04T09:00:00.000Z","rule":{"frequency":"daily","interval":2,"byWeekDay":[1,3,5]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-01-23T23:59:59.999Z","dates":["2027-01-04T09:00:00.000Z","2027-01-06T09:00:00.000Z","2027-01-08T09:00:00.000Z","2027-01-18T09:00:00.000Z","2027-01-20T09:00:00.000Z","2027-01-22T09:00:00.000Z"]},
+    {"name":"weeks start on Monday, so Sunday ends the first one","start":"2027-01-04T09:00:00.000Z","rule":{"frequency":"weekly","interval":2,"byWeekDay":[0]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-02-08T23:59:59.999Z","dates":["2027-01-04T09:00:00.000Z","2027-01-10T09:00:00.000Z","2027-01-24T09:00:00.000Z","2027-02-07T09:00:00.000Z"]},
+    {"name":"weekdays in any order, repeats once","start":"2027-01-04T09:00:00.000Z","rule":{"frequency":"weekly","interval":1,"byWeekDay":[3,1,3]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-01-13T23:59:59.999Z","dates":["2027-01-04T09:00:00.000Z","2027-01-06T09:00:00.000Z","2027-01-11T09:00:00.000Z","2027-01-13T09:00:00.000Z"]},
+    {"name":"a count includes the first occurrence","start":"2027-01-04T09:00:00.000Z","rule":{"frequency":"weekly","interval":2,"byWeekDay":[1,3],"count":4},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-12-31T23:59:59.999Z","dates":["2027-01-04T09:00:00.000Z","2027-01-06T09:00:00.000Z","2027-01-18T09:00:00.000Z","2027-01-20T09:00:00.000Z"]},
+    {"name":"an excepted occurrence still counts","start":"2027-01-04T09:00:00.000Z","rule":{"frequency":"daily","interval":1,"count":3},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-01-31T00:00:00.000Z","exceptions":["2027-01-05T09:00:00.000Z"],"dates":["2027-01-04T09:00:00.000Z","2027-01-06T09:00:00.000Z"]},
+    {"name":"until is inclusive, years after the start","start":"2020-01-01T09:00:00.000Z","rule":{"frequency":"daily","interval":1,"until":"2027-03-02T09:00:00.000Z"},"rangeStart":"2027-03-01T00:00:00.000Z","rangeEnd":"2027-03-05T23:59:59.999Z","dates":["2027-03-01T09:00:00.000Z","2027-03-02T09:00:00.000Z"]},
+    {"name":"an until before the start leaves nothing","start":"2026-05-05T09:00:00.000Z","rule":{"frequency":"weekly","interval":1,"until":"2026-05-04T09:00:00.000Z"},"rangeStart":"2026-05-01T00:00:00.000Z","rangeEnd":"2026-06-01T00:00:00.000Z","dates":[]},
+    {"name":"a daily series from years back","start":"2020-01-01T09:00:00.000Z","rule":{"frequency":"daily","interval":1},"rangeStart":"2027-03-01T00:00:00.000Z","rangeEnd":"2027-03-03T23:59:59.999Z","dates":["2027-03-01T09:00:00.000Z","2027-03-02T09:00:00.000Z","2027-03-03T09:00:00.000Z"]},
+    {"name":"a biweekly series from years back keeps its weeks","start":"2020-01-06T09:00:00.000Z","rule":{"frequency":"weekly","interval":2,"byWeekDay":[1,3]},"rangeStart":"2027-03-01T00:00:00.000Z","rangeEnd":"2027-03-21T23:59:59.999Z","dates":["2027-03-08T09:00:00.000Z","2027-03-10T09:00:00.000Z"]},
+    {"name":"a monthly series from years back","start":"2020-01-01T09:00:00.000Z","rule":{"frequency":"monthly","interval":1,"byMonthDay":[1,15]},"rangeStart":"2027-03-01T00:00:00.000Z","rangeEnd":"2027-03-31T23:59:59.999Z","dates":["2027-03-01T09:00:00.000Z","2027-03-15T09:00:00.000Z"]},
+    {"name":"a yearly series from years back","start":"2020-03-15T09:00:00.000Z","rule":{"frequency":"yearly","interval":1,"byMonth":[3,9],"byMonthDay":[15]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-12-31T23:59:59.999Z","dates":["2027-03-15T09:00:00.000Z","2027-09-15T09:00:00.000Z"]},
+    {"name":"a daily count that runs out years in","start":"2020-01-01T09:00:00.000Z","rule":{"frequency":"daily","interval":1,"count":2000},"rangeStart":"2025-06-20T00:00:00.000Z","rangeEnd":"2025-06-25T23:59:59.999Z","dates":["2025-06-20T09:00:00.000Z","2025-06-21T09:00:00.000Z","2025-06-22T09:00:00.000Z"]},
+    {"name":"a biweekly count that runs out years in","start":"2020-01-06T09:00:00.000Z","rule":{"frequency":"weekly","interval":2,"byWeekDay":[1,3],"count":300},"rangeStart":"2025-09-15T00:00:00.000Z","rangeEnd":"2025-10-10T23:59:59.999Z","dates":["2025-09-22T09:00:00.000Z","2025-09-24T09:00:00.000Z"]},
+    {"name":"a monthly count over clamped month ends","start":"2020-01-31T09:00:00.000Z","rule":{"frequency":"monthly","interval":1,"byMonthDay":[31],"count":100},"rangeStart":"2028-03-01T00:00:00.000Z","rangeEnd":"2028-05-31T23:59:59.999Z","dates":["2028-03-31T09:00:00.000Z","2028-04-30T09:00:00.000Z"]},
+    {"name":"a monthly count four centuries in","start":"1600-01-31T09:00:00.000Z","rule":{"frequency":"monthly","interval":1,"byMonthDay":[31],"count":5000},"rangeStart":"2016-07-01T00:00:00.000Z","rangeEnd":"2016-10-31T23:59:59.999Z","dates":["2016-07-31T09:00:00.000Z","2016-08-31T09:00:00.000Z"]},
+    {"name":"a yearly count four centuries in","start":"1600-02-29T09:00:00.000Z","rule":{"frequency":"yearly","interval":1,"byMonth":[2],"byMonthDay":[29],"count":500},"rangeStart":"2099-01-01T00:00:00.000Z","rangeEnd":"2100-12-31T23:59:59.999Z","dates":["2099-02-28T09:00:00.000Z"]},
+    {"name":"monthly from the 31st clamps without drifting","start":"2026-01-31T10:00:00.000Z","rule":{"frequency":"monthly","interval":1},"rangeStart":"2026-01-01T00:00:00.000Z","rangeEnd":"2026-04-30T23:59:59.000Z","dates":["2026-01-31T10:00:00.000Z","2026-02-28T10:00:00.000Z","2026-03-31T10:00:00.000Z","2026-04-30T10:00:00.000Z"]},
+    {"name":"month days past the end fall on the last day once","start":"2027-01-30T09:00:00.000Z","rule":{"frequency":"monthly","interval":1,"byMonthDay":[31,30]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-03-31T23:59:59.999Z","dates":["2027-01-30T09:00:00.000Z","2027-01-31T09:00:00.000Z","2027-02-28T09:00:00.000Z","2027-03-30T09:00:00.000Z","2027-03-31T09:00:00.000Z"]},
+    {"name":"yearly in February from January 31 clamps","start":"2026-01-31T10:00:00.000Z","rule":{"frequency":"yearly","interval":1,"byMonth":[2]},"rangeStart":"2026-01-01T00:00:00.000Z","rangeEnd":"2027-12-31T00:00:00.000Z","dates":["2026-01-31T10:00:00.000Z","2026-02-28T10:00:00.000Z","2027-02-28T10:00:00.000Z"]},
+    {"name":"yearly month days without months stay in the first month","start":"2027-03-15T09:00:00.000Z","rule":{"frequency":"yearly","interval":1,"byMonthDay":[1,15]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2028-12-31T23:59:59.999Z","dates":["2027-03-15T09:00:00.000Z","2028-03-01T09:00:00.000Z","2028-03-15T09:00:00.000Z"]},
+    {"name":"the wall clock holds across a DST change","start":"2026-03-01T13:00:00.000Z","rule":{"frequency":"weekly","interval":1,"timezone":"America/New_York"},"rangeStart":"2026-03-01T00:00:00.000Z","rangeEnd":"2026-03-09T00:00:00.000Z","dates":["2026-03-01T13:00:00.000Z","2026-03-08T12:00:00.000Z"]},
+    {"name":"a count across a DST change","start":"2099-03-23T09:00:00.000Z","rule":{"frequency":"weekly","interval":1,"count":3,"timezone":"Europe/Amsterdam"},"rangeStart":"2099-03-01T00:00:00.000Z","rangeEnd":"2099-04-30T23:59:59.999Z","dates":["2099-03-23T09:00:00.000Z","2099-03-30T08:00:00.000Z","2099-04-06T08:00:00.000Z"]},
+    {"name":"exceptions match the rule zone's calendar day","start":"2026-03-01T15:30:00.000Z","rule":{"frequency":"daily","interval":1,"timezone":"Asia/Tokyo"},"rangeStart":"2026-03-01T00:00:00.000Z","rangeEnd":"2026-03-03T00:00:00.000Z","exceptions":["2026-03-03T02:00:00.000Z"],"dates":["2026-03-01T15:30:00.000Z"]},
+    {"name":"a hostile interval is no rule","start":"2027-01-04T09:00:00.000Z","rule":{"frequency":"weekly","interval":1e+300,"byWeekDay":[9]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-12-31T23:59:59.999Z","dates":[]},
+    {"name":"a month day that is not a number is no rule","start":"2026-01-15T10:00:00.000Z","rule":{"frequency":"monthly","interval":1,"byMonthDay":["x"]},"rangeStart":"2026-01-01T00:00:00.000Z","rangeEnd":"2026-12-31T00:00:00.000Z","dates":[]},
+    {"name":"a weekday a daily interval never reaches leaves only the first occurrence","start":"2027-01-04T09:00:00.000Z","rule":{"frequency":"daily","interval":7,"byWeekDay":[2]},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2099-12-31T23:59:59.999Z","dates":["2027-01-04T09:00:00.000Z"]},
+    {"name":"a monthly count after two complete calendar cycles","start":"1200-01-01T09:00:00.000Z","rule":{"frequency":"monthly","interval":1,"count":10000},"rangeStart":"2033-03-01T00:00:00.000Z","rangeEnd":"2033-06-01T00:00:00.000Z","dates":["2033-03-01T09:00:00.000Z","2033-04-01T09:00:00.000Z"]},
+    {"name":"a fractional count still ends on the next whole occurrence","start":"1600-01-01T09:00:00.000Z","rule":{"frequency":"monthly","interval":1,"count":5124.5},"rangeStart":"2027-01-01T00:00:00.000Z","rangeEnd":"2027-02-01T00:00:00.000Z","dates":["2027-01-01T09:00:00.000Z"]},
+    {"name":"a huge count costs nothing","start":"2027-01-04T09:00:00.000Z","rule":{"frequency":"daily","interval":1,"count":1e+300},"rangeStart":"2099-03-01T00:00:00.000Z","rangeEnd":"2099-03-02T23:59:59.999Z","dates":["2099-03-01T09:00:00.000Z","2099-03-02T09:00:00.000Z"]}
+    ]
+    """
+
+priv fn at(iso: str) -> solace.Instant { solace.Instant.parse(iso) ?? solace.Instant { ms: 0 } }
+priv fn text(v: std.json.Value, key: str) -> str { (v.get_view(key) ?? { return "" }).as_str() ?? "" }
+priv fn dates(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(.List { items }) { for i in 0..items.len() { out.push(items.get(i).as_str() ?? "") } }
+    out
+}
+priv fn shown(found: Vec<Occurrence>) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in found { out.push(o.at.iso()) }
+    out
+}
+/// Occurrences of the rule `json`, or `None` for a rule or zone nobody can use.
+priv fn occurrences(json: str, start: str, from: str, to: str, exceptions: Vec<str>) -> Option<Vec<Occurrence>> needs { std.sys.Fs } {
+    let rule = parse(json) ?? { return .None }
+    let skipped: Vec<solace.Instant> = []
+    for e in exceptions { skipped.push(at(e)) }
+    try { .Some(expand(at(start), rule, at(from), at(to), skipped)?) } catch { UnknownZone {} => .None }
+}
+
+test "expansion matches the cases every engine shares" {
+    provide { std.sys.SystemFs } {
+        let .List { items } = std.json.Value.parse(SHARED_CASES)? else { std.test.fail_msg("cases"); return }
+        assert items.len() == 33
+        for i in 0..items.len() {
+            let c = items.get(i)
+            let name = text(c, "name")
+            let start = text(c, "start")
+            let rule: str = if c.get_view("rule") is .Some(r) { r.encode() } else { "" }
+            let found = occurrences(rule, start, text(c, "rangeStart"), text(c, "rangeEnd"), dates(c, "exceptions")) ?? []
+            std.test.assert_eq(name, shown(found), dates(c, "dates"))
+            for o in found { assert o.is_original == (o.at.iso() == start) }
+        }
+    }
+}
+
+test "a daily rule keeps its wall clock across both changes" {
+    provide { std.sys.SystemFs } {
+        let daily = "{\"frequency\":\"daily\",\"interval\":1,\"timezone\":\"Europe/Amsterdam\"}"
+        let spring = occurrences(daily, "2026-03-27T08:00:00Z", "2026-03-28T00:00:00Z", "2026-03-30T23:00:00Z", []) ?? []
+        assert shown(spring) == ["2026-03-28T08:00:00.000Z", "2026-03-29T07:00:00.000Z", "2026-03-30T07:00:00.000Z"]
+        let autumn = occurrences(daily, "2026-10-23T07:00:00Z", "2026-10-24T00:00:00Z", "2026-10-26T23:00:00Z", []) ?? []
+        assert shown(autumn) == ["2026-10-24T07:00:00.000Z", "2026-10-25T08:00:00.000Z", "2026-10-26T08:00:00.000Z"]
+    }
+}
+
+test "a time inside the spring gap moves and a repeated hour happens once" {
+    provide { std.sys.SystemFs } {
+        // 02:30 does not exist in Amsterdam on 29 March 2026 and happens twice on 25 October.
+        let daily = "{\"frequency\":\"daily\",\"interval\":1,\"timezone\":\"europe/amsterdam\"}"
+        let gap = occurrences(daily, "2026-03-28T01:30:00Z", "2026-03-28T00:00:00Z", "2026-03-30T12:00:00Z", []) ?? []
+        assert gap.len() == 3
+        assert gap[2].at.iso() == "2026-03-30T00:30:00.000Z"
+        let fold = occurrences(daily, "2026-10-24T00:30:00Z", "2026-10-24T00:00:00Z", "2026-10-26T12:00:00Z", []) ?? []
+        assert fold.len() == 3
+        assert fold[2].at.iso() == "2026-10-26T01:30:00.000Z"
+    }
+}
+
+test "an exception hides its local day, not its UTC day" {
+    provide { std.sys.SystemFs } {
+        // 00:30 in Auckland on 2 February is 1 February in UTC.
+        let daily = "{\"frequency\":\"daily\",\"interval\":1,\"timezone\":\"Pacific/Auckland\"}"
+        let found = occurrences(daily, "2026-01-31T11:30:00Z", "2026-01-31T00:00:00Z", "2026-02-02T23:00:00Z", ["2026-02-01T11:30:00Z"]) ?? []
+        assert shown(found) == ["2026-01-31T11:30:00.000Z", "2026-02-02T11:30:00.000Z"]
+    }
+}
+
+test "an unknown time zone is an error" {
+    provide { std.sys.SystemFs } {
+        let zone = "{\"frequency\":\"daily\",\"interval\":1,\"timezone\":\"Mars/Olympus\"}"
+        assert occurrences(zone, "2026-01-01", "2026-01-01", "2026-01-02", []) is .None
+    }
+}
+
+test "rules parse the way JavaScript reads them, with bounds" {
+    let refused: Vec<str> = [
+        "{}", "null", "not json", "{\"frequency\":\"hourly\",\"interval\":1}", "{\"frequency\":\"daily\",\"interval\":\"1\"}",
+        "{\"frequency\":\"daily\",\"interval\":0}", "{\"frequency\":\"daily\",\"interval\":1000}", "{\"frequency\":\"daily\",\"interval\":1.5}",
+        "{\"frequency\":\"weekly\",\"interval\":1e300,\"byWeekDay\":[9]}", "{\"frequency\":\"weekly\",\"interval\":1,\"byWeekDay\":[7]}",
+        "{\"frequency\":\"weekly\",\"interval\":1,\"byWeekDay\":[\"1\"]}", "{\"frequency\":\"weekly\",\"interval\":1,\"byWeekDay\":3}",
+        "{\"frequency\":\"monthly\",\"interval\":1,\"byMonthDay\":[0]}", "{\"frequency\":\"yearly\",\"interval\":1,\"byMonth\":[13]}",
+        "{\"frequency\":\"daily\",\"interval\":1,\"timezone\":5}",
+    ]
+    for json in refused { std.test.assert_eq(json, parse(json) is .None, true) }
+    let .Some(rule) = parse("{\"frequency\":\"daily\",\"interval\":2,\"count\":0,\"until\":\"nope\",\"byWeekDay\":null,\"byMonth\":[]}") else { std.test.fail_msg("rule"); return }
+    assert rule.interval == 2 && rule.count is .None
+    assert std.f64.is_nan(rule.until ?? 0.0)
+    assert rule.by_week_day.is_empty() && rule.by_month.is_empty()
+}
+
+priv fn errors(json: str) -> Vec<str> { validate(parse(json) ?? { return ["does not parse"] }) }
+
+test "rules are refused in the words clients know" {
+    assert errors("{\"frequency\":\"weekly\",\"interval\":2,\"byWeekDay\":[1,5]}").is_empty()
+    assert errors("{\"frequency\":\"monthly\",\"interval\":1,\"count\":-1,\"until\":\"2026-01-01\",\"byWeekDay\":[1]}")
+        == ["Count must be greater than 0", "Cannot specify both count and until date", "byWeekDay can only be used with weekly or daily frequency"]
+    assert errors("{\"frequency\":\"weekly\",\"interval\":1,\"byMonthDay\":[1],\"byMonth\":[2]}")
+        == ["byMonthDay can only be used with monthly or yearly frequency", "byMonth can only be used with yearly frequency"]
+}
+
+priv fn rule_of(frequency: Frequency, interval: i64, count: Option<f64>) -> Rule {
+    Rule { frequency, interval, count, until: .None, timezone: .None, by_week_day: [0, 3], by_month_day: [28, 29, 30, 31], by_month: [2, 9], raw: .Null }
+}
+
+/// Whether every checked period agrees with counting the ones before it.
+priv fn counts_agree(rule: Rule) -> bool {
+    let start = at("1600-02-29T09:00:00Z")
+    let x = Periods.of(rule, start.ms)
+    let checked: Vec<i64> = [1, 2, 7, 400, 4800, 4801, 5000]
+    let expected: i64 = 1
+    for period in 0i64..=5000 {
+        if checked.contains(period) && x.count_before(period) != expected { return false }
+        for day in x.days(period) { if day > x.first_day { expected += 1 } }
+    }
+    true
+}
+
+test "counting ahead equals counting one period at a time" {
+    let frequencies: Vec<Frequency> = [.Daily, .Weekly, .Monthly, .Yearly]
+    let intervals: Vec<i64> = [1, 7, 999]
+    for frequency in frequencies { for interval in intervals { assert counts_agree(rule_of(frequency, interval, .Some(1.0e15))) } }
+}
+
+test "expanding two halves of a range finds what the whole range holds" {
+    verify.property(seed: 1207, trials: 150) { mut t =>
+        let frequencies: Vec<Frequency> = [.Daily, .Weekly, .Monthly, .Yearly]
+        let count: Option<f64> = if t.pick(2) == 0 { .None } else { .Some(t.uint_span(1, 400).to_f64()) }
+        let rule = rule_of(frequencies[t.pick(4)], t.uint_span(1, 5).to_i64(), count)
+        let start = solace.Instant { ms: 1_700_000_000_000 + t.uint_span(0, 100_000_000).to_i64() * 1000 }
+        let from = start.plus_days(t.uint_span(0, 900).to_i64() - 100)
+        let middle = from.plus_days(t.uint_span(0, 200).to_i64())
+        let to = middle.plus_days(t.uint_span(0, 200).to_i64())
+        let zone: Option<time.TimeZone> = .Some(time.TimeZone.fixed(t.uint_span(0, 86_400).to_i32() - 43_200, "X"))
+        let whole = expand_in(zone, start, rule, from, to, [])
+        let halves = expand_in(zone, start, rule, from, middle, [])
+        for o in expand_in(zone, start, rule, solace.Instant { ms: middle.ms + 1 }, to, []) { halves.push(o) }
+        let ordered = true
+        for i in 1..whole.len() { if whole[i].at.ms <= whole[i - 1].at.ms { ordered = false } }
+        ordered && whole == halves
+    }
+}

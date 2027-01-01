@@ -1,0 +1,120 @@
+/// Origins that may call the API from a browser, and the native deep links sign-in may return to.
+namespace solace.web
+
+pub struct Origins {
+    production: bool,
+    trusted: Vec<str>,
+    /// Hosts of the configured URLs, for local development.
+    hostnames: Vec<str>,
+    mobile: Vec<str>,
+}
+
+priv fn add(mut xs: Vec<str>, value: str) {
+    let entry = solace.trim(value)
+    if entry.is_empty() { return }
+    for x in xs { if x == entry { return } }
+    xs.push(entry)
+}
+
+/// The scheme, host and port of an http(s) URL.
+pub fn http_origin(value: str) -> Option<str> {
+    let url = std.url.parse(solace.trim(value)) ?? { return .None }
+    let origin = url.origin()
+    if origin.starts_with("http://") || origin.starts_with("https://") { .Some(origin) } else { .None }
+}
+
+priv fn normalized(value: str) -> str {
+    let s = solace.trim(value)
+    if http_origin(s) is .Some(origin) { return origin }
+    while s.ends_with("/") { s = s[0..s.len() - 1].clone() }
+    s
+}
+
+pub fn hostname(value: str) -> Option<str> {
+    let url = std.url.parse(solace.trim(value)) ?? { return .None }
+    if url.host.is_empty() { .None } else { host_name(url.host) }
+}
+priv fn host_name(host: str) -> Option<str> {
+    let h = std.text.ascii_lower_str(solace.trim(host))
+    if h.starts_with("[") && h.ends_with("]") { return .Some(h[1..h.len() - 1].clone()) }
+    .Some(h)
+}
+
+priv fn is_loopback(host: str) -> bool { host == "localhost" || host == "127.0.0.1" || host == "::1" }
+
+priv fn is_private_ipv4(host: str) -> bool {
+    let parts = solace.split(host, '.')
+    if parts.len() != 4 || !is_ip(host) { return false }
+    let a = std.num.parse_u64(parts[0]) ?? 0
+    let b = std.num.parse_u64(parts[1]) ?? 0
+    a == 10 || a == 127 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31)
+}
+priv fn is_local(host: str) -> bool { is_loopback(host) || is_private_ipv4(host) || host.ends_with(".local") }
+
+/// `solace-dev://api/auth` as itself, `solace-dev://`, `solace-dev://api` and `solace-dev://api/auth`.
+priv fn mobile_variants(mut out: Vec<str>, link: str) {
+    let s = solace.trim(link)
+    while s.ends_with("/") { s = s[0..s.len() - 1].clone() }
+    if s.is_empty() { return }
+    add(mut out, s)
+    let at = std.text.find(s, "://") ?? { return }
+    let current = s[0..at + 3].clone()
+    add(mut out, current)
+    let first = true
+    for segment in solace.split(s[at + 3..s.len()], '/') {
+        if segment.is_empty() { continue }
+        current.push(if first { "" } else { "/" })
+        current.push(segment)
+        first = false
+        add(mut out, current)
+    }
+}
+
+pub fn Origins.new(c: solace.Config) -> Origins {
+    let sources: Vec<str> = [c.backend_url.clone(), c.frontend_url.clone()]
+    if c.app_url is .Some(url) { sources.push(url.clone()) }
+    if !c.is_production {
+        sources.push("http://localhost")
+        sources.push("https://localhost")
+    }
+    for o in c.trusted_origins { sources.push(o.clone()) }
+    let trusted: Vec<str> = []
+    let hostnames: Vec<str> = []
+    for s in sources {
+        add(mut trusted, normalized(s))
+        if hostname(s) is .Some(h) { add(mut hostnames, h) }
+    }
+    let mobile: Vec<str> = []
+    for link in [c.mobile_callback_url.clone(), "solace://api/auth", "solace-dev://api/auth", "solace-mail://api/auth", "solace-mail-dev://api/auth", "app.solace.onl://api/auth"] {
+        mobile_variants(mut mobile, link)
+    }
+    Origins { production: c.is_production, trusted, hostnames, mobile }
+}
+
+priv fn holds(xs: Vec<str>, value: str) -> bool {
+    for x in xs { if x == value { return true } }
+    false
+}
+
+/// Outside production any loopback, private or `.local` host of this server counts as well.
+pub fn Origins.allows(o: Origins, origin: str, request_host: Option<str>) -> bool {
+    if holds(o.trusted, origin) || holds(o.trusted, normalized(origin)) { return true }
+    let own = http_origin(origin) ?? { return false }
+    if o.production { return false }
+    let host = hostname(own) ?? { return false }
+    let candidates = o.hostnames.clone()
+    if request_host is .Some(raw) {
+        let bare = if raw.starts_with("[") { raw.clone() } else { solace.split(raw, ':')[0].clone() }
+        if host_name(bare) is .Some(h) { candidates.push(h) }
+    }
+    for c in candidates { if is_local(c) && (host == c || (is_loopback(host) && is_loopback(c))) { return true } }
+    false
+}
+
+/// Better Auth's trusted origins for this request, with the native deep links.
+pub fn Origins.for_auth(o: Origins, origin: Option<str>, request_host: Option<str>) -> Vec<str> {
+    let out = o.trusted.clone()
+    if origin is .Some(value) { if o.allows(value, request_host) { add(mut out, normalized(value)) } }
+    for link in o.mobile { add(mut out, link) }
+    out
+}

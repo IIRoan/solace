@@ -1,0 +1,263 @@
+/// Event participants: the organizer from the owner, deduplicated invitees, and their rows.
+namespace solace.events
+
+/// A participant row with the Solace account behind it.
+@derive(sql.Row)
+pub struct ParticipantRow {
+    pub id: str,
+    pub event_id: str,
+    pub user_id: Option<str>,
+    pub email: str,
+    pub display_name: Option<str>,
+    pub role: str,
+    pub status: str,
+    pub created_at: solace.Instant,
+    pub updated_at: solace.Instant,
+    pub user_email: Option<str>,
+    pub user_name: Option<str>,
+    pub user_image: Option<str>,
+}
+
+/// The rows of these events, in no order the caller may rely on.
+pub fn participant_rows(event_ids: Vec<str>) -> Vec<ParticipantRow> needs { sql.Db } fails { sql.Error } {
+    sql"""
+        SELECT p.id, p.event_id, p.user_id, p.email, p.display_name, p.role, p.status, p.created_at, p.updated_at,
+        u.email AS user_email, u.name AS user_name, u.image AS user_image
+        FROM event_participant p LEFT JOIN "user" u ON u.id = p.user_id WHERE ${sql.in_list(sql.frag("p.event_id"), event_ids)}
+        """.query_as<ParticipantRow>()?
+}
+
+/// Trimmed text, or `None` when nothing is left.
+pub fn trimmed(text: Option<str>) -> Option<str> {
+    let .Some(value) = text else { return .None }
+    let kept = contract.js_trim(value)
+    if kept.is_empty() { .None } else { .Some(kept) }
+}
+
+/// An address without white space, `mailto:` and case.
+pub fn normalize_email(email: str) -> str {
+    let bare = std.text.lower(contract.js_trim(email))
+    if bare.starts_with("mailto:") { bare[7..bare.len()].clone() } else { bare }
+}
+
+/// Who an event's participant rows are resolved to; also whom an invitation mail goes to.
+pub struct Participant { pub email: str, pub display_name: str, pub user_id: Option<str>, pub role: str, pub status: str }
+
+pub struct Owner { pub email: str, pub name: str }
+
+struct Invited { email: str, display_name: Option<str>, organizer: bool, status: str }
+
+/// An organizer has accepted; anyone else without a known status is pending.
+priv fn status_of(status: Option<str>, organizer: bool) -> str {
+    if status is .Some(s) { if s == "pending" || s == "accepted" || s == "declined" || s == "tentative" { return s.clone() } }
+    if organizer { "accepted" } else { "pending" }
+}
+
+/// A repeated address keeps the strongest role, the latest status and the latest name.
+priv fn merged(before: Invited, move next: Invited) -> Invited {
+    let organizer = before.organizer || next.organizer
+    Invited {
+        email: next.email,
+        display_name: if trimmed(next.display_name) is .Some(name) { .Some(name) } else { trimmed(before.display_name) },
+        organizer,
+        status: if organizer { "accepted" } else { next.status },
+    }
+}
+
+/// The owner first as accepted organizer, then each address once; reserved system addresses never take part.
+fn invited(owner: Option<Owner>, participants: Vec<solace.schemas.ParticipantInput>) -> Vec<Invited> {
+    let out: Vec<Invited> = []
+    let places: Map<str, u64> = Map.new()
+    let owner_email: str = ""
+    if owner is .Some(o) {
+        owner_email = normalize_email(o.email)
+        if !owner_email.is_empty() {
+            places.insert(owner_email.clone(), 0)
+            out.push(Invited { email: owner_email.clone(), display_name: .Some(trimmed(.Some(o.name.clone())) ?? owner_email.clone()), organizer: true, status: "accepted" })
+        }
+    }
+    for p in participants {
+        let email = normalize_email(p.email)
+        if email.is_empty() || solace.addresses.is_reserved(email, .None) { continue }
+        let organizer = email == owner_email || (p.role ?? "") == "organizer"
+        let next = Invited { email: email.clone(), display_name: trimmed(p.display_name), organizer, status: status_of(p.status, organizer) }
+        if places.lookup(email) is .Some(at) {
+            let both = merged(out[at], next)
+            out[at] = both
+        } else {
+            places.insert(email, out.len())
+            out.push(next)
+        }
+    }
+    out
+}
+
+@derive(sql.Row)
+struct Account { id: str, email: str, name: str }
+@derive(sql.Row)
+struct DirectoryEntry { email: str, user_id: Option<str> }
+
+/// Matches each address to a Solace user, by account first and then by mailbox directory.
+priv fn resolve(move people: Vec<Invited>) -> Vec<Participant> needs { sql.Db } fails { sql.Error } {
+    let emails = people.map { p => p.email.clone() }
+    let accounts: Map<str, Account> = Map.new()
+    for a in move sql"SELECT id, email, name FROM \"user\" WHERE ${sql.in_list(sql.frag("email"), emails)}".query_as<Account>()? {
+        accounts.insert(normalize_email(a.email), a)
+    }
+    let directory: Map<str, Option<str>> = Map.new()
+    for e in move sql"SELECT email, user_id FROM mail_directory_entry WHERE ${sql.in_list(sql.frag("email"), emails)}".query_as<DirectoryEntry>()? {
+        directory.insert(normalize_email(e.email), e.user_id)
+    }
+    let out: Vec<Participant> = []
+    for p in move people {
+        let account = accounts.lookup(p.email)
+        let account_name: Option<str> = if account is .Some(a) { trimmed(.Some(a.name.clone())) } else { .None }
+        let listed: Option<str> = directory.lookup(p.email) ?? .None
+        let user_id: Option<str> = if account is .Some(a) { .Some(a.id.clone()) } else { listed }
+        out.push(Participant {
+            display_name: trimmed(p.display_name) ?? account_name ?? p.email.clone(),
+            user_id,
+            role: if p.organizer { "organizer" } else { "attendee" },
+            status: if p.organizer { "accepted" } else { p.status },
+            email: p.email,
+        })
+    }
+    out
+}
+
+/// The normalized address of a row, or its account's when the row has none.
+priv fn address(row: ParticipantRow) -> str {
+    let own = normalize_email(row.email)
+    if !own.is_empty() { return own }
+    normalize_email(row.user_email ?? "")
+}
+
+/// Uploaded pictures only: clients never load one from another host.
+priv fn picture(row: ParticipantRow) -> Option<str> {
+    let .Some(path) = row.user_image else { return .None }
+    if path.starts_with("/api/profiles/avatars/") { .Some(path.clone()) } else { .None }
+}
+
+pub fn participant_of(row: ParticipantRow) -> EventParticipant {
+    let email = address(row)
+    let organizer = row.role == "organizer"
+    let account_name: Option<str> = if row.user_name is .Some(name) { .Some(contract.js_trim(name)) } else { .None }
+    EventParticipant {
+        id: row.id.clone(),
+        event_id: row.event_id.clone(),
+        user_id: contract.Nullable.of(row.user_id.clone()),
+        display_name: row.display_name.clone() ?? account_name ?? email.clone(),
+        email,
+        image: contract.Nullable.of(picture(row)),
+        role: if organizer { "organizer" } else { "attendee" },
+        status: status_of(.Some(row.status.clone()), organizer),
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    }
+}
+
+/// The unaccented letter of U+00E0 to U+017F, a space where there is none.
+const PLAIN: str = "aaaaaaaceeeeiiii nooooo ouuuuy yaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiii iijjkk llllllllllnnnnnn   oooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs"
+/// The order collation gives plain characters.
+const ORDER: str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$$0123456789abcdefghijklmnopqrstuvwxyz"
+
+/// Collation keys that ignore case and Latin accents, as the browser's base sensitivity does.
+priv fn weights(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let lowered = std.text.lower(text)
+    for c in lowered.chars() {
+        let code: u32 = c
+        if code >= 0x300 && code < 0x370 { continue }
+        let plain: u32 = if code >= 0xe0 && code < 0x180 { PLAIN.byte((code - 0xe0).to_u64()).to_u32() } else { code }
+        let known = if plain < 0x80 && (plain != 0x20 || code < 0x80) { std.text.find_byte_in(ORDER, 0, ORDER.len(), plain.to_u8()) } else { ORDER.len() }
+        out.push(if known < ORDER.len() { known.to_u32() } else { 0x1000 + code })
+    }
+    out
+}
+
+pub fn compare_names(a: str, b: str) -> std.Ordering {
+    let (x, y) = (weights(a), weights(b))
+    for i in 0..std.num.min(x.len(), y.len()) { if x[i] != y[i] { return x[i].cmp(y[i]) } }
+    x.len().cmp(y.len())
+}
+
+/// What a participant is sorted by: the first of name, address and id that is not blank.
+priv fn label(p: EventParticipant) -> str {
+    let name = contract.js_trim(p.display_name)
+    if !name.is_empty() { return name }
+    if p.email.is_empty() { p.id.clone() } else { p.email.clone() }
+}
+
+/// Organizers first, then by name.
+pub fn sort_participants(mut people: Vec<EventParticipant>) {
+    people.sort_by { a, b =>
+        let (first, second) = (a.role == "organizer", b.role == "organizer")
+        if first != second { if first { .Less } else { .Greater } } else { compare_names(label(a), label(b)) }
+    }
+}
+
+/// The participants clients see: reserved system addresses never show.
+priv fn shown(rows: Vec<ParticipantRow>) -> Vec<EventParticipant> {
+    let out: Vec<EventParticipant> = []
+    for row in rows {
+        let p = participant_of(row)
+        if !solace.addresses.is_reserved(p.email, .None) { out.push(p) }
+    }
+    out
+}
+
+pub fn sorted_participants(rows: Vec<ParticipantRow>) -> Vec<EventParticipant> {
+    let out = shown(rows)
+    sort_participants(mut out)
+    out
+}
+
+/// The rows now on an event, and who still needs an invitation.
+pub struct Synced {
+    pub participants: Vec<EventParticipant>,
+    pub resolved: Vec<Participant>,
+    pub new_invitees: Vec<Participant>,
+    pub owner: Option<Owner>,
+}
+
+priv fn owner_of(user: Option<solace.web.User>) -> Option<Owner> {
+    let .Some(u) = user else { return .None }
+    let email = contract.js_trim(u.email)
+    if email.is_empty() { return .None }
+    .Some(Owner { email: normalize_email(email), name: trimmed(.Some(u.name.clone())) ?? email })
+}
+
+priv fn is_current(row: ParticipantRow, p: Participant) -> bool {
+    row.user_id == p.user_id && row.display_name == .Some(p.display_name.clone()) && row.role == p.role && row.status == p.status
+}
+
+/// Creates, updates and removes rows to match, without mailing anyone; without an owner no organizer row is added.
+pub fn sync_participants(event_id: str, participants: Vec<solace.schemas.ParticipantInput>, user: Option<solace.web.User>) -> Synced
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+    let owner = owner_of(user)
+    let resolved = resolve(invited(owner, participants))?
+    let wanted: Set<str> = Set.new()
+    for p in resolved { let _ = wanted.insert(p.email.clone()) }
+    let existing: Map<str, ParticipantRow> = Map.new()
+    let gone: Vec<str> = []
+    for row in move participant_rows([event_id.clone()])? {
+        let email = address(row)
+        if email.is_empty() { continue }
+        if solace.addresses.is_reserved(email, .None) || !wanted.contains(email) { gone.push(row.id) } else { existing.insert(email, row) }
+    }
+    if !gone.is_empty() { let _ = sql"DELETE FROM event_participant WHERE ${sql.in_list(sql.frag("id"), gone)}".exec()? }
+    let at = solace.now()
+    let new_invitees: Vec<Participant> = []
+    for p in resolved {
+        let stored = existing.get_view(p.email)
+        if stored is .Some(row) { if is_current(row, p) { continue } }
+        else if p.role != "organizer" { new_invitees.push(p.clone()) }
+        let _ = sql"""
+            INSERT INTO event_participant (id, event_id, user_id, email, display_name, role, status, created_at, updated_at)
+            VALUES (${solace.cuid()}, $event_id, ${p.user_id}, ${p.email}, ${p.display_name}, ${p.role}, ${p.status}, $at, $at)
+            ON CONFLICT (event_id, email) DO UPDATE SET user_id = EXCLUDED.user_id, display_name = EXCLUDED.display_name,
+            role = EXCLUDED.role, status = EXCLUDED.status, updated_at = EXCLUDED.updated_at
+            """.exec()?
+    }
+    Synced { participants: shown(participant_rows([event_id.clone()])?), resolved, new_invitees, owner }
+}

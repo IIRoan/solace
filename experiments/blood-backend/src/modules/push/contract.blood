@@ -1,0 +1,98 @@
+/// `/api/push`: APNs device registration and the test push; tokens never leave the server.
+namespace solace.push
+
+/// `SOLACE_IOS_BUNDLE_IDS`: reminders go to the Calendar apps and new-mail pushes to the Mail apps.
+const BUNDLES: [str; 4] = ["onl.solace.calendar", "onl.solace.calendar.dev", "onl.solace.mail", "onl.solace.mail.dev"]
+
+priv fn push_token() -> contract.Rule { contract.text().trim().at_least(16).at_most(4096) }
+priv fn platform() -> contract.Rule { contract.one_of(["ios", "android"]) }
+priv fn bundle() -> contract.Rule { contract.one_of(BUNDLES) }
+priv fn environment() -> contract.Rule { contract.one_of(["sandbox", "production"]) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RegisterPushDeviceRequest {
+    @contract.Dto(rule: solace.push.push_token) pub token: str,
+    /// `ios` or `android`.
+    @contract.Dto(rule: solace.push.platform) pub platform: str,
+    @contract.Dto(rule: solace.push.bundle) pub bundle_id: str,
+    /// `sandbox` or `production`; only the first registration's value is kept.
+    @contract.Dto(rule: solace.push.environment) pub environment: str,
+}
+
+/// Without a token every device of the user is removed.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct UnregisterPushDeviceRequest { @contract.Dto(rule: solace.push.push_token) pub token: Option<str> }
+
+@derive(contract.Dto)
+pub struct PushDeviceRegistration { pub success: bool, @contract.Dto(alias: "PushDeviceId") pub device_id: str }
+
+@derive(contract.Dto, Copy)
+pub struct PushDeviceUnregistration { pub success: bool, pub deleted_count: i64 }
+
+@derive(contract.Dto)
+pub struct PushDeviceList { pub devices: Vec<PushDevice> }
+
+@derive(contract.Dto, sql.Row)
+pub struct PushDevice {
+    @contract.Dto(alias: "PushDeviceId") pub id: str,
+    pub platform: str,
+    pub bundle_id: str,
+    pub environment: str,
+    pub is_enabled: bool,
+    pub last_seen_at: solace.Instant,
+    pub created_at: solace.Instant,
+}
+
+@derive(contract.Dto)
+pub struct PushTestResult {
+    pub success: bool,
+    /// Id of the queued `notification_job` row.
+    pub job_id: str,
+}
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct NotificationPreviewAuthorizationRequest { @contract.Dto(rule: solace.push.push_token) pub token: str }
+
+@derive(contract.Dto)
+pub struct NotificationPreviewAuthorization { pub token: str, pub expires_at: solace.Instant }
+
+priv fn job_id() -> contract.Rule { contract.text().trim().at_least(1).at_most(128) }
+
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct MailNotificationPreviewRequest { @contract.Dto(rule: solace.push.job_id) pub notification_job_id: str }
+
+@derive(contract.Dto)
+pub struct MailNotificationPreview { pub sender: contract.Nullable<str>, pub subject: contract.Nullable<str>, pub preview: contract.Nullable<str> }
+
+@derive(solace.web.Api)
+pub service Push {
+    /// The caller's enabled devices, most recently seen first; tokens never leave the server.
+    @solace.web.get(path: "/api/push/devices", id: "listPushDevices")
+    fn list(mut cx: solace.web.Context, user: solace.web.User) -> PushDeviceList fails { solace.AppError, sql.Error }
+    /// Stores or refreshes an APNs token; it moves to the caller if another user had it.
+    @solace.web.put(path: "/api/push/devices", id: "registerPushDevice")
+    fn register_device(mut cx: solace.web.Context, user: solace.web.User, body: RegisterPushDeviceRequest) -> PushDeviceRegistration fails { solace.AppError, sql.Error }
+    /// Deletes one of the caller's tokens, or every device without one.
+    @solace.web.delete(path: "/api/push/devices", id: "unregisterPushDevice")
+    fn unregister_device(mut cx: solace.web.Context, user: solace.web.User, body: UnregisterPushDeviceRequest) -> PushDeviceUnregistration fails { solace.AppError, sql.Error }
+    /// Queues a metadata-only reminder push to the caller's devices.
+    @solace.web.post(path: "/api/push/test", id: "sendTestPush")
+    fn send_test(mut cx: solace.web.Context, user: solace.web.User) -> PushTestResult fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/push/mail-preview", id: "getMailNotificationPreview", reads: "MailNotificationPreviewRequest")
+    fn preview(mut cx: solace.web.Context) -> MailNotificationPreview fails { solace.AppError, sql.Error }
+    @solace.web.post(path: "/api/push/mail-preview-authorization", id: "authorizeMailNotificationPreview")
+    fn authorize_preview(mut cx: solace.web.Context, user: solace.web.User, body: NotificationPreviewAuthorizationRequest) -> NotificationPreviewAuthorization fails { solace.AppError, sql.Error }
+}
+
+/// Whether the app behind `bundle_id` shows pushes of `kind`: reminders are the calendar's, new mail is the mail app's.
+pub fn receives(bundle_id: str, kind: str) -> bool {
+    match kind {
+        "event_reminder" => bundle_id == BUNDLES[0] || bundle_id == BUNDLES[1],
+        "new_mail" => bundle_id == BUNDLES[2] || bundle_id == BUNDLES[3],
+        _ => false,
+    }
+}

@@ -1,0 +1,84 @@
+/// Phones registering for pushes, through the whole API.
+namespace solace.push
+
+priv fn device(token: str, bundle: str) -> str { "{'token':'$token','platform':'ios','bundleId':'$bundle','environment':'sandbox'}" }
+
+test "a push token belongs to the account that registered it last" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        let token: str = "synthetic token ${solace.cuid()}"
+        let made = app.send(ada, "PUT", "/api/push/devices", device(token, "onl.solace.mail"))
+        assert app.send(ada, "PUT", "/api/push/devices", device(" $token ", "onl.solace.mail")).at("/deviceId") == made.at("/deviceId")
+        let listed = app.send(ada, "GET", "/api/push/devices", "")
+        assert listed.at("/devices/0/bundleId") == "onl.solace.mail" && listed.at("/devices/1") == "null" && !listed.text.contains(token)
+        assert app.send(bob, "PUT", "/api/push/devices", device(token, "onl.solace.calendar")).status == 200
+        assert app.send(ada, "GET", "/api/push/devices", "").text == "{\"devices\":[]}"
+        assert app.send(ada, "DELETE", "/api/push/devices", "{'token':'$token'}").at("/deletedCount") == "0"
+        assert app.send(bob, "DELETE", "/api/push/devices", "{}").at("/deletedCount") == "1"
+        for body in [device("short", "onl.solace.mail"), device(token, "com.example.app"), "{}", "{'token':'$token'}"] { std.test.assert_eq(body, app.send(ada, "PUT", "/api/push/devices", body).status, 400) }
+    }
+}
+
+test "eight registrations of one phone make one device" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let (ada, bob) = (app.account()?, app.account()?)
+        let token: str = "synthetic token ${solace.cuid()}"
+        let statuses = std.tasks.for_n_bounded<u16>(8, 8, |_i| app.send(ada, "PUT", "/api/push/devices", device(token, "onl.solace.mail")).status)
+        assert statuses.count { s => s != 200 } == 0 && app.count(sql"SELECT 1 FROM push_device WHERE user_id = ${ada.id}")? == 1
+        // Two accounts at once on one phone end with one owner.
+        let both = std.tasks.for_n_bounded<u16>(8, 8, |i| app.send(if i % 2 == 0 { ada } else { bob }, "PUT", "/api/push/devices", device(token, "onl.solace.mail")).status)
+        assert both.count { s => s >= 500 } == 0
+        assert app.count(sql"SELECT 1 FROM push_device WHERE user_id IN (${ada.id}, ${bob.id})")? == 1
+    }
+}
+
+test "a test push waits for a phone that wants it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        assert app.send(ada, "POST", "/api/push/test", "").at("/message") == "No iPhone is registered for push yet. Open Solace on your phone with notifications allowed."
+        let _ = app.send(ada, "PUT", "/api/push/devices", device("synthetic token ${ada.id}", "onl.solace.calendar"))
+        let queued = app.send(ada, "POST", "/api/push/test", "")
+        // Nothing about the account travels with it.
+        assert app.count(sql"SELECT 1 FROM notification_job WHERE id = ${queued.at("/jobId")} AND status = 'pending' AND payload = '{\"kind\":\"event_reminder\",\"eventId\":\"test-notification\",\"minutesBefore\":15}'")? == 1
+        assert app.send(ada, "PUT", "/api/settings", "{'pushNotifications':false}").status == 200
+        assert app.send(ada, "POST", "/api/push/test", "").at("/message") == "App notifications are turned off. Enable them before sending a test."
+        for _ in 0..2 { let _ = app.send(ada, "POST", "/api/push/test", "") }
+        assert app.send(ada, "POST", "/api/push/test", "").status == 429
+    }
+}
+
+test "the preview credential works for one session, phone and message" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let app = solace.web.App.open()?
+        defer app.close()
+        let ada = app.account()?
+        let token: str = "synthetic token ${ada.id}"
+        let ask = "{'token':'$token'}"
+        assert app.send(ada, "POST", "/api/push/mail-preview-authorization", ask).status == 404
+        let _ = app.send(ada, "PUT", "/api/push/devices", device(token, "onl.solace.calendar"))
+        assert app.send(ada, "POST", "/api/push/mail-preview-authorization", ask).status == 404
+        let _ = app.send(ada, "PUT", "/api/push/devices", device(token, "onl.solace.mail"))
+        let credential = app.send(ada, "POST", "/api/push/mail-preview-authorization", ask).at("/token")
+        assert credential.starts_with("np1.")
+        let extension = solace.web.guest()
+        extension.headers.push(solace.web.Pair { name: "authorization", value: "Bearer $credential" })
+        // A good credential gets as far as the message, which is not there.
+        assert app.send(extension, "POST", "/api/push/mail-preview", "{'notificationJobId':'none'}").status == 404
+        // It opens nothing else, and a changed one opens nothing at all.
+        assert app.send(extension, "GET", "/api/calendars", "").status == 401
+        for bad in ["Bearer ${credential}A", "Bearer np1..", "Bearer np1.é.é", "Bearer np1.${solace.split(credential, '.')[1]}.", "np1", ""] {
+            let forged = solace.web.guest()
+            forged.headers.push(solace.web.Pair { name: "authorization", value: bad.clone() })
+            std.test.assert_eq(bad, app.send(forged, "POST", "/api/push/mail-preview", "{'notificationJobId':'none'}").status, 401)
+        }
+        // Signing out on the phone ends it.
+        assert app.send(ada, "POST", "/api/auth/sign-out", "").status == 200
+        assert app.send(extension, "POST", "/api/push/mail-preview", "{'notificationJobId':'none'}").status == 401
+    }
+}

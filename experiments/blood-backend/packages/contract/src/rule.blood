@@ -1,0 +1,181 @@
+/// Request validation with Zod 3.25's semantics: issue order, dirty and aborted values, and its messages.
+namespace contract
+
+/// The largest integer an `i32` field and a Postgres `int4` column hold.
+pub const I32_MAX: f64 = 2147483647.0
+/// JavaScript's `Number.MAX_SAFE_INTEGER`, the bound for `i64` fields.
+pub const MAX_SAFE_INTEGER: f64 = 9007199254740991.0
+
+/// One problem: where it is, Zod 3's message (app routes) and Zod 4's (Better Auth routes).
+pub struct Issue {
+    pub path: Vec<str>,
+    pub message: str,
+    pub zod4: str,
+}
+
+/// The path as the error envelope shows it.
+pub fn Issue.path_string(i: Issue) -> str {
+    if i.path.is_empty() { "root" } else { join(i.path, ".") }
+}
+
+/// Where validation is and what it has found.
+pub struct Issues {
+    pub found: Vec<Issue>,
+    pub at: Vec<str>,
+}
+
+pub fn Issues.new() -> Issues { Issues { found: [], at: [] } }
+
+/// Reports a custom problem `path` below the value being refined.
+pub fn Issues.add(mut c: Issues, message: str, path: [str]) {
+    let full = c.at.clone()
+    for i in 0..path.len() { full.push(path[i].clone()) }
+    c.found.push(Issue { path: full, message: message.clone(), zod4: message.clone() })
+}
+
+priv fn both(mut c: Issues, message: str, zod4: str) {
+    c.found.push(Issue { path: c.at.clone(), message: message.clone(), zod4: zod4.clone() })
+}
+
+pub enum TextCheck {
+    Min { count: u64 },
+    Max { count: u64 },
+    /// `.regex()`, with the pattern Zod 4 prints.
+    Matches { pattern: str, holds: fn(str) -> bool },
+    Datetime,
+    Url,
+    Email,
+    Trim,
+}
+
+/// Bounds are inclusive.
+@derive(Copy)
+pub enum NumberCheck {
+    Int,
+    Min { bound: f64 },
+    Max { bound: f64 },
+}
+
+pub enum Rule {
+    Text { checks: Vec<TextCheck> },
+    Number { coerce: bool, checks: Vec<NumberCheck> },
+    Bool,
+    Null,
+    Any,
+    OneOf { options: Vec<str> },
+    List { element: Box<Rule>, min: Option<u64>, max: Option<u64> },
+    /// `names[i]` follows `rules[i]`, in issue order.
+    Object { names: Vec<str>, rules: Vec<Rule>, strict: bool },
+    Union { options: Vec<Rule> },
+    /// `z.record(z.string(), z.any())`.
+    Record,
+    Optional { inner: Box<Rule> },
+    /// Rejects `undefined` even where the inner rule accepts it.
+    Present { inner: Box<Rule> },
+    OrNull { inner: Box<Rule> },
+    Default { inner: Box<Rule>, value: std.json.Value },
+    Preprocess { inner: Box<Rule>, change: fn(move std.json.Value) -> Option<std.json.Value> },
+    Refine { inner: Box<Rule>, holds: fn(std.json.Value) -> bool, message: str, path: Vec<str> },
+    SuperRefine { inner: Box<Rule>, check: fn(std.json.Value, mut Issues) -> () },
+    Transform { inner: Box<Rule>, change: fn(move std.json.Value) -> std.json.Value },
+}
+
+pub fn text() -> Rule { .Text { checks: [] } }
+pub fn number() -> Rule { .Number { coerce: false, checks: [] } }
+/// `z.coerce.number()`.
+pub fn coerced_number() -> Rule { .Number { coerce: true, checks: [] } }
+pub fn integer() -> Rule { number().int() }
+pub fn boolean() -> Rule { .Bool }
+pub fn one_of(options: [str]) -> Rule {
+    let names: Vec<str> = []
+    for i in 0..options.len() { names.push(options[i].clone()) }
+    .OneOf { options: names }
+}
+pub fn list(move element: Rule) -> Rule { .List { element: Box.new(move element), min: .None, max: .None } }
+pub fn object() -> Rule { .Object { names: [], rules: [], strict: false } }
+
+/// Adds a key, or replaces the rule of one the object already has, keeping its place.
+pub fn Rule.field(move r: Rule, name: str, move rule: Rule) -> Rule {
+    match move r {
+        .Object { names, rules, strict } => {
+            for i in 0..names.len() {
+                if names[i] == name {
+                    rules[i] = move rule
+                    return .Object { names, rules, strict }
+                }
+            }
+            names.push(name.clone())
+            rules.push(move rule)
+            .Object { names, rules, strict }
+        },
+        other => other,
+    }
+}
+pub fn Rule.strict(move r: Rule) -> Rule {
+    match move r {
+        .Object { names, rules, .. } => .Object { names, rules, strict: true },
+        other => other,
+    }
+}
+
+priv fn Rule.text_check(move r: Rule, move check: TextCheck) -> Rule {
+    match move r {
+        .Text { checks } => { checks.push(move check); .Text { checks } },
+        other => other,
+    }
+}
+priv fn Rule.number_check(move r: Rule, move check: NumberCheck) -> Rule {
+    match move r {
+        .Number { coerce, checks } => { checks.push(move check); .Number { coerce, checks } },
+        other => other,
+    }
+}
+
+/// Least string length in UTF-16 units, or least number of elements.
+pub fn Rule.at_least(move r: Rule, count: u64) -> Rule {
+    match move r {
+        .List { element, max, .. } => .List { element, min: .Some(count), max },
+        other => other.text_check(.Min { count }),
+    }
+}
+pub fn Rule.at_most(move r: Rule, count: u64) -> Rule {
+    match move r {
+        .List { element, min, .. } => .List { element, min, max: .Some(count) },
+        other => other.text_check(.Max { count }),
+    }
+}
+pub fn Rule.gte(move r: Rule, bound: f64) -> Rule { r.number_check(.Min { bound }) }
+pub fn Rule.lte(move r: Rule, bound: f64) -> Rule { r.number_check(.Max { bound }) }
+pub fn Rule.int(move r: Rule) -> Rule { r.number_check(.Int) }
+pub fn Rule.trim(move r: Rule) -> Rule { r.text_check(.Trim) }
+pub fn Rule.datetime(move r: Rule) -> Rule { r.text_check(.Datetime) }
+pub fn Rule.url(move r: Rule) -> Rule { r.text_check(.Url) }
+pub fn Rule.email(move r: Rule) -> Rule { r.text_check(.Email) }
+pub fn Rule.matches(move r: Rule, pattern: str, holds: fn(str) -> bool) -> Rule {
+    r.text_check(.Matches { pattern: pattern.clone(), holds })
+}
+
+pub fn Rule.optional(move r: Rule) -> Rule { .Optional { inner: Box.new(move r) } }
+pub fn Rule.present(move r: Rule) -> Rule { .Present { inner: Box.new(move r) } }
+pub fn Rule.or_null(move r: Rule) -> Rule { .OrNull { inner: Box.new(move r) } }
+pub fn Rule.or(move r: Rule, move other: Rule) -> Rule {
+    match move r {
+        .Union { options } => { options.push(move other); .Union { options } },
+        first => .Union { options: [move first, move other] },
+    }
+}
+pub fn Rule.default_to(move r: Rule, move value: std.json.Value) -> Rule { .Default { inner: Box.new(move r), value } }
+pub fn Rule.preprocess(move r: Rule, change: fn(move std.json.Value) -> Option<std.json.Value>) -> Rule {
+    .Preprocess { inner: Box.new(move r), change }
+}
+pub fn Rule.refine(move r: Rule, holds: fn(std.json.Value) -> bool, message: str, path: [str]) -> Rule {
+    let at: Vec<str> = []
+    for i in 0..path.len() { at.push(path[i].clone()) }
+    .Refine { inner: Box.new(move r), holds, message: message.clone(), path: at }
+}
+pub fn Rule.super_refine(move r: Rule, check: fn(std.json.Value, mut Issues) -> ()) -> Rule {
+    .SuperRefine { inner: Box.new(move r), check }
+}
+pub fn Rule.transform(move r: Rule, change: fn(move std.json.Value) -> std.json.Value) -> Rule {
+    .Transform { inner: Box.new(move r), change }
+}

@@ -1,0 +1,8 @@
+/// Lets one struct be both a database row and a response.
+namespace contract
+
+impl<T: sql.FromVal> sql.FromVal for Nullable<T> {
+    fn from_val(v: sql.Val) -> Nullable<T> fails { sql.Error } {
+        if v is .Null { Nullable { value: .None } } else { Nullable { value: .Some(T.from_val(v)?) } }
+    }
+}

@@ -1,0 +1,15 @@
+/// The command line of `solace notifications`.
+namespace solace.main
+
+priv fn refusal(args: Vec<str>) -> str fails { Stopped } { try { let _ = trial_of(args)?; "" } catch { Stopped.Config { reason } => reason, e => fail e } }
+
+test "test flags take a recipient in any form" {
+    let flagged = trial_of(["--test", "--test-to", "ann@example.com"])?
+    assert flagged.mail && !flagged.push && flagged.recipient == .Some("ann@example.com")
+    let joined = trial_of(["-test-push", "--test-to=bob@example.com"])?
+    assert joined.push && joined.recipient == .Some("bob@example.com")
+    let positional = trial_of(["--test", "cy@example.com"])?
+    assert positional.extra == ["cy@example.com"]
+    assert refusal(["--unknown"])? == "unknown flag --unknown"
+    assert refusal(["--test-to"])? == "--test-to needs an address"
+}

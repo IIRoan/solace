@@ -1,0 +1,74 @@
+{
+ "date": "2026-12-24T08:18:05.740Z",
+ "blood": [
+  {
+   "step": "check, clean",
+   "seconds": 17,
+   "peakMb": 2538
+  },
+  {
+   "step": "development build, clean",
+   "seconds": 37.6,
+   "peakMb": 3160
+  },
+  {
+   "step": "release build, clean",
+   "seconds": 84.2,
+   "peakMb": 1608
+  },
+  {
+   "step": "check after an edit",
+   "seconds": 0.2,
+   "peakMb": 91
+  },
+  {
+   "step": "development build after an edit",
+   "seconds": 8.8,
+   "peakMb": 799
+  },
+  {
+   "step": "release build after an edit",
+   "seconds": 7.4,
+   "peakMb": 1317
+  }
+ ],
+ "rust": [
+  {
+   "step": "check, clean",
+   "seconds": 202.3,
+   "peakMb": 1293
+  },
+  {
+   "step": "development build, clean",
+   "seconds": 270.5,
+   "peakMb": 2391
+  },
+  {
+   "step": "release build, clean",
+   "seconds": 438.3,
+   "peakMb": 3428
+  },
+  {
+   "step": "check after an edit",
+   "seconds": 11.1,
+   "peakMb": 924
+  },
+  {
+   "step": "development build after an edit",
+   "seconds": 25.6,
+   "peakMb": 1447
+  },
+  {
+   "step": "release build after an edit",
+   "seconds": 186,
+   "peakMb": 3450
+  }
+ ],
+ "native": [
+  {
+   "step": "Rust library behind the FFI border, clean",
+   "seconds": 151.5,
+   "peakMb": 930
+  }
+ ]
+}

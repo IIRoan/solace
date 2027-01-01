@@ -1,0 +1,133 @@
+/// The Mail notification extension's credential and the one message it may ask for.
+namespace solace.push
+
+const PREVIEW_PURPOSE: str = "solace:mail-notification-preview:v1:"
+const LONGEST_TOKEN: u64 = 2048
+const PREVIEW_AGE_SECONDS: i64 = 86_400
+const PREVIEW_CALL: str = "notification-preview"
+
+/// What the Mail extension proves itself with: a session, the device it was issued for and when both end.
+struct Claims { session: str, device: str, expires: i64, stepped_up: bool }
+
+priv fn signature(payload: str, secret: str) -> [u8; 32] { std.crypto.hmac_sha256(secret, "$PREVIEW_PURPOSE$payload") }
+
+/// `np1.<claims>.<signature>`, both base64url.
+fn Claims.sign(c: Claims, secret: str) -> str {
+    let o = std.json.object()
+    o.push("session", .Str { value: c.session.clone() })
+    o.push("device", .Str { value: c.device.clone() })
+    o.push("expires", std.json.Value.from_i64(c.expires))
+    o.push("stepped_up", .Bool { value: c.stepped_up })
+    let payload = std.enc.base64_str(o.finish().encode(), .UrlNoPad)
+    "np1.$payload.${std.enc.base64_str(signature(payload, secret), .UrlNoPad)}"
+}
+
+/// The claims of a genuine credential that has not ended, from its `Authorization` header.
+fn Claims.verified(authorization: str, secret: str, seconds: i64) -> Option<Claims> {
+    if !authorization.starts_with("Bearer np1.") || authorization.len() > LONGEST_TOKEN + 7 { return .None }
+    let token = authorization[11..authorization.len()]
+    let cut = std.text.find(token, ".") ?? { return .None }
+    let payload = token[0..cut]
+    let given = std.enc.base64_decode_vec(token[cut + 1..token.len()], .UrlNoPad) ?? { return .None }
+    if !std.crypto.ct_eq(given, signature(payload, secret)) { return .None }
+    let raw = std.enc.base64_decode_vec(payload, .UrlNoPad) ?? { return .None }
+    let value = std.json.Value.parse(std.bytes.to_str(raw) ?? "") ?? { return .None }
+    let claims = Claims {
+        session: solace.text_at(value, "/session") ?? { return .None },
+        device: solace.text_at(value, "/device") ?? { return .None },
+        expires: solace.int_at(value, "/expires") ?? { return .None },
+        stepped_up: (value.get("stepped_up") ?? .Null).as_bool() ?? { return .None },
+    }
+    if value.len() == 4 && claims.expires > seconds { .Some(claims) } else { .None }
+}
+
+/// The owner of a session that still holds this enabled Mail device, unless a passkey was added without step-up.
+priv fn current_owner(claims: Claims) -> Option<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if claims.expires <= solace.now().seconds() { return .None }
+    sql"""
+        SELECT s.user_id FROM session s JOIN push_device d ON d.user_id = s.user_id
+        WHERE s.id = ${claims.session} AND s.expires_at > ${solace.now()} AND d.id = ${claims.device} AND d.is_enabled
+        AND d.platform = 'ios' AND d.bundle_id IN (${BUNDLES[2]}, ${BUNDLES[3]})
+        AND (${claims.stepped_up} OR NOT EXISTS (SELECT 1 FROM passkey WHERE "userId" = s.user_id))
+        """.scalar_opt<str>()?
+}
+
+/// Who the credential of this request speaks for; anything wrong with it is the same 401.
+priv fn reader(cx: solace.web.Context) -> (Claims, str) needs { sql.Db, solace.Settings, std.sys.Clock } fails { solace.AppError, sql.Error } {
+    let given = cx.header("authorization") ?? ""
+    let claims = Claims.verified(given, solace.Settings.config().auth_secret, solace.now().seconds()) ?? { fail solace.AppError.unauthenticated() }
+    solace.web.limit("notification-preview", claims.device, 120)?
+    let user_id = current_owner(claims)? ?? { fail solace.AppError.unauthenticated() }
+    (claims, user_id)
+}
+
+priv fn missing() -> solace.AppError { solace.AppError.not_found("Notification preview is unavailable.") }
+priv fn unavailable() -> solace.AppError { solace.AppError.upstream(502, "Notification preview is unavailable.") }
+
+/// A Stalwart id from a job's payload.
+priv fn id_at(payload: std.json.Value, path: str) -> str fails { solace.AppError } {
+    let id = solace.text_at(payload, path) ?? ""
+    if id.is_empty() || id.len() > 128 { fail missing() }
+    id
+}
+
+/// Sender, subject and first words of the message a recent, attempted push was about.
+priv fn read_preview(claims: Claims, user_id: str, job_id: str) -> MailNotificationPreview
+    needs { sql.Db, solace.mail.Process, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let stored = sql"""
+        SELECT payload::text FROM notification_job WHERE id = $job_id AND user_id = $user_id AND kind = 'new_mail' AND channel = 'push'
+        AND attempts > 0 AND status IN ('pending', 'sent') AND created_at >= ${solace.now().plus_seconds(0 - PREVIEW_AGE_SECONDS)}
+        """.scalar_opt<str>()? ?? { fail missing() }
+    let payload = std.json.Value.parse(stored) ?? { fail missing() }
+    let (email_id, account) = (id_at(payload, "/emailId")?, id_at(payload, "/accountId")?)
+    let mailbox = sql"SELECT id, email FROM mail_directory_entry WHERE user_id = $user_id AND stalwart_account_id = $account".query_opt<Mailbox>()? ?? { fail missing() }
+    let ask = solace.jmap.object([
+        ("accountId", solace.jmap.text(account)), ("ids", solace.jmap.texts([email_id.clone()])),
+        ("properties", solace.jmap.texts(["id", "from", "subject", "preview"])),
+    ])
+    let answer = try {
+        solace.mail.owner_jmap(user_id, mailbox.email, ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"], [solace.jmap.call("Email/get", ask, PREVIEW_CALL)])?
+    } catch { _ => fail unavailable() }
+    if current_owner(claims)? != .Some(user_id.clone()) { fail solace.AppError.unauthenticated() }
+    let kept = sql"""
+        SELECT EXISTS(SELECT 1 FROM mail_directory_entry WHERE id = ${mailbox.id} AND user_id = $user_id AND stalwart_account_id = $account)
+        """.scalar<bool>()?
+    if !kept { fail missing() }
+    preview_fields(answer, account, email_id)?
+}
+
+@derive(sql.Row)
+struct Mailbox { id: str, email: str }
+
+/// The fields of exactly the message that was asked for.
+fn preview_fields(answer: std.json.Value, account: str, email_id: str) -> MailNotificationPreview fails { solace.AppError } {
+    for response in solace.jmap.items(solace.jmap.pointer(answer, "/methodResponses")) {
+        if solace.text_at(response, "/0") != .Some("Email/get") || solace.text_at(response, "/2") != .Some(PREVIEW_CALL) { continue }
+        if solace.text_at(response, "/1/accountId") != .Some(account.clone()) { fail unavailable() }
+        let list = solace.pointer(response, "/1/list") ?? { fail unavailable() }
+        if !list.is_array() { fail unavailable() }
+        if list.len() != 1 { fail missing() }
+        if solace.text_at(list, "/0/id") != .Some(email_id.clone()) { fail unavailable() }
+        return MailNotificationPreview {
+            sender: contract.Nullable.of(solace.lists.either(display_text(list, "/0/from/0/name", 256), display_text(list, "/0/from/0/email", 256))),
+            subject: contract.Nullable.of(display_text(list, "/0/subject", 1024)),
+            preview: contract.Nullable.of(display_text(list, "/0/preview", 256)),
+        }
+    }
+    fail unavailable()
+}
+
+/// One line without control characters, at most `max` characters long.
+fn display_text(value: std.json.Value, path: str, max: u64) -> Option<str> {
+    let line: str = ""
+    let spaced = true
+    for c in (solace.text_at(value, path) ?? "").chars() {
+        let space = std.text.is_whitespace(c)
+        if space && !spaced { line.push(" ") }
+        if !space && (c < 32 || (c >= 127 && c < 160)) { continue }
+        if !space { std.text.push_scalar(mut line, c) }
+        spaced = space
+    }
+    let text = solace.trim(solace.lists.first_chars(line, max))
+    if text.is_empty() { .None } else { .Some(text) }
+}

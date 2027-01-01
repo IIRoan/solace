@@ -1,0 +1,169 @@
+/// Watching Stalwart: one owner-authorized EventSource per mailbox someone listens to, all on one thread.
+namespace solace.mail
+
+const RECONNECT_MS: i64 = 3_000
+const READ_BYTES: u64 = 16_384
+
+/// Stalwart may be on a private network and plain HTTP, and its streams are not worth pooling.
+priv fn event_source_client() -> http.ClientReactorConfig {
+    http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true).with_max_idle_per_host(0)
+}
+
+/// Where a mailbox's EventSource is; `at` is when to try again.
+@derive(Copy, Eq)
+enum Phase { Idle { at: i64 }, Preparing, Opening, Reading }
+
+/// `refused` once Stalwart answered 401 to a bearer, which is replaced once.
+struct Link { box: Owned, phase: Phase, ticket: Option<http.ReactorTicket>, parser: http.SseParser, refused: bool }
+
+/// The links by account, and the responses they read from.
+struct Watch { links: Map<str, Link>, bodies: Vec<http.BodyHandle> }
+
+priv fn drop_opening(move o: Opening) {
+    let Opening { request, .. } = move o
+    if move request is .Some(prepared) { prepared.zeroize() }
+}
+
+/// The owner's EventSource request, or none when they cannot get a bearer or Stalwart's address is unknown.
+priv fn prepare(box: Owned, refused: bool) -> Opening needs { sql.Db, Process, solace.Settings, solace.System, std.Log } {
+    if refused { invalidate_access_token(box.user_id) }
+    let reason = try { return Opening { account_id: box.account_id.clone(), request: .Some(event_source_request(box)?) } } catch {
+        solace.AppError { message, cause, .. } => solace.redact_pii(if cause.is_empty() { message } else { cause }),
+        e => solace.AppError.of_sql(e).reason(),
+    }
+    std.Log.error("Stalwart JMAP EventSource request could not be made", [.Str("account_id", box.account_id), .Str("reason", reason)])
+    Opening { account_id: box.account_id.clone(), request: .None }
+}
+
+priv fn event_source_request(box: Owned) -> http.PreparedOpen needs { sql.Db, Process, solace.Settings, solace.System, std.Log } fails { solace.AppError, sql.Error } {
+    let config = solace.Settings.config()
+    let token = access_token_for_user(box.user_id, box.email)?
+    let url = "${solace.stalwart.base_url(config)}/jmap/eventsource/?types=Email%2CMailbox%2CThread&closeafter=no&ping=30"
+    let headers: Vec<(str, str)> = [("Accept", "text/event-stream"), ("Authorization", "Bearer ${token.access_token}")]
+    if solace.stalwart.gate_key(config, url) is .Some(key) { headers.push(("X-Solace-Gate", key)) }
+    let request = http.ClientRequest.get(url)
+    for (name, value) in headers { request.headers.set(name, value) ?? { fail solace.AppError.internal("$name is no header value") } }
+    // Stalwart pings every 30 seconds, so a silent minute means a dead connection.
+    request.timeout = http.ClientTimeout.streaming()
+    let roots: Option<tls.TrustStore> = if url.starts_with("https://") {
+        .Some(tls.TrustStore.system() ?? { fail solace.AppError.internal("no trusted TLS roots") })
+    } else { .None }
+    try { provide { http.DnsLookup } { event_source_client().resolve_request(move request, move roots)? } } catch { e => fail solace.AppError.internal(solace.fetch.classify(e).text()) }
+}
+
+/// Keeps an EventSource open per listened mailbox and hands out what is due, until the streams stop.
+pub fn Streams.watch(s: Streams) needs { solace.System, std.Log } {
+    let .Ok(core) = s.client.try_recv() else { return }
+    let w = Watch { links: Map.new(), bodies: Vec.new_linear<http.BodyHandle>() }
+    loop {
+        let now = ticks()
+        let turn = s.hub.with_mutex(|mut h| { h.turn(now) })
+        if turn.stopped { break }
+        if turn.beaten { s.server.wake() }
+        for account_id in turn.due { let _ = s.jobs.send(.Flush { account_id: account_id.clone() }) }
+        if turn.poll { let _ = s.jobs.send(.Poll) }
+        w.follow(mut core, turn.watched)
+        loop {
+            let .Ok(opening) = s.openings.try_recv() else { break }
+            w.open(mut core, move opening)
+        }
+        for (box, refused) in w.due(now) { let _ = s.jobs.send(.Open { box: box.clone(), refused }) }
+        let events = core.take_events()
+        for event in move events { s.hear(mut w, mut core, move event) }
+        let wait = if core.has_events() { 0 } else { std.num.max(std.num.min(turn.next, w.next_at()) - ticks(), 0) }
+        let _ = core.poll_once(.Some(std.num.min(wait, 60_000).to_u64() * 1_000_000)) ?? { std.time.sleep(std.time.millis(RECONNECT_MS)); 0 }
+    }
+    let Watch { bodies, .. } = move w
+    for body in move bodies { close_body(mut core, move body) }
+    core.shutdown()
+}
+
+priv fn close_body(mut core: http.ClientReactorCore, move body: http.BodyHandle) needs { solace.System } {
+    let _ = core.submit_close(move body, true, std.sys.Clock.now())
+}
+
+/// Closes what nobody listens to any more and makes room for what someone began to listen to.
+pub fn Watch.follow(mut w: Watch, mut core: http.ClientReactorCore, watched: Map<str, Owned>) needs { solace.System } {
+    for account_id in w.links.keys() {
+        if watched.contains(account_id) { continue }
+        if w.take_body(account_id) is .Some(body) { close_body(mut core, move body) }
+        if w.links.remove(account_id) is .Some(link) && link.phase == .Opening && link.ticket is .Some(ticket) { let _ = core.submit_cancel(ticket, std.sys.Clock.now()) }
+    }
+    for (account_id, box) in watched.entries() {
+        if !w.links.contains(account_id) { w.links.insert(account_id.clone(), Link { box: box.clone(), phase: .Idle { at: 0 }, ticket: .None, parser: http.SseParser.new(), refused: false }) }
+    }
+}
+
+/// The links to open now, which are being prepared from here on.
+pub fn Watch.due(mut w: Watch, now: i64) -> Vec<(Owned, bool)> {
+    let out: Vec<(Owned, bool)> = []
+    w.links.for_each_mut(|_, mut link| {
+        if link.phase is .Idle { at } && at <= now {
+            link.phase = .Preparing
+            out.push((link.box.clone(), link.refused))
+        }
+    })
+    out
+}
+
+pub fn Watch.next_at(w: Watch) -> i64 {
+    let next = std.i64.MAX
+    for link in w.links.values_view() { if link.phase is .Idle { at } { next = std.num.min(next, at) } }
+    next
+}
+
+/// Sends a prepared request, unless its mailbox lost its last listener meanwhile.
+pub fn Watch.open(mut w: Watch, mut core: http.ClientReactorCore, move opening: Opening) needs { solace.System } {
+    let Opening { account_id, request } = move opening
+    let waits = w.links.get_view(account_id) is .Some(link) && link.phase == .Preparing
+    let .Some(prepared) = move request else {
+        if waits { w.reopen(account_id, ticks() + RECONNECT_MS, false) }
+        return
+    }
+    if !waits { prepared.zeroize(); return }
+    let ticket = core.submit_open(move prepared, std.sys.Clock.now())
+    let _ = w.links.modify(account_id, |mut link| {
+        link.phase = .Opening
+        link.ticket = .Some(ticket)
+        link.parser = http.SseParser.new()
+    })
+}
+
+/// Asks for a new connection at `at`, with a new bearer when Stalwart `refused` the last one.
+pub fn Watch.reopen(mut w: Watch, account_id: str, at: i64, refused: bool) {
+    let _ = w.links.modify(account_id, |mut link| {
+        link.phase = .Idle { at }
+        link.ticket = .None
+        link.refused = refused
+    })
+}
+
+/// Connects again after a pause, because Stalwart ended or refused the connection.
+pub fn Watch.lost(mut w: Watch, account_id: str, reason: str) needs { std.sys.Clock, std.Log } {
+    std.Log.warn("Stalwart JMAP EventSource connection lost; reconnecting", [.Str("account_id", account_id), .Str("reason", reason)])
+    w.reopen(account_id, ticks() + RECONNECT_MS, false)
+}
+
+/// Waits for the next chunk of a response.
+pub fn Watch.read(mut w: Watch, mut core: http.ClientReactorCore, account_id: str, move body: http.BodyHandle) needs { solace.System, std.Log } {
+    if core.submit_read(body, READ_BYTES, std.sys.Clock.now()) is .Ok(_) { return w.bodies.push_linear(move body) }
+    close_body(mut core, move body)
+    w.lost(account_id, "unreadable response")
+}
+
+/// The mailbox a response belongs to.
+pub fn Watch.account_at(w: Watch, slot: u32, gen: u32) -> Option<str> {
+    for link in w.links.values_view() { if link.ticket is .Some(t) && t.slot == slot && t.gen == gen { return .Some(link.box.account_id.clone()) } }
+    .None
+}
+
+/// Takes a mailbox's response out of those being read.
+pub fn Watch.take_body(mut w: Watch, account_id: str) -> Option<http.BodyHandle> {
+    let .Some(link) = w.links.get_view(account_id) else { return .None }
+    let ticket = link.ticket ?? { return .None }
+    for i in 0..w.bodies.len_linear() {
+        let found = w.bodies.view_linear()[i].slot == ticket.slot && w.bodies.view_linear()[i].gen == ticket.gen
+        if found { return .Some(w.bodies.swap_remove(i) ?? { return .None }) }
+    }
+    .None
+}

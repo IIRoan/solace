@@ -1,0 +1,61 @@
+/// The forgotten-password reset, proven with the recovery kit and keeping the account key.
+namespace solace.auth
+
+priv fn recovery_email() -> contract.Rule { contract.text().at_least(1).at_most(320) }
+priv fn recovery_key() -> contract.Rule { contract.text().at_least(1).at_most(64) }
+priv fn new_password() -> contract.Rule { contract.text().at_least(1).at_most(128) }
+
+/// Proves the recovery key for an email, before the client unwraps the account keys.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RecoveryStartRequest {
+    @contract.Dto(rule: solace.auth.recovery_email) pub email: str,
+    @contract.Dto(rule: solace.auth.recovery_key) pub recovery_auth_key: str,
+}
+
+/// The account keys wrapped under the recovery key, which only the key's holder can open.
+@derive(contract.Dto)
+pub struct RecoveryEnvelope { pub wrapped_account_key: str, pub wrapped_search_key: str, pub key_version: i32 }
+
+/// Resets the password with the recovery key: the new auth key and the account keys rewrapped for it.
+@derive(contract.Dto)
+@contract.Dto(strict: true)
+pub struct RecoveryCompleteRequest {
+    @contract.Dto(rule: solace.auth.recovery_email) pub email: str,
+    @contract.Dto(rule: solace.auth.recovery_key) pub recovery_auth_key: str,
+    /// The auth key derived from the new password; a raw password is refused.
+    @contract.Dto(rule: solace.auth.new_password) pub new_password: str,
+    pub password_envelope: solace.e2ee.PasswordEnvelopeRequest,
+    /// Deletes every passkey, for someone who lost theirs.
+    pub remove_passkeys: Option<bool>,
+}
+
+/// One answer for an unknown email, a missing kit and a wrong key, so the routes say nothing about who has an account.
+priv fn invalid_kit() -> solace.AppError { refused(401, "INVALID_RECOVERY_KIT", "Email or recovery key is incorrect.") }
+
+/// The new auth key and envelope, every session ended, the kit consumed and optionally the passkeys gone, all or nothing.
+priv fn recover(body: RecoveryCompleteRequest) -> Account
+    needs { sql.Db, Hasher, std.Log, std.sys.Clock, std.sys.Random } fails { solace.AppError, sql.Error } {
+    // Only a derived key: a raw password here would reach a server that may already hold the kit.
+    require_auth_key(body.new_password)?
+    let keys = envelope_keys(body.password_envelope)?
+    // Check the kit before hashing a new password; both checks share the bounded credential hasher.
+    let proof = solace.e2ee.proven(body.email, body.recovery_auth_key, false)?
+    if keys.wrapped.version != 2 || proof is .None { fail invalid_kit() }
+    let hash = hash_password(body.new_password)
+    let user = sql.tx(|tx| {
+        provide { sql.InTx(tx.id()) } {
+            let .Some(found) = solace.e2ee.proven(body.email, body.recovery_auth_key, true)? else { fail invalid_kit() }
+            let id = found.user.id.clone()
+            if credential(id)? is .None { fail no_credential() }
+            set_password(id, hash)?
+            let _ = solace.e2ee.upsert_envelope(id, keys)?
+            let _ = sql"DELETE FROM session WHERE user_id = $id".exec()?
+            let _ = sql"DELETE FROM user_recovery_kit WHERE user_id = $id".exec()?
+            if body.remove_passkeys == .Some(true) { let _ = sql"DELETE FROM passkey WHERE \"userId\" = $id".exec()? }
+            found.user
+        }
+    })?
+    std.Log.info("Account recovered with a recovery kit", [.Bool("passkeys_removed", body.remove_passkeys == .Some(true))])
+    user
+}

@@ -1,0 +1,56 @@
+/// The iTIP REPLY an attendee's answer sends the organizer, as noreply mail.
+namespace solace.invitations
+
+/// What the reply is about; `uid` is the invitation's UID, so the organizer can match it.
+pub struct Reply {
+    pub organizer: str,
+    pub attendee: str,
+    pub attendee_name: Option<str> = .None,
+    pub title: str,
+    pub uid: str,
+    pub start: i64,
+    pub end: i64,
+    pub all_day: bool,
+    pub timezone: Option<str>,
+    pub status: solace.ics.Status,
+}
+
+/// Organizers match a reply by UID and PARTSTAT, so a sealed title stays opaque.
+priv fn reply_ics(r: Reply, organizer: str, attendee: str) -> str needs { solace.subscriptions.Process } {
+    solace.subscriptions.Process.write_invitation(
+        solace.ics.Calendar { name: .Some("Solace"), timezone: .Some(solace.zones.resolve(r.timezone)), method: .Some("REPLY") },
+        solace.ics.Event {
+            uid: r.uid.clone(), title: r.title.clone(), start: r.start, end: r.end, all_day: r.all_day, timezone: r.timezone.clone(),
+            participants: [
+                solace.ics.Participant { email: organizer.clone(), role: .Organizer, status: .Accepted },
+                solace.ics.Participant { email: attendee.clone(), display_name: r.attendee_name.clone(), status: r.status },
+            ],
+        },
+    )
+}
+
+/// The reply and its recipient, or `None` when it would go to nobody, a reserved address or the attendee themself.
+fn reply_message(r: Reply) -> Option<(str, solace.email.Message)> needs { solace.subscriptions.Process } {
+    let organizer = solace.ics.normalize_email(r.organizer)
+    let attendee = solace.ics.normalize_email(r.attendee)
+    if organizer.is_empty() || organizer == attendee || solace.addresses.is_reserved(organizer, .None) { return .None }
+    let who = solace.events.trimmed(r.attendee_name) ?? attendee.clone()
+    let status = r.status.name()
+    let message = solace.email.Message {
+        subject: "${std.text.ascii_upper_str(status[0..1].clone())}${status[1..status.len()]}: ${r.title}",
+        text: "$who $status the invitation.",
+        html: "<p>${solace.email.escape_html(who)} $status the invitation.</p>",
+        attachments: [calendar_file("reply.ics", "REPLY", reply_ics(r, organizer, attendee))],
+    }
+    .Some((organizer, message))
+}
+
+/// Best effort: an answer counts even when its mail does not go out.
+fn send_reply(r: Reply) needs { solace.subscriptions.Process, solace.Settings, solace.System, std.Log } {
+    if reply_message(r) is .Some(mail) { let _ = solace.email.send("event RSVP reply", mail.0, mail.1) }
+}
+
+/// An iTIP message as the attachment mail clients act on.
+fn calendar_file(name: str, method: str, ics: str) -> solace.email.Attachment {
+    solace.email.Attachment { filename: name.clone(), content_type: "text/calendar; method=$method; charset=utf-8", content: std.bytes.of_str(ics) }
+}

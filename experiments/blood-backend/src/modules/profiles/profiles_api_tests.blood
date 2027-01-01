@@ -1,0 +1,38 @@
+/// Profile pictures through the whole API and the local bucket.
+namespace solace.profiles
+
+const MINE: str = "/api/profiles/me/avatar"
+
+test "a picture is uploaded, found, served, replaced and removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let other = d.app.account()?
+        let first = d.send("PUT", MINE, "{'image':'$PIXEL'}").at("/image")
+        assert first.starts_with("/api/profiles/avatars/") && first.len() == 44
+        let found = d.app.send(other, "POST", "/api/profiles/lookup", "{'emails':['${std.text.upper(d.who.email)}','nobody@example.com','${other.email}']}")
+        assert found.at("/profiles/0/email") == d.who.email && found.at("/profiles/0/image") == first && found.at("/profiles/1") == "null"
+        let served = d.app.send(other, "GET", "$first?size=64", "")
+        assert served.status == 200 && served.text.starts_with("RIFF")
+        // Signing in is what opens pictures, and an id nobody has answers like one that never was.
+        assert d.app.send(solace.web.guest(), "GET", first, "").status == 401 && d.send("GET", "/api/profiles/avatars/AAAAAAAAAAAAAAAAAAAAAA", "").status == 404
+        assert d.send("GET", "/api/profiles/avatars/short", "").status == 400 && d.send("PUT", MINE, "{'image':'aGVsbG8='}").status == 400
+        let second = d.send("PUT", MINE, "{'image':'$PIXEL'}").at("/image")
+        assert second != first && d.send("GET", first, "").status == 404 && d.send("GET", second, "").status == 200
+        assert d.count(sql"SELECT 1 FROM \"user\" WHERE id = ${d.who.id} AND pending_avatar_id IS NULL")? == 1
+        assert d.send("DELETE", MINE, "").at("/image") == "null" && d.send("GET", second, "").status == 404
+        assert d.count(sql"SELECT 1 FROM \"user\" WHERE id = ${d.who.id} AND image IS NULL AND avatar_id IS NULL AND pending_avatar_id IS NULL")? == 1
+    }
+}
+
+test "pictures uploaded and removed at once leave one picture or none, and nothing half done" {
+    provide { std.sys.Host, std.tasks.PoolTasks, native.Library, native.Rust } {
+        let d = solace.web.Desk.open()?
+        defer d.close()
+        let statuses = std.tasks.for_n_bounded<u16>(8, 8, |i| if i % 4 == 3 { d.send("DELETE", MINE, "").status } else { d.send("PUT", MINE, "{'image':'$PIXEL'}").status })
+        assert statuses.count { s => s != 200 && s != 409 } == 0
+        assert d.count(sql"SELECT 1 FROM \"user\" WHERE id = ${d.who.id} AND pending_avatar_id IS NULL AND (image IS NULL) = (avatar_id IS NULL)")? == 1
+        let shown = d.send("POST", "/api/profiles/lookup", "{'emails':['${d.who.email}']}").at("/profiles/0/image")
+        assert shown == "null" || d.send("GET", shown, "").status == 200
+    }
+}

@@ -1,0 +1,53 @@
+/// The worker's clocks: a pass every 5 seconds and the hourly cleanup.
+namespace solace.notifications.worker
+
+const TICK_NS: u64 = 5_000_000_000
+/// A pass ends within 45 seconds and what it was last waiting for, so older ones than this many ticks are over.
+const OVERLAPPING: u64 = 12
+/// Cleanup runs at this minute of every hour, never at startup.
+const CLEANUP_MINUTE: i64 = 17
+const CLEANUP_NS: u64 = 600_000_000_000
+const HOUR_MS: i64 = 3_600_000
+
+/// Starts a pass now and every 5 seconds until `stop`, then waits for those still running; `SKIP LOCKED` lets them overlap.
+pub fn Worker.run_passes(w: Worker, stop: std.tasks.CancelToken)
+    needs { sql.Db, solace.Settings, solace.System, solace.Memory, native.Native, Apple, std.Log, std.tasks.Tasks } {
+    scope {
+        let running: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        let next = std.sys.Clock.now()
+        loop {
+            running.push_linear(fork { w.pass() })
+            if running.len() > OVERLAPPING { if (try running.remove(0)) is .Ok(oldest) { oldest.join_ok() } }
+            let now = std.sys.Clock.now()
+            // A tick missed meanwhile is skipped, not made up for.
+            next += ((now - next) / TICK_NS + 1) * TICK_NS
+            if stop.wait_timeout(next - now) { break }
+        }
+        for pass in move running { pass.join_ok() }
+    }
+}
+
+/// Cleans up once an hour until `stop`, which also ends a cleanup between two batches.
+pub fn Worker.run_cleanups(w: Worker, stop: std.tasks.CancelToken) needs { sql.Db, std.sys.Clock, std.Log, std.tasks.Tasks } {
+    while !stop.wait_timeout(until_minute(solace.now(), CLEANUP_MINUTE)) { w.clean_up(stop) }
+}
+
+/// The nanoseconds from `now` to the next `minute` past the hour (UTC), at most an hour.
+fn until_minute(now: solace.Instant, minute: i64) -> u64 { ((HOUR_MS - solace.floor_mod(now.ms - minute * 60_000, HOUR_MS)) * 1_000_000).to_u64() }
+
+fn Worker.clean_up(w: Worker, stop: std.tasks.CancelToken) needs { sql.Db, std.sys.Clock, std.Log, std.tasks.Tasks } {
+    let cleaned = clean(RULES, solace.now(), Limits { until: std.sys.Clock.now() + CLEANUP_NS }, stop)
+    let total: i64 = 0
+    for (rule, count) in cleaned.deleted {
+        total += count
+        if count > 0 { std.Log.info("Retention cleanup deleted rows", [.Str("rule", rule), .Int("count", count)]) }
+    }
+    for reason in cleaned.errors {
+        w.keep_error(reason)
+        log_failure("Retention cleanup failed", reason)
+    }
+    if !cleaned.cut_short { std.Log.info("Retention cleanup complete", [.Int("total", total)]) } else if !stop.is_cancelled() {
+        w.keep_error("Retention cleanup timed out")
+        std.Log.error("Retention cleanup timed out", [])
+    }
+}
