@@ -1,5 +1,5 @@
 enabled: true
 prefer_fips: false
 migrate:
-  enabled: true
+  enabled: false
   period: "24h"

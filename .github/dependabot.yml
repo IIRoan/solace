@@ -30,3 +30,24 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: docker
+    directories:
+      - /.zeabur/prerequisites/production-status
+      - /.zeabur/solace-mail
+      - /.zeabur/solace-mail/releases
+      - /.zeabur/solace-mail/stalwart-a
+      - /.zeabur/solace-mail/stalwart-b
+      - /.zeabur/solace-mail/stalwart-config
+      - /apps/backend
+      - /apps/notifications
+      - /apps/stalwart
+      - /apps/web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    # The other images are pinned to a version that the code or the data depends on.
+    allow:
+      - dependency-name: "chainguard/*"
+    groups:
+      images:
+        patterns: ["*"]
