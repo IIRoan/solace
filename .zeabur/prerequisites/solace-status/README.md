@@ -2,7 +2,7 @@
 
 `status.solace.onl` is Gatus with Solace's own page. It runs at bunny.net as the app `solace-status`, so it still answers when both servers are away.
 
-`build.sh IMAGE [docker|podman]` builds the image from the last commit which had `apps/gatus`, with `runtime.patch` and `confirmation.sql` from here. The workflow "Solace status image" does this, starts the image with an empty volume, publishes `ghcr.io/iiroan/solace-status` from `master` and brings it to bunny.net. Test the page with `bun test ./.zeabur/prerequisites/solace-status/status.test.mts` in a directory where the patch is applied.
+The [Dockerfile](Dockerfile) builds Gatus from a fixed commit with the changes in [gatus/](gatus/), and runs their tests. [gatus/config.yaml](gatus/config.yaml) lists the checks. The workflow "Solace status image" builds the image, starts it with an empty volume, publishes `ghcr.io/iiroan/solace-status` from `master` and brings it to bunny.net. Test the page with `bun test ./.zeabur/prerequisites/solace-status/status.test.mts`.
 
 The image is public and holds no keys: `DISCORD_WEBHOOK_URL`, `prometheus_user` and `prometheus_password` are set where it runs. The app, its name and its history volume are set up outside this repository. An empty volume gets its tables at the first start.
 

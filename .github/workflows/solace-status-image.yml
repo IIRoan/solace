@@ -19,10 +19,9 @@ jobs:
     steps:
       - uses: chainguard-actions/actions-checkout@37298d8de412b35988dd165ffae45f45b329d365 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - name: Build
-        run: .zeabur/prerequisites/solace-status/build.sh ghcr.io/iiroan/solace-status:latest docker
+        run: docker build -t ghcr.io/iiroan/solace-status:latest .zeabur/prerequisites/solace-status
       - name: Start with an empty volume
         run: |
           docker run -d --name status -p 8080:8080 ghcr.io/iiroan/solace-status:latest

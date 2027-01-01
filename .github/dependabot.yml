@@ -33,6 +33,7 @@ updates:
   - package-ecosystem: docker
     directories:
       - /.zeabur/prerequisites/production-status
+      - /.zeabur/prerequisites/solace-status
       - /.zeabur/solace-mail
       - /.zeabur/solace-mail/releases
       - /.zeabur/solace-mail/stalwart-a

@@ -34,7 +34,7 @@ test("the second failure confirms the original event, even after raw samples exp
 });
 
 test("show confirmed outages immediately and keep resolved incidents from one minute", () => {
-  const html = readFileSync("status.html", "utf8");
+  const html = readFileSync(new URL("./status.html", import.meta.url), "utf8");
   const source = ["const MIN_INCIDENT_MS =", "const stateOf =", "function incidentsOf("].map(start => {
     const from = html.indexOf(start);
     assert.ok(from > 0);
