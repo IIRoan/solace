@@ -152,12 +152,11 @@ describe("MailExchangerPlanTests", () => {
   type Settings = { mailExchangers: Record<string, { hostname: string }> };
   type Domain = { name: string; certificateManagement: { subjectAlternativeNames: Record<string, boolean> } };
 
-  it("keeps local mail local and delivers remote mail to MX hosts with the greeting of the address it leaves from", () => {
+  it("keeps local mail local and delivers remote mail to MX hosts from every replica alike", () => {
     const { route, connection } = planEntry<{ route: object; connection: object }>("MtaOutboundStrategy").value;
     assert.deepEqual(route, { match: { 0: { if: "is_local_domain(rcpt_domain)", then: "'local'" } }, else: "'mx'" });
     const strategies = Object.values(planEntry<Record<string, { name: string; ehloHostname: string }>>("MtaConnectionStrategy").value);
     const hosts = Object.values(planEntry<Settings>("SystemSettings").value.mailExchangers);
-    // Both replicas send through solace02 until solace01 has a public reverse name.
     assert.deepEqual(connection, { match: {}, else: "'solace-mx2'" });
     assert.deepEqual(Object.fromEntries(strategies.map(({ name, ehloHostname }) => [name, ehloHostname])), {
       "solace-mx": hosts[0].hostname,
