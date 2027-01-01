@@ -3,6 +3,7 @@
 set -eu
 umask 077
 
+# An empty volume belongs to root, so the start gives it to gatus and goes on as that user.
 if [ "$(id -u)" -eq 0 ]; then
 	chown -R gatus:gatus /data
 	exec su-exec gatus "$0" "$@"
