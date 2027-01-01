@@ -80,6 +80,16 @@ describe("AlertPlanTests", () => {
     assert.deepEqual(limits, ["10", "10", "20"], "email, A and B must notice a stall at this mail volume");
   });
 
+  // A takeover to the other database copy gives up to a few hundred errors and never needs anyone.
+  it("a database takeover is no alert, any other store error is", () => {
+    const store = alerts.filter(([, { condition }]) => condition.else.includes("store."));
+    assert.equal(store.length, 3);
+    for (const [id, { condition }] of store) {
+      const limits = Object.fromEntries([...condition.else.matchAll(COMPARISON)].map(([, metric, limit]) => [metric, limit]));
+      assert.deepEqual(limits, { "store.s3-error": "0", "store.unexpected-error": "0", "store.postgresql-error": "2000", "store.filesystem-error": "0" }, id);
+    }
+  });
+
   it("no two alerts match the same stored alert", () => {
     const { matchOn } = planEntry("Alert") as unknown as { matchOn: (keyof Alert)[] };
     const keys = alerts.map(([, alert]) => JSON.stringify(matchOn.map((property) => alert[property])));
