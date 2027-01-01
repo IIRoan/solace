@@ -38,7 +38,7 @@ spec:
       # A changed plan replaces the pod, and a plan that fails is never followed by a reload.
       initContainers:
         - name: render
-          image: cgr.dev/chainguard/node:latest@sha256:d33f3c8d96a230358551e4fe707ea41aad4869cee6d139315e888daa455cda05
+          image: cgr.dev/chainguard/node:latest@sha256:c1308166ed3a91b2186b811aefe303719373a1f6a769a21bb2c3856baa131a84
           imagePullPolicy: IfNotPresent
           command: [node, /plan/render-plan.mts, /plan/plan.ndjson, /rendered/plan.ndjson]
           env:

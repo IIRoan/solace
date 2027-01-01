@@ -16,7 +16,7 @@ ENV RUSTFLAGS="-C target-cpu=x86-64-v3"
 RUN cargo build --release --locked -p solace-notifications \
  && cp target/release/solace-notifications /solace-notifications
 
-FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:a6de5304f0918018c49bb04bc21f39e6ca8495b5dca2db3a4afe2ae85b466763
+FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:3371bb1e032be3728ed6c2d511e1304224e1ab491698b9fb931300801fa84e72
 LABEL org.opencontainers.image.source="https://github.com/IIRoan/solace"
 COPY --from=build /solace-notifications /usr/local/bin/solace-notifications
 USER 10001:10001
