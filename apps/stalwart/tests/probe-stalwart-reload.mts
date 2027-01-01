@@ -27,7 +27,7 @@ const HOSTNAME = "mail.solace.test";
 const SETTLE_MS = 500;
 type Manifest = { spec: { template: { spec: { initContainers: Container[] } } } };
 const { initContainers: INIT_CONTAINERS } = (Bun.YAML.parse(readFileSync(join(CONFIG_DIR, "deployment.yaml"), "utf8")) as Manifest).spec.template.spec;
-const [REDIS_IMAGE = ""] = readFileSync(join(CONFIG_DIR, "../data.yaml"), "utf8").match(/(?<=image: )docker\.io\/library\/redis@.+/) ?? [];
+const [REDIS_IMAGE = ""] = readFileSync(join(CONFIG_DIR, "../data.yaml"), "utf8").match(/(?<=image: )cgr\.dev\/chainguard\/redis:.+/) ?? [];
 
 const { values } = parseArgs({ options: { image: { type: "string", default: "localhost/solace-test-stalwart" } } });
 
@@ -133,7 +133,7 @@ await withTarget(values.image, async ({ base: seed, network, run, server }) => {
     writeFileSync(configFile, podman("exec", server, "cat", "/etc/stalwart/config.json"));
     chmodSync(configFile, 0o644);
     podman("stop", server);
-    run(redis, {}, "--pull=missing", "--memory=64m", REDIS_IMAGE);
+    run(redis, {}, "--pull=missing", "--memory=64m", REDIS_IMAGE, "--protected-mode", "no");
     const secret = { SOLACE_PROBE_SECRET: PASSWORD };
     const a = start("node-a", secret, "--network-alias=stalwart-management");
     let b = start("node-b", {});
