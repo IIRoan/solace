@@ -9,12 +9,12 @@ RUN mkdir -p /runtime/etc/stalwart /runtime/var/lib/stalwart /runtime/var/log/st
     && chown 10001:10001 /runtime/etc/stalwart /runtime/var/lib/stalwart /runtime/var/log/stalwart \
     && ln -s 'background_thread:true,narenas:8' /runtime/etc/malloc.conf
 
-FROM cgr.dev/chainguard/rust:latest-dev@sha256:8cf1eaaf47b69b860f7497252b0446551375cdb850d3dd8b75708a10af457081 AS probe
+FROM cgr.dev/chainguard/rust:latest-dev@sha256:b00099dc2113d0e9fdf8bff9ca47653d896afb6d98750084a26f22a96cf8694a AS probe
 WORKDIR /work
 COPY --chmod=644 scripts/healthcheck.rs .
 RUN rustc --edition=2024 -Dwarnings -O -C strip=symbols healthcheck.rs -o stalwart-healthcheck
 
-FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:a6de5304f0918018c49bb04bc21f39e6ca8495b5dca2db3a4afe2ae85b466763
+FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:3371bb1e032be3728ed6c2d511e1304224e1ab491698b9fb931300801fa84e72
 COPY --from=installer /runtime/ /
 COPY --from=installer /usr/local/bin/stalwart /usr/local/bin/stalwart
 COPY --from=probe /work/stalwart-healthcheck /usr/local/bin/stalwart-healthcheck
