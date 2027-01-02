@@ -57,7 +57,7 @@ spec:
                 secretKeyRef:
                   key: REDIS_PASSWORD
                   name: mail-object-auth
-          image: cgr.dev/chainguard/redis:latest@sha256:9ee764e288fb4b068f94ba5080431df11bd3e361c76ce7a570d6d15db553b6a7
+          image: cgr.dev/chainguard/redis:latest@sha256:9c4739740d1b3d8508659c92777c2eb6b1b7368e9e5374c271896317a704458d
           imagePullPolicy: IfNotPresent
           name: mail-redis
           readinessProbe:
@@ -179,7 +179,7 @@ spec:
                 secretKeyRef:
                   key: REDIS_PASSWORD
                   name: mail-object-auth
-          image: cgr.dev/chainguard/redis:latest@sha256:9ee764e288fb4b068f94ba5080431df11bd3e361c76ce7a570d6d15db553b6a7
+          image: cgr.dev/chainguard/redis:latest@sha256:9c4739740d1b3d8508659c92777c2eb6b1b7368e9e5374c271896317a704458d
           imagePullPolicy: IfNotPresent
           name: mail-redis-replica
           readinessProbe:
@@ -303,7 +303,7 @@ spec:
                 secretKeyRef:
                   key: REDIS_PASSWORD
                   name: mail-object-auth
-          image: cgr.dev/chainguard/redis:latest@sha256:9ee764e288fb4b068f94ba5080431df11bd3e361c76ce7a570d6d15db553b6a7
+          image: cgr.dev/chainguard/redis:latest@sha256:9c4739740d1b3d8508659c92777c2eb6b1b7368e9e5374c271896317a704458d
           imagePullPolicy: IfNotPresent
           name: sentinel
           ports:
@@ -447,7 +447,7 @@ spec:
                 secretKeyRef:
                   key: REDIS_PASSWORD
                   name: mail-object-auth
-          image: cgr.dev/chainguard/redis:latest@sha256:9ee764e288fb4b068f94ba5080431df11bd3e361c76ce7a570d6d15db553b6a7
+          image: cgr.dev/chainguard/redis:latest@sha256:9c4739740d1b3d8508659c92777c2eb6b1b7368e9e5374c271896317a704458d
           imagePullPolicy: IfNotPresent
           name: sentinel
           ports:
@@ -591,7 +591,7 @@ spec:
                 secretKeyRef:
                   key: REDIS_PASSWORD
                   name: mail-object-auth
-          image: cgr.dev/chainguard/redis:latest@sha256:9ee764e288fb4b068f94ba5080431df11bd3e361c76ce7a570d6d15db553b6a7
+          image: cgr.dev/chainguard/redis:latest@sha256:9c4739740d1b3d8508659c92777c2eb6b1b7368e9e5374c271896317a704458d
           imagePullPolicy: IfNotPresent
           name: sentinel
           ports:
