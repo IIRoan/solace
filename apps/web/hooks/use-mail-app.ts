@@ -95,6 +95,7 @@ import { useMailRealtime } from "@/hooks/use-mail-realtime";
 import { useMailKeywordReconciliation } from "@/hooks/use-mail-keyword-reconciliation";
 import { useMailMoves, type MailMoveTarget } from "@/hooks/use-mail-moves";
 import { useRecentContacts } from "@/hooks/use-recent-contacts";
+import { beginOutgoing, hasOutgoingWork, openOutgoingDraft, recoverOutgoing } from "@/lib/mail/web-outgoing";
 import { useUnsavedWorkCheck } from "@/hooks/use-unsaved-work";
 import { useSimpleLoginAliasAction } from "@/hooks/use-simplelogin-alias-action";
 import { useMailUnsubscribeAction } from "@/hooks/use-mail-unsubscribe-action";
@@ -1787,6 +1788,23 @@ export function useMailApp() {
     });
   };
 
+  const recoverAfterRestart = useEffectEvent(() => {
+    if (!activeMailbox || !encryptionUnlocked) return;
+    const mailbox = activeMailbox;
+    const draftsMailboxId = getPrimaryMailboxId(mailbox.mailboxes, "drafts");
+    if (!draftsMailboxId) return;
+    recoverOutgoing(mailbox, (draft, sendResult) => {
+      const hold = sendResult.scheduledFor
+        ? { until: sendResult.scheduledFor }
+        : sendResult.undoUntil ? { forSeconds: (sendResult.undoUntil - Date.now()) / 1000 } : undefined;
+      announceSend({ mailbox, draftsMailboxId, hold, sendResult, draft, sentMessage: "Your message was sent." });
+    }).catch(() => toast.error("Couldn't check interrupted sends in this browser."));
+  });
+  const sendingSession = activeMailbox?.session;
+  useEffect(() => {
+    if (sendingSession && encryptionUnlocked) recoverAfterRestart();
+  }, [sendingSession, encryptionSession, encryptionUnlocked]);
+
   const handleSendMessage = async (options?: {
     skipAttachmentCheck?: boolean;
     sendAt?: string;
@@ -1852,6 +1870,11 @@ export function useMailApp() {
       return;
     }
 
+    let outgoing: Awaited<ReturnType<typeof beginOutgoing>> = null;
+    const releaseEditor = () => {
+      composeSendInFlightRef.current = false;
+      setIsBusy(false);
+    };
     composeSendInFlightRef.current = true;
     setIsBusy(true);
     const send = async () => {
@@ -1955,13 +1978,24 @@ export function useMailApp() {
             ? fileMimeAttachments
             : mimeAttachments,
       };
-      const outgoing = unanswered ? await describeSubmittedMessage(content, willEncrypt) : await recovery.run(() => resolveOutgoingMessageBody({
+      const previousDraftId = bridge?.getDraftIdRef() ?? composeDraftId ?? undefined;
+      const handOff = async () => {
+        if (outgoing || getMailComposeBridge()?.getComposeSessionId() !== composeSessionId) return;
+        if (getActiveE2eeSession() !== encryptionSession) throw new Error("Mail session changed.");
+        outgoing = await beginOutgoing(composeSessionId, { ...draft, draftId: previousDraftId ?? null }, options?.sendAt ?? null);
+        if (!outgoing) return;
+        if (getMailComposeBridge()?.getComposeSessionId() === composeSessionId) bridge?.resetDraft(true);
+        releaseEditor();
+      };
+      const prepared = unanswered ? await describeSubmittedMessage(content, willEncrypt) : await recovery.run(() => resolveOutgoingMessageBody({
         ...content,
         recipients: allRecipients,
         internalDomain,
         sentCopyContent: selfCopy.html === htmlForSend ? undefined : selfCopy,
         sign: composeSettings.signOutgoingMail,
+        onRecipientsReady: handOff,
       }));
+      if (unanswered) await handOff();
       const {
         textBody,
         encrypted,
@@ -1971,7 +2005,7 @@ export function useMailApp() {
         sentCopyCiphertext,
         contentFingerprint,
         isCurrent: isVaultCurrent,
-      } = outgoing;
+      } = prepared;
       const isCurrent = () => isMailSendScopeOpen(`compose:${composeSessionId}`) && isVaultCurrent();
       const htmlBody = encrypted || signedMimeMessage || plainTextMode ? undefined : htmlForSend;
 
@@ -1980,9 +2014,9 @@ export function useMailApp() {
       }
 
       let uploadedAttachments: JmapAttachmentInput[] | undefined;
-      if (outgoing.kind === "plaintext") {
+      if (prepared.kind === "plaintext") {
         uploadedAttachments = await uploadPlaintextMailAttachments(
-          outgoing,
+          prepared,
           async () => {
             // Inserted images reach the server only now, for a plaintext send; encrypted mail carries them inside its ciphertext.
             const inlineJmapAttachments = await runTasksWithConcurrencyLimit(
@@ -1993,7 +2027,7 @@ export function useMailApp() {
                     blobId:
                       attachment.blobId ??
                       (
-                        await uploadPlaintextMailAttachments(outgoing, () =>
+                        await uploadPlaintextMailAttachments(prepared, () =>
                           recovery.run(() => mailbox.client.uploadPreparedAttachment(
                             mailbox.session,
                             {
@@ -2015,7 +2049,7 @@ export function useMailApp() {
                 ? await runTasksWithConcurrencyLimit(
                     preparedAttachments.map(
                       (attachment) => () =>
-                        uploadPlaintextMailAttachments(outgoing, () =>
+                        uploadPlaintextMailAttachments(prepared, () =>
                           recovery.run(() => mailbox.client.uploadPreparedAttachment(
                             mailbox.session,
                             attachment,
@@ -2047,14 +2081,12 @@ export function useMailApp() {
         );
       }
 
-      const previousDraftId =
-        bridge?.getDraftIdRef() ?? composeDraftId ?? undefined;
-
       const sendResult = await mailbox.client.sendMessage(mailbox.session, {
         recovery,
+        onSubmitting: outgoing?.onSubmitting,
         sendScope: `compose:${composeSessionId}`,
         contentFingerprint,
-        isCurrent: isVaultCurrent,
+        isCurrent: () => isVaultCurrent() && getActiveE2eeSession() === encryptionSession,
         isUiCurrent: () => isMailSendScopeOpen(`compose:${composeSessionId}`) && getMailComposeBridge()?.getComposeSessionId() === composeSessionId,
         getCurrentDraftId: () => {
           const current = getMailComposeBridge();
@@ -2084,10 +2116,12 @@ export function useMailApp() {
         answersMasked: composeReplyContext?.answersMasked,
       });
       completeMailSendAttempt(getPrimaryMailAccountId(mailbox.session), `compose:${composeSessionId}`);
+      if (outgoing && !outgoing.current()) return;
+      outgoing?.finish();
       announceRefusedRecipients(sendResult);
       const sentMessage = encrypted ? "Encrypted message sent." : signedMimeMessage ? "Signed message sent." : "Message sent.";
       const announceSent = () => announceSend({ mailbox, draftsMailboxId, hold, sendResult, sentMessage, draft });
-      if (!isMailSendScopeOpen(`compose:${composeSessionId}`) || getMailComposeBridge()?.getComposeSessionId() !== composeSessionId) {
+      if (!outgoing && (!isMailSendScopeOpen(`compose:${composeSessionId}`) || getMailComposeBridge()?.getComposeSessionId() !== composeSessionId)) {
         announceSent();
         return;
       }
@@ -2118,7 +2152,7 @@ export function useMailApp() {
         });
         setSelectedMessageId((cur) => (cur === previousDraftId ? null : cur));
       }
-      getMailComposeBridge()?.resetDraft();
+      if (!outgoing) getMailComposeBridge()?.resetDraft();
       const recentEntries = [
         ...recipientValidation.to,
         ...recipientValidation.cc,
@@ -2157,12 +2191,13 @@ export function useMailApp() {
         hasHtmlBody: hasComposeHtmlBody(composeHtmlBody),
         isReply: Boolean(composeReplyContext),
       });
-      toast.error(mailErrorMessage(error, "Could not send the message."));
+      const reason = mailErrorMessage(error, "Could not send the message.");
+      if (outgoing) outgoing.fail(reason);
+      else toast.error(reason);
       if (error instanceof EarlierVersionSentError) announceRefusedRecipients(error);
       return false;
     })).finally(() => {
-      composeSendInFlightRef.current = false;
-      setIsBusy(false);
+      if (!outgoing) releaseEditor();
     });
   };
 
@@ -2339,7 +2374,7 @@ export function useMailApp() {
   };
 
   const handleEditDraft = async (message: JmapEmailMessage) => {
-    if (!activeMailbox) return;
+    if (!activeMailbox || openOutgoingDraft(message.id)) return;
     const bridge = getMailComposeBridge();
     if (!bridge) return;
     const opening = { composeSessionId: bridge.getComposeSessionId() };
@@ -2466,9 +2501,12 @@ export function useMailApp() {
     }
     if (quickReplyScopeRef.current?.messageId !== selectedMessage.id) {
       if (quickReplyScopeRef.current) discardMailSendAttempt(quickReplyScopeRef.current.scope);
-      quickReplyScopeRef.current = { messageId: selectedMessage.id, scope: `quick-reply:${createMailSendSessionId()}` };
+      quickReplyScopeRef.current = { messageId: selectedMessage.id, scope: `compose:${createMailSendSessionId()}` };
     }
     const sendScope = quickReplyScopeRef.current.scope;
+    let outgoing: Awaited<ReturnType<typeof beginOutgoing>> = null;
+    let handedOff: () => void;
+    const closed = new Promise<boolean>((resolve) => { handedOff = () => resolve(true); });
     quickReplySendInFlightRef.current = true;
     setIsBusy(true);
     const sendReply = async () => {
@@ -2501,12 +2539,37 @@ export function useMailApp() {
         now: Date.now(),
         unanswered,
       });
-      const outgoing = unanswered ? await describeSubmittedMessage(content, willEncrypt) : await recovery.run(() => resolveOutgoingMessageBody({
+      const replyContext = buildReplyContext(selectedMessage);
+      const snapshot: ComposeDraft = {
+        to: recipients.join(", "),
+        cc: "",
+        bcc: "",
+        subject: prefixSubject(subject, "Re:"),
+        body: content.plaintext,
+        htmlBody: "",
+        plainTextMode: true,
+        attachments: files,
+        replyContext: { ...replyContext, sourceMessage: selectedMessage },
+        identityId,
+        draftId: null,
+        composeMode: "reply",
+      };
+      const handOff = async () => {
+        if (outgoing || quickReplyScopeRef.current?.scope !== sendScope) return;
+        if (getActiveE2eeSession() !== encryptionSession) throw new Error("Mail session changed.");
+        outgoing = await beginOutgoing(sendScope.slice("compose:".length), snapshot, null);
+        if (!outgoing) return;
+        quickReplyScopeRef.current = null;
+        handedOff();
+      };
+      const prepared = unanswered ? await describeSubmittedMessage(content, willEncrypt) : await recovery.run(() => resolveOutgoingMessageBody({
         ...content,
         recipients,
         internalDomain,
         sign: composeSettings.signOutgoingMail,
+        onRecipientsReady: handOff,
       }));
+      if (unanswered) await handOff();
       const {
         textBody,
         encrypted,
@@ -2516,7 +2579,7 @@ export function useMailApp() {
         sentCopyCiphertext,
         contentFingerprint,
         isCurrent: isVaultCurrent,
-      } = outgoing;
+      } = prepared;
       const isCurrent = () => isMailSendScopeOpen(sendScope) && isVaultCurrent();
 
       if (!willEncrypt) {
@@ -2524,12 +2587,12 @@ export function useMailApp() {
       }
 
       let attachments: JmapAttachmentInput[] | undefined;
-      if (outgoing.kind === "plaintext" && preparedAttachments.length > 0) {
-        attachments = await uploadPlaintextMailAttachments(outgoing, () =>
+      if (prepared.kind === "plaintext" && preparedAttachments.length > 0) {
+        attachments = await uploadPlaintextMailAttachments(prepared, () =>
           runTasksWithConcurrencyLimit(
             preparedAttachments.map(
               (attachment) => () =>
-                uploadPlaintextMailAttachments(outgoing, () =>
+                uploadPlaintextMailAttachments(prepared, () =>
                   recovery.run(() => mailbox.client.uploadPreparedAttachment(
                     mailbox.session,
                     attachment,
@@ -2549,12 +2612,12 @@ export function useMailApp() {
         );
       }
 
-      const replyContext = buildReplyContext(selectedMessage);
       const sendResult = await mailbox.client.sendMessage(mailbox.session, {
         recovery,
+        onSubmitting: outgoing?.onSubmitting,
         sendScope,
         contentFingerprint,
-        isCurrent: isVaultCurrent,
+        isCurrent: () => isVaultCurrent() && getActiveE2eeSession() === encryptionSession,
         isUiCurrent: () => quickReplyScopeRef.current?.scope === sendScope && isMailSendScopeOpen(sendScope),
         draftsMailboxId,
         sentMailboxId,
@@ -2574,6 +2637,8 @@ export function useMailApp() {
         hold,
       });
       completeMailSendAttempt(getPrimaryMailAccountId(mailbox.session), sendScope);
+      if (outgoing && !outgoing.current()) return true;
+      outgoing?.finish();
       announceRefusedRecipients(sendResult);
       const announceSent = () => announceSend({
         mailbox,
@@ -2581,22 +2646,9 @@ export function useMailApp() {
         hold,
         sendResult,
         sentMessage: encrypted ? "Encrypted reply sent." : "Reply sent.",
-        draft: {
-          to: recipients.join(", "),
-          cc: "",
-          bcc: "",
-          subject: prefixSubject(subject, "Re:"),
-          body: content.plaintext,
-          htmlBody: "",
-          plainTextMode: true,
-          attachments: files,
-          replyContext: { ...replyContext, sourceMessage: selectedMessage },
-          identityId,
-          draftId: null,
-          composeMode: "reply",
-        },
+        draft: snapshot,
       });
-      if (quickReplyScopeRef.current?.scope !== sendScope || !isMailSendScopeOpen(sendScope)) {
+      if (!outgoing && (quickReplyScopeRef.current?.scope !== sendScope || !isMailSendScopeOpen(sendScope))) {
         announceSent();
         return true;
       }
@@ -2618,11 +2670,11 @@ export function useMailApp() {
       if (effectiveThreadId) {
         loadConversationThread(effectiveThreadId);
       }
-      quickReplyScopeRef.current = null;
+      if (!outgoing) quickReplyScopeRef.current = null;
       announceSent();
       return true;
     };
-    return sendReply().catch((error: unknown) => {
+    const result = sendReply().catch((error: unknown) => {
       log.error("Failed to send quick reply", {
         error,
         statusCode:
@@ -2637,10 +2689,13 @@ export function useMailApp() {
         recipient: sender,
       });
       const shown = isUnconfirmedMailSend(error) ? new Error(UNKNOWN_SUBMISSION_WITHOUT_DRAFT) : error;
-      toast.error(mailErrorMessage(shown, "Could not send reply."));
+      const reason = mailErrorMessage(shown, "Could not send reply.");
+      if (outgoing) outgoing.fail(reason);
+      else toast.error(reason);
       if (shown instanceof EarlierVersionSentError) announceRefusedRecipients(shown);
       return false;
-    }).finally(() => {
+    });
+    return Promise.race([closed, result]).finally(() => {
       quickReplySendInFlightRef.current = false;
       setIsBusy(false);
     });
@@ -3346,7 +3401,7 @@ export function useMailApp() {
   }), [accountUserId, keywordReconciliation, mailMoves]);
 
   useUnsavedWorkCheck(
-    () => composeSendInFlightRef.current || quickReplySendInFlightRef.current || hasUnsentQuickReply() || mailMoves.isMoving(),
+    () => hasOutgoingWork() || composeSendInFlightRef.current || quickReplySendInFlightRef.current || hasUnsentQuickReply() || mailMoves.isMoving(),
   );
 
   const handleSignOut = async () => {

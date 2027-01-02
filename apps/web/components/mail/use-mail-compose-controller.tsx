@@ -10,12 +10,14 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import { closeOutgoing, returnOutgoingEditors, updateOutgoing } from "@/lib/mail/web-outgoing";
 import { toast } from "@workspace/ui/lib/toast";
 import {
   afterPaint,
   createMailSendSessionId,
   createMailSendScopeLifetime,
   discardMailSendAttempt,
+  hasUnansweredMailSend,
   findMailSender,
   hasComposeUserContent,
   parseMailtoLink,
@@ -105,7 +107,7 @@ function patchAttachments(
   });
 }
 
-type RestoredDraft = { snapshot: ComposeDraft; draftId: string | null };
+type RestoredDraft = { snapshot: ComposeDraft; draftId: string | null; recovery?: { id: string; sendAt: string | null } };
 
 export function useMailComposeController({
   identities,
@@ -133,9 +135,11 @@ export function useMailComposeController({
   const baselineRef = useRef<ComposeSnapshot | null>(null);
   const seedTextRef = useRef<ComposeTextFields | null>(null);
   const explicitCloseRef = useRef(false);
+  const afterSendRef = useRef<(() => void) | undefined>(undefined);
   const closingRef = useRef(false);
   const plainSwitchTextRef = useRef<string | null>(null);
   const forwardedFilesRef = useRef<ReadonlySet<File>>(new Set());
+  useEffect(() => returnOutgoingEditors, []);
   const [sendLifetime] = useState(createMailSendScopeLifetime);
   useEffect(() => sendLifetime.activate(() => sendSessionIdRef.current ? `compose:${sendSessionIdRef.current}` : null), [sendLifetime]);
 
@@ -171,7 +175,8 @@ export function useMailComposeController({
   // Before the autosave's own effect, which compares this draft with the saved one.
   useLayoutEffect(() => {
     draftRef.current = draft;
-  }, [draft]);
+    if (composeActive && sendSessionIdRef.current) updateOutgoing(sendSessionIdRef.current, draft, state.scheduledSendAt);
+  }, [draft, composeActive, state.scheduledSendAt]);
 
   // Takes what was saved, because the text may have changed while the save was under way.
   const acknowledgeSavedDraft = (saved: ComposeDraft) => {
@@ -243,7 +248,12 @@ export function useMailComposeController({
   };
 
   const saveDraftAndClose = async (afterClose?: () => void) => {
-    const sent = await findComposeSend(getComposeSessionId());
+    const id = getComposeSessionId();
+    const sending = findComposeSend(id);
+    if (sending) afterSendRef.current = afterClose;
+    const sent = await sending;
+    if (sendSessionIdRef.current !== id) return;
+    afterSendRef.current = undefined;
     if (sent) return closeCompose(afterClose);
     // A refused message stays open beside the toast that says why.
     if (sent === false) return;
@@ -280,7 +290,18 @@ export function useMailComposeController({
   };
 
   const requestComposeClose = (afterClose?: () => void) => {
-    const isSending = Boolean(findComposeSend(getComposeSessionId()));
+    const id = getComposeSessionId();
+    const isSending = Boolean(findComposeSend(id));
+    if (!isSending && hasUnansweredMailSend(`compose:${id}`)) {
+      toast.error("This message may have been sent. Closing it stops checking for confirmation.", {
+        action: { label: "Close anyway", onClick: () => {
+          if (sendSessionIdRef.current === id && !findComposeSend(id)) {
+            void saveDraftAndClose(afterClose).catch(() => toast.error("Couldn't save draft"));
+          }
+        } },
+      });
+      return false;
+    }
     if (!isSending && !hasUserContent() && !hasUnsavedFiles()) {
       discardAutosavedDraft();
       return true;
@@ -294,7 +315,7 @@ export function useMailComposeController({
       void saveDraftAndClose(afterClose)
         .catch(() => toast.error("Couldn't save draft"))
         .finally(() => {
-          closingRef.current = false;
+          if (sendSessionIdRef.current === id) closingRef.current = false;
         });
     }
     return false;
@@ -311,8 +332,13 @@ export function useMailComposeController({
     plainSwitchTextRef.current = draft.plainTextMode && draft.htmlBody.trim() ? draft.body : null;
   };
 
-  const resetDraftRefs = () => {
-    if (sendSessionIdRef.current) discardMailSendAttempt(`compose:${sendSessionIdRef.current}`);
+  const resetDraftRefs = (handedOff = false) => {
+    if (!handedOff && sendSessionIdRef.current) {
+      closeOutgoing(sendSessionIdRef.current);
+      discardMailSendAttempt(`compose:${sendSessionIdRef.current}`);
+    }
+    afterSendRef.current = undefined;
+    closingRef.current = false;
     sendSessionIdRef.current = createMailSendSessionId();
     setPreparingFiles(0);
     forwardedFilesRef.current = new Set();
@@ -370,13 +396,15 @@ export function useMailComposeController({
     });
   };
 
-  const resetDraft = () => {
-    resetDraftRefs();
+  const resetDraft = (handedOff = false) => {
+    const openNext = afterSendRef.current;
+    resetDraftRefs(handedOff);
     dispatch({
       type: "resetDraft",
       selectedIdentityId: identities[0]?.id ?? null,
       plainTextMode: readMailComposeSettings().plainTextMode,
     });
+    openNext?.();
   };
 
   const clearCompose = () => {
@@ -476,14 +504,16 @@ export function useMailComposeController({
     closeThenOpen(() => applySeed(buildMailtoSeed(draft, identities, startIdentityId)));
   };
 
-  const openRestored = ({ snapshot, draftId }: RestoredDraft) => {
+  const openRestored = ({ snapshot, draftId, recovery }: RestoredDraft) => {
     resetDraftRefs();
+    if (recovery) sendSessionIdRef.current = recovery.id;
     rememberPlainSwitch(snapshot);
     draftIdRef.current = draftId;
     dispatch({ type: "incrementSession" });
     dispatch({
       type: "patch",
       patch: {
+        scheduledSendAt: recovery?.sendAt ?? null,
         composeTo: snapshot.to,
         composeCc: snapshot.cc,
         composeBcc: snapshot.bcc,
@@ -503,12 +533,12 @@ export function useMailComposeController({
     });
   };
 
-  const restoreDraft = (snapshot: ComposeDraft, draftId: string | null) => {
+  const restoreDraft = (snapshot: ComposeDraft, draftId: string | null, recovery?: RestoredDraft["recovery"]) => {
     if (!composeActive) {
-      openRestored({ snapshot, draftId });
+      openRestored({ snapshot, draftId, recovery });
       return;
     }
-    setWaitingRestores((queue) => [...queue, { snapshot, draftId }]);
+    setWaitingRestores((queue) => [...queue, { snapshot, draftId, recovery }]);
     toast("Your message opens when you close this one.");
   };
 

@@ -678,6 +678,7 @@ jest.mock("@/hooks/use-smooth-router", () => ({
 }));
 
 import { registerAccountKeyRing } from "@workspace/e2ee";
+import * as outgoingStore from "@/lib/mail/web-outgoing-store";
 import { MailApp } from "@/components/mail/mail-app";
 import { getComposeCloseActionsRef, getMailComposeBridge } from "@/components/mail/mail-compose-bridge";
 import { RouteTransitionProvider } from "@/components/route-transition-provider";
@@ -3183,6 +3184,68 @@ describe("MailApp", () => {
     return button;
   }
 
+  async function withOutgoingStorage(check: (save: typeof outgoingStore.saveOutgoing) => Promise<void>) {
+    const save = jest.spyOn(outgoingStore, "saveOutgoing").mockResolvedValue(undefined);
+    const claim = jest.spyOn(outgoingStore, "claimOutgoing").mockResolvedValue(() => {});
+    Object.defineProperty(navigator, "locks", { configurable: true, value: {} });
+    Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: {} });
+    try {
+      await check(outgoingStore.saveOutgoing);
+    } finally {
+      mockE2eeSession.unlocked = false;
+      await act(async () => { for (const listener of mockE2eeSession.listeners) listener(); });
+      mockE2eeSession.unlocked = true;
+      Reflect.deleteProperty(navigator, "locks");
+      Reflect.deleteProperty(globalThis, "indexedDB");
+      save.mockRestore();
+      claim.mockRestore();
+    }
+  }
+
+  it("reopens a failed background quick reply with its files and original send scope", async () => {
+    mockQuickReplyFiles = [attachmentFile()];
+    await renderApp();
+    await waitForExpectation(() => expect(container.textContent).toContain("Encrypted hello"));
+    const button = (label: string) => Array.from(container.querySelectorAll("button")).find((item) => item.textContent === label);
+    await act(async () => button("Encrypted hello")?.click());
+    await withOutgoingStorage(async () => {
+      mockJmapClient.sendMessage.mockRejectedValueOnce(new Error("Send refused"));
+      await act(async () => button("Send reply")?.click());
+      await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1));
+      const action = mockToastError.mock.calls.at(-1)?.[1]?.action;
+      if (!action || typeof action !== "object" || !("onClick" in action)) throw new Error("Missing Open");
+      await act(async () => { Reflect.apply(action.onClick, action, []); });
+      const bridge = getMailComposeBridge();
+      expect(bridge?.getDraft()).toMatchObject({
+        body: expect.stringContaining("Thanks!"), attachments: mockQuickReplyFiles, composeMode: "reply",
+      });
+      expect(mockJmapClient.sendMessage.mock.calls[0]?.[1].sendScope).toBe(`compose:${bridge?.getComposeSessionId()}`);
+    });
+  });
+
+  it("keeps a failed background send with its attachment while a new message is open", async () => {
+    const button = await composeWithAttachment("peer@example.com");
+    await withOutgoingStorage(async (save) => {
+      let fail = () => {};
+      mockJmapClient.sendMessage.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        fail = () => reject(new Error("Send refused"));
+      }));
+      await act(async () => button.click());
+      await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1));
+      expect(save).toHaveBeenCalledWith(expect.objectContaining(mockActiveE2eeSession), expect.any(String), expect.objectContaining({
+        draft: expect.objectContaining({ subject: "Attachment proof", attachments: mockComposeAttachmentFiles }),
+      }));
+      expect(container.querySelector('input[placeholder="Subject"]')).toBeNull();
+      await act(async () => getMailComposeBridge()?.seedNewMessage({ email: "new@example.com" }));
+      await act(async () => fail());
+      const action = mockToastError.mock.calls.at(-1)?.[1]?.action;
+      if (!action || typeof action !== "object" || !("onClick" in action)) throw new Error("Missing Open");
+      await act(async () => { Reflect.apply(action.onClick, action, []); });
+      expect(getMailComposeBridge()?.getDraft().to).toContain("new@example.com");
+      expect(mockToast).toHaveBeenCalledWith("Your message opens when you close this one.");
+    });
+  });
+
   it("routes encrypted compose attachments through import and ignores a same-session double click", async () => {
     const button = await composeWithAttachment("bob@solace.onl");
     let currentAtSubmission = false;
@@ -3376,7 +3439,7 @@ describe("MailApp", () => {
       expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1),
     );
     expect(mockJmapClient.sendMessage.mock.calls[0]?.[1]).toMatchObject({
-      sendScope: expect.stringMatching(/^quick-reply:/),
+      sendScope: expect.stringMatching(/^compose:/),
       textBody: "",
       pgpMimeMessage: expect.stringContaining("BEGIN PGP MESSAGE"),
       contentFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),

@@ -366,10 +366,12 @@ export function resolveOutgoingMessageBody(input: OutgoingContent & {
   /** What the self-sealed Sent copy stores when it differs from the submitted message. */
   sentCopyContent?: OutgoingMailContent;
   sign?: boolean;
+  onRecipientsReady?: () => Promise<void>;
 }): Promise<OutgoingMessageBody> {
   const verificationContext = captureMailVerificationContext();
   return sealOutgoingMessageBody({
     sign: input.sign,
+    onRecipientsReady: input.onRecipientsReady,
     recipients: input.recipients,
     senderEmail: input.activeMailbox.email,
     internalDomain: input.internalDomain,
