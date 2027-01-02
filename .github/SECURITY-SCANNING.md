@@ -1,6 +1,6 @@
 # Security scanning
 
-Chainguard Guardener maintains the hardened Actions in `.chainguard/`. GitHub runs the scanners below on pull requests, pushes to `master`, a daily schedule, and manual dispatches. These use standard GitHub-hosted runners, which are free while this repository is public; no additional scanning subscription or registry credentials are required.
+GitHub runs the scanners below on pull requests, pushes to `master`, a daily schedule, and manual dispatches. These use standard GitHub-hosted runners, which are free while this repository is public; no additional scanning subscription or registry credentials are required.
 
 | Check | Coverage |
 | --- | --- |
@@ -9,7 +9,7 @@ Chainguard Guardener maintains the hardened Actions in `.chainguard/`. GitHub ru
 | Trivy repository | Cargo dependencies including development dependencies, and Dockerfile and Kubernetes misconfigurations |
 | Trivy containers | Images built from the backend, notifications and Stalwart Dockerfiles |
 | GitHub secret protection | Repository secret scanning and push protection, enabled in repository settings |
-| Dependabot | Dependency alerts and security updates, plus weekly Bun, Cargo, Actions, and Chainguard image update PRs |
+| Dependabot | Dependency alerts and security updates, plus weekly Bun, Cargo, Actions, and container image update PRs |
 | Dependency review | High or critical vulnerabilities introduced by dependency changes that GitHub's dependency graph can compare, including development dependencies |
 
 CodeQL uses the `security-extended` queries. The Swift job compiles the checked-in notification extension on macOS; it does not build or publish an Expo app. The Rust analysis does not need a production build. Container jobs build locally on the runner and never push an image or deploy a service. Aikido is not required.

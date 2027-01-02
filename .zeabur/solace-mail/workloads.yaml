@@ -25,7 +25,6 @@ spec:
         app.kubernetes.io/part-of: solace
     spec:
       automountServiceAccountToken: false
-      imagePullSecrets: [{name: chainguard}]
       containers:
         - args: [run]
           env:
@@ -79,7 +78,7 @@ spec:
           env:
             - name: SOLACE_MAIL_UPSTREAM
               value: mail-live.solace-mail.svc.cluster.local:8081
-          image: cgr.dev/lunary.roan.zip/haproxy:3.2-nocaps@sha256:956c83b00e26f892b33dda76f1416c8010dd2c58f21b23f733577857473e5346
+          image: docker.io/library/haproxy:3.2.31-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5
           imagePullPolicy: IfNotPresent
           name: mail-gate
           resources:
@@ -183,7 +182,6 @@ spec:
         app.kubernetes.io/part-of: solace
     spec:
       automountServiceAccountToken: false
-      imagePullSecrets: [{name: chainguard}]
       containers:
         - command:
             - haproxy
@@ -193,7 +191,7 @@ spec:
           env:
             - name: SOLACE_MAIL_UPSTREAM
               value: mail-live.solace-mail.svc.cluster.local:8081
-          image: cgr.dev/lunary.roan.zip/haproxy:3.2-nocaps@sha256:956c83b00e26f892b33dda76f1416c8010dd2c58f21b23f733577857473e5346
+          image: docker.io/library/haproxy:3.2.31-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5
           imagePullPolicy: IfNotPresent
           lifecycle:
             preStop:
@@ -375,7 +373,6 @@ spec:
         app.kubernetes.io/part-of: solace
     spec:
       automountServiceAccountToken: false
-      imagePullSecrets: [{name: chainguard}]
       containers:
         - args: [jobs]
           env:
@@ -422,7 +419,7 @@ spec:
           env:
             - name: SOLACE_MAIL_UPSTREAM
               value: mail-live.solace-mail.svc.cluster.local:8081
-          image: cgr.dev/lunary.roan.zip/haproxy:3.2-nocaps@sha256:956c83b00e26f892b33dda76f1416c8010dd2c58f21b23f733577857473e5346
+          image: docker.io/library/haproxy:3.2.31-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5
           imagePullPolicy: IfNotPresent
           name: mail-gate
           resources:

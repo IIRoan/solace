@@ -11,7 +11,6 @@ const NAMESPACE = "solace-mail";
 // The shared Traefik may read Secrets only in this namespace, so it holds public routes and their certificates alone.
 const PUBLIC_EDGE = "public-edge";
 const PINNED_IMAGE = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
-const PRIVATE_IMAGES = "cgr.dev/lunary.roan.zip/";
 const CLUSTER_KINDS = [
   "Node",
   "ClusterRole",
@@ -402,14 +401,13 @@ function checkPodSecurity(workload: Manifest, volumeOwner?: 999 | 1000): void {
 // Pods that can start on the other VPS move there when theirs is lost.
 const MOVABLE = ["solace-api-jobs", "solace-release-controller", "stalwart-config"];
 
-/** The cluster keeps the login for the private images in one Secret; without it a pod can't pull them. */
+/** A registry login expires; every image is public or comes from Zot, which needs none. */
 function checkImages(name: string, pod: Manifest): void {
   const images: string[] = [...(pod.initContainers ?? []), ...pod.containers].map(({ image }: Manifest) => image);
-  const login = images.some((image) => image.startsWith(PRIVATE_IMAGES)) ? [{ name: "chainguard" }] : undefined;
-  assert.deepEqual(pod.imagePullSecrets, login, name);
+  assert.ok(!("imagePullSecrets" in pod), name);
   for (const image of images) {
-    assert.ok(!image.startsWith("cgr.dev/") || image.startsWith("cgr.dev/chainguard/") || image.startsWith(PRIVATE_IMAGES), `${name}: ${image}`);
-    assert.ok(!image.includes("/haproxy") || (image.startsWith(PRIVATE_IMAGES) && PINNED_IMAGE.test(image)), `${name}: ${image}`);
+    assert.ok(!image.startsWith("cgr.dev/") || image.startsWith("cgr.dev/chainguard/"), `${name}: ${image}`);
+    assert.ok(!image.includes("/haproxy") || PINNED_IMAGE.test(image), `${name}: ${image}`);
   }
 }
 

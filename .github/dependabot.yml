@@ -45,10 +45,20 @@ updates:
       - /apps/web
     schedule:
       interval: weekly
-    open-pull-requests-limit: 1
+    # A hijacked release is usually caught within days; never propose one sooner. cgr.dev gives no dates, so its images don't wait.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
     # The other images are pinned to a version that the code or the data depends on.
     allow:
       - dependency-name: "chainguard/*"
+      - dependency-name: library/haproxy
+    ignore:
+      # A new HAProxy series can change how the gateways behave; choose it by hand.
+      - dependency-name: library/haproxy
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       images:
-        patterns: ["*"]
+        patterns: ["chainguard/*"]
+      gateways:
+        patterns: ["library/haproxy"]

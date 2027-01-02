@@ -74,7 +74,7 @@ The release controller watches Kubernetes build, source and rollout changes. It 
 
 Provision `solace-mail/solace-build-webhook` with a `secret` key through the operator process and configure a push-only GitHub repository webhook at `https://builds.solace.onl/hooks/github` using the same HMAC secret. The platform already exposes this upstream receiver. Keep secrets outside Git.
 
-Third-party images are pinned in the manifests. Changes require compatibility checks for entrypoints, security contexts, persistent data and readiness probes. Registry credentials must be available to both cluster pulls and CI. The login at Chainguard renews itself, see [the prerequisites](prerequisites/README.md).
+Third-party images are pinned in the manifests. Changes require compatibility checks for entrypoints, security contexts, persistent data and readiness probes. Every one is public, so neither the cluster nor CI needs a registry login.
 
 The production Stalwart image has its own Docker healthcheck against data-store readiness, including the PROXY header required by its loopback listener. Kubernetes uses the separately declared readiness probes to control routing. The gateway CI image runs a finite test suite and explicitly disables a periodic Docker healthcheck.
 
