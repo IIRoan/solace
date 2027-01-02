@@ -83,9 +83,6 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: read
-      id-token: write
 
     steps:
       - name: Checkout
@@ -128,20 +125,8 @@ jobs:
 
       - name: Verify the deployed Zeabur mail gateway
         if: needs.changes.outputs.mail_gateway == 'true'
-        env:
-          # May only pull images, and only for a pull request of this repository.
-          CHAINGUARD_IDENTITY: 13f2c5d04b4668842d937b1e4cabda2ca3838efb/a61236d225307182
         run: |
           set -euo pipefail
-          export DOCKER_CONFIG="$RUNNER_TEMP/chainguard-auth"
-          mkdir -m 700 "$DOCKER_CONFIG"
-          github_token=$(curl -fsS --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://issuer.enforce.dev" | jq -er .value)
-          echo "::add-mask::$github_token"
-          registry_token=$(curl -fsS --retry 3 -H "Authorization: Bearer $github_token" \
-            "https://issuer.enforce.dev/sts/exchange?aud=cgr.dev&identity=$CHAINGUARD_IDENTITY" | jq -er .token)
-          echo "::add-mask::$registry_token"
-          printf '%s' "$registry_token" | docker login cgr.dev --username user --password-stdin
           database_ca="$RUNNER_TEMP/solace-test-database-ca"
           gateway="$RUNNER_TEMP/solace-gateway"
           mkdir -p "$database_ca"
@@ -158,7 +143,6 @@ jobs:
               -e HAPROXY_TEST_BINARY=haproxy -e SOLACE_GATE_CONFIG_DIR=/gateway \
               -v "$GITHUB_WORKSPACE/apps/stalwart:/work:ro" \
               -v "$gateway:/gateway:ro" -v "$database_ca:/etc/mail-database-ca:ro" -v "$database_ca/resolv.conf:/etc/resolv.conf:ro" \
-              -v "$(command -v bun):/usr/local/bin/bun:ro" \
               --workdir /work --entrypoint bun solace-gateway-check \
               test --timeout 120000 ./tests/backend-gate.test.mts ./tests/postgres-tls.test.mts
           done < "$gateway/images"

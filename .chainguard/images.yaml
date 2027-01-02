@@ -1,5 +1,0 @@
-enabled: true
-prefer_fips: false
-migrate:
-  enabled: false
-  period: "24h"

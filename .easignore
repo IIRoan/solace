@@ -15,7 +15,6 @@
 /.agents
 /.react-doctor
 /.cargo
-/.chainguard
 /.github
 /crates
 /xtask
