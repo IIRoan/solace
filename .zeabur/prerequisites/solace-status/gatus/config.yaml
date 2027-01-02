@@ -126,7 +126,7 @@ endpoints:
     url: https://mail.solace.onl/metrics/prometheus
     interval: 2m
     headers:
-      Authorization: "Basic __PROMETHEUS_BASIC_AUTH__"
+      Authorization: "Basic ${PROMETHEUS_BASIC_AUTH}"
     client:
       timeout: 15s
     ui:
