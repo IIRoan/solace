@@ -194,7 +194,7 @@ pub async fn change_password(
         ))
     }
     .await;
-    hooks::after_sign_in_or_out(&state, &headers, hooks::with_cookies(outcome, cookies))
+    hooks::after_sign_in_or_out(&state, hooks::with_cookies(outcome, cookies))
 }
 
 pub async fn verify_password(

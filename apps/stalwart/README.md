@@ -91,4 +91,13 @@ For connected clients, deliveries and live JMAP events share one sync queue per 
 
 With `MAIL_RECEIPT_POLLING=true`, the API also files invitations from offline deliveries. Filing from the webhook leaves the shared sync cursor untouched, while the check below advances it. Clients count from their own JMAP states, so neither hides a change from them. Stalwart drops undelivered webhook batches after five minutes. To recover missed changes, the same opt-in enables a check on startup and every five minutes. Each mailbox with saved state gets one request containing both `Email/changes` and `Mailbox/changes` under the owner's token.
 
-The web `/admin` entry requires an environment-specific `STALWART_ADMIN_URL`. The public gateway checks for a live Solace session, the existing passkey requirements and an opaque user ID in the API's `STALWART_ADMIN_USER_IDS`. Stalwart still requires its own admin login. Configure the private authorizer with `SOLACE_ADMIN_AUTH_URL`, set the same server-only `STALWART_ADMIN_GATE_KEY` on the API and gateway, and set `SOLACE_ADMIN_LOGIN_URL` for the browser redirect. The gateway fails closed when authorization is unavailable. Public JMAP and monitoring have their own paths.
+Open the Stalwart UI through the web `/admin` page. The Solace session cookie stays on the API host, so the mail host gets its own proof:
+
+1. `/admin` redirects to the API's `/api/mail/admin`. It checks for a live Solace session, the existing passkey requirements and an opaque user ID in `STALWART_ADMIN_USER_IDS`, and sends the browser to the login page when a sign-in or passkey is missing.
+2. The API redirects to `STALWART_ADMIN_URL` with a random hand-off. It works once, for 60 seconds, and only its digest is stored.
+3. The public gateway trades the hand-off at the private authorizer for `__Host-solace-mail-admin`, a signed cookie for the mail host that lasts an hour, and redirects to `/admin/` without the hand-off.
+4. The gateway asks the authorizer about that cookie on every request. It stops working as soon as the Solace session ends, the user leaves the list or the account gains a passkey this session has not proved. Stalwart never receives it.
+
+Opening `/admin/` on the mail host without the cookie starts at step 1. Other paths answer 404, also once the hour is over: reload `/admin/` for a new cookie. Stalwart still requires its own admin login.
+
+Configure the private authorizer with `SOLACE_ADMIN_AUTH_URL`, set the same server-only `STALWART_ADMIN_GATE_KEY` on the API and gateway, set `STALWART_ADMIN_URL` on the API, and set `SOLACE_ADMIN_LOGIN_URL` on the gateway to the website's `/login`, beside which it finds `/admin`. The gateway fails closed when authorization is unavailable. Public JMAP and monitoring have their own paths.

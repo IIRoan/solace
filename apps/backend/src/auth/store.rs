@@ -195,14 +195,14 @@ pub async fn create_session<C: ConnectionTrait>(
     .await
 }
 
-pub(super) struct GuardFacts {
+pub(crate) struct GuardFacts {
     pub has_passkeys: bool,
     pub deletion_pending: bool,
     pub key_version: i32,
 }
 
 /// Read all guard decisions from one snapshot after session renewal.
-pub(super) async fn guard_facts<C: ConnectionTrait>(
+pub(crate) async fn guard_facts<C: ConnectionTrait>(
     db: &C,
     user_id: &str,
 ) -> Result<GuardFacts, sea_orm::DbErr> {

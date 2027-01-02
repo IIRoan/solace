@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createLogger } from "@workspace/logger";
 import { useSession } from "@/lib/auth-client";
 import { reconcileAuthSession } from "@/lib/auth-local-state";
+import { setSignedInHint } from "@/lib/signed-in-hint";
 import { useAuthStatus } from "@/hooks/use-auth-status";
 import { LOGIN_PATH } from "@/lib/app-routes";
 import {
@@ -38,6 +39,10 @@ export function AuthSessionGuard({ children }: { children: ReactNode }) {
       queryClient.clear();
     cachedUserIdRef.current = userId;
   }, [isPending, queryClient, userId]);
+
+  useEffect(() => {
+    if (!isPending) setSignedInHint(Boolean(userId));
+  }, [isPending, userId]);
 
   const isLoginPath =
     pathname === LOGIN_PATH || Boolean(pathname?.startsWith(`${LOGIN_PATH}/`));

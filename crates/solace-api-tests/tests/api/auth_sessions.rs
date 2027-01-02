@@ -6,7 +6,7 @@ use solace_api_types::auth::{
     StatusFlag, SuccessFlag,
 };
 
-use solace_api_tests::client::ResponseResult;
+use solace_api_tests::client::{ApiResponse, ResponseResult};
 
 use crate::helpers::{
     Mode, TestApp, TestUser, auth_error, auth_key, count, expect_unauthorized, hex, ok,
@@ -897,24 +897,25 @@ async fn session_cookies_carry_the_documented_attributes() {
         .expect_status(200));
     let cookie = set_cookies_named(&response, &app.session_cookie());
     let cookie = cookie.first().expect("session cookie");
+    assert!(
+        response
+            .set_cookies()
+            .iter()
+            .all(|c| !c.contains("Domain=") || c.contains("Max-Age=0")),
+        "no cookie leaves the API host: {:?}",
+        response.set_cookies()
+    );
     for attribute in ["Max-Age=1209600", "Path=/", "HttpOnly", "SameSite=Lax"] {
         assert!(cookie.contains(attribute), "{attribute} missing: {cookie}");
     }
     match app.mode {
         Mode::Development => {
-            assert!(
-                cookie.contains("Domain=localhost") && !cookie.contains("Secure"),
-                "{cookie}"
-            );
+            assert!(!cookie.contains("Secure"), "{cookie}");
         }
         Mode::Production => {
-            assert!(
-                cookie.contains("Domain=solace.test") && cookie.contains("Secure"),
-                "{cookie}"
-            );
+            assert!(cookie.contains("Secure"), "{cookie}");
         }
     }
-    // Production's legacy host-scoped clears name session_data too; only a cache that is set would be wrong.
     assert!(
         set_cookies_named(&response, &app.auth_cookie("session_data"))
             .iter()
@@ -952,75 +953,68 @@ async fn me_and_user_report_the_session_user() {
 }
 
 #[tokio::test]
-async fn production_expires_legacy_host_scoped_cookies_except_for_expo() {
+async fn production_expires_former_root_domain_cookies_except_for_expo() {
     let app = TestApp::spawn().await;
     let user = app.user().await;
-    if app.mode == Mode::Development {
-        let mut browser = app.anonymous();
-        let response = ok(browser
-            .post(
-                "/api/auth/sign-in/email",
-                json!({"email": user.email, "password": user.password}),
-            )
-            .await
-            .expect_status(200));
-        let cleared: Vec<_> = response
+    let body = json!({"email": user.email, "password": user.password});
+    let token = app.session_cookie();
+    let root_clears = |response: &ApiResponse, name: &str| {
+        let clear = format!("{name}=; Max-Age=0; Domain=solace.test; Path=/; HttpOnly; Secure");
+        response
             .set_cookies()
             .into_iter()
-            .filter(|c| c.starts_with("better-auth.") && c.contains("Max-Age=0"))
-            .collect();
-        assert!(
-            cleared.is_empty(),
-            "no legacy clears outside production: {cleared:?}"
-        );
-        return;
-    }
-    let body = json!({"email": user.email, "password": user.password});
+            .filter(|cookie| *cookie == clear)
+            .count()
+    };
+    let expected = usize::from(app.mode == Mode::Production);
+
     let mut browser = app.anonymous();
-    // A chunked cookie the request still carries is expired along with the default names.
-    browser.set_cookie(&app.auth_cookie("session_data.0"), "chunk");
-    let response = ok(browser
+    let signed_in = ok(browser
         .post("/api/auth/sign-in/email", body.clone())
         .await
         .expect_status(200));
-    for suffix in [
-        "session_token",
-        "session_data",
-        "session_data.0",
-        "dont_remember",
-        "account_data",
-    ] {
-        let name = app.auth_cookie(suffix);
-        let expired: Vec<_> = set_cookies_named(&response, &name)
-            .into_iter()
-            .filter(|c| c.contains("Max-Age=0"))
-            .collect();
-        assert!(
-            expired.iter().any(|c| c.contains("Domain=api.solace.test"))
-                && expired.iter().any(|c| !c.contains("Domain=")),
-            "{name}: {expired:?}"
-        );
-    }
+    assert_eq!(root_clears(&signed_in, &token), expected);
+    assert_eq!(root_clears(&signed_in, "solace-passkey-step-up"), expected);
     assert!(
-        browser.cookie(&app.session_cookie()).is_some(),
-        "the new Domain=solace.test cookie survives"
+        signed_in
+            .set_cookies()
+            .iter()
+            .rfind(|c| c.starts_with(&token))
+            .is_some_and(|c| c.contains("Max-Age=1209600")),
+        "a jar that ignores domains ends with the new session: {:?}",
+        signed_in.set_cookies()
     );
 
+    sqlx::query("UPDATE session SET expires_at = now() + interval '13 days' WHERE user_id = $1")
+        .bind(&user.id)
+        .execute(&app.db)
+        .await
+        .expect("age session");
+    let renewed = browser.get("/api/settings").await.expect("renewal");
+    assert_eq!(root_clears(&renewed, &token), expected);
+    assert!(browser.cookie(&token).is_some(), "the renewed cookie stays");
+
+    let signed_out = ok(browser
+        .post("/api/auth/sign-out", json!({}))
+        .await
+        .expect_status(200));
+    assert_eq!(root_clears(&signed_out, &token), expected);
+    assert!(browser.cookie(&token).is_none());
+
     let mut expo = app.expo("solace");
-    let response = ok(expo
+    let signed_in = ok(expo
         .post("/api/auth/sign-in/email", body)
         .await
         .expect_status(200));
-    let expired: Vec<_> = response
-        .set_cookies()
-        .into_iter()
-        .filter(|c| c.contains("Max-Age=0") && c.starts_with("__Secure-better-auth."))
-        .collect();
     assert!(
-        expired.is_empty(),
-        "a name-keyed Expo jar would lose its new session: {expired:?}"
+        signed_in
+            .set_cookies()
+            .iter()
+            .all(|c| !c.contains("Domain=")),
+        "a name-keyed Expo jar needs no clears: {:?}",
+        signed_in.set_cookies()
     );
-    assert!(expo.cookie(&app.session_cookie()).is_some());
+    assert!(expo.cookie(&token).is_some());
 }
 
 #[tokio::test]

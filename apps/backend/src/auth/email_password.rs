@@ -84,7 +84,7 @@ pub async fn sign_up(
         Err(error) => return ApiError::from(error).into_response(),
     }
     let outcome = create_account(&state, &headers, body.as_ref()).await;
-    hooks::after_sign_in_or_out(&state, &headers, hooks::with_cookies(outcome, Vec::new()))
+    hooks::after_sign_in_or_out(&state, hooks::with_cookies(outcome, Vec::new()))
 }
 
 async fn create_account(
@@ -136,7 +136,7 @@ pub async fn sign_in(
     AuthBody(body): AuthBody,
 ) -> Response {
     let outcome = password_sign_in(&state, &headers, body.as_ref()).await;
-    hooks::after_sign_in_or_out(&state, &headers, hooks::with_cookies(outcome, Vec::new()))
+    hooks::after_sign_in_or_out(&state, hooks::with_cookies(outcome, Vec::new()))
 }
 
 async fn password_sign_in(

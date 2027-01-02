@@ -1604,15 +1604,6 @@
               }
             }
           },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
           "404": {
             "content": {
               "application/json": {
@@ -2456,6 +2447,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MailVaultBackup"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mail/admin": {
+      "get": {
+        "tags": [
+          "Mail"
+        ],
+        "summary": "The session cookie stays on the API host, so the browser comes here and takes a one-time token to the mail host.",
+        "operationId": "openStalwartAdmin",
+        "responses": {
+          "302": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }

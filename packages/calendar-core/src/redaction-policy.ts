@@ -28,6 +28,7 @@ export const LOG_OMIT_FIELD_KEYS: readonly string[] = Object.freeze([
   "registeredRiotIdHashes",
   "x-solace-gate",
   "x-solace-admin-gate",
+  "x-solace-admin-handoff",
   "stalwartAdminGateKey",
   "encryptedVaultB64",
   "encryptedKey",

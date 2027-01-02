@@ -126,6 +126,18 @@ describe("AuthSessionGuard", () => {
     expect(container.textContent).toContain("Calendar");
   });
 
+  it("keeps the landing page's signed-in hint in step with the session", async () => {
+    await renderGuard();
+    expect(document.cookie).toContain("solace-signed-in=1");
+    mockUseSession.mockReturnValue({
+      data: null,
+      isPending: false,
+      refetch: jest.fn(),
+    } as never);
+    await renderGuard();
+    expect(document.cookie).not.toContain("solace-signed-in");
+  });
+
   it("lets the login page own its session and passkey checks", async () => {
     mockPathname = "/login";
     await renderGuard();

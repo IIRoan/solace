@@ -14,8 +14,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { freePort, HAPROXY, httpRequest, KEY, listen, ProxyV2Upstream, ROOT, startGate, stopGate } from "./gate-helpers.mts";
 
 const CONFIG = join(ROOT, "backend-gate.cfg");
-const OWNER = "__Secure-better-auth.session_token=owner";
-const SLOW_OWNER = "__Secure-better-auth.session_token=slow-owner";
+const ADMIN = "__Host-solace-mail-admin";
+const OWNER = `${ADMIN}=owner`;
+const SLOW_OWNER = `${ADMIN}=slow-owner`;
+const ISSUED = `${ADMIN}=issued; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax`;
 
 const useDns = (port: number) => (config: string) => config.replace("parse-resolv-conf", `nameserver test_dns 127.0.0.1:${port}`);
 
@@ -42,25 +44,22 @@ describe("SolaceAdminGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BIN
   const upstream = new ProxyV2Upstream();
   const authorizerRequests: { path?: string; headers: http.IncomingHttpHeaders }[] = [];
   const slowRequests = new EventEmitter();
+  const handoffs = new Set<string>();
   const authorize: http.RequestListener = async (request, response) => {
-    const { cookie = "", "x-solace-admin-gate": gateKey } = request.headers;
+    const { cookie = "", "x-solace-admin-gate": gateKey, "x-solace-admin-handoff": handoff } = request.headers;
     authorizerRequests.push({ path: request.url, headers: request.headers });
-    if (/session_token=(timeout|slow-owner)/.test(cookie)) {
+    if (/mail-admin=(timeout|slow-owner)/.test(cookie)) {
       slowRequests.emit("started");
       await sleep(3000);
     }
-    let code = /session_token=(slow-)?owner/.test(cookie) ? 204 : 404;
-    const refusals = { expired: 401, stepup: 403, unavailable: 503, redirect: 302, ok200: 200 };
+    let code = /mail-admin=(slow-)?owner/.test(cookie) ? 204 : 404;
+    const refusals = { expired: 401, forbidden: 403, unavailable: 503, redirect: 302, ok200: 200 };
     for (const [value, status] of Object.entries(refusals)) {
-      if (cookie.includes(`session_token=${value}`)) code = status;
+      if (cookie.includes(`mail-admin=${value}`)) code = status;
     }
+    if (handoff) code = handoffs.delete(String(handoff)) ? 204 : 401;
     if (gateKey !== KEY) code = 404;
-    if (code === 204) {
-      response.setHeader("Set-Cookie", [
-        "__Secure-better-auth.session_token=renewed; HttpOnly; Secure",
-        "__Secure-better-auth.session_data=renewed-data; HttpOnly; Secure",
-      ]);
-    }
+    if (handoff && code === 204) response.setHeader("Set-Cookie", ISSUED);
     response.writeHead(code).end();
   };
   const authorizer = http.createServer(authorize);
@@ -110,18 +109,57 @@ describe("SolaceAdminGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BIN
     return httpRequest({ port, path, headers: Object.fromEntries(present) });
   }
 
-  it("signed-out entry redirects to Solace without contacting Stalwart", async () => {
+  it("an entry without a live admin cookie goes to Solace without contacting Stalwart", async () => {
     const seen = upstream.requests.length;
-    const { status, headers } = await request("/admin/");
-    assert.equal(status, 302);
-    assert.equal(headers.location, "https://app.solace.test/login?next=%2Fadmin");
-    assert.equal(headers["cache-control"], "no-store");
+    for (const cookie of ["", `${ADMIN}=expired`]) {
+      const { status, headers } = await request("/admin/", cookie);
+      assert.equal(status, 302);
+      assert.equal(headers.location, "https://app.solace.test/admin");
+      assert.equal(headers["cache-control"], "no-store");
+    }
     assert.equal(upstream.requests.length, seen);
   });
 
+  it("a hand-off is traded once for the admin cookie and never reaches Stalwart", async () => {
+    const seen = upstream.requests.length;
+    handoffs.add("one-time_token");
+    const { status, headers } = await request("/admin/?handoff=one-time_token", `${ADMIN}=other`);
+    assert.equal(status, 302);
+    assert.equal(headers.location, "/admin/");
+    assert.deepEqual(headers["set-cookie"], [ISSUED]);
+    assert.equal(headers["cache-control"], "no-store");
+    const authorized = authorizerRequests.at(-1);
+    assert.equal(authorized?.headers["x-solace-admin-handoff"], "one-time_token");
+    assert.equal(authorized?.headers.cookie, undefined);
+
+    const replayed = await request("/admin/?handoff=one-time_token");
+    assert.equal(replayed.status, 404);
+    assert.equal(replayed.headers["set-cookie"], undefined);
+    assert.equal(upstream.requests.length, seen);
+  });
+
+  it("a hand-off counts only well formed, in the address and at the entry", async () => {
+    const seen = authorizerRequests.length;
+    handoffs.add("unused");
+    for (const value of ["", "a%0d%0ab", "a.b", "a".repeat(129)]) {
+      assert.equal((await request(`/admin/?handoff=${value}`, OWNER)).status, 404, value);
+    }
+    assert.equal(authorizerRequests.length, seen);
+    assert.equal((await request("/login?handoff=unused")).status, 404);
+    assert.equal((await request("/login", "", { "X-Solace-Admin-Handoff": "unused" })).status, 404);
+    assert.equal(authorizerRequests.length, seen);
+    assert.ok(handoffs.has("unused"));
+  });
+
+  it("the Solace session cookie opens nothing here and is not sent on", async () => {
+    const seen = authorizerRequests.length;
+    assert.equal((await request("/login", "__Secure-better-auth.session_token=owner")).status, 404);
+    assert.equal(authorizerRequests.length, seen);
+  });
+
   it("only exact authorization success grants UI access", async () => {
-    for (const value of ["other", "expired", "unavailable", "redirect", "ok200", "timeout"]) {
-      assert.equal((await request("/login", `__Secure-better-auth.session_token=${value}`)).status, 404, value);
+    for (const value of ["other", "expired", "forbidden", "unavailable", "redirect", "ok200", "timeout"]) {
+      assert.equal((await request("/login", `${ADMIN}=${value}`)).status, 404, value);
     }
     assert.equal((await request("/login", OWNER)).status, 200);
   });
@@ -161,8 +199,8 @@ describe("SolaceAdminGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BIN
     }
   });
 
-  it("duplicate session cookie is refused", async () => {
-    assert.equal((await request("/login", `${OWNER}; __Secure-better-auth.session_token=other`)).status, 404);
+  it("duplicate admin cookie is refused", async () => {
+    assert.equal((await request("/login", `${OWNER}; ${ADMIN}=other`)).status, 404);
   });
 
   it("admin UI requires a valid client address but no operator network", async () => {
@@ -197,38 +235,26 @@ describe("SolaceAdminGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BIN
     }
   });
 
-  it("step-up returns to Solace passkey login", async () => {
-    const { status, headers } = await request("/admin/", "__Secure-better-auth.session_token=stepup");
-    assert.equal(status, 302);
-    assert.equal(headers.location, "https://app.solace.test/login?next=%2Fadmin&stepUp=1");
-  });
-
   it("application cookies and Stalwart credentials stay separate", async () => {
     const cookie =
-      `${OWNER}; solace-passkey-step-up=verified; ` +
+      `${OWNER}; solace-passkey-step-up=verified; __Secure-better-auth.session_token=private; ` +
       "__Secure-better-auth.session_data=private; solace_enc_pw=encrypted; stalwart-login=preserved";
     const { status, headers } = await request("/login", cookie, { Authorization: "Bearer stalwart-token" });
     assert.equal(status, 200);
     const authorized = authorizerRequests.at(-1);
     assert.equal(authorized?.path, "/api/internal/stalwart/admin-access");
-    assert.equal(authorized?.headers.cookie, `${OWNER}; solace-passkey-step-up=verified`);
+    assert.equal(authorized?.headers.cookie, OWNER);
     assert.equal(authorized?.headers.authorization, undefined);
     assert.equal(authorized?.headers["x-solace-admin-gate"], KEY);
     const forwarded = upstream.requests.at(-1)?.headers;
     assert.equal(forwarded?.cookie, "stalwart-login=preserved");
     assert.equal(forwarded?.authorization, "Bearer stalwart-token");
-    assert.equal(headers["set-cookie"]?.length, 2);
-  });
-
-  it("no-remember preference reaches the authorizer", async () => {
-    const cookie = `${OWNER}; __Secure-better-auth.dont_remember=signed-preference`;
-    assert.equal((await request("/admin/", cookie)).status, 200);
-    assert.equal(authorizerRequests.at(-1)?.headers.cookie, cookie);
+    assert.equal(headers["set-cookie"], undefined);
   });
 
   it("public JMAP survives admin auth failure and strips app cookies", async () => {
     const seen = authorizerRequests.length;
-    assert.equal((await request("/jmap/session", "__Secure-better-auth.session_token=unavailable")).status, 200);
+    assert.equal((await request("/jmap/session", `${ADMIN}=unavailable`)).status, 200);
     assert.equal(authorizerRequests.length, seen);
     assert.equal(upstream.requests.at(-1)?.headers.cookie, undefined);
   });
@@ -237,6 +263,7 @@ describe("SolaceAdminGateTests", { skip: HAPROXY ? false : "set HAPROXY_TEST_BIN
     upstream.responseHeaders = [
       ["Set-Cookie", "__Secure-better-auth.session_token =forged; Domain=solace.onl"],
       ["Set-Cookie", "solace-passkey-step-up=forged; Domain=solace.onl"],
+      ["Set-Cookie", `${ADMIN}=forged; Path=/; Secure`],
       ["Set-Cookie", "solace_enc_pw=forged; Domain=solace.onl"],
       ["Set-Cookie", "stalwart-login=preserved; Secure"],
     ];

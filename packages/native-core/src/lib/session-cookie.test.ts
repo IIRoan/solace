@@ -130,6 +130,18 @@ describe("session cookie helpers", () => {
     expect(Date.parse(stored["solace-passkey-step-up"]?.expires ?? "")).toBe(Date.parse(passkeyExpires));
   });
 
+  it("renews from a host-only cookie, also when its former root-domain copy is cleared just before it", async () => {
+    const name = "__Secure-better-auth.session_token";
+    const raw = JSON.stringify({ [name]: { value: "current-token", expires: null } });
+    jest.mocked(readChunkedSecureValue).mockResolvedValue(raw);
+    jest.mocked(getChunkedSecureValueSync).mockReturnValue(raw);
+    const headers = new Headers();
+    headers.append("set-cookie", `${name}=; Max-Age=0; Domain=solace.onl; Path=/; HttpOnly; Secure`);
+    headers.append("set-cookie", `${name}=current-token; Max-Age=1209600; Path=/; HttpOnly; Secure; SameSite=Lax`);
+    await persistRenewedSessionCookie(headers, new Headers({ cookie: `${name}=current-token` }));
+    expect(parseSessionCookie(jest.mocked(setChunkedSecureValueSync).mock.calls[0]?.[1])).toBe(`${name}=current-token`);
+  });
+
   it("ignores renewal from a previous account and after sign-out", async () => {
     const raw = JSON.stringify({ "better-auth.session_token": { value: "new-token", expires: null } });
     jest.mocked(readChunkedSecureValue).mockResolvedValue(raw);

@@ -10,7 +10,7 @@ import { useSession } from "@/lib/auth-client";
 import { completeAuthNavigation } from "@/lib/auth-navigation";
 import { HOME_PATH } from "@/lib/app-routes";
 
-/** Fallback for sessions the proxy cannot see from the cookie; covers the page only once a session is known. */
+/** Fallback for sessions without the hint cookie the proxy reads; covers the page only once a session is known. */
 export function LandingSessionRedirect() {
   const { data: session, isPending } = useSession();
   const router = useSmoothRouter();

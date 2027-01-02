@@ -12,18 +12,15 @@ function request(path: string, cookie?: string) {
 }
 
 describe("landing proxy", () => {
-  it.each([
-    "__Secure-better-auth.session_token=fixture.signature",
-    "better-auth.session_token=fixture.signature",
-  ])("sends a visitor with %s to the app", (cookie) => {
-    const response = proxy(request("/", cookie));
+  it("sends a visitor with the signed-in hint to the app", () => {
+    const response = proxy(request("/", "solace-signed-in=1"));
 
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe("https://solace.test/home");
   });
 
   it("lets anonymous visitors and other cookies reach the landing page", () => {
-    for (const cookie of [undefined, "theme=dark", "solace-test.session_token=x"]) {
+    for (const cookie of [undefined, "theme=dark", "__Secure-better-auth.session_token=x"]) {
       const response = proxy(request("/", cookie));
       expect(response.headers.get("location")).toBeNull();
       expect(response.headers.get("x-middleware-next")).toBe("1");
@@ -32,7 +29,7 @@ describe("landing proxy", () => {
 
   it("never redirects a path other than the landing page", () => {
     const response = proxy(
-      request("/privacy", "__Secure-better-auth.session_token=fixture"),
+      request("/privacy", "solace-signed-in=1"),
     );
 
     expect(response.headers.get("location")).toBeNull();
