@@ -130,6 +130,7 @@ describe("auth-local-state", () => {
     // The device-key database keeps keys no password envelope is known to hold.
     expect(deleteDatabase.mock.calls.map(([name]) => name)).toEqual([
       "solace-mail",
+      "solace-mail-outgoing",
       "solace-lists",
     ]);
     expect(mockDeleteRecoverableE2eeDevices).toHaveBeenCalledTimes(1);

@@ -37,7 +37,7 @@ export type DraftSaveStatus = "idle" | "saving" | "saved" | "error";
 export type MailComposeBridge = {
   getDraft: () => ComposeDraft;
   getComposeSessionId: () => string;
-  resetDraft: () => void;
+  resetDraft: (handedOff?: boolean) => void;
   clearCompose: () => void;
   openNewCompose: () => void;
   seedReply: (
@@ -49,7 +49,7 @@ export type MailComposeBridge = {
   seedForward: (message: JmapEmailMessage, decrypted: MailQuoteSource | null, loadFiles: () => Promise<File[]>) => void;
   seedNewMessage: (recipient: { email: string; name?: string | null }) => void;
   /** Reopens compose from the snapshot taken before an undone send; `draftId` is its sealed copy in Drafts. */
-  restoreDraft: (draft: ComposeDraft, draftId: string | null) => void;
+  restoreDraft: (draft: ComposeDraft, draftId: string | null, recovery?: { id: string; sendAt: string | null }) => void;
   seedDraft: (
     message: JmapEmailMessage,
     overrides?: {

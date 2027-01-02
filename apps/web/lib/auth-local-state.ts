@@ -23,6 +23,7 @@ import { clearMailLinkHandoff } from "@/lib/mail/mail-link-handoff";
 import { clearMailTrustAnchors } from "@/lib/mail/mail-trust-anchor-storage";
 import { cancelMailTrustReview } from "@/lib/mail/mail-trust-lifecycle";
 import { clearQuickReplyDrafts } from "@/lib/mail/quick-reply-drafts";
+import { OUTGOING_DATABASE } from "@/lib/mail/web-outgoing-store";
 import { MAIL_VAULT_DATABASE_NAME } from "@/lib/mail/vault-storage";
 import { suspendPrivateSearch } from "@/lib/search/private-index-lifecycle";
 import { clearLocalSearchIndexDatabase } from "@/lib/search/local-index-store";
@@ -76,10 +77,11 @@ export function clearSolaceClientAuthArtifacts(deviceIds?: string[]): Promise<vo
   clearLocalMailSettings();
   clearMailLinkHandoff();
   clearQuickReplyDrafts();
-  // The device key, the mail vault key, the sealed Lists ideas and the search index would otherwise stay on disk after sign-out.
+  // The device key, the mail vault key, the outgoing copies, the sealed Lists ideas and the search index would otherwise stay on disk after sign-out.
   localWipe = settleWithinLimit([
     deleteRecoverableE2eeDevices(deviceIds),
     deleteDatabase(MAIL_VAULT_DATABASE_NAME),
+    deleteDatabase(OUTGOING_DATABASE),
     deleteDatabase(SEALED_LISTS_DATABASE_NAME),
     clearLocalSearchIndexDatabase(),
     clearMailTrustAnchors(),
