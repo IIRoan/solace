@@ -107,6 +107,7 @@ describe("send hold caps", () => {
     const sealed = { blobId: "b", size: 1 };
     expect(() => assertMailSendHold({ hold: { until: "2026-11-17T10:00:00Z" }, sentCopyCiphertext: sealed }, now)).toThrow("Invalid send time.");
     expect(() => assertMailSendHold({ hold: { until: "2026-11-17T10:00:00Z" }, sentCopyCiphertext: null }, now)).not.toThrow();
+    expect(() => assertMailSendHold({ hold: { until: "2026-11-15T09:00:00Z" }, sentCopyCiphertext: null }, now)).toThrow("scheduled time has passed");
     expect(() => assertMailSendHold({ hold: { forSeconds: 30 }, sentCopyCiphertext: sealed }, now)).not.toThrow();
   });
 

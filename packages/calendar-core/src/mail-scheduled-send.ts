@@ -144,5 +144,6 @@ export function assertMailSendHold(
   if (!hold || "forSeconds" in hold) return;
   const at = Date.parse(hold.until);
   const limit = message.sentCopyCiphertext !== null ? MAX_EXTERNAL_HOLD_MS : MAX_SEALED_HOLD_MS;
+  if (at <= now) throw new Error("The scheduled time has passed. Pick a new send time.");
   if (Number.isNaN(at) || at > now + limit) throw new Error("Invalid send time.");
 }

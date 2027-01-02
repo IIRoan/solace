@@ -3237,6 +3237,17 @@ describe("MailApp", () => {
     });
   });
 
+  it("resumes a dropped upload on the browser online event and submits once", async () => {
+    const button = await composeWithAttachment("peer@example.com");
+    mockJmapClient.uploadPreparedAttachment.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await act(async () => button.click());
+    await waitForExpectation(() => expect(mockJmapClient.uploadPreparedAttachment).toHaveBeenCalledTimes(1));
+    expect(mockJmapClient.sendMessage).not.toHaveBeenCalled();
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitForExpectation(() => expect(mockJmapClient.sendMessage).toHaveBeenCalledTimes(1));
+    expect(mockJmapClient.uploadPreparedAttachment).toHaveBeenCalledTimes(2);
+  });
+
   it("uploads nothing again for a message that may be out", async () => {
     const button = await composeWithAttachment("peer@example.com");
     mockJmapClient.sendMessage.mockImplementationOnce(async (_session, input) => {

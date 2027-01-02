@@ -65,7 +65,15 @@ const mockSendMessage = jest.fn(
   }),
 );
 
-jest.mock("react-native", () => ({ Alert: { alert: jest.fn() } }));
+const mockRemove = jest.fn();
+jest.mock("expo-network", () => ({
+  addNetworkStateListener: (listener: (event: { isConnected: boolean }) => void) => {
+    listener({ isConnected: false });
+    queueMicrotask(() => listener({ isConnected: true }));
+    return { remove: mockRemove };
+  },
+}));
+jest.mock("react-native", () => ({ AppState: { addEventListener: () => ({ remove: jest.fn() }) }, Alert: { alert: jest.fn() } }));
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({}));
 jest.mock("@workspace/native-core/providers/E2eeProvider", () => ({}));
 const mockToast = jest.fn();
@@ -754,16 +762,40 @@ describe("native reply send headers", () => {
     );
   });
 
-  it("asks once more in the same scope when the connection dropped before the answer", async () => {
-    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION));
-    await send(undefined, { sends: 2 });
-    expect(mockSendMessage.mock.calls.map(([, input]) => input.sendScope)).toEqual(["compose:test-session", "compose:test-session"]);
-    expect(mockToast.mock.calls).toEqual([["Encrypted message sent"]]);
+  it("keeps edits made while a recipient key lookup reconnects", async () => {
+    let finish: (() => void) | undefined;
+    const outgoing = await resolveOutgoingMessageBody({} as Parameters<typeof resolveOutgoingMessageBody>[0]); // The mock ignores its input.
+    jest.mocked(resolveOutgoingMessageBody)
+      .mockRejectedValueOnce(new TypeError("Network request failed"))
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(outgoing); }));
+    await send(undefined, { expectSend: false });
+    const runtime = await buildMailRuntime();
+    await act(async () => root.render(
+      <QueryClientProvider client={queryClient}>
+        <Composer runtime={runtime} mode={undefined} body="Edited during reconnect" />
+      </QueryClientProvider>,
+    ));
+    expect(finish).toBeDefined();
+    await act(async () => finish?.());
+    expect(mockOnHandOff).not.toHaveBeenCalled();
+    expect(mockSendMessage).not.toHaveBeenCalled();
+    expect(mockSetError).toHaveBeenLastCalledWith(expect.stringContaining("message changed"));
+  });
+
+  it("resumes a failed upload on reconnect without repeating the hand-off or the other upload", async () => {
+    jest.mocked(resolveOutgoingMessageBody).mockResolvedValue(plaintextBody);
+    mockUploadBlob.mockRejectedValueOnce(new TypeError("Network request failed"));
+    await send(undefined, { recipient: "peer@example.com", attachments: [attachment, { ...attachment, id: "two", name: "two.txt" }] });
+    expect(mockUploadBlob).toHaveBeenCalledTimes(3);
+    expect(mockOnHandOff).toHaveBeenCalledTimes(1);
+    expect(mockRemove).toHaveBeenCalledTimes(1);
+    expect(mockToast.mock.calls[0]?.[0]).toBe("Waiting for connection…");
+    expect(mockSendMessage).toHaveBeenCalledTimes(1);
   });
 
   it("never calls a message that may be out unsent, and keeps its scope for confirming", async () => {
-    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION)).mockRejectedValueOnce(new Error("Network request failed"));
-    await send(undefined, { sends: 2 });
+    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION));
+    await send(undefined);
     const [message, , options] = mockToast.mock.calls[0] as FailureToast;
     expect(message).toBe("Couldn't confirm your message was sent.");
     options.action.onPress();
@@ -870,10 +902,10 @@ describe("native reply send headers", () => {
     expect(mockToast).toHaveBeenCalledWith("Message sent");
   });
 
-  it("names who was refused when nobody got the message, also when only the second ask was answered", async () => {
+  it("names who was refused when nobody got the message", async () => {
     const refused = new MailRecipientsRefusedError(["gone@solace.test"], false);
-    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION)).mockRejectedValueOnce(refused);
-    await send(undefined, { sends: 2 });
+    mockSendMessage.mockRejectedValueOnce(refused);
+    await send(undefined);
     const [message, , options] = mockToast.mock.calls[0] as FailureToast;
     expect(message).toBe("Not sent: the mail server refused gone@solace.test. Check the address and send again.");
     options.action.onPress();
@@ -1112,10 +1144,10 @@ describe("native reply send headers", () => {
 
   it("gives an inserted image the same id when a failed send is tried again", async () => {
     jest.mocked(resolveOutgoingMessageBody).mockResolvedValue(plaintextBody);
-    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION)).mockRejectedValueOnce(new Error("Network request failed"));
+    mockSendMessage.mockRejectedValueOnce(new Error(UNKNOWN_SUBMISSION));
     const photo = { recipient: "peer@example.com", htmlBody: `<p><img src="${IMAGE}" alt="chart.png"></p>`, body: "" };
+    await send(undefined, photo);
     await send(undefined, { ...photo, sends: 2 });
-    await send(undefined, { ...photo, sends: 3 });
     const [first, again] = jest.mocked(resolveOutgoingMessageBody).mock.calls.map(([input]) => input.html);
     expect(first).toContain("cid:");
     expect(again).toBe(first);

@@ -8,6 +8,7 @@ import {
   toJmapTextQuery,
   isCustomMailbox,
   isJmapServerUnavailable,
+  getReachability,
   reportReachability,
   confirmMailFiltersSet,
   assertSuccessfulJmapResponses,
@@ -529,6 +530,7 @@ export abstract class JmapMailClient {
       ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
       [["x:AccountSettings/get", { accountId, ids: ["singleton"] }, "c1"]],
     );
+    assertSuccessfulJmapResponses(envelope, "Read account settings");
     const result = this.getMethodResult<{
       list?: Array<Record<string, unknown>>;
     }>(envelope, "x:AccountSettings/get");
@@ -1216,11 +1218,20 @@ export abstract class JmapMailClient {
       const guardedInput = { ...input, isCurrent: () => !attempt.cancelled && (input.isCurrent?.() ?? true) };
       await this.syncMailServerPolicy(session);
       assertMailSendCurrent(guardedInput);
+      // Policy discovery tolerates a failed read. Check the store before risking an unanswered submission while offline.
+      if (input.recovery && !attempt.mayHaveSubmitted && getReachability().unreachable.includes("mail")) {
+        await input.recovery.run(async () => {
+          assertMailSendCurrent(guardedInput);
+          await this.getAccountSettings(session);
+        });
+      }
 
       return sendJmapMessage(guardedInput, {
         ...this.sendContext(session, attempt, guardedInput.isCurrent),
-        uploadMessage: (wire) =>
-          this.uploadMessageWire(session, wire, guardedInput.isCurrent),
+        uploadMessage: (wire) => {
+          const upload = () => this.uploadMessageWire(session, wire, guardedInput.isCurrent);
+          return input.recovery ? input.recovery.run(upload) : upload();
+        },
       });
     });
   }

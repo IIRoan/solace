@@ -19,6 +19,7 @@ import {
   mailErrorMessage,
   onServiceRecovered,
   UntrustedMailDomainError,
+  createMailSendRecovery,
   createMailSendSessionId,
   createMailSendScopeLifetime,
   discardMailSendAttempt,
@@ -54,6 +55,7 @@ import {
   isCurrentUserMailAddress,
   shouldEncryptOutgoingMail,
   isMailSendHeld,
+  remainingMailSendHold,
   resolveMailSendHold,
   resolveTimezone,
   isMailAccountEncryptedAtRest,
@@ -1672,6 +1674,16 @@ export function useMailApp() {
     session?.user,
   ]);
 
+  const recoverSend = (mailbox: ActiveMailboxState, scope: string) =>
+    createMailSendRecovery(
+      () => activeMailboxRef.current?.session === mailbox.session && isMailSendScopeOpen(scope),
+      (notice) => toast(notice),
+      (wake) => {
+        window.addEventListener("online", wake);
+        return () => window.removeEventListener("online", wake);
+      },
+    );
+
   const refreshActiveMailboxPolicy = async (
     mailbox: ActiveMailboxState,
     options?: { force?: boolean },
@@ -1741,7 +1753,8 @@ export function useMailApp() {
     sentMessage: string;
     draft: ComposeDraft;
   }) => {
-    const { mailbox, draftsMailboxId, hold, sentMessage } = input;
+    const { mailbox, draftsMailboxId, sentMessage } = input;
+    const hold = remainingMailSendHold(input.hold, input.sendResult, Date.now());
     if (!isMailSendHeld(hold, Date.now())) {
       toast(sentMessage);
       return;
@@ -1851,9 +1864,8 @@ export function useMailApp() {
       }
       // The send replaces the stored draft itself, so a pending autosave would only seal a throwaway copy.
       await settleComposeDraftSave();
-      const mailbox = await refreshActiveMailboxPolicy(activeMailbox, {
-        force: true,
-      });
+      const recovery = recoverSend(activeMailbox, `compose:${composeSessionId}`);
+      const mailbox = await recovery.run(() => refreshActiveMailboxPolicy(activeMailbox, { force: true }));
       const recipients = parsedAddressesToEmails(recipientValidation.to);
       const ccRecipients = recipientValidation.cc.length
         ? parsedAddressesToEmails(recipientValidation.cc)
@@ -1943,13 +1955,13 @@ export function useMailApp() {
             ? fileMimeAttachments
             : mimeAttachments,
       };
-      const outgoing = unanswered ? await describeSubmittedMessage(content, willEncrypt) : await resolveOutgoingMessageBody({
+      const outgoing = unanswered ? await describeSubmittedMessage(content, willEncrypt) : await recovery.run(() => resolveOutgoingMessageBody({
         ...content,
         recipients: allRecipients,
         internalDomain,
         sentCopyContent: selfCopy.html === htmlForSend ? undefined : selfCopy,
         sign: composeSettings.signOutgoingMail,
-      });
+      }));
       const {
         textBody,
         encrypted,
@@ -1964,7 +1976,7 @@ export function useMailApp() {
       const htmlBody = encrypted || signedMimeMessage || plainTextMode ? undefined : htmlForSend;
 
       if (!willEncrypt) {
-        await mailbox.client.ensureEncryptOnAppendDisabled(mailbox.session);
+        await recovery.run(() => mailbox.client.ensureEncryptOnAppendDisabled(mailbox.session));
       }
 
       let uploadedAttachments: JmapAttachmentInput[] | undefined;
@@ -1982,7 +1994,7 @@ export function useMailApp() {
                       attachment.blobId ??
                       (
                         await uploadPlaintextMailAttachments(outgoing, () =>
-                          mailbox.client.uploadPreparedAttachment(
+                          recovery.run(() => mailbox.client.uploadPreparedAttachment(
                             mailbox.session,
                             {
                               filename: attachment.name,
@@ -1991,7 +2003,7 @@ export function useMailApp() {
                               content: content.slice(),
                             },
                             isCurrent,
-                          ),
+                          )),
                         )
                       ).blobId,
                   }),
@@ -2004,11 +2016,11 @@ export function useMailApp() {
                     preparedAttachments.map(
                       (attachment) => () =>
                         uploadPlaintextMailAttachments(outgoing, () =>
-                          mailbox.client.uploadPreparedAttachment(
+                          recovery.run(() => mailbox.client.uploadPreparedAttachment(
                             mailbox.session,
                             attachment,
                             isCurrent,
-                          ),
+                          )),
                         ),
                     ),
                     mailbox.mailServerPolicy.maxConcurrentUploads,
@@ -2039,6 +2051,7 @@ export function useMailApp() {
         bridge?.getDraftIdRef() ?? composeDraftId ?? undefined;
 
       const sendResult = await mailbox.client.sendMessage(mailbox.session, {
+        recovery,
         sendScope: `compose:${composeSessionId}`,
         contentFingerprint,
         isCurrent: isVaultCurrent,
@@ -2459,9 +2472,8 @@ export function useMailApp() {
     quickReplySendInFlightRef.current = true;
     setIsBusy(true);
     const sendReply = async () => {
-      const mailbox = await refreshActiveMailboxPolicy(activeMailbox, {
-        force: true,
-      });
+      const recovery = recoverSend(activeMailbox, sendScope);
+      const mailbox = await recovery.run(() => refreshActiveMailboxPolicy(activeMailbox, { force: true }));
       const fromEmail = identity?.email ?? mailbox.email;
       const internalDomain = sendingMailDomain(config);
       const quotedBody = date
@@ -2489,12 +2501,12 @@ export function useMailApp() {
         now: Date.now(),
         unanswered,
       });
-      const outgoing = unanswered ? await describeSubmittedMessage(content, willEncrypt) : await resolveOutgoingMessageBody({
+      const outgoing = unanswered ? await describeSubmittedMessage(content, willEncrypt) : await recovery.run(() => resolveOutgoingMessageBody({
         ...content,
         recipients,
         internalDomain,
         sign: composeSettings.signOutgoingMail,
-      });
+      }));
       const {
         textBody,
         encrypted,
@@ -2508,7 +2520,7 @@ export function useMailApp() {
       const isCurrent = () => isMailSendScopeOpen(sendScope) && isVaultCurrent();
 
       if (!willEncrypt) {
-        await mailbox.client.ensureEncryptOnAppendDisabled(mailbox.session);
+        await recovery.run(() => mailbox.client.ensureEncryptOnAppendDisabled(mailbox.session));
       }
 
       let attachments: JmapAttachmentInput[] | undefined;
@@ -2518,11 +2530,11 @@ export function useMailApp() {
             preparedAttachments.map(
               (attachment) => () =>
                 uploadPlaintextMailAttachments(outgoing, () =>
-                  mailbox.client.uploadPreparedAttachment(
+                  recovery.run(() => mailbox.client.uploadPreparedAttachment(
                     mailbox.session,
                     attachment,
                     isCurrent,
-                  ),
+                  )),
                 ),
             ),
             mailbox.mailServerPolicy.maxConcurrentUploads,
@@ -2539,6 +2551,7 @@ export function useMailApp() {
 
       const replyContext = buildReplyContext(selectedMessage);
       const sendResult = await mailbox.client.sendMessage(mailbox.session, {
+        recovery,
         sendScope,
         contentFingerprint,
         isCurrent: isVaultCurrent,

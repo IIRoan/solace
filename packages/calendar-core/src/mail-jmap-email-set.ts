@@ -1,3 +1,4 @@
+import type { MailSendRecovery } from "./mail-send-recovery";
 import * as z from "./zod";
 import { bytesToHex } from "./byte-encoding";
 import { buildPgpMimeMessage, buildSignedMailMessage, createMailMessageId } from "./mail-pgp-mime";
@@ -196,6 +197,7 @@ export type OutgoingJmapMessage = OutgoingEmailHeaders & {
   contentFingerprint?: string;
   messageId?: string;
   submissionToken?: string;
+  recovery?: MailSendRecovery;
   isCurrent?: () => boolean;
   isUiCurrent?: () => boolean;
   getCurrentDraftId?: () => string | null;
@@ -238,7 +240,15 @@ export type SentJmapMessage = {
   refusedRecipients?: string[];
   /** When it goes out, if it was found again while still waiting for its scheduled time. */
   scheduledFor?: string;
+  /** A receipt found after reconnect must not restart the original Undo window. */
+  undoUntil?: number;
 };
+
+export function remainingMailSendHold(hold: MailSendHold | undefined, receipt: SentJmapMessage, now: number): MailSendHold | undefined {
+  if (!hold || "until" in hold || receipt.undoUntil === undefined) return hold;
+  const forSeconds = Math.min(hold.forSeconds, (receipt.undoUntil - now) / 1000);
+  return forSeconds > 0 ? { forSeconds } : undefined;
+}
 
 const MAIL_CAPABILITIES = [
   "urn:ietf:params:jmap:core",
@@ -533,7 +543,7 @@ export const mailSendRecordSchema = z.strictObject({
   submissionToken: z.string().regex(/^[a-f0-9]{32}$/),
   requestedAt: z.number().int().positive(),
   hasSentCopy: z.boolean(),
-  acknowledged: z.strictObject({ emailId: z.string(), threadId: z.string().nullable(), submissionId: z.string(), refusedRecipients: z.array(z.string()).optional(), scheduledFor: z.string().optional() }).nullable(),
+  acknowledged: z.strictObject({ emailId: z.string(), threadId: z.string().nullable(), submissionId: z.string(), refusedRecipients: z.array(z.string()).optional(), scheduledFor: z.string().optional(), undoUntil: z.number().optional() }).nullable(),
 });
 export type MailSendRecord = z.infer<typeof mailSendRecordSchema>;
 
@@ -986,7 +996,9 @@ async function reconcileSubmission(message: Pick<OutgoingJmapMessage, "isCurrent
         // The server already destroyed the submitted email of a message that has a sealed copy.
         const { hasSentCopy } = context.attempt;
         const stored = emails.find((email) => (email.id === receipt.emailId) !== hasSentCopy);
-        return { emailId: stored?.id ?? (hasSentCopy ? "" : receipt.emailId), threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id, ...acceptedRefusals(refusals), ...scheduledRelease(receipt) };
+        const seconds = Number(receipt.envelope?.mailFrom.parameters?.HOLDFOR);
+        const undoUntil = receipt.undoStatus === "pending" && context.attempt.requestedAt ? context.attempt.requestedAt + seconds * 1000 : 0;
+        return { ...(Number.isInteger(seconds) && seconds > 0 ? { undoUntil } : {}), emailId: stored?.id ?? (hasSentCopy ? "" : receipt.emailId), threadId: stored?.threadId ?? receipt.threadId ?? null, submissionId: receipt.id, ...acceptedRefusals(refusals), ...scheduledRelease(receipt) };
       }
     }
     if (!page.ids.length || position + page.ids.length >= page.total) break;
@@ -1076,9 +1088,10 @@ async function finishAcceptedSend(message: AcceptedSend, context: SendContext): 
 }
 
 /** Looks an unanswered submission up; null while nobody can say whether the server took it, and refused when it reached nobody. */
-async function findSubmission(message: Pick<OutgoingJmapMessage, "isCurrent">, context: SendContext): Promise<SentJmapMessage | null> {
+async function findSubmission(message: Pick<OutgoingJmapMessage, "isCurrent" | "recovery">, context: SendContext): Promise<SentJmapMessage | null> {
   const { attempt } = context;
-  const receipt = attempt.acknowledged ?? await reconcileSubmission(message, context).catch((error: unknown) => {
+  const lookup = () => reconcileSubmission(message, context);
+  const receipt = attempt.acknowledged ?? await (message.recovery ? message.recovery.run(lookup, true) : lookup()).catch((error: unknown) => {
     if (error instanceof MailRecipientsRefusedError) throw error;
     return null;
   });
@@ -1111,23 +1124,30 @@ export async function confirmJmapSend(
   return receipt;
 }
 
-async function performSend(
+async function confirmAttempt(
   message: OutgoingJmapMessage,
   context: SendContext,
   fingerprint: string,
 ): Promise<SentJmapMessage> {
   const attempt = context.attempt;
   assertAttemptAccount(context);
-  if (attempt.mayHaveSubmitted) {
-    const receipt = await findSubmission(message, context);
-    if (!receipt) throw new Error(UNKNOWN_SUBMISSION);
-    if (attempt.fingerprint !== fingerprint) {
-      startAttemptOver(attempt);
-      throw new EarlierVersionSentError(receipt.refusedRecipients, receipt.scheduledFor);
-    }
-    await finishAcceptedSend(message, context);
-    return receipt;
+  const receipt = await findSubmission(message, context);
+  if (!receipt) throw new Error(UNKNOWN_SUBMISSION);
+  if (attempt.fingerprint !== fingerprint) {
+    startAttemptOver(attempt);
+    throw new EarlierVersionSentError(receipt.refusedRecipients, receipt.scheduledFor);
   }
+  await finishAcceptedSend(message, context);
+  return receipt;
+}
+
+async function submitMessage(
+  message: OutgoingJmapMessage,
+  context: SendContext,
+  fingerprint: string,
+): Promise<SentJmapMessage> {
+  const attempt = context.attempt;
+  assertAttemptAccount(context);
   assertMailSendHold(message, Date.now());
   attempt.accountId = context.mailAccountId;
   attempt.fingerprint = fingerprint;
@@ -1178,9 +1198,9 @@ async function performSend(
       : null);
   if (sizeError) throw new Error(sizeError);
   const calls = requestCalls(message, context, imported);
-  assertRequestBudget(using, calls, context.policy);
   assertMailSendCurrent(message);
   assertRequestBudget(using, calls, context.policy);
+  assertMailSendHold(message, Date.now());
   attempt.mayHaveSubmitted = true;
   attempt.requestedAt = Date.now();
   attempt.hasSentCopy = Boolean(message.sentCopyCiphertext);
@@ -1295,7 +1315,13 @@ export async function sendJmapMessage(
       throw new Error("Another version is being sent. Your edits are kept.");
     return context.attempt.inFlight;
   }
-  const sending = performSend(message, context, fingerprint);
+  const confirm = () => confirmAttempt(message, context, fingerprint);
+  const sending = context.attempt.mayHaveSubmitted
+    ? confirm()
+    : submitMessage(message, context, fingerprint).catch((error: unknown) => {
+        if (!message.recovery || !isUnconfirmedMailSend(error) || !context.attempt.mayHaveSubmitted) throw error;
+        return confirm();
+      });
   context.attempt.inFlight = sending;
   return sending.finally(() => {
     context.attempt.inFlight = null;

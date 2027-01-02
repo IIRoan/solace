@@ -4,6 +4,8 @@ import { mailboxNameMigrationContract } from "../../../../../packages/calendar-c
 import {
   buildBearerAuthHeader,
   clearMailSendAttempts,
+  createMailSendRecovery,
+  reportReachability,
   discardMailSendAttempt,
   createMailboxNameCipher,
   isSealedMailboxName,
@@ -1227,6 +1229,27 @@ describe("StalwartJmapClient parallel chunked requests", () => {
 describe("send retries across client rebuilds", () => {
   const session: JmapSession = { apiUrl: "http://localhost:4001/api/mail/jmap/", accounts: { "runtime-account": {} }, primaryAccounts: { "urn:ietf:params:jmap:mail": "runtime-account" } };
   const input = { sendScope: "random-compose-session", draftsMailboxId: "drafts", sentMailboxId: "sent", fromEmail: "owner@solace.test", to: ["other@solace.test"], subject: "Runtime rebuild", textBody: "", identityId: "identity", pgpMimeCiphertext: { blobId: "sealed-body", size: 50 }, sentCopyCiphertext: null };
+
+  it("waits for a successful read when the mail store was offline before submission", async () => {
+    const calls: string[] = [];
+    const fetcher = jest.fn(async (_url: string, init?: RequestInit) => {
+      const { methodCalls } = parseJmapRequest(init);
+      const method = methodCalls[0]?.[0] ?? "";
+      calls.push(method);
+      if (calls.length === 1) throw new TypeError("Network request failed");
+      if (method === "x:AccountSettings/get") return jsonOk({ methodResponses: [[method, { list: [{}] }, "c1"]] });
+      return jsonOk({ methodResponses: [["Email/set", { created: { draft1: { id: "sent" } } }, "c1"], ["EmailSubmission/set", { created: { s1: { id: "receipt" } } }, "c2"]] });
+    });
+    const recovery = createMailSendRecovery(() => true, jest.fn(), (wake) => {
+      queueMicrotask(wake);
+      return jest.fn();
+    });
+    const client = new StalwartJmapClient({ baseUrl: "https://mail.solace.test", accessToken: "synthetic-token", fetcher });
+    client.setMailServerPolicy(resolveMailServerPolicy({}));
+    reportReachability("mail", false);
+    await expect(client.sendMessage(session, { ...input, recovery })).resolves.toMatchObject({ submissionId: "receipt" });
+    expect(calls).toEqual(["x:AccountSettings/get", "x:AccountSettings/get", "Email/set"]);
+  });
 
   it("reconciles the same pending send after recreating the JMAP client", async () => {
     let submissions = 0;
