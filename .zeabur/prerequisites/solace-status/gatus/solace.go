@@ -55,6 +55,9 @@ var (
 // Prepare takes over the volume, gives up root and sets what config.yaml reads from the environment.
 func Prepare(data string) error {
 	if os.Getuid() == 0 {
+		if err := os.MkdirAll(data, 0o700); err != nil {
+			return err
+		}
 		// An empty volume belongs to root.
 		if err := filepath.WalkDir(data, func(path string, _ fs.DirEntry, err error) error {
 			return errors.Join(err, os.Lchown(path, userID, userID))
