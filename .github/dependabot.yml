@@ -42,6 +42,7 @@ updates:
       - /apps/backend
       - /apps/notifications
       - /apps/stalwart
+      - /apps/stalwart/test-env
       - /apps/web
     schedule:
       interval: weekly
