@@ -45,6 +45,8 @@ async function sendToSelf(page: Page, email: string, subject: string) {
   await compose.getByRole("textbox", { name: "Message body" }).fill(`${subject} body`);
   await compose.getByRole("button", { name: "Send", exact: true }).click();
   await expect(compose).toBeHidden();
+  // The editor closes before submission. Wait for confirmation before reloading Mail.
+  await expect(page.getByText("Encrypted message sent.", { exact: true })).toBeVisible({ timeout: 30_000 });
   await openMessage(page, subject);
 }
 

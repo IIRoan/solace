@@ -4,7 +4,7 @@ import { expectNoSeriousViolations } from "../support/axe";
 import { API_URL, readFixture } from "../support/fixture";
 import { independentClient, signIn } from "../support/session";
 
-test("send encrypted mail to self, then receive and decrypt it", async ({
+test("recover a lost send response, then receive and decrypt the single submission", async ({
   page,
 }) => {
   const { email, password } = readFixture();
@@ -48,8 +48,19 @@ test("send encrypted mail to self, then receive and decrypt it", async ({
   await compose
     .getByRole("textbox", { name: "Message body" })
     .fill("Playwright body text");
+  // Let Stalwart accept the submission, then lose the response on the way back.
+  let submissions = 0;
+  await page.route("**/jmap/**", async (route) => {
+    if (!route.request().postData()?.includes('"EmailSubmission/set"')) return route.fallback();
+    submissions += 1;
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort("connectionreset");
+  });
   await compose.getByRole("button", { name: "Send", exact: true }).click();
   await expect(compose).toBeHidden();
+  await expect(page.getByText("Encrypted message sent.", { exact: true })).toBeVisible({ timeout: 45_000 });
+  expect(submissions).toBe(1);
 
   const row = page
     .getByRole("main")
@@ -178,7 +189,9 @@ test("say who the mail server refused, and keep a message nobody would get", asy
   await compose.getByRole("textbox", { name: "Subject" }).fill("Playwright refused message");
   await compose.getByRole("textbox", { name: "Message body" }).fill("Nobody has this address");
   await send.click();
+  await expect(compose).toBeHidden();
   await expect(page.getByText(`Not sent: the mail server refused ${refused}.`)).toBeVisible();
+  await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(compose.getByRole("textbox", { name: "Message body" })).toContainText("Nobody has this address");
 
   await to.fill(email);
