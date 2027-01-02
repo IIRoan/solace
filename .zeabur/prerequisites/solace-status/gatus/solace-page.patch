@@ -1,0 +1,60 @@
+diff --git a/api/api.go b/api/api.go
+index 075901d..fd661de 100644
+--- a/api/api.go
++++ b/api/api.go
+@@ -8,12 +8,12 @@ import (
+ 	"github.com/TwiN/gatus/v5/config"
+ 	"github.com/TwiN/gatus/v5/config/ui"
+ 	"github.com/TwiN/gatus/v5/config/web"
++	"github.com/TwiN/gatus/v5/solace"
+ 	static "github.com/TwiN/gatus/v5/web"
+ 	"github.com/TwiN/health"
+ 	"github.com/TwiN/logr"
+ 	fiber "github.com/gofiber/fiber/v2"
+ 	"github.com/gofiber/fiber/v2/middleware/adaptor"
+-	"github.com/gofiber/fiber/v2/middleware/compress"
+ 	"github.com/gofiber/fiber/v2/middleware/cors"
+ 	fiberfs "github.com/gofiber/fiber/v2/middleware/filesystem"
+ 	"github.com/gofiber/fiber/v2/middleware/recover"
+@@ -62,7 +62,10 @@ func (a *API) createRouter(cfg *config.Config) *fiber.App {
+ 	}
+ 	// Middlewares
+ 	app.Use(recover.New())
+-	app.Use(compress.New())
++	// bunny.net compresses the answers, so this program does not spend memory on it.
++	if cfg.Storage != nil {
++		app.Use(solace.Handler(cfg.Storage.Path))
++	}
+ 	// Define metrics handler, if necessary
+ 	if cfg.Metrics {
+ 		metricsHandler := promhttp.InstrumentMetricHandler(prometheus.DefaultRegisterer, promhttp.HandlerFor(prometheus.DefaultGatherer, promhttp.HandlerOpts{
+diff --git a/main.go b/main.go
+index 72fa52e..947c67c 100644
+--- a/main.go
++++ b/main.go
+@@ -10,6 +10,7 @@ import (
+ 	"github.com/TwiN/gatus/v5/config"
+ 	"github.com/TwiN/gatus/v5/controller"
+ 	"github.com/TwiN/gatus/v5/metrics"
++	"github.com/TwiN/gatus/v5/solace"
+ 	"github.com/TwiN/gatus/v5/storage/store"
+ 	"github.com/TwiN/gatus/v5/watchdog"
+ 	"github.com/TwiN/logr"
+@@ -27,11 +28,17 @@ func main() {
+ 		time.Sleep(time.Duration(delayInSeconds) * time.Second)
+ 	}
+ 	configureLogging()
++	if err := solace.Prepare("/data"); err != nil {
++		panic(err)
++	}
+ 	cfg, err := loadConfiguration()
+ 	if err != nil {
+ 		panic(err)
+ 	}
+ 	initializeStorage(cfg)
++	if err := solace.ConfirmOutages(cfg.Storage.Path); err != nil {
++		panic(err)
++	}
+ 	start(cfg)
+ 	// Wait for termination signal
+ 	signalChannel := make(chan os.Signal, 1)
