@@ -40,6 +40,7 @@ jest.mock("react-native-reanimated", () => ({
   useAnimatedStyle: (style: () => object) => style(),
 }));
 jest.mock("@expo/vector-icons", () => ({ Feather: () => null }));
+jest.mock("@/components/lists/CatIcon", () => ({ CatIcon: () => null }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 34, left: 0 }),
 }));
@@ -156,6 +157,11 @@ function listsPage(change: Partial<ListsPageState>): ListsPageState {
     openSearch: jest.fn(),
     openSettings: jest.fn(),
     closeSheet: jest.fn(),
+    section: null,
+    setSection: jest.fn(),
+    cat: { count: 0, awake: false },
+    wakeCat: jest.fn(),
+    sendCatToSleep: jest.fn(),
     ...change,
   };
 }
@@ -199,10 +205,11 @@ it("adds ideas from the bottom bar on the Lists page", () => {
   expect(lists.setMode).toHaveBeenCalledWith("calendar");
 });
 
-it("searches, hides On hold and Done and opens Lists settings from the Lists toolbar", () => {
+it("searches, wakes the cat, hides On hold and Done and opens Lists settings from the Lists toolbar", () => {
   const toggleHold = jest.fn();
   const toggleDone = jest.fn();
   const onOpenSearch = jest.fn();
+  const onWakeCat = jest.fn();
   const onOpenSettings = jest.fn();
   const header = (hidden: boolean) => (
     <CalendarTopToolbar
@@ -215,6 +222,7 @@ it("searches, hides On hold and Done and opens Lists settings from the Lists too
         hold: { hidden, count: 5, toggle: toggleHold },
         done: { hidden, count: 3, toggle: toggleDone },
         onOpenSearch,
+        onWakeCat: hidden ? undefined : onWakeCat,
         onOpenSettings,
       }}
     />
@@ -223,15 +231,18 @@ it("searches, hides On hold and Done and opens Lists settings from the Lists too
   expect(container.textContent).toBe("Lists");
   expect(container.querySelector('button[aria-label="Calendars"]')).toBeNull();
   press("Search your lists");
+  press("Let the cat pick");
   press("Hide On hold");
   press("Hide Done");
   press("Lists settings");
   expect(toggleHold).toHaveBeenCalledTimes(1);
   expect(toggleDone).toHaveBeenCalledTimes(1);
   expect(onOpenSearch).toHaveBeenCalledTimes(1);
+  expect(onWakeCat).toHaveBeenCalledTimes(1);
   expect(onOpenSettings).toHaveBeenCalledTimes(1);
 
   render(header(true));
+  expect(container.querySelector('button[aria-label="Let the cat pick"]')).toBeNull();
   press("Show On hold, 5");
   press("Show Done, 3");
   expect(toggleHold).toHaveBeenCalledTimes(2);

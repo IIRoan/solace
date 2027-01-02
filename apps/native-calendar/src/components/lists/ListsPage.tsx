@@ -4,7 +4,7 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "
 import { afterPaint } from "@workspace/calendar-core";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
-import { useNativeStageVisibility } from "@/hooks/use-lists";
+import { useNativeListCatCanPick, useNativeStageVisibility } from "@/hooks/use-lists";
 import type { ListsPageState } from "@/hooks/use-lists-page";
 import { CalendarTopToolbar } from "@/components/calendar/CalendarTopToolbar";
 import { ListsBoardPage } from "./ListsBoardPage";
@@ -13,10 +13,16 @@ type ToolbarProps = Omit<ComponentProps<typeof CalendarTopToolbar>, "lists">;
 
 function ListsToolbar({ lists, ...toolbar }: ToolbarProps & { lists: ListsPageState }) {
   const { hold, done } = useNativeStageVisibility();
-  return <CalendarTopToolbar {...toolbar} lists={{ hold, done, onOpenSearch: lists.openSearch, onOpenSettings: lists.openSettings }} />;
+  const canPick = useNativeListCatCanPick();
+  return (
+    <CalendarTopToolbar
+      {...toolbar}
+      lists={{ hold, done, onWakeCat: canPick ? lists.wakeCat : undefined, onOpenSearch: lists.openSearch, onOpenSettings: lists.openSettings }}
+    />
+  );
 }
 
-/** The calendar screen's toolbar, or on the Lists page Search, Hide On hold, Hide Done and Lists settings in place of the month and calendars. */
+/** The calendar screen's toolbar, or on the Lists page Search, the cat, Hide On hold, Hide Done and Lists settings in place of the month and calendars. */
 export function CalendarScreenToolbar({ lists, ...toolbar }: ToolbarProps & { lists: ListsPageState }) {
   return lists.shown ? <ListsToolbar lists={lists} {...toolbar} /> : <CalendarTopToolbar {...toolbar} />;
 }
@@ -58,7 +64,7 @@ export function ListsCard({ lists, style, children }: { lists: ListsPageState; s
           accessibilityElementsHidden={!shown}
           importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
         >
-          <Board text={lists.text} onAdded={lists.clearText} onOpenIdea={lists.openIdea} />
+          <Board text={lists.text} onAdded={lists.clearText} onOpenIdea={lists.openIdea} section={lists.section} onSectionChange={lists.setSection} />
         </Animated.View>
       ) : null}
     </View>

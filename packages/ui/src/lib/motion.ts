@@ -195,6 +195,42 @@ export function revealSequence(root: ParentNode, steps: RevealStep[]): () => voi
   };
 }
 
+/** A staged scene of elements moving on one clock from the first paint, with callbacks along the way; reduced motion jumps to its end. */
+export function playScene(
+  root: Element,
+  parts: { element: Element; keyframes: Keyframe[] }[],
+  cues: { at: number; run: () => void }[],
+  duration: number,
+): { setSpeed: (rate: number) => void; setPaused: (paused: boolean) => void; stop: () => void } {
+  if (!canAnimate(root)) {
+    for (const cue of cues) cue.run();
+    return { setSpeed: () => undefined, setPaused: () => undefined, stop: () => undefined };
+  }
+  const timing = (ms: number): KeyframeAnimationOptions => ({ duration: motionDuration(ms), fill: "both" });
+  const moves = parts.map(({ element, keyframes }) => element.animate(keyframes, timing(duration)));
+  const clocks = cues.map(({ at, run }) => {
+    const clock = root.animate(null, timing(at));
+    clock.finished.then(run, () => undefined);
+    return clock;
+  });
+  const animations = [...moves, ...clocks].map((animation) => playAfterPaint(animation));
+  return {
+    setSpeed: (rate) => {
+      for (const animation of animations) animation.updatePlaybackRate(rate);
+    },
+    setPaused: (paused) => {
+      for (const animation of animations) {
+        // One that has finished would start over if it were played again.
+        if (paused && animation.playState === "running") animation.pause();
+        else if (!paused && animation.playState === "paused") animation.play();
+      }
+    },
+    stop: () => {
+      for (const animation of animations) animation.cancel();
+    },
+  };
+}
+
 /** Endless loading loop that starts at once; reduced motion leaves the element still. */
 export function loopMotion(
   element: Element,

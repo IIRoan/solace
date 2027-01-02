@@ -119,7 +119,7 @@ export function BoardSearchButton({ search, label }: { search: BoardSearch; labe
       // The field keeps its focus until the click, or its blur would close the search and the click open it again.
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => (open ? search.close() : search.change(""))}
-      className="size-[38px] shrink-0 self-center rounded-[10px] text-foreground/85 max-md:ml-auto max-md:size-11"
+      className="size-[38px] shrink-0 rounded-[10px] text-foreground/85 max-md:size-11"
     >
       {open ? <X aria-hidden className="size-[19px]" /> : <Search aria-hidden className="size-[19px]" />}
     </Button>

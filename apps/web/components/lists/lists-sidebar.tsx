@@ -17,7 +17,7 @@ import { cn } from "@workspace/ui/lib/utils";
 import { ListPicture } from "./list-tile";
 import { SectionGlyph } from "./section-glyph";
 
-function SectionIcon({ section, ...props }: { section: ListSection | null } & LucideProps) {
+export function SectionIcon({ section, ...props }: { section: ListSection | null } & LucideProps) {
   return section ? <SectionGlyph icon={listSectionIcon(section)} {...props} /> : <Layers {...props} />;
 }
 

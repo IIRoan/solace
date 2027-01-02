@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import {
+  hashKey,
   keepPreviousData,
   useQuery,
   useQueryClient,
@@ -16,6 +17,8 @@ import {
 import { readCachedEventsForRange } from "@/lib/optimistic-events";
 import { eventWritesSettled, hasPendingEventWrites } from "@/lib/pending-event-writes";
 
+const SETTINGS_HASH = hashKey(userSettingsQueryOptions.queryKey);
+
 export function useCalendarScreenSettings() {
   return useQuery(userSettingsQueryOptions);
 }
@@ -23,8 +26,16 @@ export function useCalendarScreenSettings() {
 /** The root stays mounted through sign-out, so it must neither fetch settings nor retain the cleared query. */
 export function useCachedDefaultView() {
   const client = useQueryClient();
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      // A query is added while a component renders, when no other may be told to update.
+      client.getQueryCache().subscribe(({ type, query }) => {
+        if (type !== "added" && query.queryHash === SETTINGS_HASH) onChange();
+      }),
+    [client],
+  );
   return useSyncExternalStore(
-    client.getQueryCache().subscribe,
+    subscribe,
     () => client.getQueryData(userSettingsQueryOptions.queryKey)?.defaultView,
   );
 }

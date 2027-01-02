@@ -4,13 +4,19 @@ import {
   CALENDARS_QUERY_KEY,
   EVENTS_QUERY_KEY,
   LISTS_ACCESS_QUERY_KEY,
+  LIST_CAT_ANY,
+  LIST_CAT_MOVES,
   LIST_EPISODE_MUTATION_KEY,
   LIST_IDEAS_QUERY_KEY,
   LIST_PICTURES_VERSION,
   LIST_SEARCH_SOURCES,
+  LIST_STAGE_LABELS,
   LIST_WRITE_MUTATION_KEY,
+  dealListCat,
   getErrorMessage,
   isApiError,
+  listCatChoices,
+  listCatPool,
   listContentFromPreview,
   listContentFromSearchResult,
   listContentFromTitle,
@@ -39,8 +45,10 @@ import {
   resolveListSections,
   withListPlanned,
   withListProgressCurrent,
+  withListStage,
   type Calendar,
   type ListBoard,
+  type ListCatWish,
   type ListDateEvents,
   type ListIdea,
   type ListItemContent,
@@ -852,3 +860,36 @@ export function useAddListIdea(platform: ListsPlatform, lists: ListWrites, secti
 
   return { adding, addResult, addLink, addTitle };
 }
+
+/** One waking of the cat: what it is held to, the ideas it is dealt, its pick, and moving that one on with an Undo toast. */
+export function useListCat(
+  platform: ListsPlatform,
+  lists: Pick<ReturnType<typeof useListIdeas>, "ideas" | "update">,
+  section: string | null,
+  sections: readonly ListSection[],
+) {
+  const ideas = lists.ideas.data ?? [];
+  const deal = (wanted: ListCatWish, last?: string) => {
+    const pool = listCatPool(ideas, wanted, sections);
+    // Nothing left in a section or stage falls back to every idea.
+    return pool.length > 0
+      ? { wish: wanted, deck: dealListCat(pool, last) }
+      : { wish: LIST_CAT_ANY, deck: dealListCat(listCatPool(ideas, LIST_CAT_ANY, sections), last) };
+  };
+  const [{ wish, deck, round }, setDealt] = useState(() => ({ ...deal({ kind: section, stage: null }), round: 0 }));
+  const pickId = deck.at(-1)?.id;
+  // Read from the board, since the other account may move or delete the idea while the cat makes up its mind.
+  const content = ideas.find((idea) => idea.id === pickId)?.content ?? null;
+  const move = content && LIST_CAT_MOVES[content.stage];
+
+  const ask = (wanted: ListCatWish) => setDealt({ ...deal(wanted, pickId), round: round + 1 });
+  const take = (open: (id: string) => void) => {
+    if (!pickId || !content || !move) return;
+    if (!move.to) return open(pickId);
+    lists.update.mutate({ id: pickId, content: withListStage(content, move.to) });
+    platform.notify(`${content.title} is in ${LIST_STAGE_LABELS[move.to]}.`, "success", () => lists.update.mutate({ id: pickId, content }));
+  };
+  return { wish, choices: (wanted: ListCatWish) => listCatChoices(ideas, wanted, sections), deck, round, title: content?.title ?? null, move, ask, take };
+}
+
+export type ListCat = ReturnType<typeof useListCat>;

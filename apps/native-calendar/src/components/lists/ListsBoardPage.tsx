@@ -361,10 +361,14 @@ export function ListsBoardPage({
   text,
   onAdded,
   onOpenIdea,
+  section,
+  onSectionChange,
 }: {
   text: string;
   onAdded: () => void;
   onOpenIdea: (id: string) => void;
+  section: string | null;
+  onSectionChange: (section: string | null) => void;
 }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -374,11 +378,10 @@ export function ListsBoardPage({
   const { ideas } = lists;
   const add = useNativeAddListIdea(lists);
   const [stage, setStage] = useState<ListStage>("idea");
-  const [chosenKind, setKind] = useState<string | null>(null);
   const { sections } = useNativeListSections();
   const { preferences } = useNativeListsPreferences();
   // A section removed here or by the other account falls back to every idea.
-  const kind = sections.some((section) => section.id === chosenKind) ? chosenKind : null;
+  const kind = sections.some(({ id }) => id === section) ? section : null;
   const [move, setMove] = useState<ListMove | null>(null);
   const pager = useRef<FlatList<ListStage>>(null);
   const progress = useSharedValue(0);
@@ -465,7 +468,7 @@ export function ListsBoardPage({
           <View style={styles.header}>
             <AddingStatus adding={add.adding} />
             <ListStageSwitch value={shownStage} onChange={showStage} stages={stages} counts={counts} progress={progress} />
-            <ListKindChips value={kind} onChange={setKind} sections={sections} allLabel="All" />
+            <ListKindChips value={kind} onChange={onSectionChange} sections={sections} allLabel="All" />
           </View>
           {body}
         </>

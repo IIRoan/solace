@@ -12,6 +12,7 @@ import {
   listSectionPageId,
   listStagePageId,
 } from "@/lib/lists-sheet";
+import { ListCatSheet } from "./ListCat";
 import { ListIdeaPage, ListMorePage, ListStagePage } from "./ListIdeaPage";
 import type { ListPlace } from "@workspace/calendar-core";
 import { ListMapsProvider, ListMapsSheet, ListPlaceSearchProvider, ListPlaceSheet, type ListPlaceSearchTarget } from "./ListPlaceSheet";
@@ -79,6 +80,7 @@ export function ListsSheet({ lists }: { lists: ListsPageState }) {
           <ListsPageStack key={count} root={root} active={open} onClose={lists.closeSheet} />
         </ListPlaceSearchProvider>
       </BottomSheet>
+      <ListCatSheet cat={lists.cat} section={lists.section} onOpen={lists.openIdea} onClose={lists.sendCatToSleep} />
       <ListPlaceSheet search={place.value} visible={place.visible} presentKey={place.presentKey} onDismiss={place.dismiss} />
       <ListMapsSheet place={maps.value} visible={maps.visible} presentKey={maps.presentKey} onDismiss={maps.dismiss} />
     </ListMapsProvider>

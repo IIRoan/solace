@@ -11,6 +11,7 @@ import {
 } from "@workspace/calendar-core";
 import {
   useAddListIdea as useSharedAddListIdea,
+  useListCat as useSharedListCat,
   useListDateEvents as useSharedListDateEvents,
   useListDateShared as useSharedListDateShared,
   useListIdeas as useSharedListIdeas,
@@ -164,6 +165,11 @@ export function useListPlaceMap(place: { latitude: number; longitude: number } |
 /** Adds a search result, link or typed idea, offering Undo in a toast. */
 export function useAddListIdea(lists: Parameters<typeof useSharedAddListIdea>[1]) {
   return useSharedAddListIdea(useListsPlatform(), lists, useListSections().sections);
+}
+
+/** The cat that picks an idea for the user, dealt from the section shown. */
+export function useListCat(lists: Parameters<typeof useSharedListCat>[1], section: string | null, sections: Parameters<typeof useSharedListCat>[3]) {
+  return useSharedListCat(useListsPlatform(), lists, section, sections);
 }
 
 /** The board's sections and their colours: the shared list's while one is open, else the account's own. */

@@ -49,6 +49,11 @@ const SEMANTIC_COLOR_KEYS = [
   "ring",
   "calendarWorkday",
   "calendarWeekend",
+  "catFur",
+  "catEye",
+  "catWall",
+  "catTable",
+  "catTableLeg",
 ] as const;
 
 const COLOR_SCALE_STEPS = [

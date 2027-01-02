@@ -13,6 +13,7 @@ import type { ThemeTokens } from "@workspace/design-tokens";
 import { IdentityAvatar } from "@workspace/native-core/components/IdentityAvatar";
 import { useAuth } from "@workspace/native-core/providers/AuthProvider";
 import { useTheme } from "@workspace/native-core/providers/ThemeProvider";
+import { CatIcon } from "@/components/lists/CatIcon";
 import { formatCalendarHeaderTitle } from "./calendar-header-utils";
 import { useCurrentDateTime } from "./useCurrentDateTime";
 
@@ -28,6 +29,8 @@ interface ListsToolbarActions {
   hold: StageToggle;
   done: StageToggle;
   onOpenSearch: () => void;
+  /** Missing while there is nothing for the cat to choose between. */
+  onWakeCat?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -62,7 +65,7 @@ export function CalendarTopToolbar({
   const { month, year } = formatCalendarHeaderTitle(currentDate, today);
 
   return (
-    <View style={styles.shell}>
+    <View style={[styles.shell, lists && styles.listsShell]}>
       {lists ? (
         <>
           <Text
@@ -86,6 +89,19 @@ export function CalendarTopToolbar({
           >
             <Feather name="search" size={21} color={theme.colors.foreground} />
           </Pressable>
+          {lists.onWakeCat ? (
+            <Pressable
+              onPress={lists.onWakeCat}
+              style={({ pressed }) => [
+                styles.iconButton,
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Let the cat pick"
+            >
+              <CatIcon size={22} color={theme.colors.foreground} />
+            </Pressable>
+          ) : null}
           {(["hold", "done"] as const).map((stage) => (
             <StageToggleButton
               key={stage}
@@ -236,6 +252,10 @@ function createStyles(theme: ThemeTokens) {
       paddingRight: 17,
       paddingBottom: 10,
       backgroundColor: theme.colors.background,
+    },
+    // Six buttons leave the title too little room with gaps between them.
+    listsShell: {
+      gap: 0,
     },
     title: {
       flex: 1,

@@ -103,6 +103,8 @@ export interface BottomSheetProps {
   keyboardBehavior?: "interactive" | "extend";
   /** Off for bodies with their own scrolling editor, so drags there never move the sheet. */
   enableContentPanningGesture?: boolean;
+  /** The whole sheet's colour, its handle's strip included (default the card's). */
+  backgroundColor?: string;
 }
 
 export interface BottomSheetHandle {
@@ -407,9 +409,10 @@ export function BottomSheet({
   initialSnapIndex,
   keyboardBehavior = "interactive",
   enableContentPanningGesture = true,
+  backgroundColor,
 }: BottomSheetProps & { ref?: Ref<BottomSheetHandle> }) {
   const { theme, isDark } = useTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
+  const styles = useMemo(() => createStyles(theme, backgroundColor ?? theme.colors.card), [theme, backgroundColor]);
   const insets = useSafeAreaInsets();
   const { height: screenHeight } = useWindowDimensions();
   const reduceMotion = useReduceMotion();
@@ -699,7 +702,7 @@ function SheetCloseNotifier({ onClosed }: { onClosed: () => void }) {
   return null;
 }
 
-function createStyles(theme: ThemeTokens) {
+function createStyles(theme: ThemeTokens, backgroundColor: string) {
   return StyleSheet.create({
     wrapper: {
       ...StyleSheet.absoluteFill,
@@ -707,7 +710,7 @@ function createStyles(theme: ThemeTokens) {
     } as ViewStyle,
 
     background: {
-      backgroundColor: theme.colors.card,
+      backgroundColor,
       borderTopLeftRadius: theme.borderRadius.sheet,
       borderTopRightRadius: theme.borderRadius.sheet,
       borderTopWidth: StyleSheet.hairlineWidth,
@@ -717,7 +720,7 @@ function createStyles(theme: ThemeTokens) {
 
     sheetShadow: {
       // iOS derives a shadow from content every frame unless the view is opaque.
-      backgroundColor: theme.colors.card,
+      backgroundColor,
       borderTopLeftRadius: theme.borderRadius.sheet,
       borderTopRightRadius: theme.borderRadius.sheet,
       ...(Platform.OS === "ios"

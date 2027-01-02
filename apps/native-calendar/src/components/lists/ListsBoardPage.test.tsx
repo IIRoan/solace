@@ -60,7 +60,7 @@ it("follows a reorder from another device once its own drop is saved", async () 
   const root = createRoot(document.createElement("div"));
   const show = (...ideas: ListIdea[]) => {
     mockIdeas = ideas;
-    act(() => root.render(<ListsBoardPage text="" onAdded={() => undefined} onOpenIdea={() => undefined} />));
+    act(() => root.render(<ListsBoardPage text="" onAdded={() => undefined} onOpenIdea={() => undefined} section={null} onSectionChange={() => undefined} />));
     return mockBoard.shown.map(({ id }) => id);
   };
   const dragged = idea("c", 3);
