@@ -20,11 +20,13 @@ RUN for patch in security-dependencies discord-field-limit uptime-hourly-retenti
 COPY status.html confirmation.sql solace/
 RUN go test ./alerting/provider/discord -count=1 && go test . ./storage/store/sql ./config/endpoint -run '^TestSolace' -count=1
 COPY assets/ web/static/
-RUN CGO_ENABLED=0 go build -mod=readonly -ldflags="-s -w" -o /usr/local/bin/gatus .
+# COPY --chmod would give the new folder the rights of the file, and only root could open it.
+RUN CGO_ENABLED=0 go build -mod=readonly -ldflags="-s -w" -o /usr/local/bin/gatus . \
+    && install -D -m 644 /gatus/config.yaml /out/config/config.yaml
 
 FROM cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
 COPY --from=build /usr/local/bin/gatus /usr/local/bin/gatus
-COPY --chmod=644 gatus/config.yaml /config/
+COPY --from=build /out/ /
 # One program that mostly waits: one core, and memory goes back early.
 ENV PORT=8080 GOMAXPROCS=1 GOGC=50
 EXPOSE 8080
