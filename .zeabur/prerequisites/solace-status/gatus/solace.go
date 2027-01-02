@@ -102,6 +102,7 @@ func Handler(path string) fiber.Handler {
 		if err != nil {
 			return fail(c, fiber.StatusBadRequest, "invalid path")
 		}
+		path = "/" + strings.TrimLeft(path, "/")
 		public := strings.ToLower(path)
 		for _, prefix := range []string{"/endpoints/", statusAPI, timelineAPI} {
 			rest, found := strings.CutPrefix(public, prefix)
@@ -126,6 +127,10 @@ func Handler(path string) fiber.Handler {
 		}
 		if get && strings.HasPrefix(public, timelineAPI) {
 			return timeline(c, db, path[len(timelineAPI):])
+		}
+		// Gatus keeps every answer in memory, and the page asks for 30 checks at most.
+		if c.QueryInt("pageSize") > 100 {
+			return fail(c, fiber.StatusBadRequest, "pageSize is at most 100")
 		}
 		if err := c.Next(); err != nil || !get || c.Response().StatusCode() != fiber.StatusOK {
 			return err

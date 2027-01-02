@@ -24,7 +24,7 @@ jobs:
         run: docker build -t ghcr.io/iiroan/solace-status:latest .zeabur/prerequisites/solace-status
       - name: Start with an empty volume
         run: |
-          docker run -d --name status -p 8080:8080 ghcr.io/iiroan/solace-status:latest
+          docker run -d --name status -v /data -p 8080:8080 ghcr.io/iiroan/solace-status:latest
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://127.0.0.1:8080/health || { docker logs status; exit 1; }
       - name: Publish
         if: github.event_name == 'push'

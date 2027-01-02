@@ -67,6 +67,11 @@ func TestSolacePage(t *testing.T) {
 	}{
 		{"GET", "/", 200, []string{"<title>"}, nil},
 		{"GET", "/endpoints/application_website", 200, []string{"<title>"}, nil},
+		{"GET", "//", 200, []string{"<title>"}, []string{".UI.Title"}},
+		{"GET", "//endpoints/application_website", 200, []string{"<title>"}, nil},
+		{"GET", "//api/v1/endpoints/application_api-mail-policy/statuses", 404, []string{"unknown endpoint"}, nil},
+		{"GET", "/api/v1/endpoints/statuses?pageSize=100", 200, []string{"application_website"}, nil},
+		{"GET", "/api/v1/endpoints/statuses?pageSize=101", 400, []string{"at most 100"}, nil},
 		{"GET", "/Suites/x", 200, []string{"<title>"}, nil},
 		{"GET", "/health", 200, []string{"UP"}, nil},
 		{"GET", "/endpoints/application_api-mail-jmap", 302, nil, nil},
