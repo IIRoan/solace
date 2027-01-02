@@ -17,6 +17,7 @@ import {
   listRecoverableE2eeDevices,
 } from "@/lib/e2ee-storage";
 import { setNewAccount } from "@/lib/new-account";
+import { setSignedInHint } from "@/lib/signed-in-hint";
 import { SEALED_LISTS_DATABASE_NAME } from "@/lib/lists-sealed-store";
 import { clearLocalMailSettings } from "@/lib/mail/mail-settings-storage";
 import { clearMailLinkHandoff } from "@/lib/mail/mail-link-handoff";
@@ -72,6 +73,7 @@ export function clearSolaceClientAuthArtifacts(deviceIds?: string[]): Promise<vo
   suspendPrivateSearch();
   clearMailSendAttempts();
   clearAuthPasswords();
+  setSignedInHint(false);
   setNewAccount(null);
   resetE2eeBootstrap();
   clearLocalMailSettings();

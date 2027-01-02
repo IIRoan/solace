@@ -1,4 +1,4 @@
-//! Better Auth's session cookies and Solace's after-hooks: the step-up cookie clear and the legacy host-scoped cookie clears.
+//! Better Auth's session cookies and Solace's after-hook, which clears the step-up cookie.
 
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
@@ -6,13 +6,6 @@ use axum::response::{IntoResponse, Response};
 use super::api::ApiError;
 use super::cookies::{self, SESSION_LIFETIME_SECONDS};
 use crate::state::AppState;
-
-const LEGACY_SUFFIXES: [&str; 4] = [
-    "session_token",
-    "session_data",
-    "dont_remember",
-    "account_data",
-];
 
 /// An endpoint's response and the cookies it sets, appended in order.
 pub struct Reply {
@@ -87,61 +80,8 @@ pub fn expired_session_cookies(state: &AppState, request: &HeaderMap) -> Vec<Str
     set
 }
 
-/// After sign-in, sign-up, sign-out and password changes, success or not: clear the step-up cookie, and for browsers the legacy cookies.
-pub fn after_sign_in_or_out(
-    state: &AppState,
-    request: &HeaderMap,
-    mut response: Response,
-) -> Response {
+/// After sign-in, sign-up, sign-out and password changes, success or not: clear the step-up cookie.
+pub fn after_sign_in_or_out(state: &AppState, mut response: Response) -> Response {
     append(&mut response, [state.cookies.step_up_cleared()]);
-    // An Expo jar keyed by name would lose the session it just received if the legacy clears arrived after it.
-    let is_expo = request
-        .get("expo-origin")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| !v.trim().is_empty());
-    if !is_expo {
-        append(&mut response, legacy_clears(state, request));
-    }
     response
-}
-
-/// Before the switch to `Domain=<eTLD+1>`, cookies were scoped to the API host; only a matching Domain clears them.
-fn legacy_clears(state: &AppState, request: &HeaderMap) -> Vec<String> {
-    if !state.config.is_production {
-        return Vec::new();
-    }
-    let Some(host) = url::Url::parse(&state.config.backend_url)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
-    else {
-        return Vec::new();
-    };
-    if cookies::registrable_domain(&host).is_none_or(|root| root == host) {
-        return Vec::new();
-    }
-    let mut names: Vec<String> = LEGACY_SUFFIXES
-        .iter()
-        .map(|suffix| state.cookies.name(suffix))
-        .collect();
-    for (name, _) in cookies::parse_cookies(request) {
-        let unprefixed = name.strip_prefix("__Secure-").unwrap_or(&name);
-        let base = state.cookies.base();
-        if (unprefixed == base
-            || unprefixed
-                .strip_prefix(base)
-                .is_some_and(|rest| rest.starts_with('.')))
-            && !names.contains(&name)
-        {
-            names.push(name);
-        }
-    }
-    let same_site = state.config.cookie_same_site.lowercase();
-    names
-        .iter()
-        .flat_map(|name| {
-            let base =
-                format!("{name}=; Path=/; Max-Age=0; SameSite={same_site}; HttpOnly; Secure");
-            [format!("{base}; Domain={host}"), base]
-        })
-        .collect()
 }

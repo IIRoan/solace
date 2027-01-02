@@ -248,6 +248,8 @@ spec:
               value: http://stalwart-gate.railway.internal:8081
             - name: DATABASE_POOL_SIZE
               value: '10'
+            - name: STALWART_ADMIN_URL
+              value: https://mail.solace.onl/admin/
           envFrom:
             - secretRef:
                 name: api-runtime

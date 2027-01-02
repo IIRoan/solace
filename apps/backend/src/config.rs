@@ -78,6 +78,8 @@ pub struct Config {
     pub stalwart_gate_key: Option<String>,
     pub stalwart_admin_user_ids: Vec<String>,
     pub stalwart_admin_gate_key: Option<String>,
+    /// The mail gateway's `/admin/` entry, where the API sends an operator with a one-time hand-off.
+    pub stalwart_admin_url: Option<String>,
     /// `main.ts` polled every linked mailbox only outside Vercel, so production never did; it stays off unless set, since it widens server-side invite ingestion.
     pub mail_receipt_polling: bool,
     /// Background mail metadata reporting and staged-mailbox cleanup belong to production API replicas.
@@ -167,6 +169,7 @@ impl Config {
             stalwart_gate_key: trimmed(&var, "STALWART_GATE_KEY"),
             stalwart_admin_user_ids: csv(var("STALWART_ADMIN_USER_IDS").as_deref()),
             stalwart_admin_gate_key: trimmed(&var, "STALWART_ADMIN_GATE_KEY"),
+            stalwart_admin_url: stalwart_admin_url(&var)?,
             mail_receipt_polling: matches!(
                 var("MAIL_RECEIPT_POLLING").as_deref(),
                 Some("1" | "true")
@@ -219,6 +222,28 @@ fn mailer(
         from: from.to_owned(),
         from_name: trimmed(var, "EMAIL_FROM_NAME").unwrap_or_else(|| "Solace".into()),
     })
+}
+
+/// An `/admin` page over HTTPS, or over HTTP on this machine, without credentials, a query or a fragment.
+fn stalwart_admin_url(
+    var: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<String>, ConfigError> {
+    let Some(raw) = trimmed(var, "STALWART_ADMIN_URL") else {
+        return Ok(None);
+    };
+    url::Url::parse(&raw)
+        .ok()
+        .filter(|url| {
+            let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+            (url.scheme() == "https" || (local && url.scheme() == "http"))
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && matches!(url.path(), "/admin" | "/admin/")
+        })
+        .map(|url| Some(url.into()))
+        .ok_or(ConfigError::Invalid("STALWART_ADMIN_URL"))
 }
 
 fn igdb(var: &impl Fn(&str) -> Option<String>) -> Option<IgdbConfig> {
@@ -340,6 +365,35 @@ mod tests {
     }
 
     const DB: (&str, &str) = ("DATABASE_URL", "postgres://localhost/solace_test");
+
+    #[test]
+    fn the_admin_entry_is_an_admin_page_without_secrets_in_its_url() {
+        let entry = |url: &str| {
+            config(&[DB, ("STALWART_ADMIN_URL", url)]).map(|config| config.stalwart_admin_url)
+        };
+        assert_eq!(entry(""), Ok(None));
+        for url in [
+            "https://mail.solace.test/admin/",
+            "http://127.0.0.1:58082/admin/",
+            "http://[::1]:58082/admin/",
+        ] {
+            assert_eq!(entry(url), Ok(Some(url.to_owned())));
+        }
+        for url in [
+            "invalid",
+            "http://mail.solace.test/admin/",
+            "https://operator:secret@mail.solace.test/admin/",
+            "https://mail.solace.test/admin/?token=secret",
+            "https://mail.solace.test/admin/#token",
+            "https://mail.solace.test/",
+        ] {
+            assert_eq!(
+                entry(url),
+                Err(ConfigError::Invalid("STALWART_ADMIN_URL")),
+                "{url}"
+            );
+        }
+    }
 
     #[test]
     fn provisioning_requires_its_explicit_credential_and_never_falls_back_to_admin() {

@@ -13,6 +13,11 @@ type HmacSha256 = hmac::Hmac<sha2::Sha256>;
 pub const SESSION_LIFETIME_SECONDS: i64 = 14 * 24 * 60 * 60;
 pub const SESSION_UPDATE_AGE_SECONDS: i64 = 24 * 60 * 60;
 pub const STEP_UP_COOKIE: &str = "solace-passkey-step-up";
+/// The mail host's own cookie for the Stalwart UI's outer gate; it opens nothing else.
+pub const MAIL_ADMIN_COOKIE: &str = "__Host-solace-mail-admin";
+const MAIL_ADMIN_SECONDS: i64 = 60 * 60;
+/// Keeps every other value signed with this key from passing as an admin grant.
+const MAIL_ADMIN_PURPOSE: &str = "mail-admin:";
 
 /// The cookie settings `lib/auth.ts` gives Better Auth and `passkey-step-up.ts` uses.
 #[derive(Debug, Clone)]
@@ -22,20 +27,20 @@ pub struct CookieSettings {
     step_up_name: String,
     secure: bool,
     same_site: SameSite,
-    /// `crossSubDomainCookies`: the RP ID domain in production, the backend host otherwise.
-    domain: String,
-    /// The step-up cookie's domain: only in production, and never for `localhost`.
-    step_up_domain: Option<String>,
+    /// The root domain production cookies were scoped to before they became host-only.
+    former_domain: Option<String>,
     is_production: bool,
 }
 
 impl CookieSettings {
     pub fn new(config: &Config) -> Self {
-        let backend_host = url::Url::parse(&config.backend_url)
+        let former_domain = url::Url::parse(&config.backend_url)
             .ok()
-            .and_then(|url| url.host_str().map(str::to_owned))
-            .unwrap_or_else(|| "localhost".into());
-        let root = registrable_domain(&backend_host);
+            .filter(|_| config.is_production)
+            .and_then(|url| {
+                let host = url.host_str()?;
+                registrable_domain(host).filter(|root| root != host)
+            });
         Self {
             secret: config.auth_secret.clone(),
             prefix: match (config.is_production, config.auth_cookie_prefix.as_deref()) {
@@ -48,25 +53,13 @@ impl CookieSettings {
             ),
             secure: config.is_production || config.cookie_same_site == SameSite::None,
             same_site: config.cookie_same_site,
-            domain: if config.is_production {
-                root.clone().unwrap_or(backend_host)
-            } else {
-                backend_host
-            },
-            step_up_domain: config.is_production.then_some(root).flatten(),
+            former_domain,
             is_production: config.is_production,
         }
     }
 
     pub fn name(&self, suffix: &str) -> String {
         format!("{}.{suffix}", self.prefix)
-    }
-
-    /// The prefix without `__Secure-`: `better-auth` unless `AUTH_COOKIE_PREFIX` renames it.
-    pub fn base(&self) -> &str {
-        self.prefix
-            .strip_prefix("__Secure-")
-            .unwrap_or(&self.prefix)
     }
 
     pub fn step_up_name(&self) -> &str {
@@ -79,8 +72,12 @@ impl CookieSettings {
 
     /// A signed Better Auth cookie: `name=encodeURIComponent(value.signature)` and the shared attributes.
     pub fn signed(&self, name: &str, value: &str, max_age: Option<i64>) -> String {
-        let signed = format!("{value}.{}", STANDARD.encode(self.hmac(value.as_bytes())));
-        self.better_auth_cookie(name, &encode_uri_component(&signed), max_age)
+        self.better_auth_cookie(name, &self.signed_value(value), max_age)
+    }
+
+    fn signed_value(&self, value: &str) -> String {
+        let signature = STANDARD.encode(self.hmac(value.as_bytes()));
+        encode_uri_component(&format!("{value}.{signature}"))
     }
 
     /// Better Auth's deletion: the same attributes with an empty value and `Max-Age=0`.
@@ -88,12 +85,13 @@ impl CookieSettings {
         self.better_auth_cookie(name, "", Some(0))
     }
 
+    /// No `Domain`, so browsers send the cookie to the API host alone and never to another subdomain.
     fn better_auth_cookie(&self, name: &str, value: &str, max_age: Option<i64>) -> String {
         let mut cookie = format!("{name}={value}");
         if let Some(max_age) = max_age {
             cookie.push_str(&format!("; Max-Age={max_age}"));
         }
-        cookie.push_str(&format!("; Domain={}; Path=/; HttpOnly", self.domain));
+        cookie.push_str("; Path=/; HttpOnly");
         if self.secure {
             cookie.push_str("; Secure");
         }
@@ -150,10 +148,34 @@ impl CookieSettings {
         if self.is_production {
             cookie.push_str("; Secure");
         }
-        if let Some(domain) = &self.step_up_domain {
-            cookie.push_str(&format!("; Domain={domain}"));
-        }
         cookie
+    }
+
+    /// Expires the root-domain copy an older sign-in left of the session or step-up cookie in `set_cookie`.
+    pub fn former_copy_cleared(&self, set_cookie: &str) -> Option<String> {
+        let domain = self.former_domain.as_deref()?;
+        let (name, _) = set_cookie.split_once('=')?;
+        let ours = name == self.step_up_name
+            || name
+                .strip_prefix(&self.prefix)
+                .is_some_and(|rest| rest.starts_with('.'));
+        ours.then(|| format!("{name}=; Max-Age=0; Domain={domain}; Path=/; HttpOnly; Secure"))
+    }
+
+    /// The cookie the mail gateway stores on its own host once a hand-off was used.
+    pub fn mail_admin(&self, grant: &str, now_seconds: i64) -> String {
+        let expires = now_seconds + MAIL_ADMIN_SECONDS;
+        let value = self.signed_value(&format!("{MAIL_ADMIN_PURPOSE}{grant}:{expires}"));
+        format!(
+            "{MAIL_ADMIN_COOKIE}={value}; Max-Age={MAIL_ADMIN_SECONDS}; Path=/; HttpOnly; Secure; SameSite=Lax"
+        )
+    }
+
+    /// The grant in a genuine, unexpired admin cookie.
+    pub fn verified_mail_admin(&self, raw: &str, now_seconds: i64) -> Option<String> {
+        let value = self.verify_signed(raw)?;
+        let (grant, expires) = value.strip_prefix(MAIL_ADMIN_PURPOSE)?.rsplit_once(':')?;
+        (expires.parse::<i64>().ok()? > now_seconds).then(|| grant.to_owned())
     }
 
     /// The step-up payload when the cookie is genuine, unexpired, and bound to this user and session.
@@ -188,7 +210,7 @@ pub struct StepUpPayload {
 }
 
 /// The last two labels (`api.solace.onl` → `solace.onl`), or none for `localhost` and bare hosts.
-pub(super) fn registrable_domain(host: &str) -> Option<String> {
+fn registrable_domain(host: &str) -> Option<String> {
     if host == "localhost" {
         return None;
     }
@@ -280,13 +302,11 @@ mod tests {
             renamed.session_token(),
             "__Secure-solace-test.session_token"
         );
-        assert_eq!(renamed.base(), "solace-test");
         let cleared = renamed.step_up_cleared();
         assert!(
             cleared.starts_with("solace-test-passkey-step-up=;"),
             "{cleared}"
         );
-        assert!(cleared.contains("; Domain=solace.test"), "{cleared}");
     }
 
     #[test]
@@ -299,22 +319,81 @@ mod tests {
         );
         assert!(cookie.starts_with("better-auth.session_token=abc."));
         assert!(
-            cookie.ends_with("; Max-Age=1209600; Domain=localhost; Path=/; HttpOnly; SameSite=Lax"),
+            cookie.ends_with("; Max-Age=1209600; Path=/; HttpOnly; SameSite=Lax"),
             "{cookie}"
         );
         let production = settings(true);
         assert_eq!(
             production.expired(&production.name("session_data")),
-            "__Secure-better-auth.session_data=; Max-Age=0; Domain=solace.test; Path=/; HttpOnly; Secure; SameSite=Lax"
+            "__Secure-better-auth.session_data=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax"
         );
         assert_eq!(
             production.step_up_cleared(),
-            "solace-passkey-step-up=; Path=/; Max-Age=0; SameSite=lax; HttpOnly; Secure; Domain=solace.test"
+            "solace-passkey-step-up=; Path=/; Max-Age=0; SameSite=lax; HttpOnly; Secure"
         );
         assert_eq!(
             dev.step_up_cleared(),
             "solace-passkey-step-up=; Path=/; Max-Age=0; SameSite=lax; HttpOnly"
         );
+    }
+
+    #[test]
+    fn only_solace_cookies_in_production_clear_their_former_root_domain_copy() {
+        let production = settings(true);
+        let token = production.signed(&production.session_token(), "abc", None);
+        assert_eq!(
+            production.former_copy_cleared(&token).as_deref(),
+            Some(
+                "__Secure-better-auth.session_token=; Max-Age=0; Domain=solace.test; Path=/; HttpOnly; Secure"
+            )
+        );
+        assert!(
+            production
+                .former_copy_cleared(&production.step_up_cleared())
+                .is_some_and(|cleared| cleared.starts_with("solace-passkey-step-up=; Max-Age=0;"))
+        );
+        assert_eq!(production.former_copy_cleared("other=1; Path=/"), None);
+        assert_eq!(
+            production.former_copy_cleared(&production.mail_admin("s1:1", 0)),
+            None
+        );
+        let dev = settings(false);
+        assert_eq!(dev.former_copy_cleared(&dev.step_up_cleared()), None);
+    }
+
+    #[test]
+    fn admin_grants_expire_and_accept_no_other_signed_value() {
+        let settings = settings(true);
+        let value = |cookie: String| {
+            let encoded = cookie
+                .split(';')
+                .next()
+                .and_then(|pair| pair.split_once('='))
+                .map(|(_, value)| value.to_owned())
+                .unwrap();
+            percent_encoding::percent_decode_str(&encoded)
+                .decode_utf8()
+                .unwrap()
+                .into_owned()
+        };
+        let cookie = settings.mail_admin("s1:1", 1_000);
+        assert!(cookie.starts_with("__Host-solace-mail-admin="), "{cookie}");
+        assert!(
+            cookie.ends_with("; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax"),
+            "{cookie}"
+        );
+        let raw = value(cookie);
+        assert_eq!(
+            settings.verified_mail_admin(&raw, 1_000).as_deref(),
+            Some("s1:1")
+        );
+        assert_eq!(settings.verified_mail_admin(&raw, 1_000 + 3_600), None);
+        assert_eq!(
+            settings.verified_mail_admin(&raw.replace("s1", "s2"), 1_000),
+            None
+        );
+        let session = value(settings.signed(&settings.session_token(), "s1:1:9999", None));
+        assert_eq!(settings.verified_mail_admin(&session, 1_000), None);
     }
 
     #[test]

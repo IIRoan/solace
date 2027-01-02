@@ -67,7 +67,7 @@ pub async fn sign_out(
         Ok(Reply::new(json(&json!({"success": true})), cookies))
     }
     .await;
-    hooks::after_sign_in_or_out(&state, &headers, hooks::with_cookies(outcome, Vec::new()))
+    hooks::after_sign_in_or_out(&state, hooks::with_cookies(outcome, Vec::new()))
 }
 
 /// Better Auth's `sessionMiddleware`: the stored session, or 401 `UNAUTHORIZED`; renewal cookies go out with any reply.

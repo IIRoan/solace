@@ -117,5 +117,5 @@ pub async fn complete(
         }
     }
     .await;
-    hooks::after_sign_in_or_out(&state, &headers, hooks::with_cookies(outcome, Vec::new()))
+    hooks::after_sign_in_or_out(&state, hooks::with_cookies(outcome, Vec::new()))
 }

@@ -477,7 +477,7 @@ pub fn expect_unknown_field(response: &ApiResponse, field: &str) {
     );
 }
 
-/// The `Set-Cookie` headers that set or expire `name`.
+/// The cookies called `name` a response writes, leaving out production's clears of their former root-domain copies.
 pub fn set_cookies_named(response: &ApiResponse, name: &str) -> Vec<String> {
     response
         .set_cookies()
@@ -486,6 +486,7 @@ pub fn set_cookies_named(response: &ApiResponse, name: &str) -> Vec<String> {
             cookie
                 .split_once('=')
                 .is_some_and(|(n, _)| n.trim() == name)
+                && !cookie.contains("; Domain=")
         })
         .collect()
 }
