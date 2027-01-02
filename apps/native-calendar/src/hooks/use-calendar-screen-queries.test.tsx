@@ -171,3 +171,28 @@ it("renders the cached default immediately and follows later preference changes"
     client.clear();
   }
 });
+
+it("asks for the dates of a newly arrived default view without updating the provider while the screen renders", async () => {
+  const client = new QueryClient();
+  const root = createRoot(document.createElement("div"));
+  const errors = jest.spyOn(console, "error").mockImplementation(() => undefined);
+  mockEvents.mockReset().mockResolvedValue(response("One"));
+  function Screen() {
+    const days = useCalendarView().activeView === "week" ? 7 : 1;
+    const page = { start, end: new Date(start.getTime() + days * 86_400_000) };
+    useCalendarScreenEvents({ ...page, page, enabled: true, seed: undefined });
+    return null;
+  }
+  try {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><CalendarViewProvider><Screen /></CalendarViewProvider></QueryClientProvider>,
+    ));
+    await act(async () => { client.setQueryData(QUERY_KEYS.settings(), { defaultView: "week" }); });
+    expect(mockEvents).toHaveBeenCalledTimes(2);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    client.clear();
+    errors.mockRestore();
+  }
+});
