@@ -169,18 +169,20 @@ function HideStageButton({ stage, hidden, count, onToggle }: { stage: ListHideab
   );
 }
 
-/** The board's title and what hides its stages, or the search field in their place. */
+/** The board's title, what hides its stages and the cat, or the search field in their place. */
 function BoardHeader({
   sectionLabel,
   ready,
   search,
   count,
+  cat,
   children,
 }: {
   sectionLabel: string | null;
   ready: boolean;
   search: BoardSearch;
   count: number;
+  cat: React.ReactNode;
   children: React.ReactNode;
 }) {
   const searching = search.text !== null;
@@ -196,7 +198,12 @@ function BoardHeader({
           <div className="ml-auto flex items-center gap-1 self-center max-md:order-last max-md:-ml-3 max-md:w-full">{children}</div>
         </>
       )}
-      {ready ? <BoardSearchButton search={search} label={searchLabel} /> : null}
+      {ready ? (
+        <div className="flex items-center gap-1 self-center max-md:ml-auto">
+          {searching ? null : cat}
+          <BoardSearchButton search={search} label={searchLabel} />
+        </div>
+      ) : null}
     </header>
   );
 }
@@ -213,7 +220,7 @@ export function ListsBoard({
   onDelete,
   onShowAll,
   onRetry,
-  className,
+  cat,
 }: {
   state: ListsState;
   ideas: ListIdea[];
@@ -225,7 +232,7 @@ export function ListsBoard({
   onDelete: (idea: ListIdea) => void;
   onShowAll: () => void;
   onRetry: () => void;
-  className?: string;
+  cat: React.ReactNode;
 }) {
   const { groups, boardRef, active, activeId, justDropped, context } = useBoardDrag(ideas, kind, sections, update);
   const sheetRef = useRef<HTMLElement>(null);
@@ -243,9 +250,9 @@ export function ListsBoard({
     <section
       ref={sheetRef}
       aria-label="Lists board"
-      className={cn("flex min-h-0 min-w-0 flex-1 flex-col rounded-sheet bg-card max-md:rounded-t-[30px] max-md:rounded-b-none", search.text !== null && "max-md:min-h-dvh", className)}
+      className={cn("flex min-h-0 min-w-0 flex-1 flex-col rounded-sheet bg-card max-md:rounded-t-[30px] max-md:rounded-b-none", search.text !== null && "max-md:min-h-dvh")}
     >
-      <BoardHeader sectionLabel={sectionLabel} ready={state === "ready"} search={search} count={count}>
+      <BoardHeader sectionLabel={sectionLabel} ready={state === "ready"} search={search} count={count} cat={cat}>
         {(["hold", "done"] as const).map((stage) => (
           <HideStageButton key={stage} stage={stage} hidden={hidden(stage)} count={groups[stage].length} onToggle={() => toggle(stage)} />
         ))}

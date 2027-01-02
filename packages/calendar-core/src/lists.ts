@@ -217,9 +217,16 @@ export type ListDatePlanField = (typeof LIST_DATE_PLAN_FIELDS)[number]["field"];
 
 const FILM_TYPE = /film|movie|special/i;
 
+/** Whether something to watch is a film or a series; null for anything else, and when its source did not say. */
+export function listWatchType(content: ListItemContent): "film" | "series" | null {
+  const type = content.source?.mediaType;
+  if (content.kind !== "watch" || !type) return null;
+  return FILM_TYPE.test(type) ? "film" : "series";
+}
+
 /** Series and anime count episodes; films, games and everything else do not. */
 export function listCountsEpisodes(content: ListItemContent): boolean {
-  return content.kind === "watch" && !FILM_TYPE.test(content.source?.mediaType ?? "");
+  return content.kind === "watch" && listWatchType(content) !== "film";
 }
 
 /** Sections the user added keep only notes and links. */

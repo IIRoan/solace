@@ -65,6 +65,11 @@ export interface ThemeTokens {
     ring: string;
     calendarWorkday: string;
     calendarWeekend: string;
+    catFur: string;
+    catEye: string;
+    catWall: string;
+    catTable: string;
+    catTableLeg: string;
     calendar: Record<CalendarColor, CalendarColorValue>;
   };
   spacing: Record<string, number>;
@@ -232,6 +237,11 @@ export const lightTheme: ThemeTokens = {
     ring: "oklch(0.4341 0.0392 41.9938)",
     calendarWorkday: "oklch(0.993 0.002 80)",
     calendarWeekend: "oklch(0.979 0.004 80)",
+    catFur: "oklch(0 0 0)",
+    catEye: "oklch(0.945 0 0)",
+    catWall: "oklch(0.85 0.045 74)",
+    catTable: "oklch(0.66 0.055 62)",
+    catTableLeg: "oklch(0.57 0.05 58)",
     calendar: {
       blue: { bg: "oklch(0.89 0.065 250)", fg: "oklch(0.3 0.09 250)" },
       orange: { bg: "oklch(0.89 0.065 65)", fg: "oklch(0.3 0.09 65)" },
@@ -291,6 +301,11 @@ export const darkTheme: ThemeTokens = {
     ring: "oklch(0.9247 0.0524 66.1732)",
     calendarWorkday: "oklch(0.208 0.005 70)",
     calendarWeekend: "oklch(0.195 0.005 70)",
+    catFur: "oklch(0 0 0)",
+    catEye: "oklch(0.945 0 0)",
+    catWall: "oklch(0.49 0.046 68)",
+    catTable: "oklch(0.31 0.034 58)",
+    catTableLeg: "oklch(0.26 0.03 58)",
     calendar: {
       blue: { bg: "oklch(0.39 0.08 250)", fg: "oklch(0.95 0.03 250)" },
       orange: { bg: "oklch(0.39 0.08 65)", fg: "oklch(0.95 0.03 65)" },

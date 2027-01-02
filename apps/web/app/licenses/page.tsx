@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import {
+  LIST_CAT_NOTICE,
   MAP_ICON_NOTICE,
   PRODUCT_LICENSE_NOTICE,
   PRODUCT_ROUTES,
@@ -73,6 +74,7 @@ export default function LicensesPage() {
           Solace&apos;s AGPL-3.0 license.
         </p>
         <p className="mt-2">{MAP_ICON_NOTICE}</p>
+        <p className="mt-2 [overflow-wrap:anywhere]">{LIST_CAT_NOTICE}</p>
       </section>
       <section aria-labelledby="licenses-third-party">
         <h2

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { StyleSheet, Text, type TextStyle } from "react-native";
 import type { ThemeTokens } from "@workspace/design-tokens";
 import {
+  LIST_CAT_NOTICE,
   MAP_ICON_NOTICE,
   PRODUCT_LICENSE_NOTICE,
   PRODUCT_SOURCE_URL,
@@ -40,7 +41,7 @@ export function LicensesSettingsContent() {
   return (
     <SettingsPage title="Open source licenses">
       <SheetScroll>
-        <SheetSection title="Solace" footer={`${PRODUCT_LICENSE_NOTICE}\n\n${MAP_ICON_NOTICE}`}>
+        <SheetSection title="Solace" footer={`${PRODUCT_LICENSE_NOTICE}\n\n${MAP_ICON_NOTICE}\n\n${LIST_CAT_NOTICE}`}>
           <SheetGroup>
             <SheetItem
               label="Source code"

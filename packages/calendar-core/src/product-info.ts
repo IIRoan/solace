@@ -16,6 +16,10 @@ export const PRODUCT_LICENSE_NOTICE =
 export const MAP_ICON_NOTICE =
   "The Apple Maps and Google Maps icons in Lists come from Wikimedia Commons. The trademarks belong to Apple and Google respectively.";
 
+/** The Lottie Simple License asks that a changed copy stays under it. */
+export const LIST_CAT_NOTICE =
+  "The cat in Lists is “Bad cat” by Mari-Marina (lottiefiles.com/free-animation/bad-cat-C7sQpEcPxJ), taken apart to move in pieces and given a new arm and paw. The animation and this copy are under the Lottie Simple License (lottiefiles.com/page/license), not Solace's own.";
+
 /** Without a recovery kit, support is the only way back into an account. */
 export const FORGOT_PASSWORD_NOTICE = `No recovery kit? Email ${product.supportEmail} from a different email address and include your Solace address.`;
 

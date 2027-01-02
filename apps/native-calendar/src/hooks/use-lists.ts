@@ -1,9 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   DEFAULT_LISTS_PREFERENCES,
+  LIST_CAT_ANY,
+  LIST_CAT_MIN_IDEAS,
   getErrorMessage,
   groupListIdeas,
   isEventNotFoundError,
+  listCatPool,
   listEventSeed,
   listPlanDraft,
   listDateShared,
@@ -23,6 +26,7 @@ import {
 } from "@workspace/calendar-core";
 import {
   useAddListIdea,
+  useListCat,
   useListDateEvents,
   useListIdeas,
   useListPicturesRefresh,
@@ -174,6 +178,18 @@ export function useNativeListPlaceMap(place: { latitude: number; longitude: numb
 /** Adds a search result, link or typed idea, offering Undo in a toast. */
 export function useNativeAddListIdea(lists: Parameters<typeof useAddListIdea>[1]) {
   return useAddListIdea(useListsPlatform(), lists, useNativeListSections().sections);
+}
+
+/** The cat that picks an idea for the user, dealt from the section shown. */
+export function useNativeListCat(lists: Parameters<typeof useListCat>[1], section: string | null, sections: Parameters<typeof useListCat>[3]) {
+  return useListCat(useListsPlatform(), lists, section, sections);
+}
+
+/** Whether anything is left for the cat to choose between. */
+export function useNativeListCatCanPick() {
+  const { ideas } = useNativeListIdeas();
+  const { sections } = useNativeListSections();
+  return listCatPool(ideas.data ?? [], LIST_CAT_ANY, sections).length >= LIST_CAT_MIN_IDEAS;
 }
 
 /** The board's sections and their colours: the shared list's while one is open, else the account's own. */

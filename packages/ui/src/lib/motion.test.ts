@@ -9,6 +9,7 @@ import {
   moveLayout,
   moveTo,
   playAfterPaint,
+  playScene,
   revealSequence,
   slideFadeIn,
   slideFadeOut,
@@ -118,6 +119,78 @@ describe("holdUntilPainted", () => {
     const closing = document.createElement("div");
     holdUntilPainted(closing)();
     expect(closing.hasAttribute(MOTION_PENDING_ATTRIBUTE)).toBe(false);
+  });
+});
+
+describe("playScene", () => {
+  type Clock = ReturnType<typeof fakeAnimation> & { finish: () => void; updatePlaybackRate: jest.Mock };
+  const clocks: Clock[] = [];
+  const scene = () => {
+    const said: string[] = [];
+    const root = document.createElement("div");
+    const playing = playScene(
+      root,
+      [{ element: document.createElement("div"), keyframes: [{ opacity: 0 }, { opacity: 1 }] }],
+      [{ at: 300, run: () => said.push("no") }, { at: 900, run: () => said.push("fine") }],
+      1000,
+    );
+    return { said, playing };
+  };
+
+  beforeEach(() => {
+    clocks.length = 0;
+    animate.mockImplementation(() => {
+      let finish = () => {};
+      const finished = new Promise<void>((resolve, reject) => {
+        finish = resolve;
+        queueMicrotask(() => clock.addEventListener("cancel", () => reject(new Error("cancelled"))));
+      });
+      // Browsers mark a cancelled animation's rejection as handled.
+      finished.catch(() => undefined);
+      const clock: Clock = Object.assign(fakeAnimation(), { finished, finish: () => finish(), updatePlaybackRate: jest.fn() });
+      clocks.push(clock);
+      return clock as object as Animation;
+    });
+  });
+
+  it("starts every part and cue together once painted, and calls back as each cue is reached", async () => {
+    const { said } = scene();
+    expect(clocks.map(({ playState }) => playState)).toEqual(["paused", "paused", "paused"]);
+    await nextFrame();
+    await nextFrame();
+    expect(clocks.map(({ playState }) => playState)).toEqual(["running", "running", "running"]);
+    expect(animate.mock.calls.map(([, timing]) => timing.duration)).toEqual([1000, 300, 900]);
+
+    clocks[1]?.finish();
+    await nextFrame();
+    expect(said).toEqual(["no"]);
+  });
+
+  it("speeds up parts and cues alike, and says nothing more once stopped", async () => {
+    const { said, playing } = scene();
+    playing.setSpeed(6);
+    for (const clock of clocks) expect(clock.updatePlaybackRate).toHaveBeenCalledWith(6);
+    await nextFrame();
+    playing.stop();
+    await nextFrame();
+    expect(said).toEqual([]);
+  });
+
+  it("goes on from where it was paused, without starting over what has finished", async () => {
+    const { playing } = scene();
+    await nextFrame();
+    await nextFrame();
+    Object.assign(clocks[1] ?? {}, { playState: "finished" });
+    playing.setPaused(true);
+    expect(clocks.map(({ playState }) => playState)).toEqual(["paused", "finished", "paused"]);
+    playing.setPaused(false);
+    expect(clocks.map(({ playState }) => playState)).toEqual(["running", "finished", "running"]);
+  });
+
+  it("jumps to the end under reduced motion", () => {
+    reducedMotion = true;
+    scene();
+    expect(animate.mock.calls.map(([, timing]) => timing.duration)).toEqual([0, 0, 0]);
   });
 });
 
