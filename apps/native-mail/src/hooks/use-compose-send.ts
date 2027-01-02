@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
-import { Alert } from "react-native";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Alert, AppState } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  createMailSendRecovery,
   discardMailSendAttempt,
   hasUnansweredMailSend,
   EarlierVersionSentError,
@@ -22,6 +23,7 @@ import {
   shouldWarnAboutMissingAttachment,
   validateComposeRecipients,
   isMailSendHeld,
+  remainingMailSendHold,
   resolveMailSendHold,
   shouldEncryptOutgoingMail,
   UNKNOWN_SUBMISSION,
@@ -98,6 +100,29 @@ type ComposeSendInput = {
 const SENDING_NOTICE_DELAY_MS = 1500;
 const CLOSED_BEFORE_SENT = "This message was closed before it was sent.";
 
+function listenForConnection(wake: () => void) {
+  let active = true;
+  let subscription: { remove: () => void } | undefined;
+  import("expo-network").then(({ addNetworkStateListener }) => {
+    if (!active) return;
+    // iOS reports the current path on subscription. Only a change should cut the backoff short.
+    let previous: string | null | undefined;
+    subscription = addNetworkStateListener(({ type, isConnected, isInternetReachable }) => {
+      const path = isConnected && isInternetReachable !== false ? type ?? "connected" : null;
+      if (path && previous !== undefined && path !== previous) wake();
+      previous = path;
+    });
+  }).catch(() => undefined);
+  const foreground = AppState.addEventListener("change", (state) => {
+    if (state === "active") wake();
+  });
+  return () => {
+    active = false;
+    subscription?.remove();
+    foreground.remove();
+  };
+}
+
 function countInlineImages(html: string): number {
   return html.match(/<img\b/gi)?.length ?? 0;
 }
@@ -132,6 +157,12 @@ export function useComposeSend({
   const { to, cc, bcc, subject, body, attachments, replyContext } = form;
   const htmlBody = settings.plainTextMode ? "" : form.htmlBody;
 
+  const editVersion = useRef(0);
+  const files = attachments.map((file) => file.id).join(",");
+  useLayoutEffect(() => {
+    editVersion.current += 1;
+  }, [to, cc, bcc, subject, body, htmlBody, files, identityId]);
+
   const announceRefused = ({ refusedRecipients }: Pick<SentJmapMessage, "refusedRecipients">) => {
     if (refusedRecipients) toast(refusedRecipientsNotice(refusedRecipients), "error", { duration: null });
   };
@@ -157,6 +188,7 @@ export function useComposeSend({
     if (preparingRef.current) return;
     preparingRef.current = true;
     setPreparing(true);
+    const version = editVersion.current;
     const session = captureSessionDataScope();
     const isSessionCurrent = () => isSessionDataScopeCurrent(session);
     const forgetStoredCopy = () => removeOutgoingMessage(sendScope).catch(() => undefined);
@@ -216,9 +248,16 @@ export function useComposeSend({
         },
       });
       const isOpen = () => isSessionCurrent() && isMailSendScopeOpen(sendScope);
+      let recovering = false;
+      const recovery = createMailSendRecovery(isOpen, (notice) => {
+        recovering = true;
+        clearTimeout(sendingNotice);
+        toast(notice, "info");
+      }, listenForConnection);
       const handOff = async (): Promise<HandedOffSend> => {
         if (handedOff) return handedOff;
         if (!isOpen()) throw new Error(CLOSED_BEFORE_SENT);
+        if (recovering && version !== editVersion.current) throw new Error("Your message changed while reconnecting. Review it and press Send again.");
         // Kept on this device before compose closes and until the server took it, so ending the app loses neither its files nor whether it may be out.
         const draftId = beginHandOff();
         const kept = await saveOutgoingMessage({
@@ -274,7 +313,7 @@ export function useComposeSend({
       );
       if (sizeError) throw new Error(sizeError);
       const content = { plaintext, html: inline.html, mimeAttachments: mimeParts };
-      const outgoing = unanswered ? await describeSubmittedMessage(runtime, content, willEncrypt) : await resolveOutgoingMessageBody({
+      const outgoing = unanswered ? await describeSubmittedMessage(runtime, content, willEncrypt) : await recovery.run(() => resolveOutgoingMessageBody({
         runtime,
         recipients: allRecipients,
         ...content,
@@ -282,7 +321,7 @@ export function useComposeSend({
         sentCopyContent: selfCopy.html === inline.html ? undefined : selfCopy,
         sign: settings.signOutgoingMail,
         onRecipientsReady: handOff,
-      });
+      }));
       const { draft } = await handOff();
       const {
         textBody,
@@ -305,7 +344,7 @@ export function useComposeSend({
               runTasksWithConcurrencyLimit<JmapAttachmentInput>(
                 mimeParts.map((part) => async () => {
                   const uploaded = await uploadPlaintextMailAttachments(outgoing, () =>
-                    runtime.client.uploadBlob(runtime.session, part.content, part.contentType, isCurrent),
+                    recovery.run(() => runtime.client.uploadBlob(runtime.session, part.content, part.contentType, isCurrent)),
                   );
                   return {
                     blobId: uploaded.blobId,
@@ -323,6 +362,7 @@ export function useComposeSend({
       // The client lets go of an accepted attempt, and what is kept on this device may lack it.
       let submitted = readMailSendRecord(sendScope);
       const submission = {
+        recovery,
         sendScope,
         contentFingerprint,
         isCurrent: isVaultCurrent,
@@ -355,13 +395,6 @@ export function useComposeSend({
         hold,
       };
       await sendComposedMessage(queryClient, runtime, submission)
-        // A dropped connection leaves the answer unknown; the same scope only looks the submission up, never sends twice.
-        .catch((err: unknown) => {
-          if (!isUnconfirmedMailSend(err)) throw err;
-          return sendComposedMessage(queryClient, runtime, submission).catch((again: unknown) => {
-            throw again instanceof EarlierVersionSentError || again instanceof MailRecipientsRefusedError ? again : err;
-          });
-        })
         .then((receipt) => {
           clearTimeout(sendingNotice);
           markOutgoingSent(sendScope);
@@ -389,8 +422,9 @@ export function useComposeSend({
             recordUsage(entries, "mail");
           }
           const sentMessage = encrypted ? "Encrypted message sent" : signedMimeMessage ? "Signed message sent" : "Message sent";
-          if (isMailSendHeld(hold, Date.now())) {
-            announceHeldSend({ hold, receipt, reopen });
+          const remaining = remainingMailSendHold(hold, receipt, Date.now());
+          if (isMailSendHeld(remaining, Date.now())) {
+            announceHeldSend({ hold: remaining, receipt, reopen });
           } else {
             toast(sentMessage);
           }
@@ -401,7 +435,7 @@ export function useComposeSend({
       send().catch((err: unknown) => {
         clearTimeout(sendingNotice);
         if (handedOff) return reportBackgroundFailure(err, handedOff, isSessionCurrent);
-        reportSendFailure(err);
+        if (isSessionCurrent() && isMailSendScopeOpen(sendScope)) reportSendFailure(err);
         return undefined;
       });
     await runUnsavedMailWork(queryClient, sendAndReport).finally(() => {

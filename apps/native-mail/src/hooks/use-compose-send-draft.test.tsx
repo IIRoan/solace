@@ -33,7 +33,13 @@ const mockToast = jest.fn();
 let mockFingerprint = "a".repeat(64);
 const mockSeal = jest.fn(async (_input: { plaintext: string }) => ({ armoredMessage: "sealed" }));
 
-jest.mock("react-native", () => ({ Alert: { alert: jest.fn() }, BackHandler: { addEventListener: () => ({ remove: () => undefined }) } }));
+jest.mock("react-native", () => ({
+  AppState: { addEventListener: (_event: string, listener: (state: string) => void) => {
+    queueMicrotask(() => listener("active"));
+    return { remove: jest.fn() };
+  } },
+  Alert: { alert: jest.fn() }, BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
+}));
 jest.mock("@workspace/native-core/providers/AuthProvider", () => ({ useAuth: () => ({ isAuthenticated: true }) }));
 jest.mock("@workspace/native-core/providers/ThemeProvider", () => ({ WorkspaceThemeScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 jest.mock("@/components/mail/ComposeSheet", () => ({ ComposeSheet: (props: SheetProps) => { mockSheet = props; return null; } }));
@@ -109,14 +115,15 @@ type ComposerProps = { open: boolean; sendScope?: string; to?: string; attachmen
 /** The real send against a server that queued the first submission and lost its answer; `answers` says which later asks get through. */
 function queueFirstVersion(answers: boolean[]) {
   sendMessage.mockImplementation(async (_session, input) => {
-    const online = answers.shift();
     const attempt = getMailSendAttemptStore("account").get(String(input.sendScope), "self@solace.test");
     const found: Record<string, Record<string, unknown>> = {
       "EmailSubmission/query": { ids: ["queued"], total: 1, position: 0 },
       "EmailSubmission/get": { list: [{ id: "queued", emailId: "first", undoStatus: "final", envelope: { mailFrom: { parameters: { ENVID: attempt.submissionToken } } } }] },
     };
     const request: JmapRequest = async (_using, [call]) => {
-      if (!online || !call) throw new TypeError("Network request failed");
+      if (!call || call[0] === "Email/set" || (call[0] === "EmailSubmission/query" && !answers.shift())) {
+        throw new TypeError("Network request failed");
+      }
       return { methodResponses: [[call[0], found[call[0]] ?? { ids: [], total: 0, position: 0 }, call[2]]] };
     };
     const message = input as Parameters<typeof sendJmapMessage>[0]; // The hook builds it; the client only passes it on.
@@ -233,7 +240,7 @@ describe("a message sent before its draft was autosaved", () => {
   const openDraft = (messageId: string) => settle(() => openCompose({ mode: "draft", messageId }));
   const press = (label: string) =>
     settle(() => jest.mocked(Alert.alert).mock.calls.at(-1)?.[2]?.find((button) => button.text === label)?.onPress?.());
-  const failure = () => mockToast.mock.calls[0]?.[2] as { action: { onPress: () => void }; onDismiss: () => void };
+  const failure = () => mockToast.mock.calls.find(([, , options]) => options?.action)?.[2] as { action: { onPress: () => void }; onDismiss: () => void };
   function dismissFailure() {
     failure().onDismiss();
     const [title, detail, buttons] = jest.mocked(Alert.alert).mock.calls[0] ?? [];
@@ -387,7 +394,7 @@ describe("a message sent before its draft was autosaved", () => {
     await settle(() => failure().action.onPress());
     await settle(() => mockSheet.onClose());
     mockToast.mockClear();
-    jest.mocked(refreshMailRuntimePolicy).mockRejectedValueOnce(new TypeError("Network request failed"));
+    jest.mocked(refreshMailRuntimePolicy).mockRejectedValueOnce(new Error("Mailbox unavailable"));
     await sendAndClose();
     expect(mockToast.mock.calls[0]?.[0]).toBe("Couldn't confirm your message was sent.");
     expect(dismissFailure().title).toBe("This message may have been sent");
@@ -398,10 +405,10 @@ describe("a message sent before its draft was autosaved", () => {
   it.each([[[true]], [[false, true]]])("says an earlier version was sent when an edited message finds the first one, answered %j", async (answers) => {
     // The real send hashes the message off this thread, so its toast takes more than one turn.
     const told = async () => {
-      while (mockToast.mock.calls.length === 0) await settle();
-      return mockToast.mock.calls[0]?.[0];
+      while (!mockToast.mock.calls.some(([, variant]) => variant === "error")) await settle();
+      return mockToast.mock.calls.find(([, variant]) => variant === "error")?.[0];
     };
-    queueFirstVersion([false, false, ...answers]);
+    queueFirstVersion([...Array<boolean>(7).fill(false), ...answers]);
     await sendAndClose();
     expect(await told()).toBe("Couldn't confirm your message was sent.");
     await settle(() => failure().action.onPress());

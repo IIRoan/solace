@@ -471,8 +471,8 @@ export class StalwartJmapClient extends JmapMailClient {
         detail,
         retriedAfterUnauthorized: !allowRetry,
       });
-      throw new MailServerError(
-        formatHttpStatusError("Blob upload", response.status, detail),
+      throw new JmapHttpStatusError(
+        response.status, formatHttpStatusError("Blob upload", response.status, detail),
       );
     }
     const json = await response.json();

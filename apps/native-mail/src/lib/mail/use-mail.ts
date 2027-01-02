@@ -40,6 +40,7 @@ import {
   type JmapAttachmentInput,
   type JmapPgpMimeCiphertext,
   type MailSendHold,
+  type MailSendRecovery,
   type MailListFilters,
   type MailMailboxRestore,
   type MailSearchFieldValues,
@@ -743,6 +744,7 @@ export function useMailMutations(runtime: MailRuntime | undefined) {
 }
 
 export interface ComposeMessageInput {
+  recovery: MailSendRecovery;
   sendScope: string;
   contentFingerprint?: string;
   isCurrent?: () => boolean;
@@ -964,7 +966,7 @@ export async function sendComposedMessage(
   input: ComposeMessageInput,
 ): Promise<SentJmapMessage> {
   const session = captureSessionDataScope();
-  const refreshedRuntime = await refreshMailRuntimePolicy(runtime);
+  const refreshedRuntime = await input.recovery.run(() => refreshMailRuntimePolicy(runtime));
   // Compose is closed by now, so the account may have signed out while the policy loaded.
   assertMailSendCurrent(input);
   const { encryptedAtRest, mailServerPolicy } = refreshedRuntime;
@@ -994,12 +996,11 @@ export async function sendComposedMessage(
       refreshedRuntime.config.defaultDomain,
     )
   ) {
-    await refreshedRuntime.client.ensureEncryptOnAppendDisabled(
-      refreshedRuntime.session,
-    );
+    await input.recovery.run(() => refreshedRuntime.client.ensureEncryptOnAppendDisabled(refreshedRuntime.session));
   }
 
   const receipt = await refreshedRuntime.client.sendMessage(refreshedRuntime.session, {
+    recovery: input.recovery,
     sendScope: input.sendScope,
     contentFingerprint: input.contentFingerprint,
     isCurrent: input.isCurrent,

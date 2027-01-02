@@ -1,3 +1,4 @@
+import { createMailSendRecovery } from "../mail-send-recovery";
 import { describe, expect, it, jest } from "@jest/globals";
 import {
   buildDraftMethodCalls,
@@ -5,6 +6,7 @@ import {
   confirmJmapSend,
   mailSendRecordSchema,
   readMailSendRecord,
+  remainingMailSendHold,
   saveJmapDraft,
   sendJmapMessage,
   UNKNOWN_SUBMISSION,
@@ -1375,6 +1377,30 @@ describe("external single-batch nonce receipts", () => {
     return { request, attempt, context: { mailAccountId: "external-account", submissionAccountId: "external-account", attempt, request, policy: null, onCleanupError: jest.fn() }, batches: () => batches, submissions: () => submissions };
   }
 
+  it("checks a lost answer across an outage without ever repeating the submission", async () => {
+    const h = harness({ loseResponse: true });
+    const request = h.request.getMockImplementation();
+    if (!request) throw new Error("Missing test transport");
+    h.request.mockImplementationOnce(request).mockRejectedValueOnce(new TypeError("Network request failed"));
+    const status = jest.fn();
+    const recovery = createMailSendRecovery(() => true, status, (wake) => {
+      queueMicrotask(wake);
+      return () => undefined;
+    });
+    await expect(sendJmapMessage({ ...message, recovery }, h.context)).resolves.toMatchObject({ submissionId: "submission" });
+    expect(status).toHaveBeenCalledWith("Checking send status…");
+    expect(h.batches()).toBe(1);
+    expect(h.request.mock.calls.map(([, calls]) => calls[0]?.[0]).slice(0, 3)).toEqual(["Email/set", "EmailSubmission/query", "EmailSubmission/query"]);
+  });
+
+  it("reports a refusal learned during automatic confirmation without resubmitting", async () => {
+    const h = harness({ loseResponse: true, deliveryStatus: { "gone@example.com": { delivered: "no", smtpReply: "550 5.1.1 Mailbox does not exist." } } });
+    const recovery = createMailSendRecovery(() => true, jest.fn(), () => jest.fn());
+    await expect(sendJmapMessage({ ...message, recovery }, h.context)).rejects.toThrow("Not sent: the mail server refused gone@example.com.");
+    expect(h.batches()).toBe(1);
+    expect(h.attempt.mayHaveSubmitted).toBe(false);
+  });
+
   it("submits external mail in one request and recovers its exact nonce after response loss", async () => {
     const h = harness({ loseResponse: true });
     await expect(sendJmapMessage(message, h.context)).rejects.toThrow("couldn't confirm whether");
@@ -1638,6 +1664,16 @@ describe("held sends", () => {
     return { attempt: createMailSendAttempt(base.fromEmail), mailAccountId: "acc", submissionAccountId: "acc", policy: null, request, onCleanupError: jest.fn() };
   }
   const daysFromNow = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+  it.each(["pending", "final"] as const)("does not restart Undo on a recovered %s receipt", async (status) => {
+    const context = queuedWithoutAnswer(status);
+    const hold = { forSeconds: 5 };
+    const recovery = createMailSendRecovery(() => true, jest.fn(), () => jest.fn());
+    const receipt = await sendJmapMessage({ ...internal, hold, recovery }, context);
+    const start = context.attempt.requestedAt ?? 0;
+    expect(remainingMailSendHold(hold, receipt, start + 3000)).toEqual(status === "pending" ? { forSeconds: 2 } : undefined);
+    expect(remainingMailSendHold(hold, receipt, start + 6000)).toBeUndefined();
+  });
 
   it("finds a message scheduled days ahead again after its answer was lost, and says when it goes out", async () => {
     const context = queuedWithoutAnswer();

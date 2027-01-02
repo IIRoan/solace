@@ -192,7 +192,7 @@ export class StalwartJmapClient extends JmapMailClient {
     });
     assertMailSendCurrent({ isCurrent });
     if (!response.ok) {
-      throw new MailServerError(`Blob upload failed with status ${response.status}.`);
+      throw new JmapHttpStatusError(response.status, `Blob upload failed with status ${response.status}.`);
     }
     const json: unknown = await response.json();
     assertMailSendCurrent({ isCurrent });
